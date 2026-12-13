@@ -1,0 +1,743 @@
+// ---- The configuration editor (Vigie tools › Settings): Vigie's configuration, kept in its Store (config_store.py),
+// as a form (one card per section, a field per key) or as one commented YAML text. The layout, help, defaults and
+// bounds come from vigie/config (core/schema.py); every save is checked by Vigie as a start would be, and nothing
+// is saved if it refuses it. Drawn on load and after a save only, never by the 3 s poll, so what is typed stays.
+//
+// A field's editor is chosen by its node's `widget` first (a dedicated editor: list, keyed; later mapping… in
+// CFG_EDITORS), else by its `kind`. A leaf's editor is { html(node, value, id, ctx) -> string, read(el) -> value }:
+// `value` as vigie/config sends it (YAML text for a yaml node, "!secret key" for a reference), `read` gives it
+// back from its input ("" or null: unset, the default applies). A list, a keyed collection (zones) and their
+// records are drawn by cfgTree as nested parts (.cf-part, data-key: its key in its parent, data-path: its node)
+// and read back by cfgRead; `ctx` carries what a part's fields need from around it (a zone's key and area).
+let CFG = null;  // the last vigie/config answer
+let cfgMode = "form";  // "form" | "yaml"
+let cfgEdits = {};  // form: path -> new value (null: unset; for an optional section, {}: on, null: off)
+const CFG_SHORT = "~short";  // a record written as its entity alone: written back so (core/document.py)
+
+const cfgPlaceholder = (n) => n.default === undefined || n.default === null ? ""
+  : typeof n.default === "object" ? "" : String(n.default);
+const cfgNumber = {
+  html: (n, v, id) => `<input type="number" id="${id}" step="any" value="${v ?? ""}" placeholder="${esc(cfgPlaceholder(n))}"`
+    + `${n.info?.lo !== undefined ? ` min="${n.info.lo}"` : ""}${n.info?.hi !== undefined ? ` max="${n.info.hi}"` : ""}>`,
+  read: (el) => el.value === "" ? null : Number(el.value),
+};
+const cfgText = {
+  html: (n, v, id) => `<input type="text" id="${id}" value="${esc(v ?? "")}" placeholder="${esc(cfgPlaceholder(n))}"`
+    + ` spellcheck="false">`,
+  read: (el) => el.value.trim() === "" ? null : el.value.trim(),
+};
+
+// ---- Home Assistant's states, areas, devices and entities (the frontend's, else the registries once).
+function cfgHass() {
+  try { return window.parent.document.querySelector("home-assistant").hass || {}; } catch (_) { return {}; }
+}
+let cfgStatesMemo = null, cfgStatesAt = 0;  // read once per drawing, not once per option
+const cfgStates = () => {
+  if (!cfgStatesMemo || Date.now() - cfgStatesAt > 2000) { cfgStatesMemo = cfgHass().states || {}; cfgStatesAt = Date.now(); }
+  return cfgStatesMemo;
+};
+let cfgReg = null;  // {areas: {id: name}, area: {entity: area id}, device: {entity: device name}}
+async function cfgLoadRegistries() {
+  const h = cfgHass();
+  if (h.areas && h.entities) {
+    const area = {}, device = {};
+    for (const [e, x] of Object.entries(h.entities)) {
+      const dev = h.devices?.[x.device_id];
+      area[e] = x.area_id || dev?.area_id || null;
+      device[e] = dev ? dev.name_by_user || dev.name || null : null;
+    }
+    cfgReg = { areas: Object.fromEntries(Object.values(h.areas).map((a) => [a.area_id, a.name])), area, device };
+    return;
+  }
+  try {
+    const [areas, devices, ents] = await Promise.all([ws({ type: "config/area_registry/list" }),
+      ws({ type: "config/device_registry/list" }), ws({ type: "config/entity_registry/list_for_display" })]);
+    const dev = Object.fromEntries(devices.map((d) => [d.id, d]));
+    cfgReg = { areas: Object.fromEntries(areas.map((a) => [a.area_id, a.name])),
+      area: Object.fromEntries(ents.entities.map((x) => [x.ei, x.ai || dev[x.di]?.area_id || null])),
+      device: Object.fromEntries(ents.entities.map((x) => [x.ei, dev[x.di] ? dev[x.di].name_by_user || dev[x.di].name : null])) };
+  } catch (_) { cfgReg = { areas: {}, area: {}, device: {} }; }
+}
+const cfgAreaName = (a) => cfgReg?.areas?.[a] || a;
+
+// Whether an entity fits a field's role (its info.suggest: "binary_sensor[door,window]", "switch.*_alarm", "siren").
+function cfgFits(n, e) {
+  const pats = n.info?.suggest;
+  if (!pats) return true;
+  const [dom, obj] = e.split(".");
+  return pats.some((p) => {
+    const m = p.match(/^(\w+)(?:\[([\w,]+)\])?(?:\.\*(\w+))?$/);
+    if (!m || m[1] !== dom) return false;
+    if (m[2]) return m[2].split(",").includes(cfgStates()[e]?.attributes?.device_class);
+    return !m[3] || obj.endsWith(m[3]);
+  });
+}
+
+// As HA's own pickers name an entity: its name (without its device's), its device, its area; then its id.
+function cfgEntityLabel(e, withArea = true, withId = true) {
+  const full = cfgStates()[e]?.attributes?.friendly_name || "", dev = cfgReg?.device?.[e] || "";
+  const name = dev && full.startsWith(dev) && full.length > dev.length ? full.slice(dev.length).trim() : full;
+  const area = withArea && cfgReg?.area?.[e] ? cfgAreaName(cfgReg.area[e]) : "";
+  return [name || e, dev && dev !== name ? dev : "", area].filter(Boolean).join(" · ") + (withId ? ` (${e})` : "");
+}
+// The entities a field lists, grouped: in a zone (area), that area's entities that fit the role, then its others,
+// then the rest of the house; elsewhere, one group.
+function cfgEntityGroups(n, area) {
+  const domains = [].concat(n.info?.domain || []), states = cfgStates();  // one domain or several
+  const ids = Object.keys(states).filter((e) => domains.some((d) => e.startsWith(d + "."))).sort();
+  if (!area || !cfgReg) return [{ title: "", ids, withArea: true }];
+  const here = ids.filter((e) => cfgReg.area[e] === area), fit = here.filter((e) => cfgFits(n, e)), name = cfgAreaName(area);
+  return [{ title: `In ${name}`, ids: fit }, { title: `Also in ${name}`, ids: here.filter((e) => !fit.includes(e)) },
+    { title: "Elsewhere", ids: ids.filter((e) => !here.includes(e)), withArea: true }];
+}
+// An entity: a text field showing the entity as HA names it; focused, a list of the domain's entities (grouped as
+// above), filtered by what is typed (every word, in the name, device, area or id). Enter or a click picks one;
+// Enter on a typed entity id keeps it as typed. A value not found (a removed entity) stays, marked.
+const cfgEntity = {
+  html: (n, v, id) => {
+    const spec = { domain: n.info?.domain || [], suggest: n.info?.suggest || null };
+    return `<input type="text" id="${id}" class="cf-entity" autocomplete="off" spellcheck="false" value="${esc(cfgShownOf(v))}"`
+      + ` data-value="${esc(v || "")}" data-spec="${esc(JSON.stringify(spec))}"${v ? ` data-tip="${esc(v)}"` : ""}`
+      + ` placeholder="${esc(n.default ? `(default: ${n.default}) type to search` : "(none) type to search")}">`;
+  },
+  read: (el) => el.dataset.value || null,
+};
+// What an entity field shows: the entity as HA names it (its id on hover); a value not found, its id.
+const cfgShownOf = (v) => !v ? "" : cfgStates()[v] ? cfgEntityLabel(v, true, false) : `${v} (not found)`;
+let cfgPopFor = null;  // the entity field whose list is open
+function cfgPopShow(input) {
+  const spec = JSON.parse(input.dataset.spec || "{}"), n = { info: spec };
+  const words = input.dataset.typed ? input.value.trim().toLowerCase().split(/\s+/).filter(Boolean) : [];
+  const match = (e) => words.every((w) => `${cfgEntityLabel(e)} ${e}`.toLowerCase().includes(w));
+  const groups = cfgEntityGroups(n, cfgCtxOf(input).area).map((g) => ({ ...g, ids: g.ids.filter(match) })).filter((g) => g.ids.length);
+  let pop = document.getElementById("cf-pop");
+  if (!pop) { pop = document.createElement("div"); pop.id = "cf-pop"; document.body.append(pop); }
+  const cur = input.dataset.value;
+  pop.innerHTML = (cur ? `<div class="cf-opt cf-clear" data-v="">(none)</div>` : "")
+    + groups.map((g) => (g.title ? `<div class="cf-grp">${esc(g.title)}</div>` : "")
+      + g.ids.slice(0, 400).map((e) => `<div class="cf-opt${e === cur ? " cur" : ""}" data-v="${esc(e)}">`
+        + `<div>${esc(cfgEntityLabel(e, g.withArea === true, false))}</div><div class="cf-oid">${esc(e)}</div></div>`).join("")).join("")
+    + (groups.length ? "" : `<div class="cf-none muted small">No match${words.length ? ": Enter keeps what is typed if it is an entity id" : ""}</div>`);
+  const r = input.getBoundingClientRect(), below = innerHeight - r.bottom - 12, above = r.top - 12;
+  const w = Math.min(innerWidth - 12, Math.max(r.width, 460));  // wide enough for a name, its device and area
+  pop.style.left = Math.max(6, Math.min(r.left, innerWidth - w - 6)) + "px";
+  pop.style.width = w + "px";
+  const up = below < 200 && above > below;
+  pop.style.maxHeight = Math.max(160, up ? above : below) + "px";
+  pop.style.top = up ? "" : r.bottom + 2 + "px";
+  pop.style.bottom = up ? innerHeight - r.top + 2 + "px" : "";
+  pop.hidden = false;
+  cfgPopFor = input;
+}
+function cfgPopHide() { const pop = document.getElementById("cf-pop"); if (pop) pop.hidden = true; cfgPopFor = null; }
+function cfgPick(input, v) {
+  input.dataset.value = v;
+  input.value = cfgShownOf(v);
+  if (v) input.dataset.tip = v; else delete input.dataset.tip;
+  delete input.dataset.typed;
+  cfgPopHide();
+  cfgPicking = true;  // the change is recorded, not taken for typing
+  cfgChanged(input);
+  cfgPicking = false;
+}
+let cfgPicking = false;
+const cfgShown = (input) => cfgShownOf(input.dataset.value);
+document.addEventListener("focusin", (ev) => {
+  if (!ev.target.matches?.("input.cf-entity")) return;
+  ev.target.select();
+  cfgPopShow(ev.target);
+});
+document.addEventListener("input", (ev) => {
+  if (!ev.target.matches?.("input.cf-entity") || cfgPicking) return;
+  ev.target.dataset.typed = "1";
+  cfgPopShow(ev.target);
+}, true);
+document.addEventListener("keydown", (ev) => {
+  const input = ev.target;
+  if (!input.matches?.("input.cf-entity") || cfgPopFor !== input) return;
+  const pop = document.getElementById("cf-pop"), opts = [...pop.querySelectorAll(".cf-opt")];
+  const i = opts.findIndex((o) => o.classList.contains("act"));
+  if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+    ev.preventDefault();
+    const j = Math.max(0, Math.min(opts.length - 1, i + (ev.key === "ArrowDown" ? 1 : -1)));
+    opts.forEach((o, k) => o.classList.toggle("act", k === j));
+    opts[j]?.scrollIntoView({ block: "nearest" });
+  } else if (ev.key === "Enter") {
+    ev.preventDefault();
+    const typed = input.value.trim();
+    if (i >= 0) cfgPick(input, opts[i].dataset.v);
+    else if (input.dataset.typed && /^[a-z_]+\.[\w-]+$/.test(typed)) cfgPick(input, typed);
+    else if (opts.filter((o) => o.dataset.v).length === 1) cfgPick(input, opts.find((o) => o.dataset.v).dataset.v);
+  } else if (ev.key === "Escape") {
+    input.value = cfgShown(input);
+    delete input.dataset.typed;
+    cfgPopHide();
+  }
+});
+document.addEventListener("mousedown", (ev) => {
+  const o = ev.target.closest?.("#cf-pop .cf-opt");
+  if (o && cfgPopFor) { ev.preventDefault(); cfgPick(cfgPopFor, o.dataset.v); }
+  else if (o === null && ev.target.closest?.("#cf-pop")) ev.preventDefault();  // its scrollbar, a group title
+});
+document.addEventListener("focusout", (ev) => {
+  const input = ev.target;
+  if (!input.matches?.("input.cf-entity")) return;
+  if (input.dataset.typed && !input.value.trim()) cfgPick(input, "");  // emptied: unset
+  else { input.value = cfgShown(input); delete input.dataset.typed; }
+  if (cfgPopFor === input) cfgPopHide();
+});
+document.addEventListener("scroll", (ev) => { if (cfgPopFor && !ev.target.closest?.("#cf-pop")) cfgPopHide(); }, true);
+// An area (a zone's): HA's areas; empty, the zone's key.
+const cfgAreaPick = {
+  html: (n, v, id, ctx) => {
+    const areas = Object.entries(cfgReg?.areas || {}).sort((a, b) => a[1].localeCompare(b[1]));
+    if (!areas.length) return cfgText.html(n, v, id);
+    const missing = v && !cfgReg.areas[v] ? `<option value="${esc(v)}" selected>${esc(v)} (not found)</option>` : "";
+    const def = ctx?.key ? `(default: ${cfgReg.areas[ctx.key] ? cfgAreaName(ctx.key) : ctx.key + ", not an area"})` : "(none)";
+    return `<select id="${id}" class="cf-area"><option value="">${esc(def)}</option>${missing}`
+      + areas.map(([a, name]) => `<option value="${esc(a)}"${a === v ? " selected" : ""}>${esc(name)}</option>`).join("") + "</select>";
+  },
+  read: (el) => el.value || null,
+};
+const cfgArea = (cls) => ({
+  html: (n, v, id) => `<textarea id="${id}" class="${cls}" rows="${Math.min(14, Math.max(cls === "mono" ? 3 : 2, String(v ?? "").split("\n").length + 1))}"`
+    + ` spellcheck="${cls === "mono" ? "false" : "true"}" placeholder="${esc(n.default && typeof n.default === "object"
+      ? "default: " + JSON.stringify(n.default) : n.kind === "longtext" && !n.default ? "(the built-in default)" : cfgPlaceholder(n))}">${esc(v ?? "")}</textarea>`,
+  read: (el) => el.value.trim() === "" ? null : el.value,
+});
+// A switch: unset while at its default and not written (data-had), so a save writes only what was set.
+const cfgBool = {
+  html: (n, v, id) => `<input type="checkbox" class="switch" id="${id}" data-def="${n.default ? 1 : 0}"`
+    + `${v === null || v === undefined ? "" : ` data-had="1"`}${(v ?? n.default) ? " checked" : ""}>`,
+  read: (el) => !el.dataset.had && el.checked === (el.dataset.def === "1") ? null : el.checked,
+};
+const cfgChoice = {
+  html: (n, v, id) => `<select id="${id}"><option value="">${esc(n.default !== undefined && n.default !== null && n.default !== "" ? `(default: ${n.default})` : "—")}</option>`
+    + (n.info?.choices || []).map((c) => `<option${c === v ? " selected" : ""}>${esc(c)}</option>`).join("") + "</select>",
+  read: (el) => el.value || null,
+};
+
+// ---- The tree editor: a value of any node, recursively. A part per value: a field (a leaf: its editor), a
+// record or a nested section (its fields; an optional one with its on switch), a list (its items, moved,
+// removed and added), a keyed collection (an entry per key: added with a new key, removed; a key never
+// changes). cfgRead gives the value back in the shape vigie/config sent it.
+const cfgTip = (n) => esc([n.help, cfgBounds(n)].filter(Boolean).join(" · "));
+function cfgTree(n, v, key, ctx = {}) {
+  const attrs = `data-key="${esc(key)}" data-path="${esc(n.path)}"`;
+  if (n.kind === "section") {
+    const on = !n.optional || (v !== null && v !== undefined);
+    const kids = (n.children || []).map((c) => cfgTree(c, v?.[c.key] ?? null, c.key, ctx)).join("");
+    const rec = `<div class="cf-rec"${on ? "" : " hidden"}>${kids}</div>`;
+    if (key === "") return `<div class="cf-part cf-record" ${attrs}${v?.[CFG_SHORT] ? " data-short=\"1\"" : ""}>${rec}</div>`;
+    const sw = n.optional ? `<label class="small"><input type="checkbox" class="cf-on"${on ? " checked" : ""}> on</label>` : "";
+    return `<fieldset class="cf-part cf-sub${on ? "" : " off"}" ${attrs}><legend><code data-tip="${cfgTip(n)}">${esc(key)}</code>`
+      + ` <span class="muted small">${esc(n.help || "")}</span> ${sw}</legend>${rec}</fieldset>`;
+  }
+  if (n.item && n.widget === "keyed" && (v === null || (typeof v === "object" && !Array.isArray(v)))) {
+    const entries = Object.entries(v || {}).map(([k, x]) => cfgEntry(n, k, x)).join("");
+    return `<div class="cf-part cf-keyed" ${attrs}>${entries}<div class="cf-ladd"><input type="text" class="cf-newkey"`
+      + ` placeholder="new key: lowercase, digits, _" spellcheck="false"><button data-keyed-add="1">${ic("plus")} Add</button></div></div>`;
+  }
+  if (n.item && n.widget === "dict" && (v === null || (typeof v === "object" && !Array.isArray(v)))) {
+    const rows = Object.entries(v || {}).map(([k, x]) => cfgKv(n, k, x, ctx)).join("");
+    return `<div class="cf-part cf-dict" ${attrs}>${rows}<div class="cf-ladd"><button data-dict-add="1">${ic("plus")} Add</button>`
+      + `${n.item.help ? ` <span class="muted small">${esc(n.item.help)}</span>` : ""}</div></div>`;
+  }
+  if (n.item && n.widget === "list" && (v === null || Array.isArray(v))) {
+    const items = v ?? (Array.isArray(n.default) ? n.default : []);
+    const what = n.item.help && n.item.kind !== "section" ? ` <span class="muted small">${esc(n.item.help)}</span>` : "";
+    const builtin = v == null && n.default == null ? `<div class="muted small">Unset: the built-in default.</div>` : "";
+    const fromArea = ctx.area && cfgListEntity(n.item) ? `<button data-list-area="1" data-tip="Add what fits this list in the zone's area">${ic("plus")} From the area</button>` : "";
+    const head = key && key !== n.path ? `<div class="cf-lhead"><code data-tip="${cfgTip(n)}">${esc(key)}</code> <span class="muted small">${esc(n.help || "")}</span></div>` : "";
+    return `<div class="cf-part cf-list" ${attrs}>${head}${builtin}${items.map((x) => cfgItem(n.item, x, ctx)).join("")}`
+      + `<div class="cf-ladd"><button data-list-add="1">${ic("plus")} Add</button>${fromArea}${what}</div></div>`;
+  }
+  // a leaf (or a value its fields can't show: a YAML box)
+  const ed = n.item ? cfgArea("mono") : cfgEditor(n);
+  const label = key === "" ? "" : `<span class="small" data-tip="${cfgTip(n)}"><code>${esc(key)}</code>${n.required ? " *" : ""}</span>`;
+  return `<label class="cf-part cf-ifield" ${attrs} data-kind="${esc(n.kind)}">${label}${ed.html(n, v, "", ctx)}</label>`;
+}
+// A dictionary's row: its key (picked as info.keys says: a choice, an entity, a text), its value, remove.
+const cfgDictDefault = (n, k) => (k && n.info?.keys?.defaults?.[CFG?.values?.language || "en"]?.[k]) || "";
+function cfgKv(n, k, x, ctx) {
+  const ks = n.info.keys, kn = { path: `${n.path}{}`, kind: ks.kind, info: ks };
+  const key = ks.kind === "choice"
+    ? `<select class="cf-key"><option value="">(pick one)</option>${ks.choices.map((c) => `<option${c === k ? " selected" : ""}>${esc(c)}</option>`).join("")}`
+      + `${k && !ks.choices.includes(k) ? `<option selected>${esc(k)}</option>` : ""}</select>`
+    : ks.kind === "entity" ? cfgEntity.html(kn, k || null, "", ctx).replace('class="cf-entity"', 'class="cf-entity cf-key"')
+      : `<input type="text" class="cf-key" value="${esc(k || "")}" placeholder="key" spellcheck="false">`;
+  const def = cfgDictDefault(n, k);
+  return `<div class="cf-item cf-kv"><span class="cf-kkey cf-ifield">${key}</span>${cfgTree(def ? { ...n.item, default: def } : n.item, x, "", ctx)}`
+    + `<span class="cf-ibtn"><button data-list-del="1" data-tip="Remove this one">${ic("close")}</button></span></div>`;
+}
+function cfgItem(it, x, ctx) {
+  return `<div class="cf-item">${cfgTree(it, x, "", ctx)}<span class="cf-ibtn">`
+    + `<button data-list-move="-1" data-tip="Up">${ic("chevron-up")}</button><button data-list-move="1" data-tip="Down">${ic("chevron-down")}</button>`
+    + `<button data-list-del="1" data-tip="Remove this item">${ic("close")}</button></span></div>`;
+}
+const cfgZoneCtx = (k, x) => ({ key: k, area: x?.area || k });
+// An entry's fields are drawn when it is first opened (a house's zones hold thousands of options); until then
+// it reads back as it was given (cfgLazy).
+const cfgLazy = new Map();  // lazy id -> {n, k, x}
+let cfgLazyId = 0;
+function cfgEntry(n, k, x, open = false) {
+  const head = `<details class="cf-entry" data-entry="${esc(k)}"${open ? " open" : ""}`;
+  const summary = `<summary>${ic("chevron-right")}<code>${esc(k)}</code> <span class="muted small">${esc(x?.name || "")}</span>`
+    + `<button class="cf-unset" data-keyed-del="1" data-tip="Remove ${esc(k)}">${ic("close")}</button></summary>`;
+  if (open) return `${head}>${summary}${cfgTree(n.item, x || {}, "", cfgZoneCtx(k, x))}</details>`;
+  const id = String(++cfgLazyId);
+  cfgLazy.set(id, { n, k, x: x || {} });
+  return `${head} data-lazy="${id}">${summary}</details>`;
+}
+function cfgFill(entry) {
+  const lazy = entry.dataset.lazy && cfgLazy.get(entry.dataset.lazy);
+  if (!lazy) return;
+  entry.insertAdjacentHTML("beforeend", cfgTree(lazy.n.item, lazy.x, "", cfgZoneCtx(lazy.k, lazy.x)));
+  cfgLazy.delete(entry.dataset.lazy);
+  delete entry.dataset.lazy;
+}
+document.addEventListener("toggle", (ev) => { if (ev.target.matches?.(".cf-entry[data-lazy]") && ev.target.open) cfgFill(ev.target); }, true);
+// The entity field of a list's item (the item itself, or its record's first entity field), or null.
+const cfgListEntity = (it) => it.kind === "entity" ? it : (it.children || []).find((c) => c.kind === "entity") || null;
+
+let cfgAll = null;  // path -> node, items included (built once per schema)
+function cfgNode(path) {
+  if (!cfgAll || cfgAll.schema !== CFG.schema) {
+    const all = { schema: CFG.schema };
+    const walk = (n) => { all[n.path] = n; (n.children || []).forEach(walk); if (n.item) walk(n.item); };
+    CFG.schema.forEach(walk);
+    cfgAll = all;
+  }
+  return cfgAll[path];
+}
+const cfgKids = (el, sel) => [...el.querySelectorAll(sel)];
+function cfgRead(el) {
+  const n = cfgNode(el.dataset.path);
+  if (el.classList.contains("cf-record") || el.classList.contains("cf-sub")) {
+    if (n.optional && el.classList.contains("cf-sub") && !el.querySelector(":scope > legend .cf-on").checked) return null;
+    const out = Object.fromEntries(cfgKids(el, ":scope > .cf-rec > .cf-part").map((p) => [p.dataset.key, cfgRead(p)]));
+    if (el.dataset.short) out[CFG_SHORT] = true;
+    return out;
+  }
+  if (el.classList.contains("cf-keyed")) {
+    return Object.fromEntries(cfgKids(el, ":scope > .cf-entry").map((e) => [e.dataset.entry,
+      e.dataset.lazy ? cfgLazy.get(e.dataset.lazy).x : cfgRead(e.querySelector(":scope > .cf-part"))]));
+  }
+  if (el.classList.contains("cf-list")) return cfgKids(el, ":scope > .cf-item > .cf-part").map(cfgRead);
+  if (el.classList.contains("cf-dict")) {
+    return Object.fromEntries(cfgKids(el, ":scope > .cf-kv").map((row) => {
+      const k = row.querySelector(":scope > .cf-kkey > .cf-key");
+      return [((k.dataset.value ?? k.value) || "").trim(), cfgRead(row.querySelector(":scope > .cf-part"))];
+    }).filter(([k]) => k));
+  }
+  const input = el.querySelector(":scope > input, :scope > select, :scope > textarea");
+  return (n.item ? cfgArea("mono") : cfgEditor(n)).read(input);
+}
+// The part at a path below a root part ("living.contacts[1].entity"; a keyed collection's first step is a key).
+function cfgPartAt(root, rel) {
+  let el = root;
+  for (const step of rel.match(/[^.[\]]+|\[\d+\]/g) || []) {
+    if (!el) return null;
+    if (step.startsWith("[")) el = el.querySelectorAll(":scope > .cf-item > .cf-part")[+step.slice(1, -1)];
+    else if (el.classList.contains("cf-keyed")) {
+      const entry = el.querySelector(`:scope > .cf-entry[data-entry="${CSS.escape(step)}"]`);
+      if (entry) { cfgFill(entry); entry.open = true; }
+      el = entry?.querySelector(":scope > .cf-part");
+    } else el = el.querySelector(`:scope > .cf-rec > .cf-part[data-key="${CSS.escape(step)}"]`);
+  }
+  return el;
+}
+
+const cfgTreeEditor = {  // a list or keyed collection at the top: its tree; given YAML text, or without an item
+  // schema to draw (e.g. vacation.scenarios), a YAML box (cfgTree would come back here for ever)
+  html: (n, v, id) => typeof v === "string" || !n.item ? cfgArea("mono").html(n, v, id)
+    : cfgTree(n, v, n.path).replace("<div ", `<div id="${id}" `),
+  read: (el) => cfgArea("mono").read(el),
+};
+const cfgChanged = (el) => el.dispatchEvent(new Event("input", { bubbles: true }));  // recorded as typing is
+
+const CFG_EDITORS = {  // by widget (dedicated editors), then by kind
+  list: cfgTreeEditor, keyed: cfgTreeEditor, dict: cfgTreeEditor, scalar: cfgText,
+  int: cfgNumber, float: cfgNumber, decimal: cfgNumber,
+  text: cfgText, entity: cfgEntity, time: cfgText, area: cfgAreaPick,
+  longtext: cfgArea(""), yaml: cfgArea("mono"),
+  bool: cfgBool, choice: cfgChoice,
+};
+const cfgEditor = (n) => CFG_EDITORS[n.widget] || CFG_EDITORS[n.kind] || cfgArea("mono");
+
+const cfgId = (path) => "cf-" + path.replace(/[^a-z0-9_]/gi, "-");
+const cfgNodes = (nodes, out = {}) => { for (const n of nodes) { out[n.path] = n; cfgNodes(n.children || [], out); } return out; };
+const cfgBounds = (n) => {
+  const i = n.info || {}, b = [];
+  if (i.lo !== undefined && i.hi !== undefined) b.push(`${i.lo} to ${i.hi}`);
+  else if (i.lo !== undefined) b.push(`≥ ${i.lo}`);
+  else if (i.gt !== undefined) b.push(`> ${i.gt}`);
+  if (n.unit) b.push(n.unit);
+  return b.join(" · ");
+};
+
+function cfgField(n) {
+  const has = Object.prototype.hasOwnProperty.call(CFG.values, n.path);
+  const v = has ? CFG.values[n.path] : null;
+  const live = n.apply === "live" ? `<span class="cf-badge cf-live" data-tip="Applied at once, no restart">live</span>`
+    : `<span class="cf-badge" data-tip="Applied at the next restart">restart</span>`;
+  const meta = [cfgBounds(n), n.required ? "required" : ""].filter(Boolean).join(" · ");
+  return `<div class="cf-row" data-path="${esc(n.path)}">
+    <div class="cf-head"><label for="${cfgId(n.path)}"><code>${esc(n.key)}</code></label>${live}
+      ${meta ? `<span class="muted small">${esc(meta)}</span>` : ""}
+      <button class="cf-unset" data-unset="${esc(n.path)}" ${has ? "" : "hidden"} data-tip="Remove: back to the default">${ic("close")}</button></div>
+    ${n.help ? `<div class="cf-help muted small">${esc(n.help).replace(/\n/g, "<br>")}</div>` : ""}
+    <div class="cf-input" data-kind="${esc(n.kind)}">${cfgEditor(n).html(n, v, cfgId(n.path))}</div>
+  </div>`;
+}
+
+function cfgSection(n, top) {
+  if (n.kind !== "section") {  // a top-level value (language, zones…): a card of its own
+    return top ? `<details class="cfg-sec card" data-sec="${esc(n.path)}"><summary>${ic("chevron-right")}<b>${esc(n.key)}</b>`
+      + `<span class="muted small cf-sum">${esc((n.help || "").split("\n")[0])}</span></summary>${cfgField(n)}</details>`
+      : cfgField(n);
+  }
+  // An optional section is on while present; a nullable one is off while null (absent: its defaults).
+  const on = n.nullable ? !(CFG.off || []).includes(n.path) : !n.optional || CFG.present.includes(n.path);
+  const body = (n.children || []).map((c) => cfgSection(c, false)).join("");
+  const to = n.nullable ? (on ? "off" : "default") : n.optional ? (on ? "remove" : "on") : "";
+  const toggle = to ? `<button class="cf-toggle" data-section="${esc(n.path)}" data-to="${to}">${on ? "Turn off" : "Turn on"}</button>` : "";
+  if (!top) {
+    return `<fieldset class="cf-sub${on ? "" : " off"}"><legend><code>${esc(n.key)}</code> <span class="muted small">${esc(n.help || "")}</span>`
+      + `${on ? "" : ` <span class="pill">off</span>`} ${toggle}</legend>${on ? body : ""}</fieldset>`;
+  }
+  return `<details class="cfg-sec card${on ? "" : " off"}" data-sec="${esc(n.path)}"><summary>${ic("chevron-right")}<b>${esc(n.key)}</b>`
+    + `<span class="muted small cf-sum">${esc(n.help || "")}</span>${n.optional && !on ? `<span class="pill">off</span>` : ""}${toggle}</summary>`
+    + `<div class="cf-help muted small">${esc(n.help || "")}</div>`
+    + (on ? body : `<p class="muted small">Off. Turn it on, then fill its keys.</p>`) + `</details>`;
+}
+
+function cfgStatus() {
+  const s = CFG.status, out = [];
+  if (s.revision) out.push(`Revision ${s.revision}, saved ${when(s.saved_at)} (${esc(s.source)})`);
+  else out.push("Nothing saved yet");
+  if (s.pending_restart?.length) {
+    out.push(`<span class="pill warn" data-tip="${esc(s.pending_restart.join(", "))}">${s.pending_restart.length} change(s) wait for a restart</span>`
+      + ` <button id="cfg-restart">${ic("restart")} Restart Home Assistant</button>`);
+  }
+  return out.join(" · ");
+}
+
+function renderConfig(note = "") {
+  const host = $("cfg-editor");
+  if (!CFG) return;
+  const err = CFG.status.startup_error;
+  const banner = err ? `<div class="card cfg-error"><b>Vigie isn't running: its configuration was refused.</b><br><code>${esc(err)}</code>`
+    + `<br><span class="small">Fix it here, save, then restart Home Assistant.</span></div>` : "";
+  const history = CFG.status.history.length ? `<details class="cfg-hist"><summary class="small muted">History (${CFG.status.history.length})</summary>`
+    + CFG.status.history.map((h) => `<div class="small">Revision ${h.revision}, ${when(h.saved_at)} (${esc(h.source)}) `
+      + `<button data-restore="${h.revision}">Back to it</button></div>`).join("") + `</details>` : "";
+  const body = cfgMode === "yaml"
+    ? `<textarea id="cfg-yaml" class="mono" spellcheck="false">${esc(CFG.yaml)}</textarea>`
+    : CFG.schema.map((n) => cfgSection(n, true)).join("");
+  host.innerHTML = banner + `<div class="cfg-bar cfg-top">
+      <span class="seg"><button data-cfg-mode="form" aria-pressed="${cfgMode === "form"}">Form</button><button data-cfg-mode="yaml" aria-pressed="${cfgMode === "yaml"}">YAML</button></span>
+      ${cfgMode === "form" ? `<input type="search" id="cfg-q" placeholder="Search settings (&quot;required&quot;: what must be set)" value="${esc(cfgQuery)}" spellcheck="false">` : ""}
+      ${cfgMode === "form" ? `<button id="cfg-chg" aria-pressed="false" hidden data-tip="Show only the settings changed and not saved yet"></button>` : ""}
+      <button id="cfg-save" class="primary" disabled>Save</button><button id="cfg-undo" disabled>Undo</button>
+      ${cfgMode === "yaml" ? `<button id="cfg-check">Check</button>` : ""}
+      <span id="cfg-count" class="small muted"></span><span class="small muted">${cfgStatus()}</span>
+      <div id="cfg-note" class="small">${note}</div></div>${history}
+    <div class="cfg-body">${body}</div>`;
+  if (cfgMode === "form") {
+    $("cfg-q").oninput = (ev) => { cfgQuery = ev.target.value; cfgSearch(); };
+    cfgOnlyChanged = false;
+    cfgMarks();
+  }
+  if (cfgMode === "yaml") {
+    const ta = $("cfg-yaml");
+    ta.oninput = () => cfgDirty(ta.value !== CFG.yaml);
+    ta.onkeydown = (ev) => {  // Tab indents (2 spaces) instead of leaving the box
+      if (ev.key !== "Tab") return;
+      ev.preventDefault();
+      ta.setRangeText("  ", ta.selectionStart, ta.selectionEnd, "end");
+      ta.oninput();
+    };
+  }
+}
+
+// The search box and the "changed" button: show the settings whose key (with its path) or help holds every word
+// typed ("required" also matches the settings that must be set), and/or only those changed and not saved yet,
+// opening the cards that have one (a card it opened closes
+// again when the filter is off). A card holding an unsaved change carries a dot. Zones' fields (drawn when a zone
+// is opened) and the keys of a section that is off are not searched: only their section's name and help.
+let cfgQuery = "", cfgOnlyChanged = false;
+function cfgSearch() {
+  const words = cfgQuery.toLowerCase().split(/\s+/).filter(Boolean), body = document.querySelector("#cfg-editor .cfg-body");
+  if (!body) return;
+  const filtering = words.length > 0 || cfgOnlyChanged;
+  const has = (text) => words.every((w) => text.toLowerCase().includes(w));
+  body.querySelectorAll(".cf-row").forEach((r) => {
+    const n = cfgNode(r.dataset.path);
+    r.classList.toggle("cf-nomatch", (words.length > 0 && !has(`${n.path} ${n.help || ""}${n.required ? " required" : ""}`))
+      || (cfgOnlyChanged && !r.classList.contains("changed")));
+  });
+  body.querySelectorAll(".cf-entry").forEach((e) => e.classList.toggle("cf-nomatch", cfgOnlyChanged && !e.classList.contains("has-changes")));
+  let shown = 0;
+  body.querySelectorAll(".cf-sub").forEach((f) => f.classList.toggle("cf-nomatch", filtering
+    && !f.querySelector(".cf-row:not(.cf-nomatch)") && (cfgOnlyChanged || !has(f.querySelector("legend").textContent))));
+  body.querySelectorAll("details.cfg-sec").forEach((d) => {
+    const hit = !filtering || !!d.querySelector(".cf-row:not(.cf-nomatch)")
+      || (!cfgOnlyChanged && has(`${d.dataset.sec} ${d.querySelector(".cf-sum")?.textContent || ""}`));
+    d.classList.toggle("cf-nomatch", !hit);
+    if (hit && filtering && !d.open) { d.open = true; d.dataset.byQuery = "1"; }
+    if (!filtering && d.dataset.byQuery) { d.open = false; delete d.dataset.byQuery; }
+    if (hit) shown++;
+  });
+  $("cfg-count").textContent = filtering && !shown ? "No setting matches" : "";
+}
+// The unsaved changes made visible: a dot on each card holding one, the count on the button that filters them.
+function cfgMarks() {
+  const body = document.querySelector("#cfg-editor .cfg-body"), btn = $("cfg-chg");
+  if (!body || !btn) return;
+  body.querySelectorAll("details.cfg-sec").forEach((d) => d.classList.toggle("has-changes", !!d.querySelector(".cf-row.changed")));
+  body.querySelectorAll(".cf-entry").forEach((e) => e.classList.toggle("has-changes", e.classList.contains("changed") || !!e.querySelector(".changed")));
+  const n = body.querySelectorAll(".cf-row.changed").length;
+  if (!n) cfgOnlyChanged = false;
+  btn.hidden = !n;
+  btn.textContent = `Changed (${n})`;
+  btn.setAttribute("aria-pressed", cfgOnlyChanged);
+  cfgSearch();
+}
+
+function cfgDirty(on) { if ($("cfg-save")) { $("cfg-save").disabled = !on; $("cfg-undo").disabled = !on; } cfgMarks(); }
+
+async function loadConfig(note) {
+  try {
+    CFG = await ws({ type: "vigie/config" });
+    cfgEdits = {};
+    renderConfig(note);
+    if (!CFG.running && VIEW === "tools") showTab("settings");
+  } catch (e) { $("cfg-editor").innerHTML = `<span class="err">${esc(e.message || e)}</span>`; }
+}
+
+function cfgResult(r) {
+  const parts = [];
+  if (r.applied?.length) parts.push(`applied at once: ${r.applied.map(esc).join(", ")}`);
+  if (r.restart?.length) parts.push(`at the next restart: ${r.restart.map(esc).join(", ")}`);
+  return parts.length ? parts.join("; ") + "." : "No change.";
+}
+
+// An error's path ("zones.living.contacts[1].entity: …"): the deepest part it names below `root`, marked.
+function cfgMark(root, rel) {
+  const part = cfgPartAt(root, rel);
+  const at = part?.closest(".cf-item") || part;
+  if (at && at !== root) { at.classList.add("bad"); return at; }
+  return null;
+}
+const cfgErrPath = (msg) => (String(msg).match(/^([\w.[\]]+):/) || [])[1] || "";
+
+function cfgShowError(e) {
+  const msg = e.message || e;
+  $("cfg-note").innerHTML = `<span class="err">Not saved: ${esc(msg)}</span>`;
+  const path = cfgErrPath(msg), parts = path.split(".");  // "alarm.entry: must be…" -> its field
+  let row = null;
+  for (let i = parts.length; i > 0 && !row; i--) {
+    row = document.querySelector(`.cf-row[data-path="${CSS.escape(parts.slice(0, i).join(".").replace(/\[\d+\]$/, ""))}"]`);
+  }
+  if (!row) return;
+  row.closest("details").open = true;
+  row.classList.add("bad");
+  const root = row.querySelector(":scope > .cf-input > .cf-part");
+  const rest = path.slice(row.dataset.path.length).replace(/^\./, "");
+  const at = root && rest ? cfgMark(root, rest) : null;
+  (at || row).scrollIntoView({ block: "center" });
+}
+
+async function cfgSave(extra) {
+  const msg = { type: "vigie/config_save", revision: CFG.status.revision, ...extra };
+  if (!extra) {
+    if (cfgMode === "yaml") msg.yaml = $("cfg-yaml").value;
+    else msg.changes = cfgEdits;
+  }
+  if ($("cfg-save")) $("cfg-save").disabled = true;
+  try {
+    const r = await ws(msg);
+    CFG = r;
+    cfgEdits = {};
+    renderConfig(`Saved: ${cfgResult(r)}`);
+    toast("Configuration saved ✓");
+  } catch (e) {
+    cfgDirty(true);
+    cfgShowError(e);
+  }
+}
+
+document.addEventListener("input", (ev) => {
+  const row = ev.target.closest?.("#cfg-editor .cf-row");
+  if (!row) return;
+  const n = cfgNodes(CFG.schema)[row.dataset.path];
+  const root = row.querySelector(":scope > .cf-input > .cf-part");  // a list or zones: the whole tree
+  cfgEdits[n.path] = root && ["cf-list", "cf-keyed", "cf-dict"].some((c) => root.classList.contains(c)) ? cfgRead(root) : cfgEditor(n).read(ev.target);
+  row.classList.add("changed");
+  if (root) {  // a tree (zones, a list): the field typed in is marked, not the whole row (buttons mark theirs)
+    row.classList.add("tree");
+    const spot = ev.target.matches(".cf-list, .cf-keyed, .cf-dict") ? null : ev.target.closest(".cf-ifield, .cf-sub");
+    if (spot && row.contains(spot)) spot.classList.add("changed");
+  }
+  row.classList.remove("bad");
+  row.querySelectorAll(".bad").forEach((i) => i.classList.remove("bad"));
+  cfgDirty(true);
+});
+document.addEventListener("click", async (ev) => {
+  const t = ev.target.closest?.("#cfg-editor button");
+  if (!t) return;
+  if (t.dataset.cfgMode) {
+    if (t.dataset.cfgMode === cfgMode) return;
+    if (!$("cfg-save").disabled && !confirm("Drop the changes not saved?")) return;
+    cfgMode = t.dataset.cfgMode;
+    cfgEdits = {};
+    renderConfig();
+  } else if (t.dataset.unset) {
+    ev.preventDefault();
+    const row = t.closest(".cf-row"), n = cfgNodes(CFG.schema)[t.dataset.unset];
+    cfgEdits[n.path] = null;
+    row.classList.add("changed");
+    row.querySelector(".cf-input").innerHTML = cfgEditor(n).html(n, null, cfgId(n.path));  // as when unset
+    const tree = row.querySelector(":scope > .cf-input > .cf-part");
+    if (tree) { row.classList.add("tree"); tree.classList.add("changed"); }
+    cfgDirty(true);
+  } else if (t.dataset.section) {  // a section on or off: saved at once
+    ev.preventDefault();
+    const path = t.dataset.section, to = t.dataset.to;
+    if (!$("cfg-save").disabled) { toast("Save or undo your changes first: turning a section on or off redraws the form"); return; }
+    if ((to === "remove" || to === "off") && !confirm(`Turn ${path} off? Its settings are removed (the history keeps them).`)) return;
+    cfgSave({ changes: { [path]: to === "on" ? {} : to === "off" ? false : null } });
+  } else if (t.dataset.restore) {
+    if (confirm(`Go back to revision ${t.dataset.restore}? It is checked and saved as a new revision.`)) cfgSave({ restore: +t.dataset.restore });
+  } else if (t.id === "cfg-chg") {
+    cfgOnlyChanged = !cfgOnlyChanged;
+    cfgMarks();
+  } else if (t.id === "cfg-save") {
+    cfgSave();
+  } else if (t.id === "cfg-undo") {
+    loadConfig("Changes dropped.");
+  } else if (t.id === "cfg-check") {
+    try {
+      const r = await ws({ type: "vigie/config_check", yaml: $("cfg-yaml").value });
+      $("cfg-note").innerHTML = `<span class="ok">Vigie accepts it.</span> If saved: ${esc(cfgResult(r))}`;
+    } catch (e) { $("cfg-note").innerHTML = `<span class="err">Refused: ${esc(e.message || e)}</span>`; }
+  } else if (t.id === "cfg-restart") {
+    if (confirm("Restart Home Assistant now? The alarm is back in its state once it has restarted.")) {
+      run("Restarting Home Assistant", () => haSvc("homeassistant", "restart"));
+    }
+  }
+});
+// The tree's buttons (Settings): items added, moved, removed; zones added and
+// removed; items added from the zone's area. Each change is an input event, recorded like typing.
+const cfgCtxOf = (el) => {  // the zone around a part: its key and its area (as chosen now)
+  const entry = el.closest("[data-entry]");
+  if (!entry) return {};
+  const pick = entry.querySelector(':scope > .cf-part > .cf-rec > .cf-part[data-key="area"] > select, :scope > .cf-part > .cf-rec > .cf-part[data-key="area"] > input');
+  return cfgZoneCtx(entry.dataset.entry, { area: pick?.value || null });
+};
+const CFG_KEY = /^(?=.*[a-z_])[a-z0-9_]+$/;  // a zone's key: it names entities and folders (not digits only)
+function cfgAddFromArea(list) {
+  const n = cfgNode(list.dataset.path), ctx = cfgCtxOf(list), field = cfgListEntity(n.item), states = cfgStates();
+  const zone = list.closest("[data-entry]");
+  const used = new Set(cfgKids(zone, ".cf-ifield > input[type=text]").map((s) => s.dataset.value ?? s.value).filter(Boolean));
+  const domains = [].concat(field.info?.domain || []);
+  const add = Object.keys(states).filter((e) => domains.some((d) => e.startsWith(d + ".")) && cfgReg?.area[e] === ctx.area
+    && cfgFits(field, e) && !used.has(e)).sort();
+  const btn = list.querySelector(":scope > .cf-ladd");
+  for (const e of add) {
+    const name = states[e]?.attributes?.friendly_name || e;
+    const x = n.item.kind === "entity" ? e : { [field.key]: e, ...((n.item.children || []).some((c) => c.key === "name") ? { name } : {}) };
+    btn.insertAdjacentHTML("beforebegin", cfgItem(n.item, x, ctx));
+    btn.previousElementSibling.classList.add("changed");
+  }
+  toast(add.length ? `${add.length} added from ${cfgAreaName(ctx.area)}` : `Nothing more in ${cfgAreaName(ctx.area)} fits this list`);
+  if (add.length) cfgChanged(list);
+}
+document.addEventListener("click", (ev) => {
+  const t = ev.target.closest?.(".cf-part button");
+  if (!t) return;
+  const d = t.dataset;
+  if (!(d.listAdd || d.listDel || d.listMove || d.listArea || d.keyedAdd || d.keyedDel || d.dictAdd)) return;
+  ev.preventDefault();
+  if (d.listAdd) {
+    const list = t.closest(".cf-list");
+    t.parentElement.insertAdjacentHTML("beforebegin", cfgItem(cfgNode(list.dataset.path).item, null, cfgCtxOf(list)));
+    t.parentElement.previousElementSibling.classList.add("changed");
+    cfgChanged(list);
+    t.parentElement.previousElementSibling.querySelector("input, select, textarea")?.focus();
+  } else if (d.dictAdd) {
+    const dict = t.closest(".cf-dict");
+    t.parentElement.insertAdjacentHTML("beforebegin", cfgKv(cfgNode(dict.dataset.path), "", null, cfgCtxOf(dict)));
+    t.parentElement.previousElementSibling.classList.add("changed");
+    cfgChanged(dict);
+    t.parentElement.previousElementSibling.querySelector(".cf-key")?.focus();
+  } else if (d.listArea) {
+    cfgAddFromArea(t.closest(".cf-list"));
+  } else if (d.listDel || d.listMove) {
+    const item = t.closest(".cf-item"), list = item.parentElement;
+    if (d.listDel) { item.remove(); list.classList.add("changed"); }  // gone: its list is marked
+    else {
+      const up = d.listMove === "-1", sib = up ? item.previousElementSibling : item.nextElementSibling;
+      if (!sib?.classList.contains("cf-item")) return;
+      if (up) sib.before(item); else sib.after(item);
+    }
+    cfgChanged(list);
+  } else if (d.keyedAdd) {
+    const keyed = t.closest(".cf-keyed"), input = t.previousElementSibling, k = input.value.trim();
+    if (!CFG_KEY.test(k)) { toast("A key: lowercase letters, digits and _ (not digits only)"); input.focus(); return; }
+    if (keyed.querySelector(`:scope > .cf-entry[data-entry="${CSS.escape(k)}"]`)) { toast(`${k} already exists`); return; }
+    t.parentElement.insertAdjacentHTML("beforebegin", cfgEntry(cfgNode(keyed.dataset.path), k, {}, true));
+    input.value = "";
+    t.parentElement.previousElementSibling.classList.add("changed");
+    cfgChanged(keyed);
+  } else if (d.keyedDel) {
+    const entry = t.closest(".cf-entry"), keyed = entry.parentElement;
+    if (!confirm(`Remove ${entry.dataset.entry}? (The history keeps it once saved.)`)) return;
+    entry.remove();
+    keyed.classList.add("changed");  // gone: the collection is marked
+    cfgChanged(keyed);
+  }
+});
+document.addEventListener("change", (ev) => {
+  const t = ev.target;
+  if (t.matches?.(".cf-on")) {  // an optional section turned on or off: its fields shown or hidden
+    const sub = t.closest(".cf-sub");
+    sub.classList.toggle("off", !t.checked);
+    sub.querySelector(":scope > .cf-rec").hidden = !t.checked;
+  } else if (t.matches?.("select.cf-key")) {  // a message picked: its default shown in its box
+    const row = t.closest(".cf-kv"), n = cfgNode(row.parentElement.dataset.path), box = row.querySelector(":scope > .cf-part textarea, :scope > .cf-part input");
+    if (box) box.placeholder = cfgDictDefault(n, t.value) || box.placeholder;
+  }
+});
+// Settings opened at a path: "arming" (its section), "alarm.codes" (a setting), "zones.living" (a zone, open),
+// "zones.+" (the zones' new key). From the Overview tab's ⚙ buttons.
+function cfgGoto(path) {
+  if (!CFG) return;
+  if (cfgMode !== "form") {
+    if ($("cfg-save") && !$("cfg-save").disabled && !confirm("Drop the YAML changes not saved?")) return;
+    cfgMode = "form";
+    cfgEdits = {};
+    renderConfig();
+  }
+  showTab("settings");
+  const [top, ...rest] = path.split("."), sub = rest.join(".");
+  const sec = document.querySelector(`#cfg-editor details[data-sec="${CSS.escape(top)}"]`);
+  if (!sec) return;
+  sec.open = true;
+  let target = sec;
+  if (top === "zones" && sub) {
+    const root = sec.querySelector('.cf-row[data-path="zones"] .cf-input > .cf-keyed');
+    const entry = sub !== "+" && root?.querySelector(`:scope > .cf-entry[data-entry="${CSS.escape(sub)}"]`);
+    if (entry) { cfgFill(entry); entry.open = true; target = entry; }
+    else if (root) target = root.querySelector(":scope > .cf-ladd");
+  } else if (sub) target = sec.querySelector(`.cf-row[data-path="${CSS.escape(path)}"]`) || sec;
+  requestAnimationFrame(() => {
+    target.scrollIntoView({ block: "start" });
+    target.classList.add("cf-flash");
+    setTimeout(() => target.classList.remove("cf-flash"), 1600);
+    if (path === "zones.+") target.querySelector("input")?.focus();
+  });
+}
+if (VIEW === "tools") cfgLoadRegistries().finally(loadConfig);
+

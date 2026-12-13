@@ -1,0 +1,22 @@
+{
+  "entity": {
+    "alarm_control_panel": {
+      "alarm": {
+        "state": {
+          "armed_custom_bypass": "Visite"
+        }
+      }
+    }
+  },
+  "config": {
+    "step": {
+      "user": {
+        "title": "Vigie",
+        "description": "Ajouter l'alarme Vigie. Sa configuration s'écrit ensuite dans Vigie tools › Settings."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Vigie est déjà ajoutée."
+    }
+  }
+}

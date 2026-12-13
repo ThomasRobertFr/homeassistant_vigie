@@ -1,0 +1,26 @@
+{
+  "domain": "vigie",
+  "name": "Vigie",
+  "after_dependencies": [
+    "ffmpeg",
+    "tts",
+    "logbook",
+    "script"
+  ],
+  "codeowners": [
+    "@ThomasRobertFr"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "webhook"
+  ],
+  "documentation": "https://www.thomas-robert.fr/ha/vigie/",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/ThomasRobertFr/homeassistant_vigie/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

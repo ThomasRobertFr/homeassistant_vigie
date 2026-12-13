@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="860" height="300" viewBox="0 0 860 300" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif">
+  <defs>
+    <g id="tick-blue"><circle r="8" fill="#2f6fde"/><path d="M-3.5 0.2 l2.4 2.5 l4.6 -5" stroke="#fff" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+    <g id="tick-purple"><circle r="8" fill="#7c5cd6"/><path d="M-3.5 0.2 l2.4 2.5 l4.6 -5" stroke="#fff" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+  </defs>
+  <rect width="860" height="300" rx="16" fill="#eef1f5"/>
+
+  <!-- the base -->
+  <rect x="24" y="24" width="500" height="252" rx="14" fill="#fff"/>
+  <rect x="24" y="24" width="500" height="8" rx="4" fill="#2f6fde"/>
+  <text x="44" y="62" font-size="16" font-weight="700" fill="#1f2937">The base</text>
+  <g font-size="12" fill="#4b5563" text-anchor="middle">
+    <!-- door -->
+    <rect x="62" y="80" width="30" height="48" rx="3" fill="#a5856a"/><circle cx="85" cy="105" r="2.5" fill="#f2d27a"/>
+    <text x="77" y="148">contacts</text>
+    <!-- speaker -->
+    <rect x="148" y="80" width="34" height="48" rx="8" fill="#556274"/><circle cx="165" cy="112" r="10" fill="#8796aa"/><circle cx="165" cy="92" r="4" fill="#8796aa"/>
+    <text x="165" y="148">a speaker</text>
+    <!-- siren -->
+    <path d="M238 124 v-22 a17 17 0 0 1 34 0 v22z" fill="#d64545"/><rect x="232" y="124" width="46" height="7" rx="2" fill="#7a2a2a"/>
+    <text x="255" y="148">sirens</text>
+    <!-- camera -->
+    <rect x="318" y="92" width="44" height="30" rx="6" fill="#556274"/><circle cx="340" cy="107" r="9" fill="#2b3442"/><circle cx="340" cy="107" r="4" fill="#8796aa"/><rect x="334" y="122" width="12" height="8" fill="#556274"/>
+    <text x="340" y="148">cameras</text>
+    <!-- phone -->
+    <rect x="414" y="78" width="28" height="52" rx="6" fill="#1f2937"/><rect x="418" y="84" width="20" height="38" rx="2" fill="#dfe5ee"/>
+    <text x="428" y="148">your phone</text>
+  </g>
+  <line x1="44" y1="170" x2="504" y2="170" stroke="#e5e8ed"/>
+  <use xlink:href="#tick-blue" href="#tick-blue" x="52" y="190"/>
+  <use xlink:href="#tick-blue" href="#tick-blue" x="52" y="213"/>
+  <use xlink:href="#tick-blue" href="#tick-blue" x="52" y="236"/>
+  <use xlink:href="#tick-blue" href="#tick-blue" x="312" y="190"/>
+  <use xlink:href="#tick-blue" href="#tick-blue" x="312" y="213"/>
+  <g font-size="12.5" fill="#1f2937">
+    <text x="68" y="194">Spoken countdown, hostile house</text>
+    <text x="68" y="217">Continuous capture, off-site copies</text>
+    <text x="68" y="240">Sensors trusted, or only recorded</text>
+    <text x="328" y="194">Arms itself, handles visits</text>
+    <text x="328" y="217">Photos on your phone</text>
+  </g>
+
+  <!-- the vision model -->
+  <rect x="544" y="24" width="292" height="252" rx="14" fill="#fff"/>
+  <rect x="544" y="24" width="292" height="8" rx="4" fill="#7c5cd6"/>
+  <text x="564" y="62" font-size="16" font-weight="700" fill="#1f2937">+ a vision model</text>
+  <text x="564" y="82" font-size="12" font-style="italic" fill="#6b7280">Pets, or cameras that fire on shadows?</text>
+  <!-- snapshot 1: the cat, ignored -->
+  <rect x="564" y="94" width="120" height="66" rx="8" fill="#2b3442"/>
+  <rect x="564" y="140" width="120" height="20" rx="0" fill="#344052"/><rect x="564" y="152" width="120" height="8" rx="8" fill="#344052"/>
+  <g fill="#8796aa">
+    <path d="M612 144 c-9 0 -12 -8 -10 -16 c2 -7 6 -10 10 -10 c4 0 8 3 10 10 c2 8 -1 16 -10 16z"/>
+    <circle cx="612" cy="112" r="8"/>
+    <path d="M605 108 l1 -9 l6 6z M619 108 l-1 -9 l-6 6z"/>
+    <path d="M620 141 c10 2 14 -4 11 -10" stroke="#8796aa" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+  </g>
+  <rect x="582" y="151" width="84" height="20" rx="10" fill="#e5e8ed"/>
+  <text x="624" y="165" font-size="11" font-weight="600" fill="#4b5563" text-anchor="middle">cat · ignored</text>
+  <!-- snapshot 2: a person, alarm -->
+  <rect x="696" y="94" width="120" height="66" rx="8" fill="#2b3442"/>
+  <rect x="696" y="140" width="120" height="20" fill="#344052"/><rect x="696" y="152" width="120" height="8" rx="8" fill="#344052"/>
+  <g fill="#8796aa">
+    <circle cx="756" cy="110" r="8"/>
+    <path d="M742 146 v-16 c0 -7 6 -10 14 -10 c8 0 14 3 14 10 v16z"/>
+  </g>
+  <rect x="736" y="102" width="40" height="46" rx="4" fill="none" stroke="#d64545" stroke-width="2"/>
+  <rect x="709" y="151" width="94" height="20" rx="10" fill="#d64545"/>
+  <text x="756" y="165" font-size="11" font-weight="600" fill="#fff" text-anchor="middle">person · alarm</text>
+  <use xlink:href="#tick-purple" href="#tick-purple" x="572" y="190"/>
+  <use xlink:href="#tick-purple" href="#tick-purple" x="572" y="213"/>
+  <use xlink:href="#tick-purple" href="#tick-purple" x="572" y="236"/>
+  <g font-size="12.5" fill="#1f2937">
+    <text x="588" y="194">Checks before it rings</text>
+    <text x="588" y="217">Watches the cameras in an alarm</text>
+    <text x="588" y="240">Summaries: how likely a burglary</text>
+  </g>
+  <text x="564" y="264" font-size="11" fill="#6b7280">Gemini, OpenAI, or a local model</text>
+  <text x="846" y="294" font-size="10" fill="#9aa3af" text-anchor="end">illustration</text>
+</svg>

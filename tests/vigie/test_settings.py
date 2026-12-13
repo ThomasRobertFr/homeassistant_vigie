@@ -1,0 +1,341 @@
+"""The configuration editor's core: the layout (core/schema.py) against the parser, the document and its YAML
+(core/document.py), and the settings applied at once (core/settings.py)."""
+
+import copy
+from dataclasses import fields
+from pathlib import Path
+
+import pytest
+
+from test_engine import RAW
+import vigie_core as E  # noqa: E402 - loaded by conftest.py
+from vigie_core import config as C
+from vigie_core import document as D
+from vigie_core.schema import LIVE, SCHEMA, leaves, node_at
+
+
+def _fake_secret(key):
+    if "code" in key or "pin" in key:
+        return "1234"
+    if "chat" in key:
+        return "1@g.us" if "neighbours" in key or "group" in key else "2@c.us"
+    return f"value-of-{key}"
+
+
+# --------------------------------------------------------------------------- the layout
+
+def test_the_layout_has_every_section_the_parser_reads():
+    assert {n.key for n in SCHEMA} == set(C._TOP_KEYS)
+
+
+@pytest.mark.parametrize("section, cls, extra", [
+    ("alarm", C.AlarmCore, set()), ("notify", C.NotifyTargets, set()), ("tts", C.Tts, set()),
+    ("entry", C.Entry, set()), ("night", C.Night, set()), ("arming", C.Arming, set()),
+    ("visitors", C.Visitors, set()), ("triggered", C.Triggered, set()), ("capture", C.Capture, set()),
+    ("storage", C.Storage, set()), ("entrance_light", C.EntranceLight, set()),
+    ("garden", C.Garden, {"warning_volume"}), ("tamper", C.Tamper, set()), ("lights", C.Lights, set()),
+    ("person_check", C.PersonCheck, set()), ("prompts", C.Prompts, set()), ("drive", C.Drive, set()),
+    ("summary", C.SummaryCfg, set()), ("whatsapp", C.WhatsApp, set()), ("panel", C.Panel, set()),
+])
+def test_a_dataclass_section_has_the_keys_its_parser_accepts(section, cls, extra):
+    assert {c.key for c in node_at(section).children} == set(C._spec(cls)) | extra
+
+
+def test_the_hand_declared_sections_match_their_parsers():
+    assert {c.key for c in node_at("retention").children} == {f.name for f in fields(E.Retention)}
+    assert {c.key for c in node_at("alarm.exit").children} == set(C.EXIT_KEYS)
+    assert {c.key for c in node_at("sounds").children} == {"alarm", "chime"}
+    for path, readers in (("sounds.alarm.zigbee", C._ZIGBEE_ALARM), ("sounds.alarm.speaker", C._SPEAKER_SOUND),
+                          ("sounds.alarm.siren", C._SIREN_SOUND), ("sounds.chime.zigbee", C._ZIGBEE_SOUND),
+                          ("sounds.chime.siren", C._SIREN_SOUND)):
+        assert {c.key for c in node_at(path).children} == set(readers), path
+    assert {c.key for c in node_at("sounds.alarm").children} == {"zigbee", "speaker", "siren"}
+    assert {c.key for c in node_at("sounds.chime").children} == {"zigbee", "siren"}  # no speaker chime
+    assert node_at("sounds.chime.zigbee").nullable and node_at("sounds.chime.siren").optional
+    assert node_at("sounds.alarm.zigbee.duration").info == {"lo": 30, "hi": 600}
+    assert {c.key for c in node_at("openai").children} == {"url", "api_key", "fast", "strong"}
+    assert {c.key for c in node_at("gemini").children} == {"api_key", "fast", "strong"}
+
+
+def test_every_setting_has_help_and_a_known_kind():
+    kinds = {"int", "float", "decimal", "text", "longtext", "bool", "choice", "entity", "time", "yaml"}
+    for n in leaves():
+        assert n.help, n.path
+        assert n.kind in kinds, n.path
+
+
+def test_the_live_settings_are_the_panel_s_former_ones():
+    assert LIVE == {
+        "triggered.sustain", "triggered.message_every", "summary.first_after", "summary.every", "summary.max_images",
+        "capture.every", "capture.hd_every", "alarm.entry", "alarm.trigger_time", "arming.leave_after",
+        "person_check.confirm_threshold", "person_check.escalate_threshold", "person_check.lock", "garden.warn_every",
+        "garden.level2_after", "garden.alarm_after", "garden.end_after", "visitors.idle", "visitors.max",
+        "tamper.lost_after", "tamper.internet_lost_after", "whatsapp.start_after"}
+
+
+def test_a_node_carries_its_reader_s_bounds_and_field():
+    n = node_at("person_check.confirm_threshold")
+    assert (n.kind, n.info, n.default, n.attr) == ("float", {"lo": 0, "hi": 1}, 0.5, "confirm")
+    assert node_at("alarm.entry").info == {"lo": 0, "hi": 600} and node_at("alarm.entry").unit == "s"
+    assert node_at("blinds").info == {"domain": "cover"}
+    assert node_at("night.at").kind == "time" and node_at("language").info["choices"] == ["en", "fr"]
+
+
+# --------------------------------------------------------------------------- the document
+
+def test_render_then_load_gives_the_same_document_and_config():
+    doc = copy.deepcopy(RAW)
+    text = D.render(doc)
+    assert D.load(text) == doc
+    assert E.parse_config(D.load(text)) == E.parse_config(RAW)
+    assert "  # A main door while away, any contact at night" in text  # each key's help
+
+
+def test_render_comments_out_what_is_unset_and_the_sections_that_are_off():
+    text = D.render({**copy.deepcopy(RAW), "triggered": {"sustain": 200}})
+    assert "# openai:   # off" in text  # an optional section, absent
+    assert "\n  sustain: 200\n" in text and "\n  # strong_sustain: 600\n" in text  # set, and a default
+    assert "\n# retention:\n#   # Every captured image" in text  # absent: its defaults, commented out
+    assert D.load(D.render({})) is None  # nothing set: every line a comment
+
+
+def test_uncommenting_a_built_in_default_keeps_the_default():
+    text = D.render({**copy.deepcopy(RAW), "prompts": {"household": "A cat."}})
+    assert "\n  # camera_check:   # default: built in" in text
+    doc = D.load(text.replace("\n  # camera_check:", "\n  camera_check:"))
+    assert "camera_check" in doc["prompts"]  # uncommented: an empty value
+    assert E.parse_config(doc).prompts.camera_check == E.parse_config(RAW).prompts.camera_check
+
+
+def test_a_sound_turned_off_or_left_empty_survives_the_yaml():
+    doc = {**copy.deepcopy(RAW), "sounds": {"chime": {"zigbee": None, "siren": {}}}}
+    text = D.render(doc)
+    assert "\n    zigbee: null   # off\n" in text and "\n    siren: {}" in text
+    assert D.load(text) == doc
+    cfg = E.parse_config(D.load(text))
+    assert cfg.sounds.chime.zigbee is None and cfg.sounds.chime.siren == {}  # Zigbee sirens off, siren.* on
+
+
+def test_turning_a_nullable_section_off_and_back():
+    doc = copy.deepcopy(RAW)
+    off = D.with_changes(doc, {"sounds.chime.zigbee": D.OFF})
+    assert off["sounds"] == {"chime": {"zigbee": None}}
+    assert D.changed_paths(doc, off) == {"sounds.chime.zigbee"}
+    back = D.with_changes(off, {"sounds.chime.zigbee": None})
+    assert "sounds" not in back  # emptied: gone, the defaults again
+    assert D.changed_paths(off, back) == {"sounds.chime.zigbee"}
+
+
+def test_secrets_stay_references():
+    doc = D.load("alarm:\n  codes:\n    - {name: A, code: !secret alarm_code}\n")
+    assert doc["alarm"]["codes"][0]["code"] == {"!secret": "alarm_code"}
+    assert "code: !secret alarm_code" in D.render(doc)
+    assert D.secret_keys(doc) == {"alarm_code"}
+    assert D.resolve(doc, lambda k: "1234")["alarm"]["codes"][0]["code"] == "1234"
+    with pytest.raises(E.ConfigError, match="alarm_code: not in secrets.yaml"):
+        D.resolve(doc, lambda k: {}[k])
+
+
+def test_ambiguous_texts_are_quoted():
+    assert D.dump({"at": "22:00", "x": "off", "y": "07:00"}) in ("at: '22:00'\nx: 'off'\ny: 07:00",)
+    assert D.load(D.dump({"at": "22:00", "x": "off"})) == {"at": "22:00", "x": "off"}
+
+
+def test_bad_yaml_is_a_config_error():
+    with pytest.raises(E.ConfigError, match="not valid YAML"):
+        D.load("a: [")
+
+
+def test_with_changes_sets_and_removes():
+    doc = {"summary": {"every": 120}, "garden": {"zone": "garden"}}
+    out = D.with_changes(doc, {"summary.every": 90, "alarm.exit.away": 60})
+    assert out["summary"]["every"] == 90 and out["alarm"] == {"exit": {"away": 60}}
+    assert doc == {"summary": {"every": 120}, "garden": {"zone": "garden"}}  # a copy
+    out = D.with_changes(doc, {"summary.every": None, "garden.zone": None})
+    assert "summary" not in out  # emptied: gone
+    assert out["garden"] == {}  # an optional section stays on
+    assert "garden" not in D.with_changes(doc, {"garden": None})
+    with pytest.raises(E.ConfigError, match="not a setting"):
+        D.with_changes(doc, {"summary.nope": 1})
+
+
+def test_changed_paths():
+    old = {"summary": {"every": 120}, "zones": {"a": {}}}
+    new = {"summary": {"every": 90}, "zones": {"a": {"name": "A"}}, "garden": {"zone": "a"}}
+    assert D.changed_paths(old, new) == {"summary.every", "zones", "garden", "garden.zone"}
+
+
+def test_form_values_round_trip():
+    zones = node_at("zones")
+    text = D.form_value(zones, RAW["zones"])
+    assert D.from_form(zones, text) == RAW["zones"]
+    api = node_at("gemini.api_key")
+    assert D.form_value(api, {"!secret": "k"}) == "!secret k"
+    assert D.from_form(api, "!secret k") == {"!secret": "k"}
+    assert D.from_form(node_at("alarm.entry"), "90") == 90
+    assert D.from_form(node_at("alarm.entry"), "") is None
+
+
+# --------------------------------------------------------------------------- applied at once
+
+def test_every_list_edited_item_by_item_is_a_list_node():
+    from vigie_core.schema import _ITEMS, nodes
+    assert set(_ITEMS) == {n.path for n in nodes() if n.item is not None and n.widget == "list"}
+    for path in _ITEMS:
+        n = node_at(path)
+        assert n.kind == "yaml" and n.widget == "list" and "item" in n.to_json()
+    lists = {n.path for n in leaves() if n.widget == "list"}
+    assert lists - set(_ITEMS) == {"vacation.scenarios"}  # a new list setting: give it an item in _ITEMS
+    assert {c.key for c in node_at("alarm.codes").item.children} == {f.name for f in fields(C.AlarmCode)}
+    assert {c.key for c in node_at("entry.warnings").item.children} == {f.name for f in fields(C.EntryWarning)}
+
+
+def test_a_list_of_records_round_trips_through_the_form():
+    codes = node_at("alarm.codes")
+    doc = [{"name": "A", "code": {"!secret": "a_code"}}, {"name": "G", "google": True},
+           {"name": "V", "code": "1234", "visitor": 600}]
+    form = D.form_value(codes, doc)
+    assert form == [{"name": "A", "code": "!secret a_code"}, {"name": "G", "google": True},
+                    {"name": "V", "code": "1234", "visitor": 600}]
+    # as the panel reads it back: every key, empty ones null, the visitor field's text
+    typed = [{"name": "A", "code": "!secret a_code", "google": None, "visitor": None},  # a switch left at its default
+             {"name": "G", "code": None, "google": True, "visitor": None},
+             {"name": "V", "code": "1234", "google": None, "visitor": "600"},
+             {"name": None, "code": None, "google": None, "visitor": None}]  # an item added, left empty
+    assert D.from_form(codes, typed) == doc
+    assert D.from_form(codes, [{"name": "W", "code": "5678", "visitor": "true"}])[0]["visitor"] is True
+
+
+def test_a_list_of_values_round_trips_through_the_form():
+    models, backoff, warnings = node_at("gemini.strong"), node_at("triggered.check_backoff"), node_at("entry.warnings")
+    assert D.form_value(models, ["a", "b"]) == ["a", "b"]
+    assert D.from_form(models, ["b", "", None, "a"]) == ["b", "a"]
+    assert D.from_form(backoff, [10, "20"]) == [10, 20]
+    assert D.from_form(node_at("notify.targets"), []) is None  # its default is the empty list: unset
+    assert D.from_form(warnings, []) == []  # no warning at all, not the built-in ones
+    assert D.from_form(backoff, "[5, 10]") == [5, 10]  # a YAML box's text still works
+
+
+def test_a_list_its_fields_can_t_show_stays_yaml_text():
+    assert D.form_value(node_at("notify.targets"), "notify.phone").strip() == "notify.phone"  # a bare target
+    assert isinstance(D.form_value(node_at("alarm.codes"), [{"name": "A", "extra": 1}]), str)
+    assert isinstance(D.form_value(node_at("gemini.fast"), [["nested"]]), str)
+
+
+ZONES = {
+    "living": {"name": "Living", "icon": "sofa", "night": False,
+               "camera": {"image": "camera.living", "privacy": {"switch": "switch.living_privacy"},
+                          "timeouts": {"hd": 12}, "recordings": {"path": "/media/cam", "time": "%Y%m%d%H%M%S"}},
+               "contacts": [{"entity": "binary_sensor.door", "name": "Door", "main": True},
+                            {"entity": "binary_sensor.window", "name": "Window", "main": False}],
+               "sensors": ["binary_sensor.pir", {"entity": "binary_sensor.cam_person", "kind": "person", "check": True},
+                           {"entity": "binary_sensor.cam_motion"}],
+               "sirens": ["switch.neo_alarm", {"entity": "switch.other", "duration": "number.d", "melody": "select.m",
+                                               "volume": "select.v"}],
+               "speakers": [{"entity": "media_player.living", "volume": 0.6}, "media_player.kitchen"]},
+    "garden": {"check": False, "summary": False, "area": "garden_area"},
+    "empty": {},
+}
+
+
+def test_a_zone_has_every_key_its_parser_reads():
+    zone = node_at("zones").item
+    keyed = {f.name for f in fields(C.Zone) if "read" in f.metadata}
+    from vigie_core.schema import ZONE_KEYS
+    assert {c.key for c in zone.children} == keyed | set(ZONE_KEYS)
+    cam = next(c for c in zone.children if c.key == "camera")
+    assert {c.key for c in cam.children} == {f.metadata["yaml"] or f.name for f in fields(C.Camera)
+                                             if f.metadata.get("part") == ""} | {"privacy", "recordings", "timeouts"}
+    lists = {c.key: c.item for c in zone.children if c.item is not None}
+    assert {c.key for c in lists["contacts"].children} == {"entity", "name", "main"}  # _contact's
+    assert {c.key for c in lists["sirens"].children} == {"entity", "duration", "melody", "volume"}  # _siren's
+    assert {c.key for c in lists["sensors"].children} == {f.name for f in fields(C.Sensor) if "read" in f.metadata}
+    assert {c.key for c in lists["speakers"].children} == {f.name for f in fields(C.Speaker) if "read" in f.metadata}
+
+
+def test_zones_round_trip_through_the_form_as_written():
+    zones = node_at("zones")
+    form = D.form_value(zones, ZONES)
+    living = form["living"]
+    assert living["night"] == "off" and living["sensors"][1]["check"] == "llm"  # shown as the choices
+    assert living["sirens"][0] == {"entity": "switch.neo_alarm", D.SHORT: True}
+    assert living["camera"]["recordings"].startswith("path: /media/cam")  # a YAML box inside
+    back = D.from_form(zones, form)
+    assert back["living"]["night"] == "off" and back["living"]["sensors"][1]["check"] is True
+    back["living"]["night"] = False
+    assert back == ZONES
+    doc = D.with_changes({"zones": ZONES}, {"zones": back})
+    assert D.dump(doc) == D.dump({"zones": ZONES})  # same keys, same order: a save changes nothing
+
+
+def test_a_zone_edited_in_the_form():
+    zones = node_at("zones")
+    form = D.form_value(zones, ZONES)
+    form["living"]["sirens"].append({"entity": "siren.hall", "duration": None, "melody": None, "volume": None})
+    form["living"]["camera"]["privacy"] = None  # turned off
+    form["new_zone"] = {"name": "New", "area": None, "contacts": [{"entity": "binary_sensor.x", "name": "X",
+                                                                    "main": None}]}
+    back = D.from_form(zones, form)
+    assert back["living"]["sirens"][-1] == {"entity": "siren.hall"}  # a new item stays a record
+    assert "privacy" not in back["living"]["camera"]
+    assert back["new_zone"] == {"name": "New", "contacts": [{"entity": "binary_sensor.x", "name": "X"}]}
+    E.parse_config({**RAW, "zones": {**RAW["zones"], **{k: v for k, v in back.items() if k != "living"}}})
+
+
+def test_zones_its_fields_can_t_show_stay_yaml():
+    assert isinstance(D.form_value(node_at("zones"), {"living": {"camera": {"image": "camera.x", "odd": 1}}}), str)
+
+
+def test_a_malformed_value_still_opens_in_the_editor():
+    assert D.form_value(node_at("entry.zone"), {"oops": 1}) == {"oops": 1}  # as it is, no error
+    assert isinstance(D.form_value(node_at("zones"), [1, 2]), str)
+
+
+def test_dictionaries_are_edited_key_by_key():
+    from vigie_core.lang import DEFAULT_MESSAGES
+    msgs = node_at("messages")
+    assert msgs.widget == "dict" and msgs.info["keys"]["choices"] == list(DEFAULT_MESSAGES["en"])
+    assert set(DEFAULT_MESSAGES["fr"]) == set(DEFAULT_MESSAGES["en"])  # one list of keys for both languages
+    assert D.form_value(msgs, {"intrusion": "Out!"}) == {"intrusion": "Out!"}
+    assert D.from_form(msgs, {"intrusion": "Out!", "welcome": None, "": "x"}) == {"intrusion": "Out!"}
+    assert D.from_form(msgs, {}) is None  # none left: unset
+    opts = node_at("tts.options")
+    assert D.from_form(opts, D.form_value(opts, {"voice": "orus", "speed": 1.2})) == {"voice": "orus", "speed": 1.2}
+    assert D.from_form(opts, {"speed": "1.5"}) == {"speed": 1.5}  # a value read as YAML
+    devices = node_at("visitors.devices")
+    assert devices.info["keys"]["kind"] == "entity"
+    assert D.from_form(devices, {"device_tracker.guest": "Guest"}) == {"device_tracker.guest": "Guest"}
+    E.parse_config({**RAW, "messages": {"intrusion": "Out!"}, "tts": {**RAW["tts"], "options": {"voice": "x"}}})
+
+
+def test_the_house_zones_round_trip_unchanged():
+    store = Path(__file__).parents[2] / ".storage" / "vigie.config"
+    if not store.exists():
+        pytest.skip("no .storage/vigie.config")
+    import json
+    doc = json.loads(store.read_text())["data"]["doc"]
+    zones = node_at("zones")
+    assert isinstance(D.form_value(zones, doc["zones"]), dict)
+    new = D.with_changes(doc, {"zones": D.from_form(zones, D.form_value(zones, doc["zones"]))})
+    assert json.dumps(new) == json.dumps(doc)
+
+
+def test_apply_live_takes_only_the_live_settings():
+    running = E.parse_config(copy.deepcopy(RAW))
+    doc = D.with_changes(copy.deepcopy(RAW), {"summary.every": 90, "triggered.strong_sustain": 900,
+                                               "person_check.confirm_threshold": 0.6})
+    saved = E.parse_config(doc)
+    paths = D.changed_paths(RAW, doc)
+    new = E.apply_live(running, saved, paths)
+    assert new.summary.every == 90 and new.person_check.confirm == 0.6
+    assert new.triggered.strong_sustain == running.triggered.strong_sustain  # at the next restart
+
+
+def test_apply_live_refuses_a_mix_vigie_would_refuse(monkeypatch):
+    running = E.parse_config(copy.deepcopy(RAW))
+    saved = E.parse_config(D.with_changes(copy.deepcopy(RAW), {"summary.every": 90}))
+
+    def refuse(cfg):
+        raise E.ConfigError("no")
+    monkeypatch.setattr("vigie_core.settings._validate", refuse)
+    assert E.apply_live(running, saved, {"summary.every"}) is None

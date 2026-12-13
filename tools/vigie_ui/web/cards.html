@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<!-- The dashboard cards (custom_components/vigie/cards/vigie-cards.js) without Home Assistant, for the docs'
+     screenshot (screenshots.py): a fake `hass` of the demo house, armed away, the kitchen window open.
+     Without Bubble Card, so the cards draw their own lookalikes. The icons come from @mdi/js (jsDelivr). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vigie cards</title>
+<style>
+  :root {
+    --primary-background-color: #fafafa; --card-background-color: #ffffff; --primary-text-color: #212121;
+    --secondary-text-color: #727272; --secondary-background-color: #e5e5e5; --primary-color: #03a9f4;
+    --disabled-color: #9e9e9e; --divider-color: rgba(0, 0, 0, .12); --error-color: #db4437;
+    font-family: Roboto, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  body { margin: 0; padding: 16px; background: var(--primary-background-color); color: var(--primary-text-color); }
+  #cards { display: flex; gap: 16px; align-items: flex-start; width: max-content; }
+  .col { width: 360px; display: flex; flex-direction: column; gap: 16px; }
+</style>
+</head>
+<body>
+<div id="cards"><div class="col" id="left"></div><div class="col" id="right"></div></div>
+<script type="module">
+import * as mdi from "https://cdn.jsdelivr.net/npm/@mdi/js@7.4.47/mdi.js";
+
+// Home Assistant's two elements the cards use: ha-card (a card) and ha-icon (an MDI icon by name).
+class HaCard extends HTMLElement {
+  connectedCallback() {
+    Object.assign(this.style, { display: "block", background: "var(--card-background-color)", borderRadius: "12px",
+      boxShadow: "0 1px 3px rgba(0,0,0,.12), 0 1px 2px rgba(0,0,0,.08)", color: "var(--primary-text-color)" });
+  }
+}
+class HaIcon extends HTMLElement {
+  static observedAttributes = ["icon"];
+  connectedCallback() { this.draw(); }
+  attributeChangedCallback() { this.draw(); }
+  set icon(v) { this.setAttribute("icon", v); }
+  draw() {
+    const name = (this.getAttribute("icon") || "").replace(/^mdi:/, "");
+    const key = "mdi" + name.split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join("");
+    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    this.shadowRoot.innerHTML = `<style>:host{display:inline-flex;width:var(--mdc-icon-size,24px);height:var(--mdc-icon-size,24px);vertical-align:middle}
+      svg{width:100%;height:100%;fill:currentColor}</style><svg viewBox="0 0 24 24"><path d="${mdi[key] || ""}"/></svg>`;
+  }
+}
+customElements.define("ha-card", HaCard);
+customElements.define("ha-icon", HaIcon);
+
+const st = (state, attributes = {}) => ({ state, attributes, last_changed: new Date(Date.now() - 42 * 60e3).toISOString() });
+const zones = [
+  { key: "living_room", name: "Living room", icon: "mdi:sofa", contacts: [
+    { entity: "binary_sensor.front_door", name: "Front door" }, { entity: "binary_sensor.terrace_door", name: "Terrace door" },
+    { entity: "binary_sensor.living_room_window", name: "Living room window" }] },
+  { key: "kitchen", name: "Kitchen", icon: "mdi:stove", contacts: [
+    { entity: "binary_sensor.back_door", name: "Back door" }, { entity: "binary_sensor.kitchen_window", name: "Kitchen window" }] },
+  { key: "bedroom", name: "Bedroom", icon: "mdi:bed", contacts: [
+    { entity: "binary_sensor.bedroom_window", name: "Bedroom window" }] },
+];
+const states = {
+  "alarm_control_panel.vigie": st("armed_away", { arm_mode: "armed_away", changed_by: "Alice", code_format: "number",
+    bypassed_sensors: ["binary_sensor.kitchen_window"] }),
+  "binary_sensor.vigie_contacts_open": st("on", { open: ["binary_sensor.kitchen_window"], labels: ["Kitchen window"], zones }),
+  "sensor.vigie_level": st("0", { internet_up: true, sounds_on: true }),
+  "binary_sensor.vigie_silent_alarm": st("off"),
+  "switch.vigie_privacy": st("off"),
+};
+for (const z of zones) for (const c of z.contacts) states[c.entity] = st(c.entity === "binary_sensor.kitchen_window" ? "on" : "off", { friendly_name: c.name });
+for (const k of ["living_room", "kitchen", "garden"]) states[`binary_sensor.vigie_camera_${k}_unreachable`] = st("off");
+for (const k of ["living_room", "bedroom"]) states[`binary_sensor.vigie_siren_${k}_unreachable`] = st("off");
+const hass = { states, language: "en", locale: { language: "en" }, user: { is_admin: false },
+  callService: async () => {}, callWS: async () => ({}) };
+
+await import("/vigie-cards.js");
+const card = (type, config, where) => {
+  const el = document.createElement(type);
+  el.setConfig({ bubble: false, ...config });
+  el.hass = hass;
+  document.getElementById(where).append(el);
+};
+card("vigie-keypad-card", {}, "left");
+card("vigie-row-card", { tap: null }, "right");
+card("vigie-sensors-card", {}, "right");
+document.body.dataset.ready = "1";
+</script>
+</body>
+</html>
