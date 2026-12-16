@@ -394,7 +394,8 @@ class Drive:
             status, text, _ = await self._authed("POST", DRIVE_MULTIPART, timeout=60, data=body,
                                                  headers={"Content-Type": f"multipart/related; boundary={boundary}"})
         else:
-            size = len(src) if isinstance(src, bytes) else os.path.getsize(src)
+            # A stat reads the disk: not on the event loop.
+            size = len(src) if isinstance(src, bytes) else await asyncio.to_thread(os.path.getsize, src)
             status, text, headers = await self._authed(
                 "POST", DRIVE_UPLOAD, timeout=20, json={"name": name, "parents": [parent]},
                 headers={"X-Upload-Content-Type": mime, "X-Upload-Content-Length": str(size)})
