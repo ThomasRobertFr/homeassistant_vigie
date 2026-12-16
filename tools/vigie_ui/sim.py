@@ -36,6 +36,7 @@ from core.commands import (AlarmChanged, AllLightsOff, ArmAway, ArmNight, Camera
 from core.const import ARMED_STATES, DISARMED  # noqa: E402
 from core.doors import door_joins  # noqa: E402
 from core.engine import Engine  # noqa: E402
+from core.events import EventFeed, event_context  # noqa: E402
 from core.prompts import (ALARM_GOING_OFF, GARDEN_WATCH, RoomCheck, Verdict, frames_phrase,  # noqa: E402
                           household_part, room_check_prompt)
 from core.sessions import SessionManager, classify_camera_event  # noqa: E402
@@ -111,6 +112,8 @@ class Sim:
         self.sensor = {k: next((s.entity for s in z.sensors if s.kind == "person"), "")
                        for k, z in self.cfg.zones.items()}
         self.contact_zone = {e: k for k, z in self.cfg.zones.items() for e in z.contacts}
+        self.visit_source = ""
+        self.feed = EventFeed(self.event_context, lambda _payload: None, lambda: self.t)
         self.handle(self.engine.alarm_changed(None, DISARMED, {}))
         self.handle(self.engine.person_changed("home"))
 
@@ -208,6 +211,23 @@ class Sim:
     def handle(self, cmds: list) -> None:
         for cmd in cmds:
             self.execute(cmd)
+        self.fire_events()
+
+    # ------------------------------------------------------------------ the public events (bus.py)
+    def event_context(self) -> dict:
+        e, last = self.engine, (self.sm.sessions[-1] if self.sm.sessions else None)
+        recent = last is not None and (last.get("ended") is None or self.t - float(last["ended"]) < 5)
+        return event_context(state=e.state, arm_mode=e.arm_mode, visit=e.visitor, visit_source=self.visit_source,
+                             silent=False, sounds_on=True, rehearsal=False,
+                             session_id=last.get("id") if last is not None and recent else None,
+                             incident=e.incident or e.capture)
+
+    def fire_events(self) -> None:
+        e = self.engine
+        for etype, data in e.drain_events():
+            self.feed.fire(etype, data)
+        self.feed.look({"lockdown": self.event_context()["lockdown"], "sirens": e.sirens_on,
+                        "sirens_reason": e.sirens_reason, "garden": e.garden_level})
 
     def execute(self, cmd: Any) -> None:  # noqa: C901 - one branch per command, as vigie.py's _execute
         cfg, e = self.cfg, self.engine
@@ -500,6 +520,7 @@ class Sim:
         self.sm.record_event({"kind": "summary", **{k: v for k, v in self.last_summary.items() if k != "t"},
                               "calls": [cid], "pictures": [dataclasses.asdict(p) for p in pics]})
         self.log(f"🧠 summary ({model}, burglary {lk:.0%}): {text}", detail=False)
+        self.feed.fire("summary", {"likelihood": lk, "text": text, "image": pics[key - 1].path})
         if e.group_incident and e.group_started:
             self.group_post(summary_text(lk, text, cfg.language), 1 + cfg.whatsapp.summary_collages)
 
@@ -587,8 +608,17 @@ class Sim:
         """journal.set_quiet for a visit: the engine's visitor mode, then its span in the arm session going on
         (visit_started / visit_ended, with its record), its journal line."""
         e = self.engine
+        alarm_before, started = e.state, e.visit_started
         cmds = e.set_visitor(on, exit_delay=exit_delay)
         self.sm.set_visit(on, by=source, record=e.visit_record)
+        if on:
+            self.visit_source = source
+            self.feed.fire("visit_started", {"source": source, "until": None,
+                                             "stopped_alarm": alarm_before in ("pending", "triggered")})
+        else:
+            self.feed.fire("visit_ended", {"reason": source, "exit_delay": exit_delay,
+                                           "minutes": round((self.t - started) / 60) if started else None})
+            self.visit_source = ""
         if on:
             self.log(f"🤫 visit on: the alarm stays armed and records it ({e.visit_record or 'no capture'}), no countdown, "
                      "LLM check or alert; a person is notified at most once per room per minute", detail=False)
@@ -780,7 +810,7 @@ def week_of(sim: Sim, start: float, end: float) -> Week:
         m["out"] += c["usage"]["out"] + c["usage"]["thoughts"]
     last_change = max((ev["t"] for s in sim.sm.sessions for ev in s["events"] if ev.get("kind") == "alarm"), default=end)
     return copy.deepcopy(Week(
-        story=Story([dict(s) for s in sim.sm.sessions], loose, system, calls, dict(sim.prompts)),
+        story=Story([dict(s) for s in sim.sm.sessions], loose, system, calls, dict(sim.prompts), list(sim.feed.recent)),
         motion=sim.motion_until(end),
         contacts=dict(sim.contact_state),
         engine=e.snapshot(),

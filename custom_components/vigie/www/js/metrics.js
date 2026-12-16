@@ -79,6 +79,7 @@ function renderStorage() {
     capture_thinned: ["Capture, thinned", `one per camera per ${span(R.thin_every || 0)}, up to ${span(R.thin_until || 0)}`],
     capture_old: ["Capture, events and incidents", `kept pictures only, up to ${span(R.keep || 0)}`],
     recordings: ["Camera recordings", `up to ${span(R.recordings || 0)}`],
+    metrics: ["Camera health", `a file per day, up to ${span(R.metrics || 0)}`],
     other: ["Other pictures", `checks, doors, snapshots`],
     temporary: ["Backfill archives", "while uploading"],
   };
@@ -91,7 +92,7 @@ function renderStorage() {
   }).join("");
   const [total, used, free] = T.disk || [];
   el.innerHTML = rows
-    + `<div class="small"><b>Pictures ${size(T.bytes)}</b> <span class="muted">· ${T.files.toLocaleString()} files</span>`
+    + `<div class="small"><b>Total ${size(T.bytes)}</b> <span class="muted">· ${T.files.toLocaleString()} files</span>`
     + `${T.journal != null ? ` · journal ${size(T.journal)}` : ""}</div>`
     + (total ? `<div class="small muted">disk ${size(used)} used of ${size(total)} · ${size(free)} free</div>` : "")
     + `<div class="small muted">measured ${ago(T.at)} (${T.took} s)</div>`;
@@ -140,27 +141,3 @@ function renderWhatsApp() {
     $("t-wa-sess").dataset.key = key;
   }
 }
-function renderCamStats() {
-  // Per camera: the recent image requests (direct, HD), backoffs, and whether it is lost.
-  const e = S.engine, cams = [...S.cameras].sort((a, b) => camRank(a.room) - camRank(b.room));
-  $("cam-stats").innerHTML = cams.map((c) => {
-    const flags = e.lost.includes(c.room) ? `<span class="pill bad">lost</span>` : "";
-    return `<tr><td class="small">${esc(roomName(c.room))}</td><td>${imageStats(c.images) || `<span class="small muted">no request</span>`}</td><td>${flags}</td></tr>`;
-  }).join("");
-}
-
-function imageStats(im) {
-  // Recent requests to the camera: successes, median (p95) duration, backoff.
-  if (!im) return "";
-  const part = (k, name) => {
-    const s = im[k];
-    if (!s) return "";
-    const t = s.p50 != null ? ` · ${s.p50} s${s.p95 != null && s.p95 !== s.p50 ? ` (p95 ${s.p95})` : ""}` : "";
-    const err = s.last_error ? ` title="last error ${esc(ago(s.last_error.t))}: ${esc(s.last_error.error)}"` : "";
-    return `<span${err} class="${s.ok < s.n ? "" : "muted"}">${name} ${s.ok}/${s.n}${t}</span>`;
-  };
-  const back = Object.entries(im.backoff_until || {}).map(([k, t]) => `<span class="pill warn">${k} paused ${dur(t - Date.now() / 1000)}</span>`);
-  const parts = [part("direct", "direct"), part("hd", "HD")].filter(Boolean);
-  return parts.length || back.length ? `<div class="small">${parts.join(" · ")} ${back.join(" ")}</div>` : "";
-}
-

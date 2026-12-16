@@ -191,6 +191,60 @@ drill:
       example: false
       selector:
         boolean:
+visit:
+  description: Starts or ends a visit from an automation (a wall button, say), named `source` in the journal and the notifications. start, only while the alarm is on (armed, counting down or going off, which it stops), as the visitor card; asked again during a visit, it takes the new end. end, during a visit, through the exit delay by default (the visitor leaving); the alarm goes back to its mode.
+  fields:
+    action:
+      description: start or end.
+      required: true
+      example: start
+      selector:
+        select:
+          options: [start, end]
+    source:
+      description: Who asks, as the journal and the notifications show it (the button's name).
+      required: true
+      example: Entrance button
+      selector:
+        text:
+    minutes:
+      description: For start, how long at least (1-1440). Without it, as long as someone moves (visitors.idle), at most visitors.max.
+      required: false
+      example: 120
+      selector:
+        number:
+          min: 1
+          max: 1440
+    exit_delay:
+      description: For end, the exit delay runs before the house is armed again (default true); false re-arms at once.
+      required: false
+      example: true
+      selector:
+        boolean:
+silent:
+  description: Turns the silent alarm on (optionally for `minutes`) or off from an automation. The alarm still goes off, but nothing is seen or heard in the house; capture, checks, summaries and notifications go on. Never ends or replaces a visit. switch.vigie_silent_alarm does the same without an end.
+  fields:
+    action:
+      description: on or off.
+      required: true
+      example: "on"
+      selector:
+        select:
+          options: ["on", "off"]
+    minutes:
+      description: For on, it ends by itself after this many minutes (1-1440). Without it, until turned off.
+      required: false
+      example: 120
+      selector:
+        number:
+          min: 1
+          max: 1440
+    source:
+      description: Who asks, as the journal and the notifications show it.
+      required: false
+      example: Night routine
+      selector:
+        text:
 delete_session:
   description: Delete one finished arm session from Vigie's journal (a test alarm, say), with its events. With pictures, also the capture images of its alarm (countdown to end) and its incidents' Drive folders (to Drive's bin, 30 days to restore). The panel's session pane has a button for it.
   fields:

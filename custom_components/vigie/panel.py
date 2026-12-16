@@ -16,7 +16,9 @@ Websocket commands (all admin-only):
 - `vigie/live/subscribe`, `vigie/image` (a camera's live image through Vigie's queue, served from memory
   by `/api/vigie/image/…` with signed URLs), `vigie/capture_images` (one camera's capture around a
   moment, for its timeline).
-- `vigie/llm_calls` (the call log, on demand), `vigie/set_flag`, `vigie/set_quiet` (the
+- `vigie/camera_health`: the cameras' health in bins (health.py, core/cam_metrics.py), for the Monitoring tab's
+  Camera health card and the camera timelines' health line.
+- `vigie/llm_calls` (the call log, on demand), `vigie/events` (the last public events, on demand), `vigie/set_flag`, `vigie/set_quiet` (the
   Settings tab's modes; both answer Vigie's own flags). The configuration editor's commands
   are config_panel.py's.
 - `vigie/setup`: the Overview tab (core/setup.py): the configuration's zones and roles with each entity's live
@@ -109,7 +111,9 @@ def async_setup_panel(hass: HomeAssistant) -> None:
     )
     websocket_api.async_register_command(hass, ws_state)
     websocket_api.async_register_command(hass, ws_llm_calls)
+    websocket_api.async_register_command(hass, ws_events)
     websocket_api.async_register_command(hass, ws_capture_images)
+    websocket_api.async_register_command(hass, ws_camera_health)
     websocket_api.async_register_command(hass, ws_image)
     websocket_api.async_register_command(hass, ws_live_subscribe)
     websocket_api.async_register_command(hass, ws_set_flag)
@@ -194,6 +198,15 @@ def ws_llm_calls(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
 
 
 @websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "vigie/events", vol.Optional("limit", default=100): int})
+@callback
+def ws_events(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """The last public events (bus.py, core/events.py), newest last, each stamped `t`."""
+    recent = list(hass.data[DOMAIN].events_feed.recent)
+    connection.send_result(msg["id"], {"events": recent[-msg["limit"]:]})
+
+
+@websocket_api.require_admin
 @websocket_api.websocket_command({vol.Required("type"): "vigie/capture_images",
                                   vol.Required("room"): str,
                                   vol.Required("at"): vol.Coerce(float)})
@@ -206,6 +219,23 @@ def ws_capture_images(hass: HomeAssistant, connection, msg: dict[str, Any]) -> N
         connection.send_error(msg["id"], "unknown_camera", msg["room"])
         return
     connection.send_result(msg["id"], vigie.capture_images(msg["room"], msg["at"]))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "vigie/camera_health",
+                                  vol.Required("since"): vol.Coerce(float),
+                                  vol.Required("until"): vol.Coerce(float),
+                                  vol.Required("step"): vol.Coerce(int)})
+@websocket_api.async_response
+async def ws_camera_health(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """The cameras' health over [since, until) in bins of `step` s (a multiple of 60, at most MAX_BINS bins):
+    core.cam_metrics.read_health's answer."""
+    try:
+        res = await hass.data[DOMAIN].camera_health(msg["since"], msg["until"], msg["step"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_format", str(err))
+        return
+    connection.send_result(msg["id"], res)
 
 
 @websocket_api.require_admin
@@ -273,11 +303,7 @@ async def ws_set_flag(hass: HomeAssistant, connection, msg: dict[str, Any]) -> N
     its Store."""
     vigie = hass.data[DOMAIN]
     if msg["flag"] == "sounds":
-        if vigie.sounds_on != msg["on"]:
-            vigie.set_sounds(msg["on"])
-            await vigie._log("🔊 sounds on: the sirens really sound" if msg["on"]
-                             else "🔇 sounds off: the sirens are only logged and notified", detail=False)
-            vigie.refresh()
+        await vigie.switch_sounds(msg["on"])
     elif msg["flag"] == "camera_loud":
         if vigie.camera_loud != msg["on"]:
             vigie.set_camera_loud(msg["on"])

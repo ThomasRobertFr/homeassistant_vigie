@@ -5,7 +5,8 @@ DATA_CONFIG = "vigie_config"  # hass.data: the ConfigStore
 LOGBOOK_NAME = "Vigie"
 SERVICE_TEST_SOUNDS = "test_sounds"
 SIGNAL_UPDATE = "vigie_update"  # dispatcher: engine state may have changed
-EVENT_JOURNAL = "vigie_event"  # bus event: a new journal entry (the panel listens to it)
+EVENT_PUBLIC = "vigie_event"  # bus event: Vigie's public events (bus.py, core/events.py); the panel reloads on it
+SIGNAL_EVENT = "vigie_public_event"  # dispatcher: (type, payload) of each public event, for event.vigie
 STORAGE_KEY = "vigie.journal"
 # The journal is kept by age (retention.keep, retention.recordings: core/retention.py, pruned hourly); these
 # caps only bound a runaway (a camera firing all day for weeks).
@@ -32,7 +33,6 @@ BACKOFF_AFTER = 2  # failures in a row before the capture asks a camera less oft
 BACKOFF_BASE = 15  # s of the first pause, doubled at each further failure
 BACKOFF_MAX = 60
 QUEUE_WAIT = 10  # s a background request (the panel) waits for its turn at most
-CAMERA_LOG_SIZE = 100  # requests kept per camera (panel stats)
 CAPTURE_GAP = 60  # s without an image of a camera that ends a band on its timeline (panel)
 UPLOAD_PARALLEL = 4  # Drive uploads at a time: the live ones (capture, events, report)
 BACKFILL_PARALLEL = 6  # and the incident's backfill, apart: neither waits behind the other

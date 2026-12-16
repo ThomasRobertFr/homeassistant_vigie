@@ -304,6 +304,11 @@ class Drive:
                 break
         return status, text, h
 
+    def folder_url(self, name: str) -> str:
+        """The Drive link of the sub-folder `name`, once known (created or found by an upload); "" else."""
+        fid = self._folders.get(name)
+        return f"https://drive.google.com/drive/folders/{fid}" if fid else ""
+
     def forget(self, name: str) -> None:
         """A cached sub-folder turned out not to exist any more (deleted in Drive)."""
         self._folders.pop(name, None)

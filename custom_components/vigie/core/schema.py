@@ -13,7 +13,9 @@ offer instead of the YAML box (list; later mapping, zones, messages…); the pan
 A list's `item` says what one of its items is: a field's node (a list of texts, entities, numbers…) or a section
 (a list of records, e.g. alarm.codes: one field per key). The panel then edits it item by item. So does a keyed
 collection (widget "keyed": zones), a mapping of a key to an item; and so does a dictionary (widget "dict":
-messages…), a mapping of a key (info.keys: how it is picked, a choice, an entity or a text) to a value (`item`). A record's info may carry:
+messages…), a mapping of a key (info.keys: how it is picked, a choice, an entity or a text) to a value (`item`).
+messages and notifications also carry info.editor: the panel draws its own table of every kind (their catalogue
+in info.keys: groups, kinds) over the same values. A record's info may carry:
 - short: the key a record holding only it is written as (sirens: `switch.x_alarm` for {entity: switch.x_alarm});
 - show: how a choice shows a value written another way (sensors' check: true shows as llm), and keep: how a
   choice's value is written back (llm as true);
@@ -29,6 +31,7 @@ from . import config as C
 from .clients import OPENAI_URL
 from .const import ARMED_STATES
 from .lang import DEFAULT_MESSAGES
+from .messages import LEVELS, NOTIFY, NOTIFY_GROUPS, SPOKEN, SPOKEN_GROUPS
 from .prompts import LANGUAGES
 from .retention import Retention
 
@@ -208,6 +211,8 @@ _RETENTION_HELP = {
     "keep": "An incident's or an event's pictures, and the journal, are kept this long.",
     "recordings": "The cameras' own recordings and their events. At most keep.",
     "visit": "A visit's record. Between full and keep.",
+    "metrics": "The cameras' health (Vigie tools › Monitoring › Camera health), a file per day: a day's goes once it "
+               "ended this long ago.",
 }
 _RETENTION = tuple(_secs(f"retention.{f.name}", _RETENTION_HELP[f.name], getattr(Retention(), f.name))
                    for f in fields(Retention))
@@ -286,11 +291,6 @@ _ITEMS: dict[str, Node] = {  # the lists edited item by item, by path
         "alarm.codes[].visitor", "yaml", "A visitor's code: starts a visit instead of disarming, for at least this "
         "many seconds (60 to 86400), or true: while there is activity. Empty: a resident's code.", widget="scalar"))),
     "notify.targets": _item("notify.targets", "text", "notify.mobile_app_<phone>, or a script.*"),
-    "entry.warnings": _record("entry.warnings", (
-        _node("entry.warnings[].before", "int", "Said this long before the end of the countdown.", unit="s",
-              info={"lo": 1, "hi": 3600}, required=True),
-        _node("entry.warnings[].message", "text", "What is said.", required=True),
-    )),
     "arming.residents": _item("arming.residents", "entity", info={"domain": list(C.PRESENCE_DOMAINS)}),
     "triggered.check_backoff": _item("triggered.check_backoff", "decimal", unit="s", info={"lo": 5, "hi": 600}),
     "lights.exclude": _item("lights.exclude", "text", "light.<id>, or *<suffix>"),
@@ -302,14 +302,81 @@ _ITEMS: dict[str, Node] = {  # the lists edited item by item, by path
 }
 
 
+def _timings(path: str, help: str) -> Node:
+    """A timed kind's `before`: [seconds, or {before, text}] (a bare number: a record of `before` alone). Left
+    empty in the form: unset, the default (none at all: `enabled: false`)."""
+    return _node(path, "yaml", help, widget="list", default=[], item=Node(
+        key="", path=f"{path}[]", kind="section", info={"short": "before"}, children=(
+            _node(f"{path}[].before", "int", "This long before the end.", unit="s", info={"lo": 1, "hi": 86400},
+                  required=True),
+            _node(f"{path}[].text", "longtext", "Its own text (empty: the kind's)."))))
+
+
+_MSG = "messages[]"
+_MESSAGE = Node(key="", path=_MSG, kind="section", info={"short": "text"}, children=(
+    _node(f"{_MSG}.enabled", "bool", "Said or not (a locked one can't be turned off; empty: its default)."),
+    _node(f"{_MSG}.text", "longtext", "What is said (empty: the default; the placeholders the kind lists)."),
+    _node(f"{_MSG}.speakers", "yaml", "Zone keys whose speakers say it (garden: the garden warning's), instead of "
+          "the default ones.", widget="list", default=[], item=_item(f"{_MSG}.speakers", "text", "A zone key, or garden")),
+    _node(f"{_MSG}.volume", "float", "Its volume (empty: each speaker's).", info={"lo": 0, "hi": 1}),
+    _timings(f"{_MSG}.before", "Timed kinds only: when to say it, before the end (empty: the default)."),
+))
+_NOT = "notifications[]"
+_NOTIFICATION = Node(key="", path=_NOT, kind="section", children=(
+    _node(f"{_NOT}.enabled", "bool", "Sent or not (a locked one can't be turned off; empty: its default)."),
+    _node(f"{_NOT}.title", "text", "Its title (empty: Vigie's; the placeholders the kind lists)."),
+    _node(f"{_NOT}.message", "longtext", "Its text (empty: Vigie's)."),
+    _node(f"{_NOT}.targets", "yaml", "Who gets it, instead of notify.targets.", widget="list", default=[],
+          item=_item(f"{_NOT}.targets", "text", "notify.mobile_app_<phone>, or a script.*")),
+    _node(f"{_NOT}.level", "choice", "Its level, instead of Vigie's.", info={"choices": list(LEVELS)}),
+    _timings(f"{_NOT}.before", "Timed kinds only: when to send it, before the end (empty: the default)."),
+))
+
+
+def _kind_help(kinds: dict) -> dict:
+    """The panel's words for each kind: what it is, locked or not, its placeholders."""
+    out = {}
+    for k, kind in kinds.items():
+        bits = [kind.help]
+        if kind.locked:
+            bits.append("Locked: can't be turned off.")
+        elif not kind.enabled:
+            bits.append("Off by default.")
+        if kind.placeholders:
+            bits.append("Placeholders: " + ", ".join("{" + p + "}" for p in kind.placeholders) + ".")
+        if kind.timed:
+            bits.append(f"Timed (before): default {list(kind.before)} s." if kind.before else "Timed (before).")
+        out[k] = " ".join(bits)
+    return out
+
+
+def _kinds(kinds: dict, groups: tuple) -> dict:
+    """The messages and notifications editor's catalogue (www/js/messages.js): each kind as data, by group."""
+    def one(k: Any) -> dict:
+        out = {"help": k.help, "locked": k.locked, "enabled": k.enabled, "placeholders": list(k.placeholders),
+               "timed": k.timed, "before": list(k.before)}
+        if hasattr(k, "to"):
+            out.update(where=k.where, to=k.to)
+        if hasattr(k, "level"):
+            out["level"] = k.level
+        return out
+    return {"groups": [[title, list(keys)] for title, keys in groups], "kinds": {k: one(kinds[k]) for k in kinds}}
+
+
 _PRESENCE = list(C.PRESENCE_DOMAINS)
 _DICTS: dict[str, tuple[dict, Node]] = {  # the dictionaries edited key by key: (how a key is picked, the value)
-    "messages": ({"kind": "choice", "choices": list(DEFAULT_MESSAGES["en"]), "defaults": DEFAULT_MESSAGES},
-                 _item("messages", "longtext", "What is said ({label}: a contact's name).")),
+    "messages": ({"kind": "choice", "choices": list(SPOKEN), "help": _kind_help(SPOKEN),
+                  "defaults": {lang: {k: d[k] for k in SPOKEN} for lang, d in DEFAULT_MESSAGES.items()},
+                  **_kinds(SPOKEN, SPOKEN_GROUPS)}, _MESSAGE),
+    "notifications": ({"kind": "choice", "choices": list(NOTIFY), "help": _kind_help(NOTIFY),
+                       **_kinds(NOTIFY, NOTIFY_GROUPS)}, _NOTIFICATION),
     "visitors.devices": ({"kind": "entity", "domain": _PRESENCE}, _item("visitors.devices", "text", "Its name in the "
                                                                          "journal and the notifications.")),
     "tts.options": ({"kind": "text"}, _item("tts.options", "yaml", "A value (a text, a number…).", widget="scalar")),
 }
+
+
+_OWN_EDITOR = ("messages", "notifications")  # dictionaries the panel edits as a table of every kind
 
 
 def _with_items(nodes: tuple) -> tuple:
@@ -319,7 +386,9 @@ def _with_items(nodes: tuple) -> tuple:
             return replace(n, item=_ITEMS[n.path], widget="list")
         if n.path in _DICTS:
             keys, value = _DICTS[n.path]
-            return replace(n, item=value, widget="dict", info={**n.info, "keys": keys})
+            # messages and notifications: the panel's own editor (n.info["editor"]) on the same values
+            return replace(n, item=value, widget="dict", info={**n.info, "keys": keys,
+                                                               **({"editor": n.path} if n.path in _OWN_EDITOR else {})})
         return replace(n, children=_with_items(n.children)) if n.children else n
     return tuple(one(n) for n in nodes)
 
@@ -336,7 +405,7 @@ SCHEMA: tuple[Node, ...] = _with_items((
     _section("tts", "Spoken messages.", _fields(C.Tts, "tts"), required=True),
     _node("blinds", "entity", "A cover closed when the alarm goes off.", info={"domain": "cover"}),
     _section("sounds", "How each kind of siren makes the alarm and the entry chime.", _SOUNDS),
-    _section("entry", "The entry countdown's courtesy (main doors while away).", _fields(C.Entry, "entry"),
+    _section("entry", "The entry countdown (main doors while away); its messages are in messages: welcome, entry_warning.", _fields(C.Entry, "entry"),
              required=True),
     _section("night", "Night mode (armed night).", _fields(C.Night, "night")),
     _section("arming", "Who lives here: automatic arming and disarming.", _fields(C.Arming, "arming")),
@@ -373,8 +442,10 @@ SCHEMA: tuple[Node, ...] = _with_items((
              "starts a visit, \"arm\" ends it. Absent: no Google entity.", (
                  _node("google_assistant.pin_secret", "text", "The secrets.yaml key of the PIN (also "
                        "google_assistant's secure_devices_pin).", default="google_alarm_pin"),), optional=True),
-    _node("messages", "yaml", "Spoken messages that differ from the defaults: {key: text}. Only {label} (a "
-          "contact's name) is available."),
+    _node("messages", "yaml", "Spoken messages that differ from the defaults: {kind: text}, or {kind: {enabled, "
+          "text, speakers, volume, before}}. Vigie's own list of kinds, each with its placeholders (docs/configuration.md)."),
+    _node("notifications", "yaml", "Phone notifications that differ from the defaults: {kind: {enabled, title, "
+          "message, targets, level, before}} (docs/configuration.md)."),
 ))
 
 

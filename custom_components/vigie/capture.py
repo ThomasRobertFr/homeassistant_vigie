@@ -24,7 +24,8 @@ Every image Vigie asks for goes through `_get` (`_fetch`, `_snap`), the camera's
   the journal), until it answers again;
 - privacy, presets, LEDs and the garden's spoken warning mark their camera `urgent`: the capture skips it
   meanwhile (the alarm sound on a speaker doesn't: measured harmless, sirens.py);
-- every request is timed and kept (`CamState.log`): the panel shows success rates and durations;
+- every request's outcome and duration goes to the cameras' health (health.py, per minute), as do the capture's
+  slots not taken (private, skipped, missed); the panel's Camera health card shows them over time;
 - the latest image of each kind is kept in memory (`CamState.mem`): shared images and the panel's
   live images (`panel_image`) come from there.
 
@@ -42,7 +43,6 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections import deque
 from typing import Any, AsyncIterator, Iterable, Optional
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
@@ -54,7 +54,6 @@ from .const import (
     BACKOFF_AFTER,
     BACKOFF_BASE,
     BACKOFF_MAX,
-    CAMERA_LOG_SIZE,
     CAPTURE_GAP,
     CAPTURE_WINDOW,
     HD_LEAD,
@@ -88,7 +87,7 @@ class CamState:
         self.urgent = 0  # sirens / privacy / presets in progress: the capture leaves it alone
         self.fails = {k: 0 for k in KINDS}  # failures in a row
         self.backoff_until = {k: 0.0 for k in KINDS}  # epoch: the capture skips it until then
-        self.log: deque = deque(maxlen=CAMERA_LOG_SIZE)  # {"t", "kind", "s", "bytes", "error"}
+        self.last_error: Optional[dict] = None  # {"t", "kind", "error"} of the last failed request
         self.latest: dict[str, tuple[str, float]] = {}  # kind -> (path, epoch) of the last good image on disk
         self.mem: dict[str, tuple[bytes, float]] = {}  # kind -> (jpeg, epoch) of the last good image (panel)
         self.inflight: dict[str, Req] = {}  # kind -> the request running or waiting (others join it)
@@ -247,7 +246,7 @@ class CaptureMixin(VigieBase):
 
     async def _fetch_done(self, room: str, kind: str, secs: float, size: int, err: Optional[str]) -> None:
         st, now = self._cam(room), time.time()
-        st.log.append({"t": now, "kind": kind, "s": round(secs, 2), "bytes": size, "error": err})
+        self.health.request(room, kind, secs, err, now)
         self._count(room, kind, 0 if err is None else 1)
         fails = st.fails[kind]
         if err is None:
@@ -258,6 +257,7 @@ class CaptureMixin(VigieBase):
             _LOGGER.debug("vigie: %s %s image %.2f s, %d bytes", room, kind, secs, size)
             return
         st.fails[kind] = fails = fails + 1
+        st.last_error = {"t": now, "kind": kind, "error": err}
         _LOGGER.info("vigie: %s %s image failed after %.1f s (%d in a row): %s", room, kind, secs, fails, err)
         if fails >= BACKOFF_AFTER:
             st.backoff_until[kind] = now + min(BACKOFF_MAX, BACKOFF_BASE * 2 ** (fails - BACKOFF_AFTER))
@@ -478,6 +478,7 @@ class CaptureMixin(VigieBase):
         anchor = cap["anchor"][0]
         tz = dt_util.get_default_time_zone()
         write_fails = 0
+        retimed = False  # the slots were just re-timed: those passed weren't missed
         while self._capture is cap:
             if self.cfg.capture is not c:  # the Vigie tools panel changed the intervals
                 c = self.cfg.capture
@@ -489,18 +490,26 @@ class CaptureMixin(VigieBase):
                 anchor = seq
                 if k:  # the next check (`at`): an HD frame done by then, on a slot of the re-timed grid
                     slot, count = retime(now, at - HD_LEAD - j * HD_STAGGER, c.every, k)
+                    retimed = True
             if slot > now:
                 await asyncio.sleep(min(slot - now, c.every))  # wakes up for a new anchor too
                 continue
             kind = "hd" if k and count % k == k - 1 else "direct"
+            passed = 0
             while slot <= time.monotonic():  # a slow request skips slots, never bursts
                 slot += c.every
                 count += 1
+                passed += 1
+            if not retimed:
+                self.health.slot(room, "missed", time.time(), passed - 1)  # all but the one taken now
+            retimed = False
             if self._private(room):
                 self._count(room, "private")
+                self.health.slot(room, "private", time.time())
                 continue
             if self._leave_alone(st, kind):
                 self._count(room, "skipped")
+                self.health.slot(room, "skipped", time.time())
                 continue
             img = await self._fetch(room, kind)
             if not img or self._capture is not cap:
@@ -577,20 +586,11 @@ class CaptureMixin(VigieBase):
 
     # ------------------------------------------------------------------ panel
     def camera_summary(self, room: str) -> dict:
-        """Recent requests of this camera: per kind, count, successes, median/p95 duration, last error."""
+        """This camera's requests now: failures in a row and backoff per kind, the last error, its latest image,
+        whether the capture takes it. Over time: the cameras' health (health.py)."""
         st, now = self._cam(room), time.time()
-        out: dict[str, Any] = {"fails": dict(st.fails),
+        out: dict[str, Any] = {"fails": dict(st.fails), "last_error": st.last_error,
                                "backoff_until": {k: t for k, t in st.backoff_until.items() if t > now}}
-        for kind in KINDS:
-            recs = [r for r in st.log if r["kind"] == kind]
-            if not recs:
-                continue
-            ok = sorted(r["s"] for r in recs if r["error"] is None)
-            err = next((r for r in reversed(recs) if r["error"]), None)
-            out[kind] = {"n": len(recs), "ok": len(ok),
-                         "p50": ok[len(ok) // 2] if ok else None,
-                         "p95": ok[min(len(ok) - 1, int(len(ok) * 0.95))] if ok else None,
-                         "last_error": None if err is None else {"t": err["t"], "error": err["error"]}}
         latest = self._latest(room)
         out["live"] = None if latest is None else {"path": latest[0], "t": latest[1], "kind": latest[2]}
         cap = self._capture

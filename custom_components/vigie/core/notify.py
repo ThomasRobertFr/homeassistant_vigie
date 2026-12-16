@@ -15,9 +15,11 @@ Other fields pass as they are: `tag` (a later one replaces it), `image`, `action
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable, Optional
 
-__all__ = ["NOTIFY_LEVELS", "platform_data"]
+from .commands import Notify
+
+__all__ = ["NOTIFY_LEVELS", "platform_data", "armed_quiet", "incident_over"]
 
 NOTIFY_LEVELS = ("alarm", "important", "info", "low")
 
@@ -45,3 +47,31 @@ def platform_data(data: dict[str, Any], critical: bool = False) -> dict[str, Any
     if push:
         out["push"] = {**(out.get("push") or {}), **push}
     return out
+
+
+def armed_quiet(t: Callable[..., str], sounds_on: bool, silent: bool, visit: bool) -> Optional[Notify]:
+    """Arming away or vacation while the sirens won't sound (notifications.armed_quiet): sounds off, the
+    silent alarm, a visit going on. `t`: Config.t. None: they will sound."""
+    why = [t(k) for k, on in (("engine.quiet_sounds", not sounds_on), ("engine.quiet_visit", visit),
+                              ("engine.quiet_silent", silent and not visit)) if on]
+    if not why:
+        return None
+    text = ", ".join(why)
+    return Notify(t("engine.quiet_title"), t("engine.quiet_body", why=text), {"tag": "vigie_quiet", "level": "important"},
+                  "armed_quiet", {"why": text})
+
+
+def incident_over(t: Callable[..., str], ended: dict, zone_names: dict, summary: Optional[dict], label: str,
+                  folder_url: str) -> Notify:
+    """The trigger time is over, back to armed (notifications.incident_over): how long, the zones someone was seen
+    in, the last summary's likelihood (`label`: its words), the Drive folder (`folder_url`, "" none)."""
+    zones = ", ".join(zone_names.get(z, z) for z in ended.get("zones") or ())
+    minutes = int(ended.get("minutes") or 0)
+    likelihood = (summary or {}).get("likelihood")
+    title = t("engine.over_title", label=label) if label else t("engine.over_title_plain")
+    body = (t("engine.over_body", minutes=minutes, zones=zones) if zones
+            else t("engine.over_body_nobody", minutes=minutes)) + (t("engine.over_link") if folder_url else "")
+    data: dict[str, Any] = {"tag": "vigie_incident_over", "level": "important", "url": folder_url or "/vigie"}
+    return Notify(title, body, data, "incident_over",
+                  {"minutes": minutes, "zones": zones, "label": label, "likelihood": likelihood if likelihood is not None else 0.0,
+                   "folder": folder_url})

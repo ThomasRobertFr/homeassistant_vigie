@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from homeassistant.helpers.storage import Store
 
     from .capture import CamState
-    from .core import CaptureIndex, CodeCheck, LiveHub, Command, GroupGate, Config, Engine, Quiet, RoomCheck, SessionManager, Verdict, VisitorWatch
+    from .core import CamMetrics, HealthCache, CaptureIndex, CodeCheck, LiveHub, Command, GroupGate, Config, Engine, Quiet, RoomCheck, SessionManager, Verdict, VisitorWatch
     from .core.clients import Drive, VisionClient
     from .core.whatsapp import Waha
 
@@ -53,11 +53,15 @@ class VigieBase:
     _purging: bool
     _measuring: bool
     storage_stats: Optional[dict]
+    health: CamMetrics
+    _health_cache: HealthCache
+    _health_failing: bool
     _incident_files: dict[str, set[str]]
     _reports: dict[str, dict]
     _last_frame: dict[str, tuple[str, float]]
     _trusted_at: dict[str, float]
     _store: Store
+    events_feed: Any  # bus.py's EventFeed: the public events, the last ones kept
     vision: Optional[VisionClient]  # the vision model (None: none configured)
     drive: Optional[Drive]
     _upload_sem: asyncio.Semaphore
@@ -89,6 +93,7 @@ class VigieBase:
     _saved_visit: Optional[dict]  # the visit in the Store, for start() (Engine.resume_visit)
     visitor_watch: VisitorWatch
     _wa_end_asked: bool
+    _visit_endings_done: set[tuple[str, int]]
     _card_at: float
     wa_stats: dict
     waha: Optional[Waha]
@@ -108,7 +113,7 @@ class VigieBase:
             ...
 
         async def alarm_request(self, action: str, mode: Optional[str]=None, by: Optional[str]=None,
-                                reason: str="") -> None:
+                                reason: str="", how: str="") -> None:
             ...
 
         def _labels(self, sensors: Any) -> dict[str, str]:
@@ -182,7 +187,14 @@ class VigieBase:
                        rooms: Optional[Sequence[Optional[str]]]=None) -> None:
             ...
 
-        async def _notify(self, title: str, message: str, data: Optional[dict]=None) -> None:
+        async def _notify(self, title: str, message: str, data: Optional[dict]=None, kind: str="",
+                          fields: Optional[dict]=None) -> None:
+            ...
+
+        def _emit(self, etype: str, data: dict) -> None:
+            ...
+
+        def _fire_events(self) -> None:
             ...
 
         def vacation_alarm_changed(self, old: Optional[str], new: str) -> None:
@@ -244,6 +256,15 @@ class VigieBase:
             ...
 
         async def _say(self, speaker_key: str, text: str, volume: Optional[float]=None) -> None:
+            ...
+
+        async def _say_to_visitor(self, cmds: list) -> None:
+            ...
+
+        async def _safe(self, fn: Callable, cmd: Command, timeout: Optional[float]=None) -> None:
+            ...
+
+        async def _execute(self, cmd: Command) -> None:
             ...
 
         async def _siren_sound(self, key: str, purpose: str) -> None:

@@ -10,8 +10,9 @@ from typing import Optional, Union
 
 @dataclass(frozen=True)
 class Say:
-    speaker: str  # speaker key
-    text: str  # never muted (only sirens are)
+    speaker: str  # speaker key: a zone, or GARDEN_SPEAKER
+    text: str  # never muted by sounds off (only sirens are); a kind turned off is never sent (Config.say)
+    volume: Optional[float] = None  # the message's own (messages.<kind>.volume); None: each speaker's
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,7 @@ class CheckCameras:
 @dataclass(frozen=True)
 class TriggerAlarm:
     reason: str
+    zone: str = field(default="", compare=False)  # the zone that set it off, if one did (the garden watch)
 
 
 @dataclass(frozen=True)
@@ -94,6 +96,8 @@ class Notify:
     title: str
     message: str
     data: dict = field(default_factory=dict, hash=False, compare=False)
+    kind: str = ""  # its kind in core/messages.py's NOTIFY ("": a test's, always sent as it is)
+    fields: dict = field(default_factory=dict, hash=False, compare=False)  # the kind's placeholders' values
 
 
 @dataclass(frozen=True)
@@ -103,8 +107,7 @@ class ClearNotification:
 
 @dataclass(frozen=True)
 class Disarm:
-    pass
-
+    how: str = ""  # what asked for it (engine.how_<how>): home, notification…
 
 @dataclass(frozen=True)
 class ArmAway:
@@ -275,7 +278,7 @@ def drill_notify(n: Notify) -> Notify:
     data = {k: v for k, v in n.data.items() if k != "actions"}
     if data.get("tag"):
         data["tag"] = f"vigie_drill_{data['tag']}"
-    return Notify("🧪 " + n.title, n.message, data)
+    return Notify("🧪 " + n.title, n.message, data, n.kind, n.fields)
 
 
 class GroupGate:

@@ -207,7 +207,7 @@ def setup_view(cfg: Any, states: Mapping[str, Mapping[str, Any]], runtime: Optio
                       for e in cfg.arming.residents],
         "leave_after": cfg.arming.leave_after,
         "delays": {"exit": exit_, "entry": cfg.alarm.entry, "trigger_time": cfg.alarm.trigger_time,
-                   "warnings": [w.before for w in cfg.entry.warnings or () if w.before < cfg.alarm.entry]},  # those said
+                   "warnings": [w.before for w in (cfg.spoken("entry_warning").before if cfg.spoken("entry_warning").enabled else ()) if w.before < cfg.alarm.entry]},  # those said
         "night": {"at": cfg.night.at, "wake_at": cfg.night.wake_at, "zone": cfg.night.zone,
                   "sirens_for": cfg.night.sirens_for,  # the night alarm: once, these zones only, no sustain
                   "ringing": [z.key for z in cfg.zones.values()

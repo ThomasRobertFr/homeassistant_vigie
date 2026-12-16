@@ -93,7 +93,7 @@ class CloudMixin(VigieBase):
             await self._notify(self.cfg.t("journal.drive_upload_failed_title"),
                                self.cfg.t("journal.drive_upload_failed", failed=len(failed), total=len(files),
                                           file=os.path.basename(failed[0]), error=err),
-                               {"tag": "gdrive_upload_error", "level": "important"})
+                               {"tag": "gdrive_upload_error", "level": "important"}, "drive_failed", {"error": err})
 
     async def _upload_one(self, path: str, folder: str, sem: Optional[asyncio.Semaphore] = None,
                           name: Optional[str] = None) -> bool:

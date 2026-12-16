@@ -20,6 +20,7 @@ from homeassistant.util.yaml import Secrets
 
 from .core import document
 from .core.config import Config, ConfigError, parse_config
+from .core.messages import MessageError, migrate
 
 STORE_KEY = "vigie.config"
 STORE_VERSION = 1
@@ -39,6 +40,7 @@ class ConfigStore:
         self.saved_at: Optional[float] = None
         self.source = ""  # who saved the current version ("panel", "panel (YAML)"…)
         self.history: list[dict] = []  # older versions, newest first: {revision, saved_at, source, doc}
+        self.migrated = False  # the stored document was in an older shape (core/messages.py's migrate)
         self.startup_error = ""  # the configuration Vigie refused at startup ("": started)
         self.pending_restart: list[str] = []  # settings saved since the start that wait for a restart
         self.started_doc: dict = {}  # the document Vigie started with
@@ -51,6 +53,10 @@ class ConfigStore:
         if not data:
             return False
         self.doc = data.get("doc") or {}
+        try:  # an older shape (entry.warnings…) in the current one: the editor shows it, the next save writes it
+            self.doc, self.migrated = migrate(self.doc)
+        except MessageError:  # left as it is: the start reports the error
+            self.migrated = False
         self.revision = int(data.get("revision") or 0)
         self.saved_at = data.get("saved_at")
         self.source = data.get("source") or ""

@@ -4,7 +4,7 @@ persistence.
 - Events are grouped by arm session (disarmed -> arming / armed -> disarmed; a visit is a session of its
   own), kept `retention.keep` after their end, up to 5000 events each (traces dropped first).
   Outside-session actions (manual checks, tests, privacy) go to `system_events`.
-- Vigie's actions are also fired as `vigie_event` bus events and written to the logbook under "Vigie".
+- Vigie's actions are also written to the logbook under "Vigie" (the public events are bus.py's).
 - Camera events, in sessions and in each camera's `history`, get one of six statuses (core/sessions.py):
   human, likely_human, possible_human, pet, false_positive, trace (an evidence capture, where the LLM was
   skipped, is a trace). They keep the trigger (`why`), images, models, verdicts and call ids.
@@ -28,7 +28,6 @@ from homeassistant.helpers.event import async_call_later
 
 from .base import VigieBase
 from .const import (
-    EVENT_JOURNAL,
     HISTORY_SIZE,
     LLM_CALLS_SIZE,
     LOGBOOK_NAME,
@@ -43,8 +42,10 @@ from .core import (
     ARMING,
     DISARMED,
     FULL_AWAY,
+    PENDING,
     FULL_NIGHT,
     CameraLeds,
+    SirensOff,
     SirensOn,
     TRIGGERED,
     UNKNOWN_STATES,
@@ -74,10 +75,6 @@ class JournalMixin(VigieBase):
         if rooms:
             ev["rooms"] = [r for r in rooms if r]
         self.sessions.record_event(ev)
-        self.hass.bus.async_fire(
-            EVENT_JOURNAL,
-            {"t": ev["t"], "msg": message, "kind": "action", "session_id": ev.get("session_id")},
-        )
         self._save()
         await self.hass.services.async_call("logbook", "log", {"name": LOGBOOK_NAME, "message": message})
 
@@ -96,6 +93,7 @@ class JournalMixin(VigieBase):
             if isinstance(data.get(key), bool):
                 setattr(self, key, data[key])
         self.quiet = Quiet.load(data.get("quiet"))
+        self.events_feed.load(data.get("events"))
         self.engine.visitor = self.quiet.visit  # before any resume: a restart mid-visit stays a visit
         raw_visit = data.get("visit")
         self._saved_visit = (raw_visit if isinstance(raw_visit, dict) else {}) if self.quiet.visit else None
@@ -235,6 +233,7 @@ class JournalMixin(VigieBase):
             "visitor_wifi": {"owned": self.visitor_watch.owned, "blocked": self.visitor_watch.blocked},
             "wa_stats": self.wa_stats,
             "summary": self.last_summary,
+            "events": list(self.events_feed.recent),
             "incident": None if self.drill is not None else self.engine.incident_state(),  # a drill isn't resumed
             "drill": self.drill_state(),
             "alarm": self._alarm_to_save(),
@@ -250,6 +249,16 @@ class JournalMixin(VigieBase):
     def set_sounds(self, on: bool) -> None:
         self.sounds_on = on
         self._save(1)
+
+    async def switch_sounds(self, on: bool, source: str = "") -> None:
+        """Sounds on or off, journalled (the panel's switch, switch.vigie_sounds)."""
+        if self.sounds_on == on:
+            return
+        self.set_sounds(on)
+        await self._log(("🔊 sounds on: the sirens really sound" if on
+                         else "🔇 sounds off: the sirens are only logged and notified")
+                        + (f" ({source})" if source else ""), detail=False)
+        self.refresh()
 
     def set_camera_loud(self, loud: bool) -> None:
         """The camera speakers' alarm sound: loud or quiet, from the next play (a refresh, the next alarm)."""
@@ -293,7 +302,10 @@ class JournalMixin(VigieBase):
             return True
         was, was_visitor = self.quiet.silent, self.quiet.visit
         started = self.engine.visit_started
-        self.quiet = Quiet(mode=mode, until=until if on else None, chat=chat if on else "", asked=asked, ceiling=ceiling)
+        alarm_before = self.engine.state
+        keep = self.quiet.source if self.quiet.mode == mode else ""  # asked again: who started it stays
+        self.quiet = Quiet(mode=mode, until=until if on else None, chat=chat if on else "", asked=asked, ceiling=ceiling,
+                           source=(keep or source) if on else "")
         cmds: list = self.engine.set_visitor(visitor, exit_delay=exit_delay)
         # A visit is a span of the arm session going on (core.incident_spans), with its record
         self.sessions.set_visit(visitor, by=source, record=self.engine.visit_record)
@@ -328,7 +340,7 @@ class JournalMixin(VigieBase):
             what = t("journal.mode_what_visitor" if visitor else "journal.mode_what_silent")
             await self._notify(t("journal.mode_title_visitor" if visitor else "journal.mode_title_silent"),
                                t("journal.mode_body", end=end, source=f" ({source})" if source else "", what=what),
-                               data)
+                               data, "visit_started" if visitor else "silent_started", {"end": end, "source": source or ""})
         elif was_visitor:
             minutes = round((now - started) / 60) if started else None
             await self._notify(t("journal.visit_over_title"),
@@ -337,7 +349,21 @@ class JournalMixin(VigieBase):
                                  armed=t("journal.visit_over_exit" if self.engine.state == ARMING
                                          else "journal.visit_over_armed" if self.engine.state in ARMED_STATES
                                          else "journal.visit_over_disarmed")),
-                               {"tag": "vigie_silent"})
+                               {"tag": "vigie_silent"}, "visit_over", {"duration": _duration_txt(minutes)})
+        entry = [self.cfg.entry.zone]
+        if visitor and not was_visitor:
+            self._visit_endings_done = set()  # a new visit: its end said again
+            self._spawn(self._say_to_visitor(self.cfg.say("visit_start", entry, who=source or "")), "visit message")
+        elif was_visitor and not visitor and self.engine.state in (ARMING, *ARMED_STATES):
+            self._spawn(self._say_to_visitor(self.cfg.say("visit_over", entry)), "visit message")
+        if visitor and not was_visitor:
+            self._emit("visit_started", {"source": source or None, "until": until,
+                                         "stopped_alarm": alarm_before in (PENDING, TRIGGERED)})
+        elif was_visitor and not visitor:
+            self._emit("visit_ended", {"reason": source or None, "exit_delay": exit_delay,
+                                       "minutes": round((now - started) / 60) if started else None})
+        if on and not was and self.engine.sirens_on:  # silenced during the alarm: the sirens stop now
+            cmds.append(SirensOff())
         if not on:
             # What silent alarm held back while the engine says it should run (an alarm going on):
             # now, rather than at the next siren refresh. The mute switch still applies.
@@ -392,16 +418,6 @@ class JournalMixin(VigieBase):
         entry["burglary"] = bool(verdict.get("burglary")) if isinstance(verdict, dict) else False
         entry["status"] = self._status(entry)
         self.sessions.recompute(entry.get("session_id"))
-        self.hass.bus.async_fire(
-            EVENT_JOURNAL,
-            {
-                "t": entry["done"],
-                "kind": "camera",
-                "room": entry.get("room"),
-                "status": entry["status"],
-                "session_id": entry.get("session_id"),
-            },
-        )
         self._save()
         self.refresh()
         return entry
@@ -437,10 +453,6 @@ class JournalMixin(VigieBase):
         if touched is not None:
             if self.quiet.visit:  # a session opened during a visit (a restart): the visit goes on in it
                 self.sessions.set_visit(True, record=self.engine.visit_record)
-            self.hass.bus.async_fire(
-                EVENT_JOURNAL,
-                {"t": time.time(), "kind": "alarm", "state": new, "session_id": touched["id"]},
-            )
             self._save(1)
 
 

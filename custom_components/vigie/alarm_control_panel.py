@@ -96,9 +96,12 @@ async def _refuse(v: Any, res: CodeResult, what: str, user: Optional[str]) -> No
     await v._log(f"🔐 {what}: code {res.reason}" + (f" ({user})" if user else "")
                  + (" — every code locked for a while" if res.locked_until else ""), detail=False)
     if res.reason != "missing":
+        v._emit("code_refused", {"what": what, "reason": res.reason, "user": user, "locked": bool(res.locked_until)})
+    if res.reason != "missing":
         body = (v.cfg.t("journal.code_locked", what=what, n=MAX_FAILURES, seconds=LOCKOUT) if res.locked_until
                 else v.cfg.t("journal.code_refused", what=what))
-        await v._notify(v.cfg.t("journal.code_refused_title"), body, {"tag": "vigie_code", "level": "important"})
+        await v._notify(v.cfg.t("journal.code_refused_title"), body, {"tag": "vigie_code", "level": "important"},
+                        "code_refused", {"what": what})
     raise ServiceValidationError("Code locked, try again later" if res.reason == "locked" else "Wrong code")
 
 class VigieAlarm(AlarmControlPanelEntity):
@@ -176,7 +179,8 @@ class VigieAlarm(AlarmControlPanelEntity):
             if not await v.start_visit(f"🔑 {res.name}'s visitor code", res.name or "", until):
                 raise ServiceValidationError("The alarm is off: no visit needed")
             return
-        await v.alarm_request("disarm", by=res.name if res is not None else await self._user())
+        await v.alarm_request("disarm", by=res.name if res is not None else await self._user(),
+                              how="code" if res is not None else "")
 
     async def _arm(self, mode: str, code: str | None) -> None:
         """A code is needed to change mode, except from a steady armed state to away or vacation (more

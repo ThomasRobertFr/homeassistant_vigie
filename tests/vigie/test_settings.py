@@ -187,7 +187,6 @@ def test_every_list_edited_item_by_item_is_a_list_node():
     lists = {n.path for n in leaves() if n.widget == "list"}
     assert lists - set(_ITEMS) == {"vacation.scenarios"}  # a new list setting: give it an item in _ITEMS
     assert {c.key for c in node_at("alarm.codes").item.children} == {f.name for f in fields(C.AlarmCode)}
-    assert {c.key for c in node_at("entry.warnings").item.children} == {f.name for f in fields(C.EntryWarning)}
 
 
 def test_a_list_of_records_round_trips_through_the_form():
@@ -207,12 +206,13 @@ def test_a_list_of_records_round_trips_through_the_form():
 
 
 def test_a_list_of_values_round_trips_through_the_form():
-    models, backoff, warnings = node_at("gemini.strong"), node_at("triggered.check_backoff"), node_at("entry.warnings")
+    models, backoff = node_at("gemini.strong"), node_at("triggered.check_backoff")
+    warnings = node_at("messages").item.children[-1]  # messages.<kind>.before
     assert D.form_value(models, ["a", "b"]) == ["a", "b"]
     assert D.from_form(models, ["b", "", None, "a"]) == ["b", "a"]
     assert D.from_form(backoff, [10, "20"]) == [10, 20]
     assert D.from_form(node_at("notify.targets"), []) is None  # its default is the empty list: unset
-    assert D.from_form(warnings, []) == []  # no warning at all, not the built-in ones
+    assert D.from_form(warnings, []) is None  # left empty: the default (none at all: enabled: false)
     assert D.from_form(backoff, "[5, 10]") == [5, 10]  # a YAML box's text still works
 
 
@@ -293,12 +293,44 @@ def test_a_malformed_value_still_opens_in_the_editor():
 
 def test_dictionaries_are_edited_key_by_key():
     from vigie_core.lang import DEFAULT_MESSAGES
+    from vigie_core.messages import NOTIFY, SPOKEN
     msgs = node_at("messages")
-    assert msgs.widget == "dict" and msgs.info["keys"]["choices"] == list(DEFAULT_MESSAGES["en"])
+    assert msgs.widget == "dict" and msgs.info["keys"]["choices"] == list(SPOKEN)
     assert set(DEFAULT_MESSAGES["fr"]) == set(DEFAULT_MESSAGES["en"])  # one list of keys for both languages
-    assert D.form_value(msgs, {"intrusion": "Out!"}) == {"intrusion": "Out!"}
-    assert D.from_form(msgs, {"intrusion": "Out!", "welcome": None, "": "x"}) == {"intrusion": "Out!"}
+    assert set(SPOKEN) <= set(DEFAULT_MESSAGES["en"])  # every kind has its default text
+    # a text alone is written bare, and stays so
+    assert D.form_value(msgs, {"intrusion": "Out!"}) == {"intrusion": {"text": "Out!", D.SHORT: True}}
+    assert D.from_form(msgs, D.form_value(msgs, {"intrusion": "Out!"})) == {"intrusion": "Out!"}
+    assert D.from_form(msgs, {"intrusion": {"text": "Out!", "enabled": None, "speakers": None, "volume": None,
+                                            "before": None}, "welcome": None, "": "x"}) == {"intrusion": {"text": "Out!"}}
+    doc = {"entry_warning": {"before": [65, {"before": 35, "text": "Thirty."}]}, "armed": {"enabled": True}}
+    assert D.from_form(msgs, D.form_value(msgs, doc)) == doc
+    # as the panel reads a row back: every key, the unset lists empty -> left out (else they'd be refused or
+    # turn the warnings off)
+    typed = {"intrusion": {"enabled": None, "text": "Out!", "speakers": [], "volume": None, "before": [], D.SHORT: True},
+             "entry_warning": {"enabled": None, "text": None, "speakers": [], "volume": None,
+                               "before": [{"before": 65, "text": None, D.SHORT: True}, {"before": 35, "text": "Thirty."}]}}
+    assert D.from_form(msgs, typed) == {"intrusion": "Out!", "entry_warning": {"before": [65, {"before": 35, "text": "Thirty."}]}}
+    notes = node_at("notifications")
+    assert notes.widget == "dict" and notes.info["keys"]["choices"] == list(NOTIFY)
+    doc = {"summary": {"enabled": False}, "changes_seen": {"level": "low", "targets": ["notify.a"]}}
+    assert D.from_form(notes, D.form_value(notes, doc)) == doc
+    typed = {"summary": {"enabled": False, "title": None, "message": None, "targets": [], "level": None, "before": []}}
+    assert D.from_form(notes, typed) == {"summary": {"enabled": False}}
     assert D.from_form(msgs, {}) is None  # none left: unset
+    # the messages and notifications editor (www/js/messages.js): its own table over the same values, with the
+    # catalogue as data, and what it sends back (a bare time marked short, a text edited off its short form)
+    assert msgs.info["editor"] == "messages" and notes.info["editor"] == "notifications"
+    for node, kinds in ((msgs, SPOKEN), (notes, NOTIFY)):
+        cat = node.info["keys"]
+        assert set(cat["kinds"]) == set(kinds) and sorted(k for _, ks in cat["groups"] for k in ks) == sorted(kinds)
+    assert msgs.info["keys"]["kinds"]["garden_warning"]["to"] == "garden" and "level" in notes.info["keys"]["kinds"]["summary"]
+    sent = {"intrusion": {"text": "Out now!"}, "visit_ending": {"speakers": ["living"], "volume": 0.6, "before": [
+        {"before": 900, D.SHORT: True}, {"before": 300, D.SHORT: True}]}, "armed": {"enabled": True}}
+    doc = D.from_form(msgs, sent)
+    assert doc == {"intrusion": {"text": "Out now!"}, "visit_ending": {"speakers": ["living"], "volume": 0.6, "before": [900, 300]},
+                   "armed": {"enabled": True}}
+    E.parse_config({**RAW, "messages": doc, "notifications": D.from_form(notes, {"summary": {"level": "info", "targets": ["notify.a"]}})})
     opts = node_at("tts.options")
     assert D.from_form(opts, D.form_value(opts, {"voice": "orus", "speed": 1.2})) == {"voice": "orus", "speed": 1.2}
     assert D.from_form(opts, {"speed": "1.5"}) == {"speed": 1.5}  # a value read as YAML

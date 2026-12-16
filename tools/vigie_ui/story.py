@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 import sys
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Optional
 
 VIGIE = Path(__file__).resolve().parents[2] / "custom_components" / "vigie"
 sys.path.insert(0, str(VIGIE))
@@ -21,12 +21,13 @@ from core.sessions import SessionManager, is_recording  # noqa: E402
 
 class Story:
     def __init__(self, sessions: list[dict], loose: list[dict], system: list[dict], calls: list[dict],
-                 prompts: dict[str, str]):
+                 prompts: dict[str, str], vigie_events: Optional[list[dict]] = None):
         self.sessions = sessions  # [{id, started, ended, mode, …, events: [...]}], oldest first
         self.loose = loose  # door events (each has `room`)
         self.system = system  # the journal's System tab
         self.calls = calls  # the vision model's calls (Monitoring tab, an event's "calls")
         self.prompts = prompts  # prompt id -> text
+        self.vigie_events = vigie_events or []  # the public events (vigie_event), each stamped `t`: Monitoring tab
 
     def events(self) -> Iterable[dict]:
         """Every event: the sessions', the door events, the system ones."""

@@ -354,10 +354,16 @@ class IncidentMixin(VigieBase):
                                     "calls": ctx.get("calls", []),
                                     "pictures": [dataclasses.asdict(p) for p in picked]})
         await self._log(f"🧠 summary ({res.model}, burglary {res.likelihood:.0%}): {res.text}", detail=False)
+        if not test:
+            self._emit("summary", {"likelihood": res.likelihood, "text": res.text, "image": media_url(key.path)})
         await self._notify(("🧪 " if test else "") + self.cfg.t("journal.summary_title", label=likelihood_label(res.likelihood, self.cfg.language),
                                                                likelihood=res.likelihood), res.text,
                            {"tag": "vigie_summary", "image": media_url(key.path), "url": "/vigie",
-                            "level": "alarm" if res.likelihood >= 0.4 else "important"})
+                            **({"actions": self.engine.alarm_buttons()} if not test and self.engine.state == TRIGGERED
+                               else {}),
+                            "level": "alarm" if res.likelihood >= 0.4 else "important"}, "" if test else "summary",
+                           {"label": likelihood_label(res.likelihood, self.cfg.language), "likelihood": res.likelihood,
+                            "text": res.text})
         if not test and self.engine.group_started:  # the alert groups, once told (if allowed: Vigie.handle)
             await self.handle([GroupPost(summary_text(res.likelihood, res.text, self.cfg.language), tuple(tuple(x) for x in self.last_summary["group_images"]),
                                          kind="summary", incident=self.engine.group_incident or "")])

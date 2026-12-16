@@ -59,13 +59,18 @@ def kinds(cmds):
     return [type(c).__name__ for c in cmds]
 
 
+def seen(cmds):
+    """Without the person_seen message and its intrusion timer (said once per zone)."""
+    return [c for c in cmds if not isinstance(c, E.Say) and not (isinstance(c, E.StartTimer) and c.name == E.T_MESSAGE)]
+
+
 # ----------------------------------------------------------------------- config
 
 def test_config_defaults():
     cfg = E.parse_config(RAW)
     assert cfg.sounds.chime.zigbee == {"melody": 1, "volume": "low", "duration": 1}
     assert cfg.sounds.chime.speaker is None and cfg.sounds.chime.siren is None  # neither chimes
-    assert [w.before for w in cfg.entry.warnings] == [60, 30]
+    assert [w.before for w in cfg.spoken("entry_warning").before] == [60, 30]
     assert cfg.label(WINDOW) == "Kitchen window"
     assert cfg.message("night_door", label="Door X") == "Door X open, night alarm."
 
@@ -109,10 +114,18 @@ def test_config_defaults():
     # one way to read a number: whole numbers, no booleans, bounds declared with each key
     (lambda r: r["entry"].update({"warning_before": 30}), "entry.warning_before: replaced by entry.warnings"),
     (lambda r: r["entry"].update({"warnings": [{"before": 30}]}), r"entry.warnings\[0\].message"),
-    (lambda r: r["entry"].update({"warnings": [{"before": 0, "message": "x"}]}), r"entry.warnings\[0\].before"),
+    (lambda r: r["entry"].update({"warnings": [{"before": 0, "message": "x"}]}), r"entry_warning.before\[0\].before"),
     (lambda r: r["entry"].update({"warnings": [{"before": 30, "message": "a"}, {"before": 30, "message": "b"}]}),
-     "same `before`"),
+     "the same time twice"),
     (lambda r: r["entry"].update({"warnings": {"before": 30}}), "entry.warnings: a list"),
+    (lambda r: r.update({"messages": {"intrusion": "{zone} intrusion"}}), r"messages.intrusion.text: unknown placeholder"),
+    (lambda r: r.update({"messages": {"hello": "x"}}), "messages: unknown kind"),
+    (lambda r: r.update({"messages": {"intrusion": {"before": [10]}}}), "messages.intrusion: unknown key"),
+    (lambda r: r.update({"messages": {"intrusion": {"speakers": ["attic"]}}}), "is not a zone with speakers"),
+    (lambda r: r.update({"messages": {"intrusion": {"volume": 2}}}), "volume: a number from 0 to 1"),
+    (lambda r: r.update({"notifications": {"summary": {"level": "loud"}}}), "summary.level: one of"),
+    (lambda r: r.update({"notifications": {"summary": {"targets": ["light.x"]}}}), "summary.targets"),
+    (lambda r: r.update({"notifications": {"summary": {"title": "{oops}"}}}), "unknown placeholder"),
     (lambda r: r.update({"triggered": {"siren_refresh": 0}}), "triggered.siren_refresh: must be >= 1"),
     (lambda r: r.update({"tts": {"entity": "tts.test", "timeout": float("inf")}}), "tts.timeout: expected a number"),
     (lambda r: r["zones"]["living"]["speakers"][0].update({"volume": 60}), r"speakers\[0\]\.volume: must be between 0 and 1"),
@@ -160,7 +173,7 @@ def test_main_door_away_courtesy(eng):
     arm(eng)
     out = pending(eng, [MAIN], delay=120)
     assert isinstance(out[0], E.Notify) and "Front door" in out[0].message
-    assert out[1] == E.Say("living", eng.cfg.message("welcome"))
+    assert out[1] == E.Say("living", eng.cfg.message("welcome", seconds_left=eng.cfg.alarm.entry))
     assert out[2] == E.Chime("living")
     assert out[3] == E.StartTimer(E.T_WARNING_PREFIX + "1", 60)  # the default warnings: 60 s, then 30 s before the end
     assert out[4] == E.StartTimer(E.T_WARNING_PREFIX + "2", 90)
@@ -171,8 +184,7 @@ def test_default_warnings_say_the_languages_texts(eng):
     pending(eng, [MAIN])
     assert eng.timer_fired(E.T_WARNING_PREFIX + "1") == [E.Say("living", "One minute left before the siren."), E.Chime("living")]
     assert eng.timer_fired(E.T_WARNING_PREFIX + "2") == [E.Say("living", "Thirty seconds left before the siren."), E.Chime("living")]
-    assert eng.cfg.message("entry_warning_1") == "One minute left before the siren."  # the Tests tab's key
-    assert "last60" not in eng.cfg.messages
+    assert eng.cfg.sample_messages()["entry_warning.60"] == "One minute left before the siren."  # the Tests tab's key
     # a countdown shorter than a warning's `before`: that warning isn't scheduled
     out = pending(eng, [MAIN], delay=45)
     assert [c.name for c in out if isinstance(c, E.StartTimer)] == [E.T_WARNING_PREFIX + "2"]
@@ -183,7 +195,7 @@ def test_warnings_from_the_list():
     raw["entry"]["warnings"] = [{"before": 20, "message": "Last call."}, {"before": 90, "message": "Ninety."},
                                 {"before": 45, "message": "Forty-five."}]
     e = E.Engine(E.parse_config(raw))
-    assert [w.before for w in e.cfg.entry.warnings] == [90, 45, 20]  # latest first
+    assert [w.before for w in e.cfg.spoken("entry_warning").before] == [90, 45, 20]  # latest first
     arm(e)
     timers = [c for c in pending(e, [MAIN], delay=120) if isinstance(c, E.StartTimer)]
     assert [(c.name, c.seconds) for c in timers] == [(E.T_WARNING_PREFIX + "1", 30), (E.T_WARNING_PREFIX + "2", 75), (E.T_WARNING_PREFIX + "3", 100)]
@@ -222,7 +234,7 @@ def test_presence_pending_away_welcome_too(eng):
     arm(eng)
     out = pending(eng, [PRESENCE])
     assert kinds(out) == ["Notify", "Say", "Chime", "StartTimer", "StartTimer"]
-    assert out[1] == E.Say("living", eng.cfg.message("welcome"))
+    assert out[1] == E.Say("living", eng.cfg.message("welcome", seconds_left=eng.cfg.alarm.entry))
 
 
 def test_vacation_behaves_like_away(eng):
@@ -274,7 +286,7 @@ def test_disarm_after_pending_away(eng):
 def test_plain_disarm_only_stops(eng):
     arm(eng)
     out = eng.alarm_changed(E.ARMED_AWAY, E.DISARMED, {})
-    assert kinds(out) == ["SirensOff"] + ["CancelTimer"] * 11  # 2: the sirens' lost timers
+    assert kinds(out) == ["SirensOff"] + ["CancelTimer"] * 11 + ["Notify"]  # 2: the sirens' lost timers; who disarmed
 
 
 def test_disarm_night_no_message(eng):
@@ -427,8 +439,8 @@ def test_alarm_config_defaults():
     ({"sounds": {"alarm": {"zigbee": {"duration": 120}}}, "triggered": {"siren_refresh": 60}, "night": {"zone": "bedroom", "sirens_for": 180}},
      "night.sirens_for"),
     ({"blinds": "switch.blinds"}, "not a cover"),
-    ({"messages": {"intrusoin": "x"}}, "unknown key"),
-    ({"messages": {"intrusion": "Intrus dans {room}"}}, "messages.intrusion: bad placeholder"),
+    ({"messages": {"intrusoin": "x"}}, "unknown kind"),
+    ({"messages": {"intrusion": "Intrus dans {room}"}}, "messages.intrusion.text: unknown placeholder"),
     ({"messages": {"night_door": "{label ouverte"}}, "messages.night_door"),
 ])
 def test_alarm_config_errors(patch, match):
@@ -535,7 +547,7 @@ def test_human_seen_sustains(eng2, clk):
     trigger(eng2)
     clk.t += 200
     out = eng2.human_seen(["living"], "une personne")
-    assert kinds(out) == ["Notify"]  # sirens still on: no re-send
+    assert kinds(seen(out)) == ["Notify"]  # sirens still on: no re-send
     for _ in range(8):  # 200 + 240 = 440 s after the trigger, 240 s after the sign
         assert E.SirensOff() not in tick(eng2, clk, 30)
     assert tick(eng2, clk, 60)[0] == E.SirensOff()
@@ -553,16 +565,20 @@ def test_human_seen_restarts_sirens(eng2, clk):
 def test_human_notification_each_round_per_room_with_its_picture(eng2, clk):
     trigger(eng2)
     out = eng2.human_seen(["living"], "living : un homme", image="/media/cameras/x/living.jpg")
-    assert kinds(out) == ["Notify"] and out[0].title.endswith("living")
+    assert kinds(seen(out)) == ["Notify"] and out[0].title.endswith("living")
     assert out[0].data["image"] == "/media/cameras/x/living.jpg" and out[0].message == "living : un homme"
     clk.t += 10
     assert eng2.human_seen(["living"]) == []  # same round
     out2 = eng2.human_seen(["bedroom"])  # another room: its own notification
-    assert kinds(out2) == ["Notify"] and out2[0].title.endswith("bedroom")
+    assert kinds(seen(out2)) == ["Notify"] and out2[0].title.endswith("bedroom")
     clk.t += 20  # 30 s: the next round
     out3 = eng2.human_seen(["living"])
-    assert kinds(out3) == ["Notify"]
+    assert kinds(seen(out3)) == ["Notify"]
     assert len({out[0].data["tag"], out2[0].data["tag"], out3[0].data["tag"]}) == 3  # they pile up on the phone
+    # said once per zone and incident, on every speaker, instead of the next intrusion message
+    assert [c.text for c in out if isinstance(c, E.Say)] == ["Person seen: Living. The pictures have been sent."] * 2
+    assert E.StartTimer(E.T_MESSAGE, eng2.cfg.triggered.message_every) in out
+    assert not any(isinstance(c, E.Say) for c in out3)
 
 
 def test_human_notification_same_without_summaries(clk):
@@ -570,14 +586,14 @@ def test_human_notification_same_without_summaries(clk):
     raw["summary"] = {"every": 0}
     eng = E.Engine(E.parse_config(raw), clock=clk)
     trigger(eng)
-    assert kinds(eng.human_seen(["living"])) == ["Notify"]
+    assert kinds(seen(eng.human_seen(["living"]))) == ["Notify"]
     clk.t += 30
-    assert kinds(eng.human_seen(["living"])) == ["Notify"]
+    assert kinds(seen(eng.human_seen(["living"]))) == ["Notify"]
 
 
 def test_human_notification_rounds_restart_with_a_new_incident(eng2, clk):
     trigger(eng2)
-    assert kinds(eng2.human_seen(["living"])) == ["Notify"]
+    assert kinds(seen(eng2.human_seen(["living"]))) == ["Notify"]
     eng2.alarm_changed(E.TRIGGERED, E.DISARMED, {})
     assert eng2.human_notified == {}
 
@@ -962,6 +978,22 @@ def test_siren_blip_is_ignored(eng3, clk):
     assert eng3.timer_fired(E.SIREN_LOST_PREFIX + "living") == []
 
 
+def test_siren_reachable_counts_unknown_as_up():
+    assert [E.siren_reachable(s) for s in ("unavailable", "unknown", "off", "on", None)] == [False, True, True, True,
+                                                                                            None]
+
+
+def test_siren_restart_gap_is_not_a_loss(eng3, clk):
+    """An HA restart while armed: unavailable, unknown a second later, off ~40 s later: no alert."""
+    arm(eng3)
+    for state in ("unavailable", "unknown"):
+        eng3.siren_link("living", bool(E.siren_reachable(state)))
+        clk.t += 1
+    clk.t += 60
+    assert eng3.timer_fired(E.SIREN_LOST_PREFIX + "living") == [] and eng3.sirens_lost == set()
+    assert eng3.siren_link("living", bool(E.siren_reachable("off"))) == []
+
+
 def test_siren_lost_while_triggered_is_strong_sign(eng3, clk):
     trigger(eng3)
     eng3.siren_link("bedroom", False)
@@ -1086,16 +1118,28 @@ def test_countdown_cleared_when_triggered(eng):
     assert out[0] == E.ClearNotification(E.COUNTDOWN_TAG)
 
 
-def test_plain_disarm_sends_no_notification(eng):
+def test_plain_disarm_from_away_says_who_and_how(eng):
     arm(eng)
-    out = eng.alarm_changed(E.ARMED_AWAY, E.DISARMED, {})
-    assert not any(isinstance(c, E.Notify) for c in out)
+    out = eng.disarm("Alice", "code")
+    notes = [c for c in out if isinstance(c, E.Notify)]
+    assert [(n.kind, n.message, n.data["tag"]) for n in notes] == [("disarmed", "Alarm disarmed by Alice (code).",
+                                                                   "vigie_disarmed")]
+    assert "level" not in notes[0].data  # info: nothing happened
+    arm(eng, E.ARMED_NIGHT)  # night: someone is home, nothing to tell
+    assert not any(isinstance(c, E.Notify) for c in eng.disarm("Alice", "code"))
+    arm(eng)
+    pending(eng, [MAIN])
+    n = next(c for c in eng.request(E.Disarm("notification"), by="Vigie") if isinstance(c, E.Notify))
+    assert n.message == "Alarm disarmed (the notification's button)." and n.data["level"] == "important"
+    arm(eng)
+    n = next(c for c in eng.disarm("Bob (WhatsApp)", "whatsapp") if isinstance(c, E.Notify))
+    assert n.message == "Alarm disarmed by Bob (WhatsApp)."  # how already said
 
 
 def test_button_disarm(eng):
     arm(eng)
     pending(eng, [MAIN])
-    assert eng.notification_action(E.ACTION_DISARM) == [E.Disarm()]
+    assert eng.notification_action(E.ACTION_DISARM) == [E.Disarm("notification")]
 
 
 def test_button_disarm_when_already_disarmed(eng):
@@ -1592,12 +1636,12 @@ def test_arrival_disarms_any_armed_state(engE):
     engE.person_changed("not_home")
     pending(engE, [MAIN])
     out = engE.person_changed("home")
-    assert E.Disarm() in out
+    assert E.Disarm("home") in out
 
 
 def test_arrival_when_disarmed(engE):
     engE.person_changed("not_home")
-    assert E.Disarm() not in engE.person_changed("home")
+    assert not any(isinstance(c, E.Disarm) for c in engE.person_changed("home"))
 
 
 def test_night_time_arms_home_only_if_home_and_disarmed(engE):
@@ -1628,7 +1672,7 @@ def test_privacy_off_when_arming_night(engE):
 def test_privacy_on_when_disarmed(engE):
     arm(engE)
     out = engE.alarm_changed(E.ARMED_AWAY, E.DISARMED, {})
-    assert out[-1] == E.Privacy(on=True)
+    assert E.Privacy(on=True) in out
 
 
 def test_no_privacy_change_back_from_pending(engE):
@@ -1690,7 +1734,7 @@ def test_zone_sirens_and_speakers_are_lists():
     e = E.Engine(cfg)
     arm(e)
     out = pending(e, [MAIN])
-    assert E.Say("living", cfg.message("welcome")) in out and E.Chime("living") in out and E.Chime("living_2") in out
+    assert E.Say("living", cfg.message("welcome", seconds_left=cfg.alarm.entry)) in out and E.Chime("living") in out and E.Chime("living_2") in out
 
 
 def test_zone_without_camera():
@@ -1740,7 +1784,7 @@ def test_human_seen_ignores_other_incident(eng2, clk):
     trigger(eng2)
     assert eng2.human_seen(["living"], "x", incident="test_20261124_220000") == []
     assert eng2.human_seen(["living"], "x", incident="incident_old") == []
-    assert kinds(eng2.human_seen(["living"], "x", incident=eng2.incident)) == ["Notify"]
+    assert kinds(seen(eng2.human_seen(["living"], "x", incident=eng2.incident))) == ["Notify"]
 
 
 def test_room_check_prompt():

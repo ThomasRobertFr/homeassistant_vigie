@@ -109,16 +109,19 @@
 
   <section data-pane="monitor" hidden>
   <h2>Metrics &amp; monitoring</h2>
-  <div class="grid">
-    <div class="card"><h3>Engine</h3><div id="s-engine"></div></div>
-    <div class="card"><h3>Cloud today</h3><div id="s-cloud"></div>
+  <div class="mon-grid">
+    <div class="card" id="c-engine"><h3>Engine</h3><div id="s-engine"></div></div>
+    <div class="card" id="c-health"><div id="cam-health"><div class="h-head"><h3>Camera health</h3></div></div></div>
+    <div class="card" id="c-cloud"><h3>Cloud today</h3><div id="s-cloud"></div>
       <div id="c-wa" hidden style="margin-top:6px"><div class="small"><b>WhatsApp</b></div><div id="s-wa"></div></div></div>
-    <div class="card"><h3>Cameras <span class="muted small">image requests: ok/total · median (p95)</span></h3><table id="cam-stats"></table></div>
     <div class="card" id="c-storage"><h3>Storage <span class="muted small">by retention category · measured hourly</span></h3><div id="s-storage"></div></div>
+    <div class="card" id="c-events"><h3>Events <span class="muted small">vigie_event, newest first · <a class="zlink" href="https://www.thomas-robert.fr/ha/vigie/automations/" target="_blank" rel="noopener">what they carry</a></span>
+      <button id="vevents-load" class="mon-reload" title="Reload the list"><span data-ic="refresh"></span></button></h3>
+      <div class="calls mon-list" id="vevents"><span class="muted small">loading…</span></div></div>
+    <div class="card" id="c-calls"><h3>LLM calls <span class="muted small">what was sent and what came back, newest first</span>
+      <button id="calls-load" class="mon-reload" title="Reload the list"><span data-ic="refresh"></span></button></h3>
+      <div class="calls mon-list" id="calls"><span class="muted small">loading…</span></div></div>
   </div>
-  <h3 class="sub">LLM calls <span class="muted small">every call: what was sent (prompt, images) and what came back · newest first</span>
-    <button id="calls-load" title="Reload the list"><span data-ic="refresh"></span></button></h3>
-  <div class="card calls" id="calls"><span class="muted small">loading…</span></div>
   </section>
 
   <section data-pane="tests" hidden>
@@ -236,11 +239,14 @@
 <!-- include js/pinchzoom.js -->
 <!-- include js/clicks.js -->
 <!-- include js/metrics.js -->
+<!-- include js/health.js -->
 <!-- include js/settings.js -->
 <!-- include js/config.js -->
+<!-- include js/messages.js -->
 <!-- include js/setup.js -->
 <!-- include js/tests.js -->
 <!-- include js/llm_calls.js -->
+<!-- include js/vigie_events.js -->
 <!-- include js/boot.js -->
 </script>
 </body>

@@ -12,8 +12,9 @@ Vigie is a Home Assistant custom integration: an alarm (`alarm_control_panel.vig
 | Sounds off, silent alarm, visits, rehearsal, presence simulation | [docs/modes.md](docs/modes.md) |
 | Every setting of the configuration | [docs/configuration.md](docs/configuration.md) |
 | WhatsApp, the panel, cards, entities, services | [docs/whatsapp.md](docs/whatsapp.md), [docs/panel.md](docs/panel.md) |
+| The events and entities users' automations rely on (an API: add, never rename) | [docs/automations.md](docs/automations.md), `core/events.py` |
 | External services (vision model, Drive, WAHA, Google) | [docs/setup.md](docs/setup.md) |
-| How one part works inside | **the docstring of its module**: `capture.py` and `core/camqueue.py` (camera images), `sirens.py`, `cloud.py` and `core/clients.py` (vision model, Drive), `incident.py`, `journal.py`, `purge.py` and `core/retention.py`, `vigie.py` (the filters, command execution)… |
+| How one part works inside | **the docstring of its module**: `capture.py` and `core/camqueue.py` (camera images), `sirens.py`, `cloud.py` and `core/clients.py` (vision model, Drive), `incident.py`, `journal.py`, `purge.py` and `core/retention.py`, `health.py` and `core/cam_metrics.py` (the cameras' health), `vigie.py` (the filters, command execution)… |
 
 ## Rules
 
@@ -33,7 +34,8 @@ When a change alters behaviour, update the page that describes it in the same ch
 | A new or changed setting | `core/config.py` (with its `help`; `core/schema.py` for a key a parser reads by hand), then [docs/configuration.md](docs/configuration.md) |
 | What an event does, a delay, a notification | [docs/how-it-works.md](docs/how-it-works.md); the README's "How it works" block if it shows it |
 | A mode, visits, the rehearsal | [docs/modes.md](docs/modes.md) |
-| A service, an entity, a card, the panel | [docs/panel.md](docs/panel.md) |
+| A service, an entity, a card, the panel | [docs/panel.md](docs/panel.md); [docs/automations.md](docs/automations.md) if automations use it |
+| A public event or a field of one | `core/events.py` (`EVENT_TYPES`), [docs/automations.md](docs/automations.md) |
 | A new effect or issue code in `core/setup.py` (the Overview tab) | its words in `www/js/setup.js` (`EFFECT`, `ISSUE`); `test_setup` fails otherwise |
 | How a module works inside | its docstring |
 | A headline feature | the root `README.md` (in the public clone) |

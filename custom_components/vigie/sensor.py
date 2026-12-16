@@ -1,4 +1,9 @@
-"""sensor.vigie_level: the deterrence level (0 quiet, 1 countdown, 2 garden, 3 alarm)."""
+"""Vigie sensors.
+
+- sensor.vigie_level: the deterrence level (0 quiet, 1 countdown, 2 garden, 3 alarm).
+- sensor.vigie_burglary_likelihood: the last incident summary's burglary likelihood (%), while its incident runs;
+  attributes `text`, `image`, `at`, `incident`.
+"""
 
 from __future__ import annotations
 
@@ -8,12 +13,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .util import VigieEntity, iso
+from .util import VigieEntity, iso, media_url
 
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
-    async_add_entities([LevelSensor(hass.data[DOMAIN])])
+    vigie = hass.data[DOMAIN]
+    async_add_entities([LevelSensor(vigie), LikelihoodSensor(vigie)])
 
 
 class LevelSensor(VigieEntity, SensorEntity):
@@ -39,3 +45,23 @@ class LevelSensor(VigieEntity, SensorEntity):
             "internet_up": snap["internet_up"],
             "sounds_on": self._vigie.sounds_on,
         }
+
+
+class LikelihoodSensor(VigieEntity, SensorEntity):
+    _attr_unique_id = "vigie_burglary_likelihood"
+    _attr_icon = "mdi:robber"
+    _attr_native_unit_of_measurement = "%"
+
+    def __init__(self, vigie) -> None:
+        super().__init__(vigie)
+        self.entity_id = "sensor.vigie_burglary_likelihood"
+        self._attr_name = vigie.cfg.t("entities.likelihood")
+
+    def _read(self) -> None:
+        v = self._vigie
+        last = v.last_summary or {}
+        running = bool(last) and v.engine.capture is not None and last.get("incident") == v.engine.capture
+        self._attr_native_value = round(float(last["likelihood"]) * 100) if running else None
+        self._attr_extra_state_attributes = (
+            {"text": last.get("text"), "image": media_url(last.get("image") or ""), "at": iso(last.get("t")),
+             "incident": last.get("incident")} if running else {})

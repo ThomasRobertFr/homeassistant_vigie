@@ -16,6 +16,8 @@
   :root {  /* derived, so they follow the theme */
     --soft: color-mix(in srgb, var(--text) 7%, var(--panel));
     --soft2: color-mix(in srgb, var(--text) 12%, var(--panel));
+    --off: color-mix(in srgb, var(--text) 30%, var(--panel));  /* HA's disabled colour inside HA (applyTheme) */
+    --ping: #ff6f22;  /* a camera's ping down: HA's deep orange (applyTheme) */
     --tint: color-mix(in srgb, var(--accent) 16%, var(--panel));
   }
   * { box-sizing: border-box; }
@@ -116,6 +118,58 @@
   .cf-entry > summary::-webkit-details-marker { display: none; }
   .cf-entry > summary > .mdi { transition: transform .15s; } .cf-entry[open] > summary > .mdi { transform: rotate(90deg); }
   .cf-entry > .cf-part { margin-top: 8px; }
+  /* the messages and notifications editor (messages.js): a row per kind, opened in place */
+  .mg-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 2px; }
+  .mg-grp { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 12px 6px 4px; }
+  .mg-row { display: grid; grid-template-columns: 46px 160px minmax(0, 1fr) auto 18px; gap: 10px; align-items: center;
+    padding: 5px 6px; border-radius: 12px; cursor: pointer; }
+  .mg-row:hover, .mg-row.open { background: var(--soft); }
+  .mg-row.open { border-radius: 12px 12px 0 0; }
+  .mg-row.bad { box-shadow: inset 3px 0 0 var(--bad); }
+  .mg-row.off :is(code, .mg-txt) { opacity: .5; }
+  .mg-row code { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
+  .mg-row.dirty code::after { content: "●"; color: var(--accent); margin-left: 5px; font-size: 11px; }
+  .mg-txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mg-def { color: var(--muted); }
+  .mg-own::before { content: "●"; color: var(--accent); font-size: 9px; margin-right: 6px; vertical-align: 2px; }
+  .mg-tags { display: flex; gap: 4px; justify-content: flex-end; }
+  .mg-tag { font-size: 11.5px; border-radius: var(--r-chip); padding: 1px 8px; border: 1px dashed var(--line); color: var(--muted); white-space: nowrap; }
+  .mg-tag.own { border-color: transparent; background: var(--tint); color: var(--accent); }
+  .mg-tag.alarm { border-color: transparent; background: color-mix(in srgb, var(--bad) 14%, var(--panel)); color: var(--bad); }
+  .mg-tag.important { border-color: transparent; background: color-mix(in srgb, var(--warn) 17%, var(--panel)); color: var(--warn); }
+  .mg-lock { color: var(--muted); display: inline-flex; padding-left: 8px; } .mg-lock .mdi { width: 18px; height: 18px; }
+  .mg-chev .mdi { width: 18px; height: 18px; color: var(--muted); transition: transform .15s; display: block; }
+  .mg-row.open .mg-chev .mdi { transform: rotate(90deg); }
+  .mg-edit { background: var(--soft); border-radius: 0 0 12px 12px; padding: 4px 14px 12px 62px; margin-bottom: 6px;
+    display: flex; flex-direction: column; gap: 10px; }
+  .mg-help, .mg-under { color: var(--muted); font-size: 12.5px; }
+  .mg-under { margin-top: 3px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .mg-f { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; align-items: start; }
+  .mg-f > span { color: var(--muted); padding-top: 6px; }
+  .mg-f :is(textarea, input) { font: inherit; padding: 5px 9px; border-radius: 8px; box-sizing: border-box;
+    border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); background: var(--panel); color: var(--text); }
+  .mg-f :is(textarea, input)::placeholder { color: var(--muted); font-style: italic; }
+  .mg-f textarea, .mg-f input[type=text] { width: min(100%, 640px); } .mg-f textarea { resize: vertical; }
+  .mg-f input[type=number] { width: 140px; }
+  .mg-under a { color: var(--accent); }
+  .mg-ph { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; border: 0; border-radius: 6px; padding: 1px 6px;
+    background: var(--panel); color: var(--accent); cursor: pointer; }
+  .mg-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .mg-chip { font-size: 13px; padding: 3px 12px; border: 1px solid var(--line); background: var(--panel); }
+  .mg-chip[aria-pressed="true"] { background: var(--tint); color: var(--accent); border-color: transparent; }
+  .mg-chip.dflt[aria-pressed="true"] { background: transparent; border: 1px dashed var(--muted); color: var(--muted); }
+  .mg-chip:disabled { opacity: .45; cursor: default; }
+  .mg-sec { display: inline-flex; align-items: center; gap: 2px; border-radius: var(--r-chip); padding: 2px 4px 2px 10px; background: var(--panel); }
+  .mg-sec button { border: 0; background: none; color: var(--muted); padding: 0 2px; line-height: 0; }
+  .mg-sec button:disabled { opacity: .35; } .mg-sec .mdi { width: 14px; height: 14px; }
+  .mg-foot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+  .mg-foot code { background: var(--panel); padding: 2px 8px; border-radius: 6px; color: var(--text); word-break: break-all; }
+  @media (max-width: 760px) {
+    .mg-row { grid-template-columns: 46px minmax(0, 1fr) 18px; }
+    .mg-row .mg-txt, .mg-row .mg-tags { grid-column: 2; } .mg-row .mg-tags { justify-content: flex-start; flex-wrap: wrap; }
+    .mg-row .mg-chev { grid-column: 3; grid-row: 1; }
+    .mg-edit { padding-left: 14px; } .mg-f { grid-template-columns: 1fr; gap: 2px; }
+  }
   textarea.mono, #cfg-yaml { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
   #cfg-yaml { width: 100%; height: calc(100vh - 220px); min-height: 400px; tab-size: 2; white-space: pre; }
   .sess.more .ico { background: none; }
@@ -123,6 +177,66 @@
   main { padding: 6px 16px 48px; max-width: 1400px; margin: 0 auto; }
   h2 { font-size: 17px; font-weight: 600; margin: 22px 4px 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
+  /* Monitoring: 2 x 3, Engine and Camera health, Cloud today and Storage, Events and LLM calls; the two cards of a row
+     stretch to the same height; the lists scroll inside their card. One column on narrow screens. */
+  .mon-grid { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch;
+    grid-template-areas: "eng health" "cloud storage" "events calls"; }
+  #c-engine { grid-area: eng; } #c-health { grid-area: health; } #c-cloud { grid-area: cloud; } #c-storage { grid-area: storage; }
+  #c-events { grid-area: events; } #c-calls { grid-area: calls; }
+  .mon-grid .mon-reload { margin-left: auto; }
+  .mon-grid .mon-list { max-height: 560px; overflow-y: auto; }
+  @media (max-width: 800px) { .mon-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "health" "eng" "cloud" "storage" "events" "calls"; } }
+  /* Camera health (health.js): a strip per camera (runs of the same state merged), a cursor shared by every strip,
+     the moment under it (or pinned) in the panel below, the period's worst moments. Colours: the theme's (HA's success,
+     warning, error and disabled colours). */
+  .h-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 2px; }
+  .h-head h3 { margin: 0; }
+  .h-head .hint { margin-left: auto; }
+  .h-row { margin: 10px 0 0; }
+  /* the camera's name on its strip's start (the pointer passes through it) */
+  .h-label { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); color: var(--text);
+    font-size: 11.5px; font-weight: 600; line-height: 16px; white-space: nowrap; pointer-events: none; }
+  /* a strip: its bars (segments, clipped to rounded ends), the ping-down band on top, the hovered and pinned bar's
+     boxes around it (not clipped: they glow), and under it a ruler with a tick between every two bars (--n bars) */
+  .h-strip { position: relative; height: 24px; cursor: crosshair; }
+  .h-bars { position: absolute; inset: 0; display: flex; border-radius: 4px; overflow: hidden; background: var(--soft2); }
+  .h-bars > .h-seg { height: 100%; }
+  .h-down { position: absolute; top: 0; height: 5px; background: var(--ping); pointer-events: none; }
+  .h-ruler { height: 4px; margin-top: 2px;
+    background: repeating-linear-gradient(to right, color-mix(in srgb, var(--text) 35%, transparent) 0 1px, transparent 1px calc(100% / var(--n))); }
+  .h-cur, .h-pin { position: absolute; top: -2px; bottom: -2px; border-radius: 3px; pointer-events: none; }
+  .h-pin { box-shadow: 0 0 0 2px var(--accent); }
+  .h-cur { box-shadow: 0 0 0 2px var(--accent), 0 0 10px 3px color-mix(in srgb, var(--accent) 60%, transparent);
+    background: color-mix(in srgb, var(--panel) 15%, transparent); }
+  .h-axis { position: relative; height: 15px; margin-top: 3px; }
+  .h-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
+  .h-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+  .h-ok { background: var(--ok); } .h-warn { background: var(--warn); } .h-off { background: var(--off); }
+  /* failed requests: the error colour lightened, as is, darkened, by their share; the same hue in either theme */
+  .h-bad1 { background: color-mix(in srgb, var(--bad) 45%, #fff); }
+  .h-bad2 { background: var(--bad); }
+  .h-bad3 { background: color-mix(in srgb, var(--bad) 65%, #000); }
+  .h-ping { background: var(--ping); }
+  .h-nd { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 30%, transparent) 0 2px, transparent 2px 7px); }
+  .h-idle { background: var(--soft2); }
+  /* the details: one row per camera always there, each two lines high, the header one line high with its buttons
+     kept in place (hidden, not removed): its height never changes as the pointer moves */
+  .h-det, .h-worst { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .h-det table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .h-det td { padding: 3px 4px; vertical-align: top; color: var(--muted); line-height: 20px; }
+  .h-det td > div { height: 40px; overflow: hidden; }  /* two lines, filled or not */
+  .h-det td:first-child { color: var(--text); }
+  .h-det .bad { color: var(--bad); }
+  .h-det .nw { white-space: nowrap; }
+  .h-det .pill.sm { display: inline-block; height: 18px; box-sizing: border-box; font-size: 11px; line-height: 16px;
+    padding: 1px 8px; vertical-align: middle; }  /* fits its 20 px line, whatever the font */
+  .h-dhead { display: flex; align-items: center; gap: 8px; height: 28px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; }
+  .h-dhead .h-btns { margin-left: auto; display: flex; gap: 6px; }
+  .h-dhead .h-btns[hidden] { display: flex; visibility: hidden; }
+  .h-dhead button { padding: 2px 10px; }
+  .h-wm { display: flex; gap: 8px; align-items: baseline; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
+  .h-wm:hover { background: var(--soft2); }
+  .h-wm .h-sw { flex: none; align-self: center; }
   .card { background: var(--panel); border: 0; border-radius: var(--r-card); padding: 14px 16px; }
   .card h3 { font-size: 15px; margin: 0 0 8px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
   .big { font-size: 20px; font-weight: 600; }
@@ -171,13 +285,13 @@
   .cam h3 { margin: 14px 0 0; padding: 0 6px; min-height: 24px; font-size: 16px; }
   .cam h3 .emo { color: var(--muted); display: inline-flex; }
   .cam h3 .emo .mdi { width: 20px; height: 20px; }
-  .cam h3 .name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; min-width: 0; }
-  .cam h3 .name small { font-size: 12px; font-weight: 400; color: var(--muted); }
-  .cam h3 .name small:empty { display: none; }
+  /* the room's name on one line, up to the status: a long one fades out under it */
+  .cam h3 .name { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden;
+    mask-image: linear-gradient(to left, transparent, #000 24px); -webkit-mask-image: linear-gradient(to left, transparent, #000 24px); }
   .cambox { background: var(--panel); border-radius: var(--r-card); display: flex; flex-direction: column; }
   .cam h3 .down { color: var(--bad); font-weight: 600; }
   /* Status on the right of the heading: camera (ping), siren, doors and windows; each an icon and its dot(s). */
-  .cam h3 .status { margin-left: auto; display: inline-flex; align-items: center; gap: 16px; padding-right: 6px; }
+  .cam h3 .status { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 16px; padding-right: 6px; }
   .cam h3 .grp { display: inline-flex; align-items: center; gap: 5px; color: var(--text); }
   .cam h3 .grp > svg { width: 16px; height: 16px; flex: none; }
   .cam h3 .grp > .dot { width: 11px; height: 11px; }
@@ -257,6 +371,8 @@
     background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 16%, transparent) 0 2px, transparent 2px 6px); }
   .tl .capcur { position: absolute; top: 1px; bottom: 1px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--accent); pointer-events: none; }
   /* the zone's presence sensors (a camera's own detection, a PIR…): a key point per pulse, among the events, under them */
+  /* the camera's health (health.js): where requests failed (red), slots were skipped or missed (amber), the ping was down */
+  .tl .hl { position: absolute; bottom: 0; height: 3px; border-radius: 1px; opacity: .85; }
   :is(.tl, .ptrack) .mk { position: absolute; bottom: 0; height: 13px; width: 7px; margin-left: -3px; cursor: pointer; }
   :is(.tl, .ptrack) .mk::before { content: ""; position: absolute; left: 2px; bottom: 0; width: 3px; height: 6px; border-radius: 2px 2px 0 0;
     background: color-mix(in srgb, var(--text) 10%, transparent); }  /* faint: where pulses pile up, they add up to a brighter patch */
@@ -357,9 +473,10 @@
   #p-pb:empty { display: none; }
   .when .ds { display: none; }
   @media (max-width: 700px) {
-    /* Phones: the header on one line (no help; play stays there), sync and speed in the period card's title
-       line (moved there by placePlayback), the period's text compact (short day, no duration) */
-    header { gap: 6px; padding: 8px 10px; flex-wrap: nowrap; }
+    /* Phones: the header compact, on a second line when its pills need one (no help; play stays there), sync
+       and speed in the period card's title line (moved there by placePlayback), the period's text compact
+       (short day, no duration) */
+    header { gap: 6px 5px; padding: 8px 10px; }
     header .pill.ico-only { padding: 5px 8px; }
     #h-help { display: none; }
     .phead { gap: 6px; flex-wrap: nowrap; }

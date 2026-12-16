@@ -65,12 +65,14 @@ from .core.whatsapp import (
     waha_health,
 )
 from .core import visit_end
+from .core.messages import Timing, timings_due
 
 _LOGGER = logging.getLogger(__name__)
 
 T_SILENT_END = "wa_silent_end"
 T_SILENT_REMIND = "wa_silent_remind"
 REMIND_BEFORE = 600  # s
+T_VISIT_ENDING = "visit_ending_"  # + say_<n> / notify_<n>: messages / notifications.visit_ending.before[n - 1]
 POSTPONE = 600  # s: the silent alarm / visitor mode doesn't end while the alarm is pending or going off
 
 
@@ -122,6 +124,7 @@ class WhatsAppMixin(VigieBase):
         self._wa_lock = asyncio.Lock()  # one post at a time: the group gets them in order
         self._wa_disarmed_by: Optional[tuple[str, float]] = None  # (name, when): the group's "désarmée par"
         self._wa_end_asked = False  # "fin" during an alarm: visitor mode ends with it (quietly postponed)
+        self._visit_endings_done: set[tuple[str, int]] = set()  # (say/notify, before) said or sent this visit
         self._wa_checked_at = 0.0  # monotonic: the last health check (a failed send asks for one, rate-limited)
         if self.waha is not None:
             webhook.async_register(self.hass, "vigie", "Vigie WhatsApp", wa.webhook_id, self._wa_webhook,
@@ -179,10 +182,10 @@ class WhatsAppMixin(VigieBase):
         if not ok and (was_ok is not False or manual or daily):
             await self._log(f"⚠️ WhatsApp: {text}", detail=False)
             await self._notify(self.cfg.t("whatsapp.down_title"), self.cfg.t("whatsapp.down", text=text),
-                               {"level": "important"})
+                               {"level": "important"}, "whatsapp_down", {"text": text})
         elif ok and (was_ok is False or manual):
             await self._log("✅ WhatsApp: connected", detail=False)
-            await self._notify(self.cfg.t("whatsapp.up_title"), self.cfg.t("whatsapp.up"))
+            await self._notify(self.cfg.t("whatsapp.up_title"), self.cfg.t("whatsapp.up"), None, "whatsapp_up")
         return ok
 
     async def _chat_infos(self) -> list[dict]:
@@ -344,7 +347,7 @@ class WhatsAppMixin(VigieBase):
         # The message above comes from Vigie's own number: the Business app sees it as sent by itself and never
         # wakes. This reminder's tap opens the app (Android package com.whatsapp.w4b).
         await self._notify(self.cfg.t("whatsapp.keepalive_title"), self.cfg.t("whatsapp.keepalive_phone"),
-                           {"url": "app://com.whatsapp.w4b", "tag": "wa_business_keepalive"})
+                           {"url": "app://com.whatsapp.w4b", "tag": "wa_business_keepalive"}, "whatsapp_keepalive")
 
     async def whatsapp_test(self, which: str) -> None:
         """One test message to every chat of a kind (alert, visitor, test)."""
@@ -450,12 +453,14 @@ class WhatsAppMixin(VigieBase):
                 self._postpone_silent(60)
                 await reply(self.cfg.t("whatsapp.mode_end_with_alarm", word=self._mode_word()))
                 await self._notify("💬 WhatsApp", self.cfg.t("whatsapp.mode_end_with_alarm_notify", name=name,
-                                                             word=self._mode_word()))
+                                                             word=self._mode_word()), None, "whatsapp_visit",
+                                   {"name": name})
                 return
             word = self._mode_word()
             await self.set_quiet(QUIET_OFF, exit_delay=self.quiet.visit, source=f"WhatsApp, {name}")
             await reply(self.cfg.t("whatsapp.mode_over", Word=word.capitalize()))
-            await self._notify("💬 WhatsApp", self.cfg.t("whatsapp.mode_over_notify", name=name, word=word))
+            await self._notify("💬 WhatsApp", self.cfg.t("whatsapp.mode_over_notify", name=name, word=word), None,
+                               "whatsapp_visit", {"name": name})
 
     def _mode_word(self) -> str:
         """'mode visiteur' or 'mode alarme silencieuse', for the texts."""
@@ -475,17 +480,16 @@ class WhatsAppMixin(VigieBase):
         group_answers = self._group_allowed()  # the groups' own "✅ Alarme désarmée" will say who
         self._wa_disarmed_by = (name, time.time()) if group_answers else None
         await self._log(f"🔓 disarmed from WhatsApp by {name}", detail=False)
-        await self._notify(self.cfg.t("whatsapp.disarm_notify_title"), self.cfg.t("whatsapp.disarm_notify", name=name),
-                           {"level": "important"})
-        try:
-            await self.alarm_request("disarm", by=f"{name} (WhatsApp)")
+        try:  # the disarmed notification says who (by) and how
+            await self.alarm_request("disarm", by=f"{name} (WhatsApp)", how="whatsapp")
         except Exception as err:  # noqa: BLE001 - told to the person who asked
             _LOGGER.error("vigie: WhatsApp disarm failed: %s", err)
         if not await _wait_state(self.hass, VIGIE_ALARM, "disarmed", 10):
             self._wa_disarmed_by = None
             await reply(self.cfg.t("whatsapp.disarm_failed"))
             await self._notify(self.cfg.t("whatsapp.disarm_failed_title"),
-                               self.cfg.t("whatsapp.disarm_failed_notify", name=name), {"level": "important"})
+                               self.cfg.t("whatsapp.disarm_failed_notify", name=name), {"level": "important"},
+                               "whatsapp_disarm_failed", {"name": name})
         elif not group_answers:  # a countdown, or the incident's posts held: answer here
             await reply(disarmed_text(self.cfg, name))
 
@@ -500,12 +504,20 @@ class WhatsAppMixin(VigieBase):
         """(Re)arm the end and reminder timers from `silent_until` (also after a restart). Every change
         of the end comes through here: binary_sensor.vigie_silent_alarm is refreshed."""
         self.refresh()
-        for name in (T_SILENT_END, T_SILENT_REMIND):
+        for name in (T_SILENT_END, T_SILENT_REMIND, *[n for n in self._timers if n.startswith(T_VISIT_ENDING)]):
             self._cancel(name)
         until = self.quiet.until
         if until is None:
             return
         left = until - time.time()
+        if self.quiet.visit:  # its end said in the house and sent (messages / notifications.visit_ending.before)
+            spoken, note = self.cfg.spoken("visit_ending"), self.cfg.notifications["visit_ending"]
+            for what, timings in (("say", spoken.before if spoken.enabled else ()),
+                                  ("notify", note.before if note.enabled else ())):
+                done = {b for w, b in self._visit_endings_done if w == what}  # once per visit, even extended
+                for i, timing, wait in timings_due(timings, left, done):
+                    name = f"{T_VISIT_ENDING}{what}_{i}"
+                    self._timers[name] = async_call_later(self.hass, wait, self._visit_ending_cb(name, timing, what))
 
         @callback
         def _end(_now: Any) -> None:
@@ -523,6 +535,31 @@ class WhatsAppMixin(VigieBase):
         self._timers[T_SILENT_END] = async_call_later(self.hass, max(1.0, left), _end)
         if left > REMIND_BEFORE + 300:
             self._timers[T_SILENT_REMIND] = async_call_later(self.hass, left - REMIND_BEFORE, _remind)
+
+    def _visit_ending_cb(self, name: str, timing: Timing, what: str) -> Any:
+        @callback
+        def _fired(_now: Any) -> None:
+            self._timers.pop(name, None)
+            self._spawn(self._visit_ending(timing, what), "visit ending")
+        return _fired
+
+    async def _visit_ending(self, timing: Timing, what: str) -> None:
+        """A visit's end is near: said in the entry zone, or sent (`what`), with the time left."""
+        until = self.quiet.until
+        if not self.quiet.visit or until is None:
+            return
+        self._visit_endings_done.add((what, timing.before))
+        left = max(0.0, until - time.time())
+        cfg, minutes = self.cfg, round(left / 60)
+        if what == "say":
+            text = cfg.timing_message("visit_ending", timing, left)
+            await self._say_to_visitor(cfg.say("visit_ending", [cfg.entry.zone], text=text))
+            return
+        fields = {"seconds_left": int(left), "minutes_left": minutes, "until": _hhmm(until)}
+        message = (timing.text.format(**fields) if timing.text
+                   else cfg.t("journal.visit_ending", minutes_left=minutes))
+        await self._notify(cfg.t("journal.visit_ending_title", until=_hhmm(until)), message,
+                           {"tag": "vigie_visit_ending"}, "visit_ending", fields)
 
     async def _visit_expired(self, chat: str) -> None:
         """A visit's planned end came (core/visit.py): later if someone moved since (at most its ceiling),
@@ -576,14 +613,15 @@ class WhatsAppMixin(VigieBase):
             await self._wa_send(chat, self.cfg.t("whatsapp.mode_postponed", word=word,
                                                    until=_hhmm(self.quiet.until)))
             await self._notify(self.cfg.t("whatsapp.mode_postponed_title", Word=word.capitalize()),
-                               self.cfg.t("whatsapp.mode_postponed_notify"), {"level": "important"})
+                               self.cfg.t("whatsapp.mode_postponed_notify"), {"level": "important"}, "whatsapp_visit")
             return
         asked, self._wa_end_asked = self._wa_end_asked, False
         word = self._mode_word().capitalize()
         await self.set_quiet(QUIET_OFF)
         await self._wa_send(chat, self.cfg.t("whatsapp.mode_over", Word=word))
         await self._notify(self.cfg.t("whatsapp.mode_over_title", Word=word),
-                           self.cfg.t("whatsapp.mode_over_asked" if asked else "whatsapp.mode_over_timeout"))
+                           self.cfg.t("whatsapp.mode_over_asked" if asked else "whatsapp.mode_over_timeout"), None,
+                           "whatsapp_visit")
 
 
 TILE = (1080, 608)  # one picture of a mosaic: phone width, 16:9 like the cameras' frames

@@ -262,7 +262,8 @@ def test_disarm_during_countdown(eng, clk):
     assert eng.state == E.DISARMED and eng.deadline is None
     assert E.CancelTimer(E.T_ENTRY) in out
     assert eng.alarm_attributes() == {"arm_mode": None, "delay": None, "expires_at": None, "open_sensors": None,
-                                      "bypassed_sensors": None, "changed_by": "Guest"}
+                                      "bypassed_sensors": None, "changed_by": "Guest",
+                                      "trigger_reason": None, "trigger_zone": None}
     assert fire(eng, E.T_ENTRY) == []  # a late timer does nothing
 
 

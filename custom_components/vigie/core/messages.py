@@ -1,0 +1,481 @@
+"""The catalogue of what Vigie says and sends, and the configuration's `messages:` and `notifications:` sections.
+
+Vigie keeps a fixed catalogue: every spoken message kind (SPOKEN) and every phone notification kind (NOTIFY).
+A house turns a kind on or off (`enabled`), rewords it, routes it, and sets its level or volume; it never adds
+one (that is an automation on Vigie's events). Every kind can be turned off: a kind marked `locked` would refuse
+`enabled: false`, and none is.
+
+`messages:` {kind: text, or {enabled, text, speakers, volume, before}}: `speakers` are zone keys (or "garden")
+whose speakers say it instead of the default ones; `before` (timed kinds only: something with an end) is when
+to say it, a list of seconds before the end, or of {before, text} for a text of its own.
+
+`notifications:` {kind: {enabled, title, message, targets, level, before}}: `title`/`message` replace the
+default texts (str.format templates, with the kind's placeholders); `targets` replaces notify.targets for this
+kind; `level` replaces the level Vigie gives it.
+
+A text's placeholders are the kind's, checked at parsing (an unknown one is refused). `migrate` turns an older
+configuration into this shape (a plain string stays the text; entry.warnings becomes messages.entry_warning)."""
+
+from __future__ import annotations
+
+import copy
+import string
+from dataclasses import dataclass, field
+from typing import Any, Optional
+
+from .lang import DEFAULT_MESSAGES
+
+__all__ = ["SPOKEN", "NOTIFY", "LEVELS", "SPEAKERS_DEFAULT", "SPOKEN_GROUPS", "NOTIFY_GROUPS", "Spoken", "Timing", "NotifySetting", "NotifyOut", "MessageError",
+           "parse_messages", "parse_notifications", "migrate", "timing_text", "timings_due", "apply_notify", "all_targets",
+           "SPEAKER_GARDEN"]
+
+LEVELS = ("alarm", "important", "info", "low")
+# where a spoken kind is said when its `speakers` is unset: the entry zone, the night zone, every zone with
+# speakers, the garden warning's, the entry zone or the night zone at night, every zone or the night zone at
+# night, the speaker the Tests tab picks
+SPEAKERS_DEFAULT = ("entry", "night", "all", "garden", "entry_night", "all_night", "picked")
+SPEAKER_GARDEN = "garden"  # the garden warning's speakers (garden.speakers), as a `speakers` entry
+
+
+class MessageError(ValueError):
+    """An invalid `messages:` or `notifications:` entry (config.py turns it into a ConfigError)."""
+
+
+@dataclass(frozen=True)
+class SpokenKind:
+    key: str
+    where: str  # where it is said by default, in words (the docs)
+    help: str
+    to: str = "entry"  # the same for the panel: one of SPEAKERS_DEFAULT
+    locked: bool = False  # can't be turned off (none is)
+    enabled: bool = True
+    placeholders: tuple = ()
+    timed: bool = False  # takes `before`
+    before: tuple = ()  # the default `before`, seconds, latest first
+
+
+@dataclass(frozen=True)
+class NotifyKind:
+    key: str
+    help: str
+    level: str = "info"  # the level Vigie gives it (some kinds vary: the highest)
+    locked: bool = False  # can't be turned off (none is)
+    enabled: bool = True
+    placeholders: tuple = ()
+    timed: bool = False
+    before: tuple = ()
+
+
+_LEFT = ("seconds_left", "minutes_left")
+
+SPOKEN: dict[str, SpokenKind] = {k.key: k for k in (
+    SpokenKind("welcome", "the entry zone", "A countdown starts while away.", placeholders=("seconds_left",)),
+    SpokenKind("entry_warning", "the entry zone", "Before the end of an away countdown, with the entry chime.",
+               placeholders=_LEFT, timed=True, before=(60, 30)),
+    SpokenKind("disarmed", "the entry zone", "Disarmed after a countdown or an alarm while away.",
+               placeholders=("who",)),
+    SpokenKind("night_door", "the night zone", "A contact opens at night (the countdown).", "night",
+               placeholders=("label",)),
+    SpokenKind("intrusion", "every zone's speakers", "The alarm going off while away, again every "
+               "triggered.message_every.", "all"),
+    SpokenKind("night_intrusion", "the night zone", "The alarm going off at night, once.", "night"),
+    SpokenKind("lights_off", "every zone's speakers", "A light switched on during an away alarm (turned off again).",
+               "all"),
+    SpokenKind("garden_warning", "the garden's speakers", "The garden watch's first level.", "garden"),
+    SpokenKind("garden_night", "the night zone", "Someone still in the garden at night.", "night"),
+    SpokenKind("arming", "the entry zone", "The exit delay starts; with `before`, also again before its end.",
+               placeholders=_LEFT, timed=True),
+    SpokenKind("open_at_arming", "the entry zone, or the night zone at night",
+               "Arming with contacts open: they are ignored until disarmed.", "entry_night", placeholders=("labels",)),
+    SpokenKind("armed", "the entry zone", "The exit delay is over: armed away.", enabled=False),
+    SpokenKind("night_armed", "the night zone", "Night mode armed.", "night", enabled=False),
+    SpokenKind("visit_start", "the entry zone", "A visit starts.", placeholders=("who",)),
+    SpokenKind("visit_ending", "the entry zone", "Before the end of a visit that has an end.",
+               placeholders=_LEFT, timed=True, before=(300, 120)),
+    SpokenKind("visit_over", "the entry zone", "A visit ends while the alarm is on."),
+    SpokenKind("person_seen", "every zone's speakers", "The alarm going off while away: someone seen in a zone "
+               "for the first time (instead of the next intrusion message).", "all", placeholders=("zone",)),
+    SpokenKind("tamper", "every zone's speakers, the night zone at night",
+               "The alarm going off: a watched camera or siren goes offline.", "all_night", placeholders=("name",)),
+    SpokenKind("test", "the speaker picked", "The Tests tab's test message.", "picked"),
+)}
+
+NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
+    # the alarm itself
+    NotifyKind("countdown", "A countdown starts, with its Disarm (and at night I'm leaving) buttons.", "alarm",
+               placeholders=("labels", "seconds")),
+    NotifyKind("triggered", "The alarm goes off.", "alarm", placeholders=("reason",)),
+    NotifyKind("resume", "Home Assistant restarted during an alarm.", "alarm"),
+    NotifyKind("person_detected", "The person check (or a trusted sensor) confirms someone.", "alarm",
+               placeholders=("zone",)),
+    NotifyKind("person_seen", "A camera check round sees someone during the alarm.", "alarm",
+               placeholders=("zone", "description")),
+    NotifyKind("no_image", "A detection the camera gave no image for: not checked.", "important",
+               placeholders=("zone", "state")),
+    NotifyKind("llm_unavailable", "A detection the vision model couldn't check.", "important",
+               placeholders=("zone", "state")),
+    NotifyKind("armed_quiet", "Armed away or vacation while the sirens won't sound: sounds off, silent alarm or a "
+               "visit.", "important", placeholders=("why",)),
+    # tampering
+    NotifyKind("camera_lost", "A watched camera stops answering.", "important",
+               placeholders=("name", "seconds")),
+    NotifyKind("siren_lost", "A watched siren becomes unreachable.", "important",
+               placeholders=("name", "seconds")),
+    NotifyKind("internet_lost", "The internet is down while armed.", "important",
+               placeholders=("seconds",)),
+    NotifyKind("camera_back", "A lost camera answers again.", placeholders=("name",)),
+    NotifyKind("siren_back", "A lost siren is reachable again.", placeholders=("name",)),
+    NotifyKind("cameras_down", "Cameras unreachable at arming.", placeholders=("zones",)),
+    NotifyKind("sirens_down", "Sirens unreachable at arming.", placeholders=("sirens",)),
+    # the alarm going off
+    NotifyKind("changes_seen", "A camera check sees signs of a burglary.", placeholders=("zones", "changes")),
+    NotifyKind("summary", "The incident summary, with its likelihood.", "alarm",
+               placeholders=("label", "likelihood", "text")),
+    NotifyKind("sirens_stopped", "The sirens stop: no sign of anyone for a while.", placeholders=("minutes",)),
+    NotifyKind("sirens_restarted", "A sign turns the sirens back on.", "alarm", placeholders=("what",)),
+    NotifyKind("incident_over", "The trigger time is over: back to armed, with what was seen and the Drive link.",
+               "important", placeholders=("minutes", "zones", "label", "likelihood", "folder")),
+    # arming and disarming
+    NotifyKind("armed", "Armed: the mode, and what was bypassed.", "low", enabled=False,
+               placeholders=("mode", "labels")),
+    NotifyKind("bypassed", "Armed with contacts open: ignored until disarmed.", placeholders=("labels",)),
+    NotifyKind("leaving", "The countdown's I'm leaving button: armed away.", placeholders=("seconds",)),
+    NotifyKind("disarmed", "Disarmed from away or vacation: who and how.", placeholders=("who", "how")),
+    NotifyKind("code_refused", "A wrong alarm code (and the lock after too many).", "important",
+               placeholders=("what",)),
+    NotifyKind("muted", "Sounds off: a siren that would have sounded.", "low", placeholders=("what",)),
+    # visits and the silent alarm
+    NotifyKind("visit_started", "A visit starts.", placeholders=("end", "source")),
+    NotifyKind("visit_person", "Someone seen during a visit (recorded, no alert).", enabled=False,
+               placeholders=("zone",)),
+    NotifyKind("visit_ending", "A visit ends soon.", enabled=False, placeholders=(*_LEFT, "until"), timed=True,
+               before=(300,)),
+    NotifyKind("visit_over", "A visit is over.", placeholders=("duration",)),
+    NotifyKind("silent_started", "The silent alarm is turned on.", placeholders=("end", "source")),
+    # the garden
+    NotifyKind("garden", "Someone in the garden while armed: the first level.", "important", placeholders=("what",)),
+    NotifyKind("garden_still", "Still someone in the garden: the outdoor siren.", "important",
+               placeholders=("minutes",)),
+    NotifyKind("garden_clear", "Nobody left in the garden: the watch is over."),
+    # services
+    NotifyKind("drive_failed", "Pictures failed to upload to Drive.", "important", placeholders=("error",)),
+    NotifyKind("whatsapp_down", "Vigie's WhatsApp is down.", "important", placeholders=("text",)),
+    NotifyKind("whatsapp_up", "Vigie's WhatsApp is back."),
+    NotifyKind("whatsapp_keepalive", "The weekly reminder to open WhatsApp Business."),
+    NotifyKind("whatsapp_disarm_failed", "A disarm asked from WhatsApp failed.", "important", placeholders=("name",)),
+    NotifyKind("whatsapp_visit", "A visit or silent alarm ended or extended from WhatsApp.", placeholders=("name",)),
+)}
+
+# The kinds by subject, in the order the panel lists them (each kind in one group).
+SPOKEN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Arming and the countdown", ("arming", "open_at_arming", "armed", "welcome", "entry_warning", "disarmed")),
+    ("Night", ("night_armed", "night_door", "night_intrusion")),
+    ("The alarm going off", ("intrusion", "person_seen", "lights_off", "tamper")),
+    ("Visits", ("visit_start", "visit_ending", "visit_over")),
+    ("Garden", ("garden_warning", "garden_night")),
+    ("Tests", ("test",)),
+)
+NOTIFY_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("The alarm itself", ("countdown", "triggered", "resume", "person_detected", "person_seen", "no_image",
+                          "llm_unavailable", "armed_quiet")),
+    ("Tampering", ("camera_lost", "siren_lost", "internet_lost", "camera_back", "siren_back", "cameras_down",
+                   "sirens_down")),
+    ("The alarm going off", ("changes_seen", "summary", "sirens_stopped", "sirens_restarted", "incident_over")),
+    ("Arming and disarming", ("armed", "bypassed", "leaving", "disarmed", "code_refused", "muted")),
+    ("Visits and the silent alarm", ("visit_started", "visit_person", "visit_ending", "visit_over", "silent_started")),
+    ("Garden", ("garden", "garden_still", "garden_clear")),
+    ("Services", ("drive_failed", "whatsapp_down", "whatsapp_up", "whatsapp_keepalive", "whatsapp_disarm_failed",
+                  "whatsapp_visit")),
+)
+
+# A value for each placeholder, to check a text when parsing (numbers where a text may format them as numbers).
+_SAMPLE: dict[str, Any] = {
+    "label": "Door", "labels": "Door, Window", "zone": "Living room", "zones": "Living room", "who": "Alex",
+    "how": "code", "name": "Camera", "seconds": 60, "seconds_left": 30, "minutes_left": 2, "minutes": 5,
+    "reason": "Door opened", "description": "a person", "state": "armed_away", "why": "sounds off",
+    "sirens": "Siren", "changes": "a drawer is open", "likelihood": 0.5, "text": "Summary",
+    "what": "Door", "persons": 1, "folder": "https://drive.google.com", "mode": "away", "end": "18:30",
+    "source": "keypad", "duration": "2 h", "error": "timeout", "until": "18:30",
+}
+
+
+@dataclass(frozen=True)
+class Timing:
+    """One `before` entry: said or sent `before` seconds before the end; `text` its own text ("": the kind's)."""
+    before: int
+    text: str = ""
+
+
+@dataclass(frozen=True)
+class Spoken:
+    """A spoken kind's settings."""
+    key: str
+    enabled: bool
+    text: str
+    speakers: Optional[tuple] = None  # zone keys (or SPEAKER_GARDEN); None: the default ones
+    volume: Optional[float] = None  # None: each speaker's
+    before: tuple = ()  # Timing, latest first (timed kinds)
+
+
+@dataclass(frozen=True)
+class NotifySetting:
+    """A notification kind's settings ("" / None: Vigie's own)."""
+    key: str
+    enabled: bool = True
+    title: str = ""
+    message: str = ""
+    targets: Optional[tuple] = None
+    level: Optional[str] = None
+    before: tuple = ()  # Timing (timed kinds), latest first
+
+
+@dataclass(frozen=True)
+class NotifyOut:
+    """A notification as it is sent, after its kind's settings."""
+    title: str
+    message: str
+    data: dict = field(default_factory=dict)
+    targets: tuple = ()
+
+
+def _placeholders(text: str, where: str) -> set[str]:
+    try:
+        return {f.split(".")[0].split("[")[0].split("!")[0].split(":")[0]
+                for _, f, _, _ in string.Formatter().parse(text) if f}
+    except ValueError as err:
+        raise MessageError(f"{where}: bad braces ({err}; a literal brace is doubled)") from None
+
+
+def _check_text(text: str, allowed: tuple, where: str) -> str:
+    """The text, its placeholders among `allowed` (a literal brace is doubled)."""
+    unknown = sorted(_placeholders(text, where) - set(allowed))
+    if unknown:
+        avail = ", ".join("{" + p + "}" for p in allowed) or "none"
+        raise MessageError(f"{where}: unknown placeholder(s) {', '.join('{' + p + '}' for p in unknown)} "
+                           f"(available: {avail})")
+    try:
+        text.format(**{p: _SAMPLE.get(p, "x") for p in allowed})
+    except (KeyError, IndexError, ValueError) as err:
+        raise MessageError(f"{where}: bad placeholder ({err!r})") from None
+    return text
+
+
+def _flag(v: Any, where: str) -> bool:
+    if not isinstance(v, bool):
+        raise MessageError(f"{where}: true or false")
+    return v
+
+
+def _mapping(v: Any, where: str, keys: tuple) -> dict:
+    if not isinstance(v, dict):
+        raise MessageError(f"{where}: a mapping of {', '.join(keys)}")
+    unknown = sorted(set(map(str, v)) - set(keys))
+    if unknown:
+        raise MessageError(f"{where}: unknown key(s) {', '.join(unknown)} (known: {', '.join(keys)})")
+    return v
+
+
+def _timings(v: Any, where: str, allowed: tuple) -> tuple:
+    """`before`: [seconds, or {before, text}], each once, latest first."""
+    if v is None:
+        return ()
+    if not isinstance(v, list):
+        raise MessageError(f"{where}: a list of seconds, or of {{before: seconds, text: …}} ([] for none)")
+    out = []
+    for i, x in enumerate(v):
+        w = f"{where}[{i}]"
+        text = ""
+        if isinstance(x, dict):
+            x = dict(_mapping(x, w, ("before", "text")))
+            text = str(x.get("text") or "").strip()
+            if text:
+                _check_text(text, allowed, f"{w}.text")
+            x = x.get("before")
+            w += ".before"
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or int(x) != x or not 1 <= x <= 86400:
+            raise MessageError(f"{w}: a whole number of seconds, 1 to 86400")
+        out.append(Timing(int(x), text))
+    if len({t.before for t in out}) != len(out):
+        raise MessageError(f"{where}: the same time twice")
+    return tuple(sorted(out, key=lambda t: -t.before))
+
+
+def timings_due(timings: tuple, left: float, done: Any = ()) -> list[tuple[int, Timing, float]]:
+    """(index from 1, timing, seconds from now) of the `before` entries still ahead when the end is `left` s away,
+    except those whose `before` is in `done` (already said: a visit extended doesn't repeat its end)."""
+    return [(i, t, left - t.before) for i, t in enumerate(timings, 1) if left - t.before > 1 and t.before not in done]
+
+
+def timing_text(lang: str, key: str, timing: Timing, kind_text: str) -> str:
+    """The text of a `before` entry: its own, else the language's default for that time (entry_warning.60), else
+    the kind's (formatted with seconds_left / minutes_left by the caller)."""
+    return timing.text or DEFAULT_MESSAGES[lang].get(f"{key}.{timing.before}") or kind_text
+
+
+def parse_messages(raw: Any, lang: str, speakers: set[str]) -> dict[str, Spoken]:
+    """`messages:` -> every spoken kind's settings. `speakers`: the keys a `speakers` entry may name."""
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise MessageError("messages: a mapping of a message kind to its text or settings")
+    unknown = sorted(set(map(str, raw)) - set(SPOKEN))
+    if unknown:
+        raise MessageError(f"messages: unknown kind(s) {', '.join(unknown)} (known: {', '.join(SPOKEN)})")
+    defaults = DEFAULT_MESSAGES[lang]
+    out: dict[str, Spoken] = {}
+    for key, kind in SPOKEN.items():
+        where = f"messages.{key}"
+        v = raw.get(key)
+        if isinstance(v, str):
+            v = {"text": v}
+        v = dict(_mapping(v, where, ("enabled", "text", "speakers", "volume", "before") if kind.timed
+                          else ("enabled", "text", "speakers", "volume"))) if v is not None else {}
+        enabled = _flag(v["enabled"], f"{where}.enabled") if v.get("enabled") is not None else kind.enabled
+        if not enabled and kind.locked:
+            raise MessageError(f"{where}.enabled: this message can't be turned off")
+        text = str(v.get("text") or "").strip() or defaults[key]
+        _check_text(text, kind.placeholders, f"{where}.text")
+        spk = v.get("speakers")
+        if spk is not None:
+            if not isinstance(spk, list) or not spk:
+                raise MessageError(f"{where}.speakers: a list of zone keys whose speakers say it")
+            bad = [str(s) for s in spk if str(s) not in speakers]
+            if bad:
+                raise MessageError(f"{where}.speakers: {', '.join(bad)} is not a zone with speakers "
+                                   f"(known: {', '.join(sorted(speakers))})")
+            if len(set(map(str, spk))) != len(spk):
+                raise MessageError(f"{where}.speakers: listed twice")
+            spk = tuple(map(str, spk))
+        vol = v.get("volume")
+        if vol is not None:
+            if isinstance(vol, bool) or not isinstance(vol, (int, float)) or not 0 <= vol <= 1:
+                raise MessageError(f"{where}.volume: a number from 0 to 1")
+            vol = float(vol)
+        before = (_timings(v["before"], f"{where}.before", kind.placeholders) if v.get("before") is not None
+                  else tuple(Timing(b) for b in kind.before))
+        for t in before:  # the language's default texts too (entry_warning.60)
+            _check_text(timing_text(lang, key, t, text), kind.placeholders, f"{where}.before")
+        out[key] = Spoken(key, enabled, text, spk, vol, before)
+    return out
+
+
+def parse_notifications(raw: Any, check_targets: Any) -> dict[str, NotifySetting]:
+    """`notifications:` -> every notification kind's settings. `check_targets(value, where)`: the targets reader."""
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise MessageError("notifications: a mapping of a notification kind to its settings")
+    unknown = sorted(set(map(str, raw)) - set(NOTIFY))
+    if unknown:
+        raise MessageError(f"notifications: unknown kind(s) {', '.join(unknown)} (known: {', '.join(NOTIFY)})")
+    out: dict[str, NotifySetting] = {}
+    for key, kind in NOTIFY.items():
+        where = f"notifications.{key}"
+        keys = ("enabled", "title", "message", "targets", "level") + (("before",) if kind.timed else ())
+        v = dict(_mapping(raw[key], where, keys)) if raw.get(key) is not None else {}
+        enabled = _flag(v["enabled"], f"{where}.enabled") if v.get("enabled") is not None else kind.enabled
+        if not enabled and kind.locked:
+            raise MessageError(f"{where}.enabled: this notification can't be turned off")
+        title = str(v.get("title") or "").strip()
+        message = str(v.get("message") or "").strip()
+        for name, text in (("title", title), ("message", message)):
+            if text:
+                _check_text(text, kind.placeholders, f"{where}.{name}")
+        targets = check_targets(v["targets"], f"{where}.targets") if v.get("targets") is not None else None
+        if targets is not None and not targets:
+            raise MessageError(f"{where}.targets: at least one (remove the key for notify.targets)")
+        level = v.get("level")
+        if level is not None and level not in LEVELS:
+            raise MessageError(f"{where}.level: one of {', '.join(LEVELS)}")
+        before = (_timings(v["before"], f"{where}.before", kind.placeholders) if v.get("before") is not None
+                  else tuple(Timing(b) for b in kind.before))
+        out[key] = NotifySetting(key, enabled, title, message, targets, level, before)
+    return out
+
+
+class _Fields(dict):
+    """Formatting values: a placeholder Vigie didn't give is left as written (never a crash at runtime)."""
+
+    def __missing__(self, key: str) -> str:
+        return "{" + key + "}"
+
+
+def _render(template: str, fields: dict, fallback: str) -> str:
+    try:
+        return string.Formatter().vformat(template, (), _Fields(fields))
+    except (IndexError, ValueError, TypeError, AttributeError):
+        return fallback
+
+
+def apply_notify(settings: dict[str, NotifySetting], default_targets: tuple, kind: str, title: str,
+                 message: str, data: dict, fields: dict) -> Optional[NotifyOut]:
+    """A notification after its kind's settings; None: turned off. A kind Vigie doesn't list ("": a test, a
+    rehearsal's own) is sent as it is."""
+    s = settings.get(kind)
+    if s is None:
+        return NotifyOut(title, message, dict(data), default_targets)
+    if not s.enabled:
+        return None
+    out_data = dict(data)
+    if s.level:
+        out_data["level"] = s.level
+    return NotifyOut(_render(s.title, fields, title) if s.title else title,
+                     _render(s.message, fields, message) if s.message else message,
+                     out_data, s.targets or default_targets)
+
+
+def all_targets(settings: dict[str, NotifySetting], default_targets: tuple) -> tuple:
+    """Every target any kind may reach (clearing a notification by its tag)."""
+    out = list(default_targets)
+    for s in settings.values():
+        out += [t for t in (s.targets or ()) if t not in out]
+    return tuple(out)
+
+
+# --------------------------------------------------------------------------- migration
+
+_OLD_ENTRY_WARNING = {"last60": 60, "last30": 30}
+
+
+def migrate(raw: Any) -> tuple[Any, bool]:
+    """An older configuration in the current shape: (configuration, changed). Never changes its meaning:
+    - entry.warnings [{before, message}] -> messages.entry_warning.before [{before, text}] ([] stays none);
+    - messages.last60 / last30 (the default warnings' texts) -> messages.entry_warning.before."""
+    if not isinstance(raw, dict):
+        return raw, False
+    out = copy.deepcopy(raw)
+    changed = False
+    msgs = out.get("messages")
+    entry = out.get("entry")
+    old_texts = {b: str(msgs[k]["text"] if isinstance(msgs[k], dict) else msgs[k]).strip()
+                 for k, b in _OLD_ENTRY_WARNING.items()
+                 if isinstance(msgs, dict) and msgs.get(k) and (not isinstance(msgs[k], dict) or msgs[k].get("text"))}
+    if isinstance(msgs, dict) and any(k in msgs for k in _OLD_ENTRY_WARNING):
+        for k in _OLD_ENTRY_WARNING:
+            msgs.pop(k, None)
+        changed = True
+    if isinstance(entry, dict) and "warnings" in entry:
+        warnings = entry.pop("warnings")
+        changed = True
+        if warnings is not None:
+            if not isinstance(out.get("messages"), dict):
+                out["messages"] = {}
+            msgs = out["messages"]
+            if not isinstance(warnings, list):
+                raise MessageError("entry.warnings: a list of {before: seconds, message: text} ([] for none)")
+            before = []
+            for i, w in enumerate(warnings):
+                if not isinstance(w, dict) or not str(w.get("message") or "").strip():
+                    raise MessageError(f"entry.warnings[{i}].message: the text to say")
+                before.append({"before": w.get("before"), "text": str(w["message"]).strip()})
+            # none at all: turned off (the settings editor reads an empty list back as unset)
+            msgs.setdefault("entry_warning", {}).update({"before": before} if before else {"enabled": False})
+    elif old_texts:
+        msgs = out.setdefault("messages", {})
+        msgs.setdefault("entry_warning", {})["before"] = [
+            {"before": b, "text": old_texts[b]} if b in old_texts else b for b in (60, 30)]
+        changed = True
+    if out.get("messages") == {}:
+        out.pop("messages")
+    return out, changed
+

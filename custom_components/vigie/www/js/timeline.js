@@ -4,7 +4,7 @@ try { localStorage.removeItem("vigie_tl_hours"); } catch (_) {}  // the former h
 function niceAxis(t0, t1, pct, edges = true) {
   // Ticks at round local times, about 6 labels; the start and the end are labelled at the edges (with the day
   // when the range crosses midnight); midnight is labelled with its day.
-  const span = t1 - t0, step = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].find((x) => span / x <= 6) || 86400;
+  const span = t1 - t0, step = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 345600, 604800].find((x) => span / x <= 6) || 604800;
   const off = -new Date(t0 * 1000).getTimezoneOffset() * 60, fmt = (t) => step < 60 ? hhmmss(t) : hm(t);
   const crosses = dayStart(t0) !== dayStart(t1), lo = edges ? (crosses ? 22 : 15) : 3, hi = edges ? 85 : 97;
   let out = edges ? `<span class="edge-l" style="left:0;top:4px">${crosses ? shortDay(t0) + " " : ""}${fmt(t0)}</span><span class="last" style="left:100%;top:4px">${fmt(t1)}</span>` : "";
@@ -125,7 +125,7 @@ function timelineHtml(c, hist, selT, win = null, capAt = undefined) {
     return `<button class="m ${minor ? "minor " : ""}${e.pending ? "pending " : ""}${e.t === selT ? "sel" : ""}" style="left:${pct(e.t).toFixed(2)}%;--c:var(--st-${st})"`
       + ` data-tl="${c.room}" data-t="${e.t}" data-tipid="tl-${c.room}-${e.t}" data-tip="${esc(tlTip(e))}"></button>`;
   }).join("");
-  const motion = capAt === undefined ? motionMarks(c, t0, t1, pct) : "";  // the cards' timelines, not the viewer's
+  const motion = capAt === undefined ? motionMarks(c, t0, t1, pct) + tlHealth(c, t0, t1, pct) : "";  // the cards' timelines, not the viewer's
   const zb = zoneBands(t0, t1, pct);
   if (sess) {
     return `<div class="tlb"><div class="tl"${tlData}>${zb}${bands}${motion}${marks}</div><div class="tlaxis">${niceAxis(t0, t1, pct)}</div></div>`;

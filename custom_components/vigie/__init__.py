@@ -33,7 +33,7 @@ from .vigie import Vigie
 _LOGGER = logging.getLogger(__name__)
 
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.ALARM_CONTROL_PANEL, Platform.SWITCH]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.ALARM_CONTROL_PANEL, Platform.SWITCH, Platform.EVENT]
 DATA_PANELS = "vigie_panels"  # hass.data: the panels and websocket commands are registered (once per run)
 
 

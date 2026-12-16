@@ -30,7 +30,10 @@ DEFAULT_CAMERA_SOUND = {"loud": f"{SOUNDS_URL}/alarm_loud.wav", "quiet": f"{SOUN
                         "length": 300}
 from .prompts import (DEFAULT_CAMERA_CHECK_PROMPT, DEFAULT_GARDEN_NOTE, DEFAULT_PERSON_PROMPT,
                       DEFAULT_SUMMARY_PROMPT, LANGUAGES, PROMPT_FIELDS)
+from .commands import Say
 from .lang import DEFAULT_MESSAGES, tr
+from .messages import (SPEAKER_GARDEN, SPOKEN, MessageError, NotifySetting, Spoken, Timing, migrate,
+                       parse_messages, parse_notifications, timing_text)
 from .recordings import DEFAULT_FOLDERS, DEFAULT_TIME, FOLDER_DIRECTIVES, check_time_format
 from .retention import Retention
 from .vacation import Vacation, VacationError, parse_vacation
@@ -441,34 +444,7 @@ class Zone:
                      help="Told to the vision model in this camera's checks: what it sees, who is normal there.")
 
 
-@dataclass(frozen=True)
-class EntryWarning:
-    """One of `entry.warnings`: `message` said in the entry zone (with its chime) `before` s before the end of an
-    away countdown. Its key in `messages` (the Tests tab, the pre-generated TTS) is entry_warning_<n>, n from 1."""
-    before: int
-    message: str
-
-
-ENTRY_WARNING_PREFIX = "entry_warning_"
 _OLD_ENTRY_KEYS = ("warning_before", "minute_warning_before")
-
-
-def _entry_warnings(v: Any, where: str) -> tuple:
-    """entry.warnings: [{before: s, message: text}], each `before` once; kept latest-first (largest before)."""
-    if not isinstance(v, list):
-        raise ConfigError(f"{where}: a list of {{before: seconds, message: text}} ([] for none)")
-    out = []
-    for i, w in enumerate(v):
-        ww = f"{where}[{i}]"
-        w = _mapping(w, ww, ("before", "message"))
-        before = _num(w.get("before"), f"{ww}.before", lo=1, hi=3600)
-        message = str(w.get("message") or "").strip()
-        if not message:
-            raise ConfigError(f"{ww}.message: the text to say")
-        out.append(EntryWarning(int(before), message))
-    if len({w.before for w in out}) != len(out):
-        raise ConfigError(f"{where}: two warnings with the same `before`")
-    return tuple(sorted(out, key=lambda w: -w.before))
 
 
 @dataclass(frozen=True)
@@ -476,12 +452,6 @@ class Entry:
     """entry: the countdown courtesy (main doors)."""
     zone: str = _opt("", _text, required=True,
                      help="The entry zone: its speakers say the countdown messages, its sirens chime (sounds.chime).")
-    # EntryWarning, largest `before` first; None (absent) until _parse puts the defaults (60 s and 30 s, the
-    # language's last60 and last30 messages); () = no warning
-    warnings: Optional[tuple] = _opt(None, _entry_warnings,
-                                     help="What the entry zone says before the end of an away countdown: a list of "
-                                          "{before: seconds, message: text}. Absent: one minute and 30 s before, in "
-                                          "the house's language; [] for none.")
 
 
 @dataclass(frozen=True)
@@ -600,6 +570,10 @@ class Storage:
     @property
     def tests(self) -> str:
         return f"{self.root}/tests"  # the daily Drive test file
+
+    @property
+    def metrics(self) -> str:
+        return f"{self.root}/metrics"  # the cameras' health, a file per day (core/cam_metrics.py)
 
 
 @dataclass(frozen=True)
@@ -1039,7 +1013,8 @@ class Config:
     speakers: dict[str, tuple]  # zone -> its Speakers (zones with speakers only)
     zones: dict[str, Zone] = field(default_factory=dict)
     notify: NotifyTargets = field(default_factory=NotifyTargets)  # phone notifications (required)
-    messages: dict[str, str] = field(default_factory=dict)
+    messages: dict[str, Spoken] = field(default_factory=dict)  # every spoken kind (core/messages.py)
+    notifications: dict[str, NotifySetting] = field(default_factory=dict)  # every notification kind
     cameras: dict[str, Camera] = field(default_factory=dict)  # the zones with a camera, by zone key
     blinds: Optional[str] = None
     google_pin_secret: str = ""  # google_assistant.pin_secret: the secrets.yaml key of its PIN; "": no Google entity
@@ -1113,7 +1088,68 @@ class Config:
         return next((z.key for z in self.zones.values() if area and z.area == area), None)
 
     def message(self, key: str, **kw: Any) -> str:
-        return self.messages.get(key, DEFAULT_MESSAGES[self.language].get(key, key)).format(**kw)
+        """A spoken kind's text, formatted (said or not: `say` checks `enabled`)."""
+        m = self.messages.get(key)
+        return (m.text if m else DEFAULT_MESSAGES[self.language].get(key, key)).format(**kw)
+
+    def timing_message(self, key: str, timing: Timing, seconds_left: float) -> str:
+        """The text of a timed kind's `before` entry, with seconds_left / minutes_left."""
+        text = timing_text(self.language, key, timing, self.message_template(key))
+        return text.format(seconds_left=int(round(seconds_left)), minutes_left=int(round(seconds_left / 60)))
+
+    def message_template(self, key: str) -> str:
+        m = self.messages.get(key)
+        return m.text if m else DEFAULT_MESSAGES[self.language].get(key, key)
+
+    def say(self, key: str, zones: Any, text: Optional[str] = None, **kw: Any) -> list:
+        """The Say commands of a spoken kind: none if it is turned off; on its `speakers` if set, else on `zones`
+        (zone keys, or GARDEN_SPEAKER; "" skipped). `text`: already formatted (a timed entry's)."""
+        m = self.messages.get(key)
+        if m is not None and not m.enabled:
+            return []
+        targets = list(m.speakers) if m is not None and m.speakers is not None else [z for z in zones if z]
+        targets = [GARDEN_SPEAKER if t == SPEAKER_GARDEN else t for t in targets]
+        said = text if text is not None else self.message(key, **kw)
+        return [Say(t, said, m.volume if m is not None else None) for t in targets if self.speakers_of(t)]
+
+    def notifying(self, kind: str) -> bool:
+        """The notification kind is on (notifications.<kind>.enabled): for a kind off by default, not built."""
+        n = self.notifications.get(kind)
+        return n is None or n.enabled
+
+    def spoken(self, key: str) -> Spoken:
+        return self.messages[key]
+
+    def fixed_messages(self) -> dict[str, str]:
+        """key -> text of the messages Vigie says with known words (pre-generated, offered by the Tests tab): the
+        kinds without placeholders, each timed entry as <kind>.<seconds>, `arming` with the away exit delay, `welcome` with the entry delay."""
+        out: dict[str, str] = {}
+        for key, m in self.messages.items():
+            if not m.enabled:
+                continue
+            for t in m.before:
+                out[f"{key}.{t.before}"] = self.timing_message(key, t, t.before)
+            if key == "arming":
+                exit_s = float(self.alarm.exit.get(ARMED_AWAY) or 0)
+                out[key] = self.message(key, seconds_left=int(exit_s), minutes_left=int(round(exit_s / 60)))
+            elif key == "welcome":
+                out[key] = self.message(key, seconds_left=self.alarm.entry)
+            elif not SPOKEN[key].placeholders:
+                out[key] = self.message(key)
+        return out
+
+    def sample_messages(self) -> dict[str, str]:
+        """key -> text of every spoken kind with made-up values (the Tests tab), each timed entry as
+        <kind>.<seconds>: what `fixed_messages` holds, plus the kinds with a contact, zone or name in them."""
+        door = next(iter(self.main_doors.values()), self.t("journal.door_fallback"))
+        zone = next((z.name for z in self.zones.values()), "")
+        values = {"label": door, "labels": door, "zone": zone, "name": next(iter(self.cameras), ""), "who": ""}
+        out = self.fixed_messages()
+        for key, m in self.messages.items():
+            kind = SPOKEN[key]
+            if key not in out and not kind.timed:
+                out[key] = self.message(key, **{p: values.get(p, "") for p in kind.placeholders})
+        return out
 
     def t(self, key: str, /, **kw: Any) -> str:
         """A text of the string catalogue (core/lang/) in this house's language."""
@@ -1138,7 +1174,7 @@ class Config:
 
 # The configuration's sections (the parsers read each; any other key is a typo, an error)
 _TOP_KEYS = ("alarm", "zones", "sounds", "entry", "night", "tts", "notify", "blinds", "triggered", "garden", "tamper",
-             "lights", "person_check", "capture", "arming", "gemini", "openai", "drive", "messages", "panel",
+             "lights", "person_check", "capture", "arming", "gemini", "openai", "drive", "messages", "notifications", "panel",
              "entrance_light", "retention", "summary", "whatsapp", "visitors", "prompts", "language", "storage",
              "google_assistant", "vacation")
 
@@ -1150,8 +1186,12 @@ def _req(d: dict, key: str, where: str) -> Any:
 
 
 def parse_config(raw: Any) -> Config:
-    """Validate the configuration."""
+    """Validate the configuration (an older one is first migrated: core/messages.py)."""
     try:
+        try:
+            raw, _changed = migrate(raw)
+        except MessageError as err:
+            raise ConfigError(str(err)) from None
         return _validate(_parse(raw))
     except ConfigError:
         raise
@@ -1450,12 +1490,6 @@ def _parse(raw: Any) -> Config:
                           "(docs/configuration.md)")
     entry = _section(Entry, raw_entry, "entry")
     language = _language(raw.get("language"))
-    messages = {**DEFAULT_MESSAGES[language], **{str(k): str(v) for k, v in (raw.get("messages") or {}).items()}}
-    if entry.warnings is None:  # the defaults, in this house's language (`messages:` may reword them)
-        entry = replace(entry, warnings=(EntryWarning(60, messages["last60"]), EntryWarning(30, messages["last30"])))
-    for k in ("last60", "last30"):  # only the defaults' texts: what is said is entry.warnings
-        messages.pop(k, None)
-    messages.update({f"{ENTRY_WARNING_PREFIX}{i}": w.message for i, w in enumerate(entry.warnings or (), 1)})
     night = _section(Night, raw.get("night"), "night")
     tts = _section(Tts, raw.get("tts"), "tts")
     sounds = _sounds(raw.get("sounds"))
@@ -1463,6 +1497,12 @@ def _parse(raw: Any) -> Config:
     triggered = _section(Triggered, raw.get("triggered"), "triggered",
                          defaults={"siren_refresh": max(30, siren["duration"] - 60)})
     garden = _garden(raw.get("garden"), zones)
+    try:
+        messages = parse_messages(raw.get("messages"), language,
+                                  set(speakers) | ({SPEAKER_GARDEN} if garden.speakers else set()))
+        notifications = parse_notifications(raw.get("notifications"), _targets)
+    except MessageError as err:
+        raise ConfigError(str(err)) from None
     panel = _section(Panel, raw.get("panel"), "panel")
     ga = raw.get("google_assistant")
     if ga is not None and not isinstance(ga, dict):
@@ -1474,7 +1514,7 @@ def _parse(raw: Any) -> Config:
         alarm=alarm, main_doors=main, other_contacts=other, contact_rooms=rooms, sirens=sirens, speakers=speakers,
         zones=zones,
         notify=_notify_targets(raw.get("notify")),
-        messages=messages,
+        messages=messages, notifications=notifications,
         cameras=cams, blinds=_entity(raw.get("blinds"), "cover", "blinds"),
         privacy=tuple(priv),
         google_pin_secret=_secret_key(ga.get("pin_secret", "google_alarm_pin")) if "google_assistant" in raw else "",
@@ -1565,11 +1605,6 @@ def _validate(cfg: Config) -> Config:
             raise ConfigError(f"{what}: unknown zone '{key}'")
         if not cfg.speakers.get(key):
             raise ConfigError(f"{what}: zone '{key}' has no speakers (its messages)")
-    known = DEFAULT_MESSAGES["en"]
-    warnings = [k for k in cfg.messages if k.startswith(ENTRY_WARNING_PREFIX)]  # entry.warnings, set by _parse
-    unknown = sorted(set(cfg.messages) - set(known) - set(warnings))
-    if unknown:
-        raise ConfigError(f"messages: unknown key(s) {', '.join(unknown)} (known: {', '.join(known)})")
     tr, snd = cfg.triggered, cfg.sounds.alarm
     siren, speaker = snd.zigbee or {}, snd.speaker or {}
     # How long each kind of siren in use plays the alarm by itself: the configuration's name -> (seconds, refresh margin).
@@ -1610,12 +1645,6 @@ def _validate(cfg: Config) -> Config:
             raise ConfigError(f"night.sirens_for must be <= {where} (no refresh at night)")
     if not cfg.person_check.escalate <= cfg.person_check.confirm:
         raise ConfigError("person_check: need escalate_threshold <= confirm_threshold")
-    for key in [*known, *warnings]:
-        try:
-            cfg.message(key, label="Door")  # the only placeholder Vigie passes
-        except (KeyError, IndexError, ValueError) as err:
-            where = f"entry.warnings[{int(key[len(ENTRY_WARNING_PREFIX):]) - 1}]" if key in warnings else f"messages.{key}"
-            raise ConfigError(f"{where}: bad placeholder ({err!r}); only {{label}} is available") from None
     return cfg
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -12,7 +13,8 @@ from homeassistant.helpers.event import (
 )
 
 from .base import VigieBase
-from .core import ACTION_VISIT_ALARM, PENDING, TRIGGERED
+from .core import (ACTION_ITS_ME, ACTION_SILENCE, ACTION_VISIT_ALARM, PENDING, QUIET_SILENT, QUIET_VISIT,
+                   TRIGGERED, siren_reachable)
 
 _LOGGER = logging.getLogger(__package__)
 
@@ -127,6 +129,18 @@ class ListenersMixin(VigieBase):
         if action == ACTION_VISIT_ALARM:  # "Pas prévu → alarme" on a visit's notification
             self._spawn(self.visit_not_expected(), "visit not expected")
             return
+        source = self.cfg.t("journal.source_notification")
+        e = self.engine
+        if action == ACTION_SILENCE:  # the alarm's notifications: the house quiet, everything else goes on
+            if e.state in (PENDING, TRIGGERED) and not self.quiet.silent and e.deadline:
+                # until this alarm is over (a countdown: its end, then the trigger time): never the next one
+                until = e.deadline + (self.cfg.alarm.trigger_time if e.state == PENDING else 0)
+                self._spawn(self.set_quiet(QUIET_SILENT, until, source=source), "silence from the notification")
+            return
+        if action == ACTION_ITS_ME:  # a person detected during a countdown: a visit stops it
+            if e.state == PENDING:  # as long as someone moves (visitors.idle), at most visitors.max
+                self._spawn(self.set_quiet(QUIET_VISIT, time.time(), source=source), "visit from the notification")
+            return
         cmds = self.engine.notification_action(action)
         if cmds:
             self._run(cmds)
@@ -143,6 +157,7 @@ class ListenersMixin(VigieBase):
         if new is None or new.state not in ("on", "off"):
             return  # unavailable / unknown: the ping integration itself is in trouble
         room = self._ping_rooms[event.data["entity_id"]]
+        self.health.ping(room, new.state == "on", time.time())
         cmds = self.engine.camera_ping(room, new.state == "on")
         if cmds:
             self._run(cmds)
@@ -150,13 +165,14 @@ class ListenersMixin(VigieBase):
 
     @callback
     def _on_siren(self, event: Event[EventStateChangedData]) -> None:
-        """A NEO siren's alarm switch changed: only its availability matters (Zigbee2MQTT's). Its on/off state
-        is not trusted (a siren that stopped by itself may keep reading "on"); `unknown` says nothing."""
+        """A NEO siren's alarm switch changed: only its availability matters (Zigbee2MQTT's), `siren_reachable`.
+        Its on/off state is not trusted (a siren that stopped by itself may keep reading "on")."""
         new = event.data.get("new_state")
-        if new is None or new.state == "unknown":
+        up = siren_reachable(new.state if new is not None else None)
+        if up is None:
             return
         # an on/off change of an available siren: the engine sees no change (its last state is kept)
-        self._run(self.engine.siren_link(self._siren_keys[event.data["entity_id"]], new.state != "unavailable"))
+        self._run(self.engine.siren_link(self._siren_keys[event.data["entity_id"]], up))
         self.refresh()
 
     @callback

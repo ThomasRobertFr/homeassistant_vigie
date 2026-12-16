@@ -5,7 +5,7 @@ const THEME_VARS = {
   "--bg": ["--primary-background-color"], "--panel": ["--ha-card-background", "--card-background-color"],
   "--text": ["--primary-text-color"], "--muted": ["--secondary-text-color"], "--line": ["--divider-color"],
   "--accent": ["--primary-color"], "--ok": ["--success-color", "--green-color"], "--warn": ["--warning-color", "--orange-color"],
-  "--bad": ["--error-color", "--red-color"], "--font": ["--ha-font-family-body", "--paper-font-body1_-_font-family"],
+  "--bad": ["--error-color", "--red-color"], "--off": ["--disabled-color"], "--ping": ["--deep-orange-color"], "--font": ["--ha-font-family-body", "--paper-font-body1_-_font-family"],
 };
 let themeKey = "";
 function applyTheme() {

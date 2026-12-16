@@ -35,8 +35,6 @@ FR: dict[str, str] = {
     # disarm
     "whatsapp.drill_stopped": "🧪 Exercice arrêté.",
     "whatsapp.nothing_to_disarm": "L'alarme n'est pas déclenchée : rien à désarmer.",
-    "whatsapp.disarm_notify_title": "🔓 Alarme désarmée par WhatsApp",
-    "whatsapp.disarm_notify": "Par {name}.",
     "whatsapp.disarm_failed": "❌ Le désarmement a échoué. En cas de doute, appelez le 17.",
     "whatsapp.disarm_failed_title": "⚠️ Désarmement WhatsApp échoué",
     "whatsapp.disarm_failed_notify": "Demandé par {name}.",
@@ -125,8 +123,6 @@ EN: dict[str, str] = {
     # disarm
     "whatsapp.drill_stopped": "🧪 Drill stopped.",
     "whatsapp.nothing_to_disarm": "The alarm isn't going off: nothing to disarm.",
-    "whatsapp.disarm_notify_title": "🔓 Alarm disarmed from WhatsApp",
-    "whatsapp.disarm_notify": "By {name}.",
     "whatsapp.disarm_failed": "❌ Disarming failed. If in doubt, call the police.",
     "whatsapp.disarm_failed_title": "⚠️ WhatsApp disarm failed",
     "whatsapp.disarm_failed_notify": "Asked by {name}.",

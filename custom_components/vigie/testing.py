@@ -53,9 +53,10 @@ class TestingMixin(VigieBase):
         await self.handle(cmds)
 
     async def test_message(self, key: str, speaker: str, volume: float) -> None:
-        """One of the spoken messages (the configuration's `messages:`) on one speaker, at a test volume. Ignores the
-        mute and silent alarm, like test_sounds. `night_door` gets the first main door's label."""
-        text = self.cfg.message(key, label=next(iter(self.cfg.main_doors.values()), self.cfg.t("journal.door_fallback")))
+        """One of the spoken messages (the configuration's `messages:`; a timed one's entry as <kind>.<seconds>) on one
+        speaker, at a test volume, with made-up values (Config.sample_messages). Ignores the mute, the silent alarm
+        and the message's own `enabled`, like test_sounds."""
+        text = self.cfg.sample_messages().get(key) or self.cfg.message(key)
         await self._log(f"🧪 test message '{key}' on {speaker} at {volume:.0%}: {text}")
         await self._say(speaker, text, volume=volume)
 

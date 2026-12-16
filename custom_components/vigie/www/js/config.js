@@ -3,8 +3,9 @@
 // bounds come from vigie/config (core/schema.py); every save is checked by Vigie as a start would be, and nothing
 // is saved if it refuses it. Drawn on load and after a save only, never by the 3 s poll, so what is typed stays.
 //
-// A field's editor is chosen by its node's `widget` first (a dedicated editor: list, keyed; later mapping… in
-// CFG_EDITORS), else by its `kind`. A leaf's editor is { html(node, value, id, ctx) -> string, read(el) -> value }:
+// A field's editor is chosen by its node's info.editor (messages, notifications: messages.js), else its `widget`
+// (a dedicated editor: list, keyed, dict… in CFG_EDITORS), else its `kind`. A leaf's editor is
+// { html(node, value, id, ctx) -> string, read(el) -> value }:
 // `value` as vigie/config sends it (YAML text for a yaml node, "!secret key" for a reference), `read` gives it
 // back from its input ("" or null: unset, the default applies). A list, a keyed collection (zones) and their
 // records are drawn by cfgTree as nested parts (.cf-part, data-key: its key in its parent, data-path: its node)
@@ -324,6 +325,7 @@ function cfgRead(el) {
       e.dataset.lazy ? cfgLazy.get(e.dataset.lazy).x : cfgRead(e.querySelector(":scope > .cf-part"))]));
   }
   if (el.classList.contains("cf-list")) return cfgKids(el, ":scope > .cf-item > .cf-part").map(cfgRead);
+  if (el.classList.contains("cf-kinds")) return JSON.parse(el.dataset.v || "{}");  // messages, notifications (messages.js)
   if (el.classList.contains("cf-dict")) {
     return Object.fromEntries(cfgKids(el, ":scope > .cf-kv").map((row) => {
       const k = row.querySelector(":scope > .cf-kkey > .cf-key");
@@ -363,7 +365,7 @@ const CFG_EDITORS = {  // by widget (dedicated editors), then by kind
   longtext: cfgArea(""), yaml: cfgArea("mono"),
   bool: cfgBool, choice: cfgChoice,
 };
-const cfgEditor = (n) => CFG_EDITORS[n.widget] || CFG_EDITORS[n.kind] || cfgArea("mono");
+const cfgEditor = (n) => CFG_EDITORS[n.info?.editor] || CFG_EDITORS[n.widget] || CFG_EDITORS[n.kind] || cfgArea("mono");
 
 const cfgId = (path) => "cf-" + path.replace(/[^a-z0-9_]/gi, "-");
 const cfgNodes = (nodes, out = {}) => { for (const n of nodes) { out[n.path] = n; cfgNodes(n.children || [], out); } return out; };
@@ -525,6 +527,7 @@ function cfgResult(r) {
 
 // An error's path ("zones.living.contacts[1].entity: …"): the deepest part it names below `root`, marked.
 function cfgMark(root, rel) {
+  if (root.classList.contains("cf-kinds")) return mgMark(root, rel);  // its kind's row (messages.js)
   const part = cfgPartAt(root, rel);
   const at = part?.closest(".cf-item") || part;
   if (at && at !== root) { at.classList.add("bad"); return at; }
@@ -573,11 +576,11 @@ document.addEventListener("input", (ev) => {
   if (!row) return;
   const n = cfgNodes(CFG.schema)[row.dataset.path];
   const root = row.querySelector(":scope > .cf-input > .cf-part");  // a list or zones: the whole tree
-  cfgEdits[n.path] = root && ["cf-list", "cf-keyed", "cf-dict"].some((c) => root.classList.contains(c)) ? cfgRead(root) : cfgEditor(n).read(ev.target);
+  cfgEdits[n.path] = root && ["cf-list", "cf-keyed", "cf-dict", "cf-kinds"].some((c) => root.classList.contains(c)) ? cfgRead(root) : cfgEditor(n).read(ev.target);
   row.classList.add("changed");
   if (root) {  // a tree (zones, a list): the field typed in is marked, not the whole row (buttons mark theirs)
     row.classList.add("tree");
-    const spot = ev.target.matches(".cf-list, .cf-keyed, .cf-dict") ? null : ev.target.closest(".cf-ifield, .cf-sub");
+    const spot = ev.target.matches(".cf-list, .cf-keyed, .cf-dict, .cf-kinds") ? null : ev.target.closest(".cf-ifield, .cf-sub");
     if (spot && row.contains(spot)) spot.classList.add("changed");
   }
   row.classList.remove("bad");

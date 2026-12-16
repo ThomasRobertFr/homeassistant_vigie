@@ -9,9 +9,14 @@
 - binary_sensor.vigie_silent_alarm: the silent alarm is on (visitor mode included); attributes `until` (ISO, or
   None: no end) and `visitor`.
   The keypad card (cards/vigie-cards.js) shows it.
+- binary_sensor.vigie_lockdown: the house must not respond (an away or vacation alarm going off, not silent; a
+  rehearsal counts): users' automations (wall buttons, scenes) gate on it. core/events.is_lockdown.
+- binary_sensor.vigie_problem: something Vigie depends on is failing now; attribute `issues`.
 """
 
 from __future__ import annotations
+
+import time
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -53,6 +58,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
                                    lambda e, k=key: k in e.sirens_lost))
     others.append(ContactsOpenSensor(vigie))
     others.append(SilentSensor(vigie))
+    others.append(LockdownSensor(vigie))
+    others.append(ProblemSensor(vigie))
     async_add_entities([*presence, *others])
 
 
@@ -144,3 +151,48 @@ class SilentSensor(VigieEntity, BinarySensorEntity):
         self._attr_is_on = bool(self._vigie.quiet.silent)
         self._attr_extra_state_attributes = {"until": iso(self._vigie.quiet.until),
                                              "visitor": bool(self._vigie.quiet.visit)}
+
+
+class LockdownSensor(VigieEntity, BinarySensorEntity):
+    """The house must not respond (core/events.is_lockdown), with when it started."""
+
+    _attr_unique_id = "vigie_lockdown"
+    _attr_icon = "mdi:home-lock"
+
+    def __init__(self, vigie) -> None:
+        super().__init__(vigie)
+        self.entity_id = "binary_sensor.vigie_lockdown"
+        self._attr_name = vigie.cfg.t("entities.lockdown")
+        self._since: float | None = None
+
+    def _read(self) -> None:
+        on = bool(self._vigie.lockdown)
+        if on and self._since is None:
+            self._since = time.time()
+        elif not on:
+            self._since = None
+        self._attr_is_on = on
+        self._attr_extra_state_attributes = {"since": iso(self._since)}
+
+
+class ProblemSensor(VigieEntity, BinarySensorEntity):
+    """What Vigie depends on and is failing now: watched cameras or sirens lost, the internet lost while armed,
+    WhatsApp's session down. `issues`: camera_lost:<zone>, siren_lost:<key>, internet, whatsapp."""
+
+    _attr_unique_id = "vigie_problem"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, vigie) -> None:
+        super().__init__(vigie)
+        self.entity_id = "binary_sensor.vigie_problem"
+        self._attr_name = vigie.cfg.t("entities.problem")
+
+    def _read(self) -> None:
+        v, e = self._vigie, self._vigie.engine
+        issues = [f"camera_lost:{r}" for r in sorted(e.lost)] + [f"siren_lost:{k}" for k in sorted(e.sirens_lost)]
+        if e.internet_reported:
+            issues.append("internet")
+        if v.cfg.whatsapp.enabled and v.wa_stats.get("ok") is False:
+            issues.append("whatsapp")
+        self._attr_is_on = bool(issues)
+        self._attr_extra_state_attributes = {"issues": issues}

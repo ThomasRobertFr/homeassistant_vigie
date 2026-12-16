@@ -6,8 +6,8 @@ HA siren-domain sirens (`siren.*`): `siren.turn_on` with the sound's data (tone,
 
 Zigbee sirens (made for the NEO NAS-AB02B2) are driven only through their HA entities (number duration,
 select melody / volume, switch alarm). HA skips a service call to an unavailable entity without a word: a
-siren HA has unavailable is journalled as not sounded. Their liveness (tampering) is that availability:
-`listeners._on_siren`, `engine.siren_link`. The order matters: the duration first, alone (in one message
+siren HA has unavailable is journalled as not sounded. Their liveness (tampering) is that availability
+(`unknown` counts as reachable): `listeners._on_siren`, `engine.siren_reachable`, `engine.siren_link`. The order matters: the duration first, alone (in one message
 with melody and volume, the NAS-AB02B2 applies those and drops the duration), ~0.5 s later the melody and
 volume, ~0.5 s later the alarm switch on. Never the switch first, so a chime can't play with the previous
 (loud) settings. The duration is always set on the device, so a siren stops by itself if HA disappears.

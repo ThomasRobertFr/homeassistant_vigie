@@ -26,6 +26,7 @@ import sim
 from story import VIGIE  # noqa: F401  (puts Vigie's core on sys.path)
 
 from core import document  # noqa: E402
+from core.cam_metrics import DUR_EDGES  # noqa: E402
 from core.config import parse_config  # noqa: E402
 from core.presence import household  # noqa: E402
 from core.panel_state import config_result, panel_state, session_detail  # noqa: E402
@@ -136,14 +137,15 @@ def running(cfg: Any, week: sim.Week, lookup: dict, story: Any, pool: dict) -> d
                {"folder": None, "incident": False, "started": week.alarm["since"], "test": False,
                 "rooms": list(cfg.capture.rooms), "stats": stats} if armed else None)
 
-    def images(room: str) -> dict:
-        kinds = {k: {"n": n, "ok": n, "p50": p50, "p95": round(p50 * rng.uniform(1.1, 1.9), 2), "last_error": None}
-                 for k, n, p50 in (("direct", 66, round(rng.uniform(0.25, 0.32), 2)),
-                                   ("hd", 34, round(rng.uniform(2.1, 2.4), 2)))}
+    def images(room: str) -> dict:  # its requests now (the health over time: fake_ha.js, from health() below)
         hh = f"{datetime.fromtimestamp(now).hour:02d}"
-        live = None if any(b is None for _a, b in week.offline.get(room, ())) else \
-            {"path": pool[room][hh][0], "t": now - rng.uniform(0, 2), "kind": "hd"}
-        return {"fails": {"direct": 0, "hd": 0}, "backoff_until": {}, **kinds, "live": live, "captured": True}
+        down = any(b is None for _a, b in week.offline.get(room, ()))
+        live = None if down else {"path": pool[room][hh][0], "t": now - rng.uniform(0, 2), "kind": "hd"}
+        last = max((a for a, _b in week.offline.get(room, ())), default=None)
+        return {"fails": {"direct": 6 if down else 0, "hd": 3 if down else 0},
+                "backoff_until": {"direct": now + 40, "hd": now + 50} if down else {},
+                "last_error": None if last is None else {"t": now - 8 if down else last + 30, "kind": "direct", "error": "timeout"},
+                "live": live, "captured": True}
 
     def bands(room: str) -> list[dict]:  # the capture's stretches on disk: none while the camera is unplugged
         out, t0 = [], week.start
@@ -165,9 +167,10 @@ def running(cfg: Any, week: sim.Week, lookup: dict, story: Any, pool: dict) -> d
         "uploads": {"day": day, "ok": rng.randint(90, 120), "failed": 0, "bytes": rng.randint(4, 7) * 10**8,
                     "last_ok": now - rng.uniform(300, 1500), "last_error": None},
         "storage": {"by": {"capture_full": [361809, 47240151918], "capture_thinned": [13936, 2412849264],
-                           "capture_old": [203, 27565571], "recordings": [2701, 36726692999], "other": [486, 38653423],
+                           "capture_old": [203, 27565571], "recordings": [2701, 36726692999], "metrics": [8, 6213775],
+                           "other": [486, 38653423],
                            "temporary": [0, 0]},
-                    "files": 379135, "bytes": 86445913175, "disk": [405084127232, 202323423232, 186264203264],
+                    "files": 379143, "bytes": 86452126950, "disk": [405084127232, 202323423232, 186264203264],
                     "took": 1.8, "journal": 3237661, "at": now - 1500,
                     "rules": dataclasses.asdict(cfg.retention)},
         "drive": bool(cfg.drive.folder),
@@ -182,6 +185,19 @@ def running(cfg: Any, week: sim.Week, lookup: dict, story: Any, pool: dict) -> d
 
 
 # ---------------------------------------------------------------------- one moment
+def health(cfg: Any, week: sim.Week) -> dict:
+    """What fake_ha.js makes vigie/camera_health's answers from: the capture's pace, each camera's usual durations,
+    a night of Wi-Fi trouble on the garden camera (some requests time out), and the week's unplugged cameras
+    (`offline`, apart: every request fails, the ping is down)."""
+    night = datetime.fromtimestamp(week.end - 2 * 86400).replace(hour=2, minute=10, second=0).timestamp()
+    rooms = {}
+    for i, (room, cam) in enumerate(cfg.cameras.items()):
+        rooms[room] = {"hd": bool(cam.hd), "capture": room in cfg.capture.rooms, "slow": i % 3 == 2,
+                       "flaky": [[night, night + 45 * 60, 0.35]] if room == cfg.garden.zone else []}
+    return {"start": week.start, "every": cfg.capture.every, "hd_every": cfg.capture.hd_every,
+            "edges": list(DUR_EDGES), "rooms": rooms}
+
+
 def make(doc: dict, cfg: Any, ents: dict, week: sim.Week, pool: dict, label: str) -> dict:
     """The data of the week as it stands at `week.end`."""
     now, story = week.end, copy.deepcopy(week.story)
@@ -209,9 +225,11 @@ def make(doc: dict, cfg: Any, ents: dict, week: sim.Week, pool: dict, label: str
         "sessions": sessions,
         "llm_calls": {"calls": story.calls,
                       "prompts": {k: v for k, v in story.prompts.items() if any(c.get("prompt") == k for c in story.calls)}},
+        "vigie_events": story.vigie_events,
         "history": {e: week.motion.get(e, []) for e in sorted(sensors)},
         "pool": pool,
         "offline": week.offline,  # camera -> [[from, until]]: no capture or live picture then
+        "health": health(cfg, week),  # vigie/camera_health's answers are made from it (fake_ha.js)
         **reg,
     }
     return assign_pictures(demo, pool)

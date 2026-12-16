@@ -75,6 +75,7 @@ class DrillMixin(VigieBase):
         self.drill = {"started": time.time(), "until": time.time() + minutes * 60, "minutes": minutes,
                       "disarmed_at": e.disarmed_at, "incident": None, "cheap": cheap, "private": private}
         e.id_prefix = "drill_"
+        self._emit("rehearsal", {"on": True, "minutes": minutes, "reason": None})
         await self._log(f"🧪 drill: a {minutes}-min away alarm rehearsal, the real alarm disarmed (sirens, speech, blinds, "
                         "lights and arming held back; WhatsApp to the test chat)"
                         + (f"; cheap models: {', '.join(self.cfg.vision.fast)}" if cheap else ""), detail=False)
@@ -112,7 +113,9 @@ class DrillMixin(VigieBase):
         if self.drill is None:
             return None
         run = self._drill_end_commands()
+        self._fire_events()  # its disarm, still marked as the rehearsal's
         d = self._drill_clear()
+        self._emit("rehearsal", {"on": False, "minutes": d.get("minutes") if d else None, "reason": reason})
 
         async def _finish() -> None:
             await self.handle(run)

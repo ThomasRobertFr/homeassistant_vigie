@@ -17,6 +17,11 @@ FR: dict[str, str] = {
     "entities.privacy": "Vigie confidentialité",
     "entities.google_alarm": "Vigie alarme Google",
     "entities.alarm": "Vigie alarme",
+    "entities.sounds": "Vigie sons",
+    "entities.event": "Vigie événement",
+    "entities.lockdown": "Vigie maison verrouillée",
+    "entities.likelihood": "Vigie probabilité de cambriolage",
+    "entities.problem": "Vigie problème",
 }
 
 EN: dict[str, str] = {
@@ -35,4 +40,9 @@ EN: dict[str, str] = {
     "entities.privacy": "Vigie privacy",
     "entities.google_alarm": "Vigie Google alarm",
     "entities.alarm": "Vigie alarm",
+    "entities.sounds": "Vigie sounds",
+    "entities.event": "Vigie event",
+    "entities.lockdown": "Vigie lockdown",
+    "entities.likelihood": "Vigie burglary likelihood",
+    "entities.problem": "Vigie problem",
 }

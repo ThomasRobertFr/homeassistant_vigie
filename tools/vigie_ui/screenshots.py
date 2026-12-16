@@ -1,7 +1,7 @@
 # /// script
 # dependencies = ["playwright", "pillow"]
 # ///
-"""The docs' screenshots, taken from the demo: `docs/images/{panel,llm-check,incident,overview,cards}.png`.
+"""The docs' screenshots, taken from the demo: `docs/images/{panel,llm-check,incident,overview,messages,cards}.png`.
 
     uv run tools/vigie_ui/serve.py              # in another terminal
     uv run tools/vigie_ui/screenshots.py        # into custom_components/vigie/docs/images/
@@ -83,6 +83,21 @@ async def main(base: str, out: Path) -> None:
         cards = frame.locator("div.zones > div.zcard")
         bottom = max([(b := await cards.nth(i).bounding_box())["y"] + b["height"] for i in range(2)])
         save(await page.screenshot(clip={**box, "height": bottom + 16 - box["y"]}), out, "overview")
+        await page.context.close()
+
+        # messages: Vigie tools > Settings > messages, visit_ending open, down to the end of the Visits group
+        page, frame = await open_page(browser, base, "&view=tools", height=2000)
+        await frame.locator("nav#tabs button[data-tab=settings]").click()
+        card = frame.locator('details[data-sec="messages"]')
+        await card.locator("summary").click()
+        await card.locator('.mg-row[data-mg="visit_ending"]').click()
+        await card.locator('.mg-row[data-mg="arming"]').evaluate("e => e.scrollIntoView({block: 'center'})")
+        await page.wait_for_timeout(800)
+        top = await card.locator(".mg-bar").bounding_box()
+        end = await card.locator('.mg-row[data-mg="visit_over"]').bounding_box()
+        box = await card.bounding_box()
+        save(await page.screenshot(clip={"x": box["x"], "y": top["y"] - 10, "width": box["width"],
+                                         "height": end["y"] + end["height"] + 10 - top["y"]}), out, "messages")
         await page.context.close()
 
         # cards: the keypad (armed away, a window bypassed), the row card and the sensors card

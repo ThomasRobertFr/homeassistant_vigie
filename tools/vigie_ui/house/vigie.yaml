@@ -177,3 +177,20 @@ whatsapp:
     - !secret whatsapp_neighbours_chat
   test_chat: !secret whatsapp_owner_chat
 google_assistant: {}
+messages:
+  disarmed: Welcome back, {who}.
+  entry_warning:
+    before:
+      - 45
+      - 15
+  armed:
+    enabled: true
+  visit_ending:
+    volume: 0.6
+notifications:
+  armed:
+    enabled: true
+  disarmed:
+    level: low
+  visit_person:
+    enabled: false

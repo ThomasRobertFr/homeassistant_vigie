@@ -191,6 +191,22 @@ def test_purge_files(tmp_path):
     assert not (rec / "2026" / "12" / "10").exists() and rec.exists()  # empty folders go, the roots stay
 
 
+def test_purge_metrics(tmp_path):
+    media = tmp_path / "cameras"
+    met = media / "metrics"
+    met.mkdir(parents=True)
+    now = ms(2026, 12, 20, 12) / 1000  # retention.metrics: 30 days by default
+    for name in ("2026-11-19.jsonl", "2026-11-20.jsonl", "2026-12-20.jsonl", "notes.txt"):
+        (met / name).write_text("{}\n")
+        os.utime(met / name, (now - 40 * DAY,) * 2)  # their age on disk doesn't matter, only their day
+    res = E.purge_files(str(media), str(media / "capture"), [], TZ, now, R, set(), [], metrics_root=str(met))
+    assert sorted(os.listdir(met)) == ["2026-11-20.jsonl", "2026-12-20.jsonl", "notes.txt"]
+    assert res["by"] == {"camera health": [1, 3]}
+    assert E.metrics_expired("2026-11-20.jsonl", now, R, TZ) is False  # ended 29.5 days ago
+    assert E.metrics_expired("2026-11-19.jsonl", now, E.Retention(metrics=40 * DAY), TZ) is False
+    assert E.metrics_expired("capture", now, R, TZ) is None
+
+
 def test_storage_usage(tmp_path):
     media, cap = tmp_path / "cameras", tmp_path / "cameras" / "capture"
     rec, tmp = media / "frontdoor", media / "tmp"
@@ -208,11 +224,12 @@ def test_storage_usage(tmp_path):
     put(rec / "2026" / "12" / "10" / "e.mp4", 10, 100)
     put(media / "living_20261210_120000_1.jpg", 10, 20)
     put(tmp / "chunk.tar.gz", 0, 40)
-    res = E.storage_usage(str(media), str(cap), [str(rec)], str(tmp), now, R)
+    put(media / "metrics" / "2026-12-19.jsonl", 1, 30)
+    res = E.storage_usage(str(media), str(cap), [str(rec)], str(tmp), now, R, str(media / "metrics"))
     assert res["by"] == {"capture_full": [2, 15], "capture_thinned": [1, 10], "capture_old": [1, 7],
-                         "recordings": [1, 100], "other": [1, 20], "temporary": [1, 40]}
+                         "recordings": [1, 100], "metrics": [1, 30], "other": [1, 20], "temporary": [1, 40]}
     assert list(res["by"]) == list(E.STORAGE_CATEGORIES)
-    assert res["files"] == 7 and res["bytes"] == 192 and res["disk"][0] > 0
+    assert res["files"] == 8 and res["bytes"] == 222 and res["disk"][0] > 0
     empty = E.storage_usage(str(tmp_path / "nowhere"), str(cap), [], str(tmp), now, R)  # no media folder: all zero
     assert empty["files"] == 0 and set(empty["by"]) == set(E.STORAGE_CATEGORIES)
 

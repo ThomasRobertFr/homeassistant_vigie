@@ -17,7 +17,7 @@ from homeassistant.components.tts import async_get_media_source_audio
 from homeassistant.components.tts.media_source import generate_media_source_id
 
 from .base import VigieBase
-from .core import ENTRY_WARNING_PREFIX, GARDEN_SPEAKER
+from .core import GARDEN_SPEAKER
 
 _LOGGER = logging.getLogger(__package__)
 
@@ -59,13 +59,19 @@ class TtsMixin(VigieBase):
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("vigie: %s failed (%s): \"%s\" not said on %s", self.cfg.tts.entity, err, text, spk.entity)
 
+    async def _say_to_visitor(self, cmds: list) -> None:
+        """The visit's own messages (visit_start, visit_ending, visit_over): for whoever is in the house, so the
+        visit's silence (no deterrent) doesn't hold them. A kind turned off never gets here (Config.say)."""
+        for cmd in cmds:
+            await self._safe(self._execute, cmd)
+
     async def _precache_tts(self) -> None:
         """Generate the fixed messages once, so they play without internet."""
-        keys = ["welcome", "disarmed", "intrusion", "night_intrusion", "lights_off", "garden_night"]
-        keys += [k for k in self.cfg.messages if k.startswith(ENTRY_WARNING_PREFIX)]  # entry.warnings
-        if self.cfg.garden.speakers:
-            keys.append("garden_warning")
-        texts = [self.cfg.message(k) for k in keys]
+        fixed = self.cfg.fixed_messages()  # turned off ones left out
+        fixed.pop("test", None)
+        if not self.cfg.garden.speakers:
+            fixed.pop("garden_warning", None)
+        texts = list(fixed.values())
         # "<contact> ouverte, alarme de nuit.": one per contact, so a night opening plays offline too
         texts += sorted({self.cfg.message("night_door", label=label)
                          for label in [*self.cfg.main_doors.values(), *self.cfg.other_contacts.values()]})

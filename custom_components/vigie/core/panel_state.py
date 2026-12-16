@@ -69,7 +69,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
     - engine (its snapshot), sounds_on, camera_loud, house_privacy, quiet {mode, until}, drill, summary, alarm
       ({state, since, delay, bypassed_sensors, changed_by} or None), person (the household), last_check, capture,
       llm_stats, uploads, storage, drive (bool), wa_stats (None: WhatsApp off);
-    - per camera: images {room: request stats}, presence (the rooms with a presence entity), captures
+    - per camera: images {room: its requests now}, presence (the rooms with a presence entity), captures
       {room: bands}, timelines {room: (camera events, door events, area events)}."""
     hours = msg.get("hours") or cfg.panel.timeline_hours
     cutoff = msg["since"] if msg.get("since") is not None else now - hours * 3600
@@ -88,7 +88,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
             "room": room,
             "image": cam.image,
             "hd": cam.hd, "night": cam.night, "capture": cam.capture, "check": cam.check,
-            "images": run["images"].get(room, {}),  # request stats, backoff, latest image; `captured`: live images pushed, never asked
+            "images": run["images"].get(room, {}),  # requests now (failures in a row, backoff, last error), latest image; `captured`: live images pushed, never asked
             "ping": state_of(cam.ping),
             "person": check_state(cfg, state_of, room),
             "sensors": zone_sensors(cfg, state_of, room),
@@ -139,7 +139,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
             **(wa or {}), "test": bool(cfg.whatsapp.test_chat), "visitor": len(cfg.whatsapp.visitor_chats),
             "alert": len(cfg.whatsapp.alert_chats)},
         "tests": {  # what the Tests tab offers
-            "messages": {k: cfg.message(k, label=next(iter(cfg.main_doors.values()), cfg.t("journal.door_fallback"))) for k in cfg.messages},
+            "messages": cfg.sample_messages(),
             "speakers": message_speakers(cfg),
             "notifications": sample_kinds(cfg.language),
         },

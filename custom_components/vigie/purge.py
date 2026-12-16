@@ -6,7 +6,8 @@ The rules are core/retention.py's (the configuration's `retention:`). Every PURG
    before its countdown to its end: what went to its Drive folder);
 3. the capture's day folders older than retention.full are thinned (one HD frame per camera per
    thin_every), then emptied after retention.keep; the other files under /media/cameras (person checks,
-   door pictures, the cameras' own recordings) go by their age. Empty folders go too.
+   door pictures, the cameras' own recordings) go by their age. Empty folders go too;
+4. the cameras' health files (`metrics/`, core/cam_metrics.py) go a retention.metrics after their day.
 The deleted capture images leave the index (the panel's bands). `vigie.purge` without `apply` is a dry run:
 it journals what would go.
 
@@ -100,7 +101,8 @@ class PurgeMixin(VigieBase):
             journal = self.hass.config.path(".storage", STORAGE_KEY)
             now = time.time()
             res = await self.hass.async_add_executor_job(
-                storage_usage, self.cfg.storage.root, self.cfg.storage.capture, recs, self.cfg.storage.tmp, now, self.cfg.retention)
+                storage_usage, self.cfg.storage.root, self.cfg.storage.capture, recs, self.cfg.storage.tmp, now, self.cfg.retention,
+                self.cfg.storage.metrics)
             try:
                 res["journal"] = (await self.hass.async_add_executor_job(os.stat, journal)).st_size
             except OSError:
@@ -129,7 +131,7 @@ class PurgeMixin(VigieBase):
             recs = [c.recordings for c in self.cfg.cameras.values() if c.recordings]
             res = await self.hass.async_add_executor_job(
                 purge_files, self.cfg.storage.root, self.cfg.storage.capture, recs, dt_util.get_default_time_zone(), now,
-                self.cfg.retention, protected, self._incident_spans(now), not apply)
+                self.cfg.retention, protected, self._incident_spans(now), not apply, self.cfg.storage.metrics)
             if apply:
                 for room, gone in res["capture"].items():
                     self.capture_index.remove(room, gone)

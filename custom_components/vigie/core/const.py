@@ -12,7 +12,8 @@ AWAY_MODES = (ARMED_AWAY, ARMED_VACATION)
 NIGHT_MODES = (ARMED_NIGHT,)  # the night mode: someone is home
 
 # Timer names
-T_WARNING_PREFIX = "entry_warning_"  # + n: entry.warnings[n - 1], said before the end of an away countdown
+T_WARNING_PREFIX = "entry_warning_"  # + n: messages.entry_warning.before[n - 1], before the end of an away countdown
+T_ARMING_PREFIX = "arming_warning_"  # + n: messages.arming.before[n - 1], said before the end of the exit delay
 T_TICK = "triggered_tick"  # every 30 s while the alarm goes off: the sirens' sustain and refresh
 T_CHECK = "triggered_check"  # the camera check rounds (triggered.check_backoff)
 T_MESSAGE = "triggered_message"  # intrusion message
@@ -36,6 +37,10 @@ COUNTDOWN_TAG = "alarme_compte_a_rebours"
 ACTION_DISARM = "ALARM_DISARM"
 ACTION_ARM_AWAY = "ALARM_ARM_AWAY"
 ACTION_VISIT_ALARM = "VIGIE_VISIT_ALARM"  # "Pas prévu → alarme" on the visit's start notification
+ACTION_FALSE_ALARM = "VIGIE_FALSE_ALARM"  # the alarm's notifications: disarm, only while it counts down or goes off
+ACTION_SILENCE = "VIGIE_SILENCE"  # the alarm's notifications: the silent alarm on (the house quiet, the rest goes on)
+ACTION_TELL_GROUPS = "VIGIE_TELL_GROUPS"  # the alarm's notifications: the alert groups told now (not start_after)
+ACTION_ITS_ME = "VIGIE_ITS_ME"  # a person detected during a countdown: it's me / a visitor, a visit starts
 VISIT_PREFIX = "visit_"  # a visit's record: its capture folder (and Drive folder) visit_<date>_<time>
 LOST_PREFIX = "camera_lost_"
 SIREN_LOST_PREFIX = "siren_lost_"  # a siren unavailable in HA (e.g. Zigbee2MQTT availability)

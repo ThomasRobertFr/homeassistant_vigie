@@ -11,7 +11,10 @@ function showTab(tab) {
   document.querySelectorAll("#tabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === tab));
   if (location.hash.slice(1) !== tab) history.replaceState(null, "", "#" + tab);
   if (tab === "overview") loadSetup();
-  if (tab === "monitor") loadCalls();  // llm_calls.js (same script: hoisted)
+  if (tab === "monitor") {  // llm_calls.js, vigie_events.js (same script: hoisted)
+    loadCalls(); loadEvents();
+    if (S) renderCamStats();  // health.js: its frame at once, not at the next state refresh (S and HEALTH exist by now)
+  }
 }
 document.querySelectorAll("#tabs [data-tab]").forEach((b) => b.onclick = () => showTab(b.dataset.tab));
 addEventListener("hashchange", () => showTab(location.hash.slice(1)));

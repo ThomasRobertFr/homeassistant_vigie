@@ -58,7 +58,7 @@ def options(cfg: Config) -> dict[str, dict[str, list[str]]]:
         "simulate": {"scenario": SCENARIOS, "room": simulate_rooms(cfg)},
         "privacy": {"rooms": privacy},
         "capture_test": {"rooms": cams},
-        "test_message": {"message": list(cfg.messages), "speaker": message_speakers(cfg)},
+        "test_message": {"message": list(cfg.sample_messages()), "speaker": message_speakers(cfg)},
         "test_notification": {"kind": list(KINDS)},
         "whatsapp_test": {"chat": whatsapp_chats(cfg)},
         "vacation_run": {"scenario": [s.name for s in cfg.vacation.scenarios]},

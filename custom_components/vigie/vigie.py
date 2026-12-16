@@ -45,6 +45,7 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.helpers.storage import Store
 
+from .bus import EventsMixin
 from .cameras import CamerasMixin
 from .capture import CamState, CaptureMixin
 from .cloud import CloudMixin
@@ -61,10 +62,16 @@ from .const import (
     UPLOAD_PARALLEL,
 )
 from .core import (
+    CamMetrics,
+    HealthCache,
+    siren_reachable,
     QUIET_OFF,
     Quiet,
     AlarmChanged,
     CodeCheck,
+    ARMED_STATES,
+    ARMING,
+    AWAY_MODES,
     DISARMED,
     PENDING,
     visit_can_start,
@@ -117,7 +124,9 @@ from .core import (
     split_muted,
 )
 from .core.clients import Drive, VisionClient
-from .core.notify import platform_data
+from .core.messages import all_targets, apply_notify
+from .core.notify import armed_quiet, incident_over, platform_data
+from .core.summary import likelihood_label
 from .incident import IncidentMixin
 from .journal import JournalMixin
 from .leds import LedsMixin
@@ -128,6 +137,7 @@ from .recordings import RecordingsMixin
 from .sirens import SirensMixin
 from .testing import TestingMixin
 from .doors import DoorsMixin
+from .health import HealthMixin
 from .tts import TtsMixin
 from .util import _is_light_event, _read_json
 from .whatsapp import WhatsAppMixin
@@ -139,9 +149,9 @@ from .vacation import VacationMixin
 _LOGGER = logging.getLogger(__package__)
 
 
-class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,
+class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, HealthMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,
             CloudMixin, IncidentMixin, PrivacyMixin, TtsMixin, TestingMixin, WhatsAppMixin, DrillMixin,
-            CardMixin, HouseholdMixin, VacationMixin):
+            CardMixin, HouseholdMixin, VacationMixin, EventsMixin):
     """Runtime: feeds the engine and executes its commands."""
 
     def __init__(self, hass: HomeAssistant, cfg: Config) -> None:
@@ -159,6 +169,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, Do
         # nothing is seen or heard in the house; not the mute, sounds_on) or a visit (silent too, and nothing sets
         # the alarm off: Engine.set_visitor). Changed by journal.set_quiet only; in the Store.
         self.quiet = Quiet()
+        self.events_feed = self.feed()  # bus.py: the public events, the last ones kept for the panel
         self.waha = None  # the WhatsApp bridge's client (whatsapp.py), if configured
         self._saved_visit: Optional[dict] = None
         self.visitor_watch = VisitorWatch(off_after=cfg.visitors.off_after)  # the visitors' devices (household.py)
@@ -198,6 +209,9 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, Do
         self._purging = False  # the hourly purge runs (purge.py)
         self._measuring = False  # the storage measurement runs (purge.py)
         self.storage_stats: Optional[dict] = None  # disk use per retention category (purge.measure_storage), not persisted
+        self.health = CamMetrics(time.time())  # the cameras' health, the minute in progress (health.py)
+        self._health_cache = HealthCache()  # finished days, by the hour
+        self._health_failing = False  # the last write failed (logged once)
         self._incident_files: dict[str, set[str]] = {}  # incident folder -> the file names in its Drive folder
         self._reports: dict[str, dict] = {}  # incident folder -> its report's Drive id, last content hash, failures
         self._last_frame: dict[str, tuple[str, float]] = {}  # room -> (last check image, time)
@@ -287,8 +301,9 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, Do
         self._siren_keys = {s.entity: k for k, s in cfg.sirens.items()}
         for ent, key in self._siren_keys.items():
             sst = hass.states.get(ent)
-            if sst is not None and sst.state != "unknown":
-                self.engine.siren_up[key] = sst.state != "unavailable"
+            up = siren_reachable(sst.state if sst is not None else None)
+            if up is not None:
+                self.engine.siren_up[key] = up
         # The alarm: the contacts' states first (auto-bypass if the exit delay ended while stopped), then the
         # state saved in the Store, its delay going on; an alarm going off when HA stopped is picked up again.
         for ent in [*cfg.main_doors, *cfg.other_contacts]:
@@ -309,6 +324,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, Do
         self._start_recordings()
         self._start_capture_index()
         self._start_purge()
+        self._start_health()
         self._start_whatsapp()
         self._start_drill()
         self._spawn(self.capture_sync(), "capture")  # all the time, once HA runs
@@ -392,6 +408,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, Do
             cmds = self._drill_filter(cmds)
         cmds = self._alarm_requests(cmds)
         if not cmds:
+            self.refresh()  # the engine's events of the call that returned nothing (bus.py)
             return
         cmds, skipped = split_silent(cmds, self.quiet.silent)
         if skipped:
@@ -431,14 +448,14 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, Do
         return out
 
     async def alarm_request(self, action: str, mode: Optional[str] = None, by: Optional[str] = None,
-                            reason: str = "") -> None:
+                            reason: str = "", how: str = "") -> None:
         """Arm, disarm or trigger from outside the engine (the panel entity, WhatsApp).
         A rehearsal running ends first: the request then finds the engine disarmed, as the house is."""
         if self.drill is not None:
             self._drill_abort(f"{action} requested by {by or 'Home Assistant'}")
         e = self.engine
         if action == "disarm":
-            cmds = e.disarm(by)
+            cmds = e.disarm(by, how)
         elif action == "arm" and mode:
             cmds = e.arm(mode, by)
         elif action == "trigger":
@@ -464,10 +481,29 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, Do
         if cmd.new == DISARMED and self.quiet.visit:  # someone disarmed (a resident's code, coming home): the visit is over
             self._spawn(self.set_quiet(QUIET_OFF, source=self.cfg.t("journal.visit_why_disarmed",
                                                                  who=self.engine.changed_by or "?")), "visit end")
+        self._alarm_notifications(cmd.old, cmd.new)
         self.visitors_sync()
         self.vacation_alarm_changed(cmd.old, cmd.new)
         self._save(1)  # the alarm's state and its deadline: on disk at once (restart)
         self.refresh()
+
+    def _alarm_notifications(self, old: str, new: str) -> None:
+        """The notifications of a state change that need the HA layer's knowledge: arming away without sirens
+        (sounds, the silent alarm, a visit: armed_quiet), an alarm over by itself (its summary, its Drive folder)."""
+        e, cfg = self.engine, self.cfg
+        notes: list[Notify] = []
+        if old == DISARMED and new in (ARMING, *AWAY_MODES) and e.arm_mode in AWAY_MODES:
+            n = armed_quiet(cfg.t, self.sounds_on, self.quiet.silent, self.quiet.visit)
+            if n is not None:
+                notes.append(n)
+        if old == TRIGGERED and new in ARMED_STATES and e.last_incident:
+            ended, e.last_incident = e.last_incident, None
+            summary = self.last_summary if (self.last_summary or {}).get("incident") == ended["id"] else None
+            label = likelihood_label(summary["likelihood"], cfg.language) if summary else ""
+            folder = self.drive.folder_url(ended["id"]) if self.drive is not None else ""
+            notes.append(incident_over(cfg.t, ended, {k: z.name for k, z in cfg.zones.items()}, summary, label, folder))
+        for n in notes:
+            self._spawn(self._notify(n.title, n.message, n.data, n.kind, n.fields), "notification")
 
     def _run(self, cmds: list[Command]) -> None:
         """The engine's commands, from an event callback: in the background, through `_spawn`."""
@@ -517,7 +553,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, Do
         elif isinstance(cmd, Say):
             await self._log(f"🔊 {cmd.speaker}: \"{cmd.text}\"")  # every 15-30 s: not on the timelines
             async with self._speaker_locks.setdefault(cmd.speaker, asyncio.Lock()):
-                await self._say(cmd.speaker, cmd.text)
+                await self._say(cmd.speaker, cmd.text, cmd.volume)
         elif isinstance(cmd, Chime):
             await self._log(f"🔔 chime {cmd.siren}",
                             rooms=[s.zone if (s := self.cfg.sirens.get(cmd.siren)) else None])
@@ -585,7 +621,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, Do
             self._last_trigger_reason = cmd.reason
             await self._log(f"🚨 triggering the alarm: {cmd.reason}", detail=False)  # done: _alarm_requests
         elif isinstance(cmd, Notify):
-            await self._notify(cmd.title, cmd.message, cmd.data)
+            await self._notify(cmd.title, cmd.message, cmd.data, cmd.kind, cmd.fields)
         elif isinstance(cmd, RecordEvent):
             self.sessions.record_event(dict(cmd.event))
         elif isinstance(cmd, PersonCheck):
@@ -650,7 +686,8 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, Do
     async def _armed_away_notify(self, delay: Any) -> None:
         await self._notify(self.cfg.t("journal.armed_away_title"),
                            self.cfg.t("journal.armed_away_delay", delay=int(delay)) if delay
-                           else self.cfg.t("journal.armed_away"), {"tag": COUNTDOWN_TAG, "timeout": 60})
+                           else self.cfg.t("journal.armed_away"), {"tag": COUNTDOWN_TAG, "timeout": 60}, "leaving",
+                           {"seconds": int(delay or 0)})
 
     def _cancel(self, name: str) -> None:
         unsub = self._timers.pop(name, None)
@@ -669,19 +706,31 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, Do
             what = str(cmd)
         await self._log(f"🔇 muted, would have played: {what}", detail=False)
         await self._notify(self.cfg.t("journal.muted_title"), self.cfg.t("journal.muted", what=what),
-                           {"tag": "vigie_muted", "level": "low"})
+                           {"tag": "vigie_muted", "level": "low"}, "muted", {"what": what})
 
     @callback
     def refresh(self) -> None:
-        """Entities and the panel: the engine state may have changed."""
+        """Entities and the panel: the engine state may have changed. Then the public events (bus.py)."""
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+        self._fire_events()
 
-    async def _notify(self, title: str, message: str, data: Optional[dict] = None) -> None:
+    async def _notify(self, title: str, message: str, data: Optional[dict] = None, kind: str = "",
+                      fields: Optional[dict] = None) -> None:
+        """To the targets, after its kind's settings (notifications.<kind>: off, its texts, targets, level)."""
+        cfg = self.cfg
+        if not title and message == "clear_notification":  # clearing a tag: wherever it may have gone
+            targets = all_targets(cfg.notifications, cfg.notify.targets)
+        else:
+            out = apply_notify(cfg.notifications, cfg.notify.targets, kind, title, message, data or {}, fields or {})
+            if out is None:
+                await self._log(f"🔕 notification {kind} turned off: {title}", detail=False)
+                return
+            title, message, data, targets = out.title, out.message, out.data, out.targets
         if self.drill is not None and title:  # an alarm rehearsal: marked, its own tags, no buttons
             n = drill_notify(Notify(title, message, data or {}))
             title, data = n.title, n.data
         payload = {"title": title, "message": message,
-                   "data": platform_data(data or {}, self.cfg.notify.critical)}  # Android + iOS (core/notify.py)
-        for target in self.cfg.notify.targets:
+                   "data": platform_data(data or {}, cfg.notify.critical)}  # Android + iOS (core/notify.py)
+        for target in targets:
             domain, name = target.split(".", 1)
             await self.hass.services.async_call(domain, name, payload, blocking=False)

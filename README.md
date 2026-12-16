@@ -9,7 +9,7 @@
 
 **A Home Assistant alarm that understands what is happening, acts on it and keeps evidence.** It talks to whoever comes in, rings for as long as someone is inside, and tells you what the cameras see.
 
-![The Vigie panel on the demo house: live cameras, their timelines and the journal](custom_components/vigie/docs/images/panel.png)
+[![The Vigie panel on the demo house: live cameras, their timelines and the journal](custom_components/vigie/docs/images/panel.png)](https://www.thomas-robert.fr/ha/demo/#vigie)
 
 ## Why I made Vigie
 

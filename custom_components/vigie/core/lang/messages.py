@@ -1,10 +1,12 @@
-"""The spoken messages' defaults per language (the configuration's `messages` overrides them). Only {label}, the
-contact's name, is available."""
+"""The spoken messages' default texts per language, one per kind of core/messages.py's SPOKEN (the configuration's
+`messages` rewords them). `<kind>.<seconds>`: the default text of a timed kind's `before` entry at that time (the
+entry warnings' one minute and thirty seconds); any other time uses the kind's text."""
 
 FR: dict[str, str] = {
-    "welcome": "Bonjour, l'alarme est activée. Vous avez deux minutes pour la désactiver.",
-    "last60": "Plus qu'une minute avant la sirène.",
-    "last30": "Plus que trente secondes avant la sirène.",
+    "welcome": "Bonjour, l'alarme est activée. Vous avez {seconds_left} secondes pour la désactiver.",
+    "entry_warning": "{seconds_left} secondes avant la sirène.",
+    "entry_warning.60": "Une minute avant la sirène.",
+    "entry_warning.30": "Trente secondes avant la sirène.",
     "disarmed": "Alarme désactivée.",
     "night_door": "{label} ouverte, alarme de nuit.",
     "test": "Test de la vigie.",
@@ -13,12 +15,22 @@ FR: dict[str, str] = {
     "garden_night": "Quelqu'un est dans le jardin depuis deux minutes.",
     "lights_off": "Intrusion détectée. Les lumières restent éteintes. Quittez les lieux.",
     "garden_warning": "Attention, alarme activée.",
+    "arming": "Activation de l'alarme : {seconds_left} secondes pour sortir.",
+    "open_at_arming": "Attention, encore ouvert : {labels}. Ce sera ignoré jusqu'au désarmement.",
+    "armed": "Alarme activée.",
+    "night_armed": "Alarme de nuit activée.",
+    "visit_start": "Visite commencée.",
+    "visit_ending": "La visite se termine dans {minutes_left} minutes.",
+    "visit_over": "Visite terminée, l'alarme est de nouveau active.",
+    "person_seen": "Personne repérée : {zone}. Les images ont été envoyées.",
+    "tamper": "Sabotage détecté et signalé.",
 }
 
 EN: dict[str, str] = {
-    "welcome": "Hello, the alarm is on. You have two minutes to turn it off.",
-    "last60": "One minute left before the siren.",
-    "last30": "Thirty seconds left before the siren.",
+    "welcome": "Hello, the alarm is on. You have {seconds_left} seconds to turn it off.",
+    "entry_warning": "{seconds_left} seconds left before the siren.",
+    "entry_warning.60": "One minute left before the siren.",
+    "entry_warning.30": "Thirty seconds left before the siren.",
     "disarmed": "Alarm off.",
     "night_door": "{label} open, night alarm.",
     "test": "Vigie test.",
@@ -27,4 +39,13 @@ EN: dict[str, str] = {
     "garden_night": "Someone has been in the garden for two minutes.",
     "lights_off": "Intrusion detected. The lights stay off. Leave the premises.",
     "garden_warning": "Warning, the alarm is on.",
+    "arming": "Alarm arming: {seconds_left} seconds to leave.",
+    "open_at_arming": "Warning: {labels} open. It will be ignored until the alarm is turned off.",
+    "armed": "Alarm on.",
+    "night_armed": "Night alarm on.",
+    "visit_start": "Visit started.",
+    "visit_ending": "The visit ends in {minutes_left} minutes.",
+    "visit_over": "Visit over, the alarm is on again.",
+    "person_seen": "Person seen: {zone}. The pictures have been sent.",
+    "tamper": "Tampering detected and reported.",
 }

@@ -36,6 +36,7 @@ class Quiet:
     chat: str = ""  # the WhatsApp chat that turned it on (its reminder and end go there)
     asked: Optional[float] = None  # a visit's end asked for; None: none, or no visit
     ceiling: Optional[float] = None  # the latest a visit ends
+    source: str = ""  # who started it (a code's name, "Visitor card", a WhatsApp sender…): the events' visit_source
 
     @property
     def silent(self) -> bool:
@@ -49,7 +50,8 @@ class Quiet:
     def dump(self) -> Optional[dict]:
         if not self.silent:
             return None
-        return {"mode": self.mode, "until": self.until, "chat": self.chat, "asked": self.asked, "ceiling": self.ceiling}
+        return {"mode": self.mode, "until": self.until, "chat": self.chat, "asked": self.asked, "ceiling": self.ceiling,
+                "source": self.source}
 
     @classmethod
     def load(cls, data: Any) -> "Quiet":
@@ -59,7 +61,7 @@ class Quiet:
         visit = data["mode"] == QUIET_VISIT
         return cls(mode=data["mode"], until=_num(data.get("until")), chat=str(data.get("chat") or ""),
                    asked=_num(data.get("asked")) if visit else None,
-                   ceiling=_num(data.get("ceiling")) if visit else None)
+                   ceiling=_num(data.get("ceiling")) if visit else None, source=str(data.get("source") or ""))
 
 
 def _num(v: Any) -> Optional[float]:

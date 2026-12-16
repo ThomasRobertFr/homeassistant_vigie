@@ -103,6 +103,7 @@ function paintCards(rooms, htmls, tls) {
 function renderCams() {
   renderPeriod();
   ensureMotion();
+  ensureTlHealth();
   playButtons();
   const cams = [...S.cameras].sort((a, b) => camRank(a.room) - camRank(b.room));
   const tls = [];

@@ -17,10 +17,9 @@ document.addEventListener("click", (ev) => {
   if (t.matches(".tl-imgs img, .calls .imgs img")) { openZoom(t); return; }
   const sh = t.closest(".sess");
   if (sh && sh.dataset.more) {  // expand / collapse; collapsing unselects a session that would be hidden
-    const expanded = $("journal").querySelectorAll('.sess[data-sess]:not([data-sess="system"])').length > JOURNAL_SHOWN;
+    const expanded = sh.dataset.expanded === "1";  // not a count of cards: incident spans are cards too
     allSessions = !expanded;
-    const idx = [...(S.sessions || [])].reverse().findIndex((x) => x.id === selectedSession);
-    if (expanded && journalTab === "sessions" && idx >= JOURNAL_SHOWN) closeJournal();
+    if (expanded && selectedCardIdx(journalItems([...(S.sessions || [])].reverse())) >= JOURNAL_SHOWN) closeJournal();
     renderJournal(); return;
   }
   if (sh) { if (sh.dataset.span) openSpan(sh.dataset.sess, +sh.dataset.span, true); else openJournal(sh.dataset.sess, true); return; }

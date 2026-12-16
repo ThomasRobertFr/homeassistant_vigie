@@ -2,7 +2,7 @@
 let journalTab = "sessions";  // "sessions" | "system"
 let selectedSession = null;   // session id currently expanded, or null
 let selectedSpan = null;      // in it, the incident span shown alone (its t0), or null: the whole session
-let allSessions = false;       // the journal shows the last JOURNAL_SHOWN sessions, or all of them
+let allSessions = false;       // the journal shows the newest JOURNAL_SHOWN cards (sessions and spans), or all of them
 const JOURNAL_SHOWN = 6;
 let sessionFilter = "all";    // "all" | "alerts" | "pets" | "fp"
 let showActions = false;      // show detail action logs in timeline
@@ -246,6 +246,19 @@ function sessionSpan(s) {
     : `Started ${when(s.started)} · ${dur(Date.now() / 1000 - s.started)}`;
 }
 
+// Every card of the journal, newest start first: sessions and their incident spans together (a span starting with its
+// session after it). JOURNAL_SHOWN caps the cards, not the sessions.
+function journalItems(list) {
+  return list.flatMap((s) => [{ t: s.started, k: 1, sid: s.id, html: sessionCardHtml(s) },
+    ...(s.incidents || []).map((i) => ({ t: i.t0, k: 0, sid: s.id, span: i.t0, html: spanCardHtml(s, i) }))])
+    .sort((p, q) => q.t - p.t || q.k - p.k);
+}
+// Index of the selected session or span card among the items (-1: none, or the system bubble).
+function selectedCardIdx(items) {
+  if (journalTab !== "sessions" || !selectedSession) return -1;
+  return items.findIndex((x) => x.sid === selectedSession && (selectedSpan == null ? x.k === 1 : x.span === selectedSpan));
+}
+
 // The journal: one bubble per arm session (newest first) and one for the events outside sessions. A click opens
 // its events below the list (#sess-detail) and, for a session, makes every camera timeline cover it. journalTab "system"
 // or selectedSession say which one is selected (highlighted); a second click, or the ✕, unselects it.
@@ -255,17 +268,14 @@ function renderJournal() {
     s.ended == null ? Math.floor(Date.now() / 60000) : 0]), S.system_count, selectedSession, selectedSpan, journalTab, allSessions]);
   if ($("journal").dataset.listKey !== listKey) {
     $("journal").dataset.listKey = listKey;
-    const selIdx = list.findIndex((s) => journalTab === "sessions" && s.id === selectedSession);
-    const shown = allSessions || selIdx >= JOURNAL_SHOWN ? list : list.slice(0, JOURNAL_SHOWN);
-    const items = shown.flatMap((s) => [{ t: s.started, k: 1, html: sessionCardHtml(s) },
-      ...(s.incidents || []).map((i) => ({ t: i.t0, k: 0, html: spanCardHtml(s, i) }))]);
-    // newest start first, sessions and spans together; a span starting with its session after it
-    const bubbles = items.sort((p, q) => q.t - p.t || q.k - p.k).map((x) => x.html);
-    if (list.length > JOURNAL_SHOWN) {
-      const more = list.length - JOURNAL_SHOWN;
-      bubbles.push(`<button class="sess more" data-more="1"><span class="ico">${ic(shown.length > JOURNAL_SHOWN ? "chevron-up" : "chevron-down")}</span><span class="sess-main">
-        <span class="sess-top"><b>${shown.length > JOURNAL_SHOWN ? "Show fewer" : `${more} older session${more === 1 ? "" : "s"}`}</b></span>
-        <span class="small muted">${shown.length > JOURNAL_SHOWN ? `back to the last ${JOURNAL_SHOWN}` : `since ${esc(sessionDay(list[list.length - 1].started))}`}</span></span></button>`);
+    const items = journalItems(list), selIdx = selectedCardIdx(items);
+    const shown = allSessions || selIdx >= JOURNAL_SHOWN ? items : items.slice(0, JOURNAL_SHOWN), expanded = shown.length > JOURNAL_SHOWN;
+    const bubbles = shown.map((x) => x.html);
+    if (items.length > JOURNAL_SHOWN) {
+      const more = items.slice(JOURNAL_SHOWN).filter((x) => x.k === 1).length;  // the oldest card is always a session's
+      bubbles.push(`<button class="sess more" data-more="1" data-expanded="${expanded ? 1 : 0}"><span class="ico">${ic(expanded ? "chevron-up" : "chevron-down")}</span><span class="sess-main">
+        <span class="sess-top"><b>${expanded ? "Show fewer" : `${more} older session${more === 1 ? "" : "s"}`}</b></span>
+        <span class="small muted">${expanded ? `back to the last ${JOURNAL_SHOWN} cards` : `since ${esc(sessionDay(list[list.length - 1].started))}`}</span></span></button>`);
     }
     bubbles.push(`<button class="sess${journalTab === "system" ? " sel" : ""}" data-sess="system"><span class="ico">${ic("cog")}</span><span class="sess-main">
       <span class="sess-top"><b>System / Disarmed</b></span>
@@ -339,7 +349,7 @@ function renderSessionDialog() {
 }
 
 function openJournal(id, toggle = false, scroll = true) {
-  if (toggle && (id === "system" ? journalTab === "system" : journalTab === "sessions" && selectedSession === id)) return closeJournal();
+  if (toggle && (id === "system" ? journalTab === "system" : journalTab === "sessions" && selectedSession === id && selectedSpan == null)) return closeJournal();  // a span of it selected: its session card opens the whole session
   selectedSpan = null;
   if (id === "system") { journalTab = "system"; selectedSession = null; }
   else {  // a session: the camera timelines cover it (period mode)

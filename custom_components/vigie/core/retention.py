@@ -16,6 +16,9 @@ its FTP pictures and clips, `recording`): up to `recordings` (7 days), longer on
 The journal (sessions, events outside them, camera events, Gemini calls) is kept `keep`; the cameras'
 recording events `recordings`.
 
+The cameras' health files (core/cam_metrics.py: `<root>/metrics/<YYYY-MM-DD>.jsonl`): a day's file goes once the
+day ended more than `metrics` (30 days) ago.
+
 Drive (drive.cleanup): Vigie's sub-folders, by the date in their name: an incident's or a rehearsal's
 (`incident_` / `drill_` + date) after `keep`, a visit's (`visit_`) after `visit`, the others (test captures `test_`, garden checks
 `garden_`) after `thin_until`. Others (`tests`) are left alone.
@@ -32,12 +35,13 @@ from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import Any, Iterable, Optional, Sequence
 
+from .cam_metrics import METRICS_RE
 from .capstore import _DAY_RE, parse_image_name
 
 _LOGGER = logging.getLogger(__package__)
 
 __all__ = ["Retention", "capture_deletions", "file_deletion", "in_spans", "media_paths", "drive_folder_expired",
-           "purge_files", "storage_usage", "STORAGE_CATEGORIES"]
+           "metrics_expired", "purge_files", "storage_usage", "STORAGE_CATEGORIES"]
 
 DAY = 86400
 
@@ -52,6 +56,7 @@ class Retention:
     keep: int = 45 * DAY
     recordings: int = 7 * DAY  # a camera's own recordings (camera.recordings) and their events
     visit: int = 15 * DAY  # a visit's record (its capture, from the backfill before it), and its Drive folder
+    metrics: int = 30 * DAY  # the cameras' health, a file per day (core/cam_metrics.py)
 
 
 Span = tuple  # (t0, t1): an incident's, kept to retention.keep; (t0, t1, max_age): a visit's, retention.visit
@@ -108,6 +113,18 @@ def file_deletion(t: float, now: float, rules: Retention, protected: bool, spans
     return not protected and age > rules.thin_until
 
 
+def metrics_expired(name: str, now: float, rules: Retention, tz: tzinfo) -> Optional[bool]:
+    """Whether a health day file goes: its day ended more than retention.metrics ago. None: not such a file."""
+    m = METRICS_RE.match(name)
+    if m is None:
+        return None
+    try:
+        day = datetime.strptime(m.group(1), "%Y-%m-%d").replace(tzinfo=tz)
+    except ValueError:
+        return None
+    return now - (day.timestamp() + DAY) > rules.metrics  # the day's end, within an hour across a DST change
+
+
 def media_paths(obj: object, out: set[str] | None = None, prefix: str = "/media/") -> set[str]:
     """Every string under `prefix` in a journal structure (dicts, lists): the pictures it points to."""
     if out is None:
@@ -158,8 +175,9 @@ def _under(path: str, root: str) -> bool:
 
 def purge_files(media: str, capture_root: str, recordings: Sequence[str], tz: tzinfo, now: float,
                 rules: Retention, protected: set[str], spans: Sequence[Span],
-                dry_run: bool = False) -> dict:
-    """Executor: apply the rules under `media`. {"capture": {room: {ms deleted}}, "files", "bytes", "errors",
+                dry_run: bool = False, metrics_root: str = "") -> dict:
+    """Executor: apply the rules under `media`; `metrics_root`, the health day files, by their own rule.
+    {"capture": {room: {ms deleted}}, "files", "bytes", "errors",
     "by": {category: [files, bytes]}}. `dry_run`: nothing deleted, only counted."""
     stats: dict[str, Any] = {"capture": {}, "files": 0, "bytes": 0, "errors": 0, "by": {}, "dry_run": dry_run}
 
@@ -226,12 +244,23 @@ def purge_files(media: str, capture_root: str, recordings: Sequence[str], tz: tz
                 _rmdir_if_empty(room_dir)
         if not dry_run:
             _rmdir_if_empty(day_dir)
-    # 2. Everything else under /media/cameras, by its age.
+    # 2. The cameras' health files, by their day.
+    met = metrics_root.rstrip("/")
+    if met:
+        try:
+            names = os.listdir(met)
+        except OSError:
+            names = []
+        for name in names:
+            if metrics_expired(name, now, rules, tz):
+                remove(os.path.join(met, name), "camera health")
+    # 3. Everything else under /media/cameras, by its age.
     recs = tuple(r.rstrip("/") for r in recordings)
     keep_dirs = {media.rstrip("/"), capture_root.rstrip("/"), *recs}
+    skip = {capture_root.rstrip("/"), *([met] if met else [])}  # done above
     visited = []
     for dirpath, dirnames, filenames in os.walk(media):
-        dirnames[:] = [d for d in dirnames if os.path.join(dirpath, d) != capture_root.rstrip("/")]  # done above
+        dirnames[:] = [d for d in dirnames if os.path.join(dirpath, d) not in skip]
         visited.append(dirpath)
         recording = any(_under(dirpath, r) for r in recs)
         for name in filenames:
@@ -250,24 +279,26 @@ def purge_files(media: str, capture_root: str, recordings: Sequence[str], tz: tz
 
 
 # What storage_usage() counts, in the order the panel shows them (the panel words them, with the rules' durations).
-STORAGE_CATEGORIES = ("capture_full", "capture_thinned", "capture_old", "recordings", "other", "temporary")
+STORAGE_CATEGORIES = ("capture_full", "capture_thinned", "capture_old", "recordings", "metrics", "other", "temporary")
 
 
 def storage_usage(media: str, capture_root: str, recordings: Sequence[str], tmp: str, now: float,
-                  rules: Retention) -> dict:
+                  rules: Retention, metrics_root: str = "") -> dict:
     """Executor: what each retention category takes on disk under `media`, by file age like purge_files:
     {"by": {category: [files, bytes]}, "files", "bytes", "disk": [total, used, free] | None, "took": s}.
     Every key of STORAGE_CATEGORIES is there (0 when empty); nothing is deleted."""
     t0 = time.monotonic()
     by: dict[str, list[int]] = {k: [0, 0] for k in STORAGE_CATEGORIES}
     recs = tuple(r.rstrip("/") for r in recordings)
-    cap, tmp = capture_root.rstrip("/"), tmp.rstrip("/")
+    cap, tmp, met = capture_root.rstrip("/"), tmp.rstrip("/"), metrics_root.rstrip("/")
 
     for dirpath, _dirs, filenames in os.walk(media):
         if _under(dirpath, cap):
             cat = None  # by age, per file
         elif tmp and _under(dirpath, tmp):
             cat = "temporary"
+        elif met and _under(dirpath, met):
+            cat = "metrics"
         elif any(_under(dirpath, r) for r in recs):
             cat = "recordings"
         else:
