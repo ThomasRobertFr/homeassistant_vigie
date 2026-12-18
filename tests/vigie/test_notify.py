@@ -8,10 +8,10 @@ from test_engine import RAW
 
 
 def test_alarm_level_android_and_ios():
-    d = E.platform_data({"level": "alarm", "tag": "t", "image": "/media/x.jpg", "url": "/vigie"})
+    d = E.platform_data({"level": "alarm", "tag": "t", "image": "/media/x.jpg", "url": "/vigie_alarm"})
     assert {k: d[k] for k in ("priority", "ttl", "channel")} == {"priority": "high", "ttl": 0, "channel": "alarm_stream"}
     assert d["push"] == {"interruption-level": "time-sensitive"} and "level" not in d
-    assert d["tag"] == "t" and d["image"] == "/media/x.jpg" and d["url"] == d["clickAction"] == "/vigie"
+    assert d["tag"] == "t" and d["image"] == "/media/x.jpg" and d["url"] == d["clickAction"] == "/vigie_alarm"
     crit = E.platform_data({"level": "alarm"}, critical=True)["push"]
     assert crit["interruption-level"] == "critical" and crit["sound"]["critical"] == 1
 

@@ -4,7 +4,7 @@
 """The docs' screenshots, taken from the demo: `docs/images/{panel,llm-check,incident,overview,messages,cards}.png`.
 
     uv run tools/vigie_ui/serve.py              # in another terminal
-    uv run tools/vigie_ui/screenshots.py        # into custom_components/vigie/docs/images/
+    uv run tools/vigie_ui/screenshots.py        # into custom_components/vigie_alarm/docs/images/
     uv run tools/vigie_ui/screenshots.py --out <dir>
 
 Light mode, 1280 px wide at 2x, saved as PNG at most 1600 px wide. Uses the installed Google Chrome; the cards
@@ -19,7 +19,7 @@ from PIL import Image
 from playwright.async_api import async_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
-IMAGES = ROOT / "custom_components/vigie/docs/images"
+IMAGES = ROOT / "custom_components/vigie_alarm/docs/images"
 
 
 def save(png: bytes, out: Path, name: str, width: int = 1600) -> None:

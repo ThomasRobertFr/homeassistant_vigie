@@ -1,4 +1,4 @@
-"""The panel's pushed live images: `LiveHub`, the listeners of `vigie/live/subscribe`."""
+"""The panel's pushed live images: `LiveHub`, the listeners of `vigie_alarm/live/subscribe`."""
 
 import vigie_core as E
 

@@ -1,4 +1,4 @@
-"""Doors and windows on the camera timelines: the rules (custom_components/vigie/core/doors.py)."""
+"""Doors and windows on the camera timelines: the rules (custom_components/vigie_alarm/core/doors.py)."""
 
 from vigie_core.doors import (DOOR_MERGE, DOOR_SHOTS, DOOR_SPACING, contact_camera, door_joins,  # noqa: E402
                               door_mode, door_slot)

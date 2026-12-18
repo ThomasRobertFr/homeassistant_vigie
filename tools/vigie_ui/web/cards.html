@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- The dashboard cards (custom_components/vigie/cards/vigie-cards.js) without Home Assistant, for the docs'
+<!-- The dashboard cards (custom_components/vigie_alarm/cards/vigie-alarm-cards.js) without Home Assistant, for the docs'
      screenshot (screenshots.py): a fake `hass` of the demo house, armed away, the kitchen window open.
      Without Bubble Card, so the cards draw their own lookalikes. The icons come from @mdi/js (jsDelivr). -->
 <html lang="en">
@@ -70,16 +70,16 @@ for (const k of ["living_room", "bedroom"]) states[`binary_sensor.vigie_siren_${
 const hass = { states, language: "en", locale: { language: "en" }, user: { is_admin: false },
   callService: async () => {}, callWS: async () => ({}) };
 
-await import("/vigie-cards.js");
+await import("/vigie-alarm-cards.js");
 const card = (type, config, where) => {
   const el = document.createElement(type);
   el.setConfig({ bubble: false, ...config });
   el.hass = hass;
   document.getElementById(where).append(el);
 };
-card("vigie-keypad-card", {}, "left");
-card("vigie-row-card", { tap: null }, "right");
-card("vigie-sensors-card", {}, "right");
+card("vigie-alarm-keypad-card", {}, "left");
+card("vigie-alarm-row-card", { tap: null }, "right");
+card("vigie-alarm-sensors-card", {}, "right");
 document.body.dataset.ready = "1";
 </script>
 </body>

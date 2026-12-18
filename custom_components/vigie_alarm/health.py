@@ -1,0 +1,67 @@
+"""Vigie runtime: the cameras' health over time (core/cam_metrics.py), for Vigie tools › Monitoring.
+
+- `health` (CamMetrics) counts, per camera and per minute, every image request (capture.py `_fetch_done`), the
+  capture slots not taken (private, skipped, missed: capture.py's loop) and the minutes its ping was down
+  (listeners.py `_on_ping`);
+- a little after each minute, the finished minutes are appended to `storage.metrics/<YYYY-MM-DD>.jsonl`; a write
+  that fails is logged once until one works again (the minutes are dropped: health data, never worth a backlog);
+- `camera_health` (websocket `vigie_alarm/camera_health`) bins them for a period; finished days come from a cache
+  binned by the hour (`HealthCache`), the minutes not written yet from memory;
+- the purge deletes the files a retention.metrics after their day (purge.py, core/retention.py).
+A restart loses the minute in progress: the panel shows it as "no data".
+"""
+
+from __future__ import annotations
+
+import copy
+import logging
+import time
+from typing import Any
+
+from homeassistant.core import callback
+from homeassistant.helpers.event import async_track_time_change
+from homeassistant.util import dt as dt_util
+
+from .base import VigieBase
+from .core.cam_metrics import append_lines, read_health
+
+_LOGGER = logging.getLogger(__package__)
+
+
+class HealthMixin(VigieBase):
+    """The cameras' health per minute. Mixed into Vigie (vigie.py)."""
+
+    def _start_health(self) -> None:
+        now = time.time()
+        for room, cam in self.cfg.cameras.items():  # a camera already down at start-up
+            if cam.ping and self.engine.cam_up.get(room) is False:
+                self.health.ping(room, False, now)
+
+        @callback
+        def _tick(_now: Any = None) -> None:
+            self._spawn(self._health_write(), "camera health")
+
+        self._unsubs.append(async_track_time_change(self.hass, _tick, second=2))
+
+    async def _health_write(self) -> None:
+        lines = self.health.take(time.time())
+        if not lines:
+            return
+        try:
+            await self.hass.async_add_executor_job(append_lines, self.cfg.storage.metrics, lines,
+                                                   dt_util.get_default_time_zone())
+        except OSError as err:
+            if not self._health_failing:
+                _LOGGER.warning("vigie_alarm: camera health not written to %s: %s", self.cfg.storage.metrics, err)
+            self._health_failing = True
+            return
+        if self._health_failing:
+            _LOGGER.info("vigie_alarm: camera health written again")
+        self._health_failing = False
+
+    async def camera_health(self, since: float, until: float, step: int) -> dict:
+        """The cameras' health in bins of `step` s over [since, until) (core.cam_metrics.read_health)."""
+        now = time.time()
+        return await self.hass.async_add_executor_job(
+            read_health, self.cfg.storage.metrics, dt_util.get_default_time_zone(), since, until, step, now,
+            copy.deepcopy(self.health.current()), self._health_cache)  # a copy: the loop goes on counting

@@ -8,12 +8,12 @@ cd "$(dirname "$0")/.."
 echo "== pytest"
 uv run --no-project --python 3.14 --with pytest --with pyyaml pytest -p no:cacheprovider tests/vigie -q
 echo "== ruff"
-uv run --no-project --python 3.14 --with ruff ruff check custom_components/vigie --select F,E9
+uv run --no-project --python 3.14 --with ruff ruff check custom_components/vigie_alarm --select F,E9
 echo "== pyright"
 uv run --no-project --python 3.14 --with homeassistant --with pyright pyright
 echo "== panel scripts (syntax)"
 if command -v node >/dev/null; then
-  for f in custom_components/vigie/www/js/*.js custom_components/vigie/cards/*.js; do node --check "$f"; done
+  for f in custom_components/vigie_alarm/www/js/*.js custom_components/vigie_alarm/cards/*.js; do node --check "$f"; done
 else
   echo "node not installed: skipped"
 fi

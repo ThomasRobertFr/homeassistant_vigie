@@ -91,7 +91,7 @@ def test_the_page_has_words_for_every_code():
     otherwise)."""
     import re
     from pathlib import Path
-    js = (Path(__file__).resolve().parents[2] / "custom_components/vigie/www/js/setup.js").read_text()
+    js = (Path(__file__).resolve().parents[2] / "custom_components/vigie_alarm/www/js/setup.js").read_text()
 
     def keys(table):
         body = re.search(rf"const {table} = {{(.*?)\n}};", js, re.S).group(1)

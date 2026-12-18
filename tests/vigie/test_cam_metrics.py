@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-import vigie_core as E  # noqa: F401  (conftest loads custom_components/vigie/core as this package)
+import vigie_core as E  # noqa: F401  (conftest loads custom_components/vigie_alarm/core as this package)
 
 TZ = ZoneInfo("Europe/Paris")
 

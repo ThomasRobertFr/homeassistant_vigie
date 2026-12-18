@@ -1746,11 +1746,11 @@ def test_zone_without_camera():
 
 def test_camera_sound():
     cs = E.parse_config(RAW2).sounds.alarm.speaker
-    assert cs == {"loud": "/vigie_static/sounds/alarm_loud.wav", "quiet": "/vigie_static/sounds/alarm_quiet.wav", "length": 300}
+    assert cs == {"loud": "/vigie_alarm_static/sounds/alarm_loud.wav", "quiet": "/vigie_alarm_static/sounds/alarm_quiet.wav", "length": 300}
     raw = copy.deepcopy(RAW2)
     raw["sounds"] = {"alarm": {"speaker": {"quiet": "/local/x.wav", "length": 600}}}
     cs = E.parse_config(raw).sounds.alarm.speaker
-    assert cs["quiet"] == "/local/x.wav" and cs["loud"] == "/vigie_static/sounds/alarm_loud.wav" and cs["length"] == 600
+    assert cs["quiet"] == "/local/x.wav" and cs["loud"] == "/vigie_alarm_static/sounds/alarm_loud.wav" and cs["length"] == 600
     raw["night"] = {**(raw.get("night") or {}), "sirens_for": 400}  # no refresh at night: the file must last
     raw["sounds"] = {"alarm": {"zigbee": {"duration": 600}, "speaker": {"length": 300}}}
     with pytest.raises(E.ConfigError, match="speaker.length"):

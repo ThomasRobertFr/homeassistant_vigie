@@ -1,21 +1,21 @@
 # AGENTS.md: working on Vigie
 
-Paths are from the repository root. The integration is `custom_components/vigie/`: the `core/`, `www/`, `docs/` and module names below are inside it.
+Paths are from the repository root. The integration is `custom_components/vigie_alarm/`: the `core/`, `www/`, `docs/` and module names below are inside it.
 
-Vigie is a Home Assistant custom integration: an alarm (`alarm_control_panel.vigie`) with its deterrence and camera evidence. Its configuration is kept by Vigie (`.storage/vigie.config`) and edited in Vigie tools › Settings ([docs/configuration.md](custom_components/vigie/docs/configuration.md#editing-the-configuration)).
+Vigie is a Home Assistant custom integration: an alarm (`alarm_control_panel.vigie`) with its deterrence and camera evidence. Its configuration is kept by Vigie (`.storage/vigie_alarm.config`) and edited in Vigie tools › Settings ([docs/configuration.md](custom_components/vigie_alarm/docs/configuration.md#editing-the-configuration)).
 
 ## Read first
 
 | For | Read |
 |---|---|
 | What Vigie does, in short | the root `README.md` |
-| The code layout, the checks, the conventions | [docs/development.md](custom_components/vigie/docs/development.md) |
-| What Vigie does for each event, in each alarm state | [docs/how-it-works.md](custom_components/vigie/docs/how-it-works.md) |
-| Sounds off, silent alarm, visits, rehearsal, presence simulation | [docs/modes.md](custom_components/vigie/docs/modes.md) |
-| Every setting of the configuration | [docs/configuration.md](custom_components/vigie/docs/configuration.md) |
-| WhatsApp, the panel, cards, entities, services | [docs/whatsapp.md](custom_components/vigie/docs/whatsapp.md), [docs/panel.md](custom_components/vigie/docs/panel.md) |
-| The events and entities users' automations rely on (an API: add, never rename) | [docs/automations.md](custom_components/vigie/docs/automations.md), `core/events.py` |
-| External services (vision model, Drive, WAHA, Google) | [docs/setup.md](custom_components/vigie/docs/setup.md) |
+| The code layout, the checks, the conventions | [docs/development.md](custom_components/vigie_alarm/docs/development.md) |
+| What Vigie does for each event, in each alarm state | [docs/how-it-works.md](custom_components/vigie_alarm/docs/how-it-works.md) |
+| Sounds off, silent alarm, visits, rehearsal, presence simulation | [docs/modes.md](custom_components/vigie_alarm/docs/modes.md) |
+| Every setting of the configuration | [docs/configuration.md](custom_components/vigie_alarm/docs/configuration.md) |
+| WhatsApp, the panel, cards, entities, services | [docs/whatsapp.md](custom_components/vigie_alarm/docs/whatsapp.md), [docs/panel.md](custom_components/vigie_alarm/docs/panel.md) |
+| The events and entities users' automations rely on (an API: add, never rename) | [docs/automations.md](custom_components/vigie_alarm/docs/automations.md), `core/events.py` |
+| External services (vision model, Drive, WAHA, Google) | [docs/setup.md](custom_components/vigie_alarm/docs/setup.md) |
 | How one part works inside | **the docstring of its module**: `capture.py` and `core/camqueue.py` (camera images), `sirens.py`, `cloud.py` and `core/clients.py` (vision model, Drive), `incident.py`, `journal.py`, `purge.py` and `core/retention.py`, `health.py` and `core/cam_metrics.py` (the cameras' health), `vigie.py` (the filters, command execution)… |
 
 ## Rules
@@ -33,11 +33,11 @@ When a change alters behaviour, update the page that describes it in the same ch
 
 | Change | Update |
 |---|---|
-| A new or changed setting | `core/config.py` (with its `help`; `core/schema.py` for a key a parser reads by hand), then [docs/configuration.md](custom_components/vigie/docs/configuration.md) |
-| What an event does, a delay, a notification | [docs/how-it-works.md](custom_components/vigie/docs/how-it-works.md); the README's "How it works" block if it shows it |
-| A mode, visits, the rehearsal | [docs/modes.md](custom_components/vigie/docs/modes.md) |
-| A service, an entity, a card, the panel | [docs/panel.md](custom_components/vigie/docs/panel.md); [docs/automations.md](custom_components/vigie/docs/automations.md) if automations use it |
-| A public event or a field of one | `core/events.py` (`EVENT_TYPES`), [docs/automations.md](custom_components/vigie/docs/automations.md) |
+| A new or changed setting | `core/config.py` (with its `help`; `core/schema.py` for a key a parser reads by hand), then [docs/configuration.md](custom_components/vigie_alarm/docs/configuration.md) |
+| What an event does, a delay, a notification | [docs/how-it-works.md](custom_components/vigie_alarm/docs/how-it-works.md); the README's "How it works" block if it shows it |
+| A mode, visits, the rehearsal | [docs/modes.md](custom_components/vigie_alarm/docs/modes.md) |
+| A service, an entity, a card, the panel | [docs/panel.md](custom_components/vigie_alarm/docs/panel.md); [docs/automations.md](custom_components/vigie_alarm/docs/automations.md) if automations use it |
+| A public event or a field of one | `core/events.py` (`EVENT_TYPES`), [docs/automations.md](custom_components/vigie_alarm/docs/automations.md) |
 | A new effect or issue code in `core/setup.py` (the Overview tab) | its words in `www/js/setup.js` (`EFFECT`, `ISSUE`); `test_setup` fails otherwise |
 | How a module works inside | its docstring |
 | A headline feature | the root `README.md` |

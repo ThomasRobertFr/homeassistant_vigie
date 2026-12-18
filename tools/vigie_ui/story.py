@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 from typing import Iterable, Optional
 
-VIGIE = Path(__file__).resolve().parents[2] / "custom_components" / "vigie"
+VIGIE = Path(__file__).resolve().parents[2] / "custom_components" / "vigie_alarm"
 sys.path.insert(0, str(VIGIE))
 from core.area import area_entry, area_rooms  # noqa: E402  (core: no Home Assistant import)
 from core.sessions import SessionManager, is_recording  # noqa: E402
@@ -27,7 +27,7 @@ class Story:
         self.system = system  # the journal's System tab
         self.calls = calls  # the vision model's calls (Monitoring tab, an event's "calls")
         self.prompts = prompts  # prompt id -> text
-        self.vigie_events = vigie_events or []  # the public events (vigie_event), each stamped `t`: Monitoring tab
+        self.vigie_events = vigie_events or []  # the public events (vigie_alarm_event), each stamped `t`: Monitoring tab
 
     def events(self) -> Iterable[dict]:
         """Every event: the sessions', the door events, the system ones."""

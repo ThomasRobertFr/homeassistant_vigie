@@ -1,5 +1,5 @@
 # An example Vigie configuration: a two-zone house with cameras and a vision model. Paste it in Vigie tools › Settings › YAML.
-# Every setting: custom_components/vigie/docs/configuration.md
+# Every setting: custom_components/vigie_alarm/docs/configuration.md
 # tests/vigie/test_example_config.py checks that Vigie accepts this file.
 
 alarm:

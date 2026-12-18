@@ -1,4 +1,4 @@
-"""The state Vigie's Google mirror shows (custom_components/vigie/core/google_mirror.py)."""
+"""The state Vigie's Google mirror shows (custom_components/vigie_alarm/core/google_mirror.py)."""
 
 import pytest
 

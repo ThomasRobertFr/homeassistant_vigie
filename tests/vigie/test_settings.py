@@ -341,9 +341,10 @@ def test_dictionaries_are_edited_key_by_key():
 
 
 def test_the_house_zones_round_trip_unchanged():
-    store = Path(__file__).parents[2] / ".storage" / "vigie.config"
-    if not store.exists():
-        pytest.skip("no .storage/vigie.config")
+    storage = Path(__file__).parents[2] / ".storage"
+    store = next((s for s in (storage / "vigie_alarm.config", storage / "vigie.config") if s.exists()), None)
+    if store is None:
+        pytest.skip("no Store of Vigie's in .storage")
     import json
     doc = json.loads(store.read_text())["data"]["doc"]
     zones = node_at("zones")

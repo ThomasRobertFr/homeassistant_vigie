@@ -5,7 +5,7 @@
 (function () {
   const D = DEMO;  // the moment's data (generate.py)
   const now = () => Date.now() / 1000;  // the demo's clock (clock.js)
-  const CAPTURE_WINDOW = 900;  // const.py: s each side of a moment, for vigie/capture_images
+  const CAPTURE_WINDOW = 900;  // const.py: s each side of a moment, for vigie_alarm/capture_images
   const LOG = new URLSearchParams(location.search).has("log");
   const toast = (msg) => { const el = document.getElementById("demo-toast"); if (!el) return; el.textContent = msg; el.classList.add("on"); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("on"), 2500); };
 
@@ -75,7 +75,7 @@
     return { ...config, changed, applied: changed, restart: [] };
   }
 
-  // vigie/camera_health (core/cam_metrics.py read_health): made up minute by minute from D.health (the capture's
+  // vigie_alarm/camera_health (core/cam_metrics.py read_health): made up minute by minute from D.health (the capture's
   // pace, a flaky night) and D.offline (unplugged: every request times out, the ping is down), the same for a
   // minute at every request (a hash of the camera and the minute).
   const H = D.health;
@@ -121,28 +121,28 @@
   }
 
   const handlers = {
-    "vigie/state": state,
-    "vigie/config": () => config,
-    "vigie/config_check": (m) => ({ changed: m.changes ? Object.keys(m.changes) : [], applied: m.changes ? Object.keys(m.changes) : [], restart: [] }),
-    "vigie/config_save": configSave,
-    "vigie/setup": () => D.setup,
-    "vigie/llm_calls": (m) => {
+    "vigie_alarm/state": state,
+    "vigie_alarm/config": () => config,
+    "vigie_alarm/config_check": (m) => ({ changed: m.changes ? Object.keys(m.changes) : [], applied: m.changes ? Object.keys(m.changes) : [], restart: [] }),
+    "vigie_alarm/config_save": configSave,
+    "vigie_alarm/setup": () => D.setup,
+    "vigie_alarm/llm_calls": (m) => {
       let calls = D.llm_calls.calls;
       if (m.ids) { const w = new Set(m.ids); calls = calls.filter((c) => w.has(c.id)); } else calls = calls.slice(-(m.limit || 60));
       const prompts = {};
       for (const c of calls) if (c.prompt) prompts[c.prompt] = D.llm_calls.prompts[c.prompt] || "";
       return { calls, prompts };
     },
-    "vigie/events": (m) => ({ events: D.vigie_events.filter((e) => e.t <= now()).slice(-(m.limit || 100)) }),
-    "vigie/capture_images": (m) => {
+    "vigie_alarm/events": (m) => ({ events: D.vigie_events.filter((e) => e.t <= now()).slice(-(m.limit || 100)) }),
+    "vigie_alarm/capture_images": (m) => {
       const lo = Math.max(m.at - CAPTURE_WINDOW, D.since), hi = Math.min(m.at + CAPTURE_WINDOW, now()), images = [];
       if (D.pool[m.room]) for (let t = Math.ceil(lo / CAPTURE_EVERY) * CAPTURE_EVERY; t <= hi; t += CAPTURE_EVERY) if (!offline(m.room, t)) images.push(captureAt(m.room, t));
       return { images, since: m.at - CAPTURE_WINDOW, until: m.at + CAPTURE_WINDOW };
     },
-    "vigie/image": (m) => liveNow(m.room, m.want),
-    "vigie/camera_health": cameraHealth,
-    "vigie/set_flag": (m) => { settings[m.flag === "sounds" ? "sounds_on" : "camera_loud"] = m.on; return settings; },
-    "vigie/set_quiet": (m) => {
+    "vigie_alarm/image": (m) => liveNow(m.room, m.want),
+    "vigie_alarm/camera_health": cameraHealth,
+    "vigie_alarm/set_flag": (m) => { settings[m.flag === "sounds" ? "sounds_on" : "camera_loud"] = m.on; return settings; },
+    "vigie_alarm/set_quiet": (m) => {
       settings.quiet = { mode: m.mode, until: m.mode !== "off" && m.minutes ? now() + m.minutes * 60 : null };
       return settings;
     },
@@ -163,13 +163,13 @@
       return structuredClone(await h(msg));
     },
     async subscribeMessage(cb, msg) {
-      if (msg.type !== "vigie/live/subscribe") { console.warn("[fake HA] no subscription", msg.type); return () => {}; }
+      if (msg.type !== "vigie_alarm/live/subscribe") { console.warn("[fake HA] no subscription", msg.type); return () => {}; }
       const push = () => { for (const e of live) { const l = liveNow(e.room); if (l) cb({ room: e.room, ...l }); } };
       setTimeout(push, 0);
       const timer = setInterval(push, 10000);
       return async () => clearInterval(timer);
     },
-    async subscribeEvents() { return async () => {}; },  // no vigie_event: the panel's 3 s poll is enough
+    async subscribeEvents() { return async () => {}; },  // no vigie_alarm_event: the panel's 3 s poll is enough
   };
   window.hassConnection = Promise.resolve({ conn });
 

@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 UI = ROOT / "tools" / "vigie_ui"
-WWW = ROOT / "custom_components" / "vigie" / "www"
+WWW = ROOT / "custom_components" / "vigie_alarm" / "www"
 
 
 @pytest.fixture(scope="module")
@@ -23,8 +23,8 @@ def demos():
 def test_fake_ha_answers_every_message_the_panel_sends():
     sent = {m for f in (WWW / "js").glob("*.js") for m in re.findall(r'type: *"([a-z_/]+)"', f.read_text())}
     fake = (UI / "web" / "fake_ha.js").read_text()
-    answered = set(re.findall(r'^\s*"([a-z_/]+)": ', fake, re.M)) | {"vigie/live/subscribe"}  # the subscription
-    assert "vigie/live/subscribe" in fake
+    answered = set(re.findall(r'^\s*"([a-z_/]+)": ', fake, re.M)) | {"vigie_alarm/live/subscribe"}  # the subscription
+    assert "vigie_alarm/live/subscribe" in fake
     assert sent <= answered, f"no answer in web/fake_ha.js for {sorted(sent - answered)}"
 
 

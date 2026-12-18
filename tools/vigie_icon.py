@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["pillow>=10", "numpy>=1.26"]
 # ///
-"""Draw Vigie's brand icon and logo (custom_components/vigie/brand/).
+"""Draw Vigie's brand icon and logo (custom_components/vigie_alarm/brand/).
 
     cd tools && uv run vigie_icon.py            # writes the four PNGs
     uv run vigie_icon.py --out /tmp/x            # somewhere else, to compare
@@ -25,7 +25,7 @@ S = 1536                       # drawing size; the outputs are 256 and 512
 K = S / 512                    # coordinates below are on a 512 grid
 BG = (31, 78, 121)
 CREAM, AMBER, ROSE = (255, 236, 190), (255, 166, 64), (255, 96, 110)
-BRAND = Path(__file__).resolve().parent.parent / "custom_components" / "vigie" / "brand"
+BRAND = Path(__file__).resolve().parent.parent / "custom_components" / "vigie_alarm" / "brand"
 
 APEX = (256, 392)              # the mast, seen from above: the V's vertex
 HALF = 26                      # half-angle of the field of view, degrees

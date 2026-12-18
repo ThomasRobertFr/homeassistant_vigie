@@ -12,7 +12,7 @@ import vigie_core as E  # noqa: E402 - loaded by conftest.py
 from vigie_core import messages as M
 from test_engine import MAIN, RAW, arm, pending
 
-VIGIE = Path(__file__).resolve().parents[2] / "custom_components" / "vigie"
+VIGIE = Path(__file__).resolve().parents[2] / "custom_components" / "vigie_alarm"
 
 
 def cfg_with(**top):
@@ -282,7 +282,7 @@ def test_incident_over():
     assert n.message == "Back to armed after 30 min. Person seen: Living room. Pictures on Drive."
     assert n.data["url"].endswith("/abc") and n.kind == "incident_over"
     n = incident_over(t, {"id": "x", "minutes": 30, "zones": []}, {}, None, "", "")
-    assert n.title == "✅ Alarm over" and n.data["url"] == "/vigie" and "none" in n.message
+    assert n.title == "✅ Alarm over" and n.data["url"] == "/vigie_alarm" and "none" in n.message
 
 
 def test_trigger_time_over_keeps_what_the_incident_saw():

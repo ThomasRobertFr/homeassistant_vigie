@@ -1,6 +1,6 @@
 """The demo's data: the demo house (house/: Vigie's configuration, its entities, its cameras' pictures) and a week
 of it simulated by Vigie's own engine (sim.py), turned into what the panel asks Vigie, built by Vigie's own code:
-vigie/state (core/panel_state.py), vigie/config, vigie/setup (core/setup.py). One data set per moment: the end of
+vigie_alarm/state (core/panel_state.py), vigie_alarm/config, vigie_alarm/setup (core/setup.py). One data set per moment: the end of
 the week (""), and the moments the week's script kept ("alarm": the break-in's alarm going off).
 
     demos = generate()          # {moment: data}, what web/fake_ha.js answers from
@@ -186,7 +186,7 @@ def running(cfg: Any, week: sim.Week, lookup: dict, story: Any, pool: dict) -> d
 
 # ---------------------------------------------------------------------- one moment
 def health(cfg: Any, week: sim.Week) -> dict:
-    """What fake_ha.js makes vigie/camera_health's answers from: the capture's pace, each camera's usual durations,
+    """What fake_ha.js makes vigie_alarm/camera_health's answers from: the capture's pace, each camera's usual durations,
     a night of Wi-Fi trouble on the garden camera (some requests time out), and the week's unplugged cameras
     (`offline`, apart: every request fails, the ping is down)."""
     night = datetime.fromtimestamp(week.end - 2 * 86400).replace(hour=2, minute=10, second=0).timestamp()
@@ -229,7 +229,7 @@ def make(doc: dict, cfg: Any, ents: dict, week: sim.Week, pool: dict, label: str
         "history": {e: week.motion.get(e, []) for e in sorted(sensors)},
         "pool": pool,
         "offline": week.offline,  # camera -> [[from, until]]: no capture or live picture then
-        "health": health(cfg, week),  # vigie/camera_health's answers are made from it (fake_ha.js)
+        "health": health(cfg, week),  # vigie_alarm/camera_health's answers are made from it (fake_ha.js)
         **reg,
     }
     return assign_pictures(demo, pool)

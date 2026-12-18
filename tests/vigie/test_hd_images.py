@@ -6,7 +6,7 @@ import copy
 import pytest
 from test_engine import RAW
 
-import vigie_core as E  # noqa: F401  (conftest loads custom_components/vigie/core as this package)
+import vigie_core as E  # noqa: F401  (conftest loads custom_components/vigie_alarm/core as this package)
 
 
 def test_hd_slot_every():

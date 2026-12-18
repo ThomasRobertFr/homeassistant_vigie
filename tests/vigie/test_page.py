@@ -6,7 +6,7 @@ import pytest
 
 from vigie_core import page  # noqa: E402 - loaded by conftest.py
 
-WWW = Path(__file__).resolve().parents[2] / "custom_components" / "vigie" / "www"
+WWW = Path(__file__).resolve().parents[2] / "custom_components" / "vigie_alarm" / "www"
 
 
 def test_the_real_page_is_one_style_and_one_script():

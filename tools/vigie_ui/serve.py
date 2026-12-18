@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["pyyaml>=6"]
 # ///
-"""Vigie's panel without Home Assistant, for working on it: the real page (custom_components/vigie/www/), a fake
+"""Vigie's panel without Home Assistant, for working on it: the real page (custom_components/vigie_alarm/www/), a fake
 Home Assistant around it (web/fake_ha.js) answering from a generated week of the demo house (generate.py).
 
     uv run tools/vigie_ui/serve.py                 # http://127.0.0.1:4014 (?moment=alarm: the break-in)
@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-VIGIE = HERE.parents[1] / "custom_components" / "vigie"
+VIGIE = HERE.parents[1] / "custom_components" / "vigie_alarm"
 WEB, HOUSE = HERE / "web", HERE / "house"
 sys.path.insert(0, str(VIGIE / "core"))
 from page import assemble_page  # noqa: E402  (core/page.py: no Home Assistant import)
@@ -100,8 +100,8 @@ def serve(port: int) -> None:
                     return self.send(panel_html().encode(), TYPES[".html"])
                 if path == "/cards.html":  # the dashboard cards, for the docs' screenshot
                     return self.send((WEB / "cards.html").read_bytes(), TYPES[".html"])
-                if path == "/vigie-cards.js":
-                    return self.send((VIGIE / "cards" / "vigie-cards.js").read_bytes(), TYPES[".js"])
+                if path == "/vigie-alarm-cards.js":
+                    return self.send((VIGIE / "cards" / "vigie-alarm-cards.js").read_bytes(), TYPES[".js"])
                 if path in ("/clock.js", "/fake_ha.js"):
                     return self.send((WEB / path[1:]).read_bytes(), TYPES[".js"])
                 if path == "/moments.json":

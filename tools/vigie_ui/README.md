@@ -9,4 +9,4 @@ uv run tools/vigie_ui/serve.py --out site/  # the same as static files
 uv run tools/vigie_ui/screenshots.py        # the docs' screenshots, from the running demo
 ```
 
-How it works and what each file is: [Working on the panel](../../custom_components/vigie/docs/development.md#working-on-the-panel).
+How it works and what each file is: [Working on the panel](../../custom_components/vigie_alarm/docs/development.md#working-on-the-panel).

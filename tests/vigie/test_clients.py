@@ -1,4 +1,4 @@
-"""Payload builders and response parsers of custom_components/vigie/clients.py."""
+"""Payload builders and response parsers of custom_components/vigie_alarm/clients.py."""
 
 import asyncio
 import base64

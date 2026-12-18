@@ -1,0 +1,77 @@
+"""Phone notifications: Vigie marks each one with a level; this turns it into the Companion app's data for
+both Android and iOS (each app ignores the other's fields), so a target needs no per-platform setup.
+
+Levels (`data["level"]`, default "info"):
+- "alarm": the alarm itself (countdown, person seen, a likely burglary). Android: the alarm stream channel
+  (`alarm_stream`: loud, through Do Not Disturb), high priority, delivered at once. iOS: a critical alert
+  (rings through silent mode and Focus; the app must be allowed critical alerts) with `notify.critical`,
+  else time-sensitive.
+- "important": something to look at now (a camera unreachable, the garden watch). High priority / time-sensitive.
+- "info": the default. Nothing added.
+- "low": a quiet log (the sirens muted). Low priority / passive.
+
+Other fields pass as they are: `tag` (a later one replaces it), `image`, `actions`, `timeout` (Android) and
+`url` (where a tap opens; Android's `clickAction` is set from it)."""
+
+from __future__ import annotations
+
+from typing import Any, Callable, Optional
+
+from .commands import Notify
+
+__all__ = ["NOTIFY_LEVELS", "platform_data", "armed_quiet", "incident_over"]
+
+NOTIFY_LEVELS = ("alarm", "important", "info", "low")
+
+
+def platform_data(data: dict[str, Any], critical: bool = False) -> dict[str, Any]:
+    """The Companion app's `data` for a notification marked with `level`. `critical`: iOS alarm-level
+    notifications are critical alerts (notify.critical)."""
+    out = {k: v for k, v in data.items() if k != "level"}
+    level = data.get("level", "info")
+    if level not in NOTIFY_LEVELS:
+        raise ValueError(f"notification level {level!r}")
+    if "url" in out:
+        out.setdefault("clickAction", out["url"])
+    push: dict[str, Any] = {}
+    if level == "alarm":
+        out.update(priority="high", ttl=0, channel="alarm_stream")
+        push = ({"interruption-level": "critical", "sound": {"name": "default", "critical": 1, "volume": 1.0}}
+                if critical else {"interruption-level": "time-sensitive"})
+    elif level == "important":
+        out.update(priority="high", ttl=0)
+        push = {"interruption-level": "time-sensitive"}
+    elif level == "low":
+        out["priority"] = "low"
+        push = {"interruption-level": "passive"}
+    if push:
+        out["push"] = {**(out.get("push") or {}), **push}
+    return out
+
+
+def armed_quiet(t: Callable[..., str], sounds_on: bool, silent: bool, visit: bool) -> Optional[Notify]:
+    """Arming away or vacation while the sirens won't sound (notifications.armed_quiet): sounds off, the
+    silent alarm, a visit going on. `t`: Config.t. None: they will sound."""
+    why = [t(k) for k, on in (("engine.quiet_sounds", not sounds_on), ("engine.quiet_visit", visit),
+                              ("engine.quiet_silent", silent and not visit)) if on]
+    if not why:
+        return None
+    text = ", ".join(why)
+    return Notify(t("engine.quiet_title"), t("engine.quiet_body", why=text), {"tag": "vigie_quiet", "level": "important"},
+                  "armed_quiet", {"why": text})
+
+
+def incident_over(t: Callable[..., str], ended: dict, zone_names: dict, summary: Optional[dict], label: str,
+                  folder_url: str) -> Notify:
+    """The trigger time is over, back to armed (notifications.incident_over): how long, the zones someone was seen
+    in, the last summary's likelihood (`label`: its words), the Drive folder (`folder_url`, "" none)."""
+    zones = ", ".join(zone_names.get(z, z) for z in ended.get("zones") or ())
+    minutes = int(ended.get("minutes") or 0)
+    likelihood = (summary or {}).get("likelihood")
+    title = t("engine.over_title", label=label) if label else t("engine.over_title_plain")
+    body = (t("engine.over_body", minutes=minutes, zones=zones) if zones
+            else t("engine.over_body_nobody", minutes=minutes)) + (t("engine.over_link") if folder_url else "")
+    data: dict[str, Any] = {"tag": "vigie_incident_over", "level": "important", "url": folder_url or "/vigie_alarm"}
+    return Notify(title, body, data, "incident_over",
+                  {"minutes": minutes, "zones": zones, "label": label, "likelihood": likelihood if likelihood is not None else 0.0,
+                   "folder": folder_url})

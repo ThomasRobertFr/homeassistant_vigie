@@ -61,7 +61,7 @@ class Week:
     motion: dict[str, list[dict]]  # entity -> history rows {"s", "lu"}
     contacts: dict[str, tuple[str, float]]  # door or window -> its last state ("on": open) and when it changed
     engine: dict  # Engine.snapshot() at the end
-    alarm: dict  # vigie/state's "alarm" at the end
+    alarm: dict  # vigie_alarm/state's "alarm" at the end
     last_summary: Optional[dict]
     llm_stats: dict
     start: float

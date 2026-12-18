@@ -5,11 +5,11 @@
 [![Validate](https://github.com/ThomasRobertFr/homeassistant_vigie/actions/workflows/validate.yml/badge.svg)](https://github.com/ThomasRobertFr/homeassistant_vigie/actions/workflows/validate.yml)
 [![License: MIT](https://img.shields.io/github/license/ThomasRobertFr/homeassistant_vigie)](https://github.com/ThomasRobertFr/homeassistant_vigie/blob/main/LICENSE)
 
-[![Try the live demo of Vigie, in your browser](custom_components/vigie/docs/images/live-demo.svg)](https://www.thomas-robert.fr/ha/demo/#vigie)
+[![Try the live demo of Vigie, in your browser](custom_components/vigie_alarm/docs/images/live-demo.svg)](https://www.thomas-robert.fr/ha/demo/#vigie)
 
 **A Home Assistant alarm that understands what is happening, acts on it and keeps evidence.** It talks to whoever comes in, rings for as long as someone is inside, and tells you what the cameras see.
 
-[![The Vigie panel on the demo house: live cameras, their timelines and the journal](custom_components/vigie/docs/images/panel.png)](https://www.thomas-robert.fr/ha/demo/#vigie)
+[![The Vigie panel on the demo house: live cameras, their timelines and the journal](custom_components/vigie_alarm/docs/images/panel.png)](https://www.thomas-robert.fr/ha/demo/#vigie)
 
 ## Why I made Vigie
 
@@ -24,7 +24,7 @@ The result is one integration centralizing everything.
 
 Armed away, with the default settings:
 
-![A break-in, armed away. 0 s: the front door opens, the speaker says "Welcome. You have two minutes to disarm.", your phone gets a notification with a Disarm button, and the last 30 minutes of pictures go to Drive. 1 min: "One minute left." 1 min 30: "Thirty seconds left." 2 min: sirens ring, blinds close, lights go off and stay off, every camera is checked and photos reach your phone. 2 min 30: your family's WhatsApp group is told, and the first summary says "burglary likely, 80 %". Then, until someone disarms: sirens while someone is inside, off 5 min after the last sign, and a new summary every 2 min](custom_components/vigie/docs/images/breakin.svg)
+![A break-in, armed away. 0 s: the front door opens, the speaker says "Welcome. You have two minutes to disarm.", your phone gets a notification with a Disarm button, and the last 30 minutes of pictures go to Drive. 1 min: "One minute left." 1 min 30: "Thirty seconds left." 2 min: sirens ring, blinds close, lights go off and stay off, every camera is checked and photos reach your phone. 2 min 30: your family's WhatsApp group is told, and the first summary says "burglary likely, 80 %". Then, until someone disarms: sirens while someone is inside, off 5 min after the last sign, and a new summary every 2 min](custom_components/vigie_alarm/docs/images/breakin.svg)
 
 ## What makes it smart
 
@@ -34,7 +34,7 @@ When a sensor detects someone (motion, person), Vigie confirms it on the camera 
 
 Optional: with reliable sensors and no pets, Vigie can trust them directly.
 
-![Person checks in the journal: nobody in the living room or the kitchen; in the garden, the fast model leans to a person (89 %) and the strong model confirms it](custom_components/vigie/docs/images/llm-check.png)
+![Person checks in the journal: nobody in the living room or the kitchen; in the garden, the fast model leans to a person (89 %) and the strong model confirms it](custom_components/vigie_alarm/docs/images/llm-check.png)
 
 <details>
 <summary>How it works</summary>
@@ -71,7 +71,7 @@ stateDiagram-v2
 
 The three delays are `garden` settings (2 min, 4 min and 2 min by default), editable in Vigie tools.
 
-Details: [the person check](custom_components/vigie/docs/how-it-works.md#the-person-check), [the garden](custom_components/vigie/docs/how-it-works.md#the-garden).
+Details: [the person check](custom_components/vigie_alarm/docs/how-it-works.md#the-person-check), [the garden](custom_components/vigie_alarm/docs/how-it-works.md#the-garden).
 
 </details>
 
@@ -79,7 +79,7 @@ Details: [the person check](custom_components/vigie/docs/how-it-works.md#the-per
 
 When a main door opens, a speaker greets whoever came in and counts down before the sirens. You disarm calmly; an intruder knows they've been noticed. Windows and secondary doors ring at once while you're away.
 
-![The countdown: a greeting, then reminders, then the sirens](custom_components/vigie/docs/images/countdown.svg)
+![The countdown: a greeting, then reminders, then the sirens](custom_components/vigie_alarm/docs/images/countdown.svg)
 
 <details>
 <summary>How it works</summary>
@@ -104,7 +104,7 @@ stateDiagram-v2
 - **A contact left open** when arming is ignored. If it closes and opens again, it counts again.
 - **Disarm** with a code, from the notification, by replying "stop" in a WhatsApp alert group, or by coming home.
 
-Details: [alarm states](custom_components/vigie/docs/how-it-works.md#alarm-states), [doors and windows](custom_components/vigie/docs/how-it-works.md#doors-and-windows).
+Details: [alarm states](custom_components/vigie_alarm/docs/how-it-works.md#alarm-states), [doors and windows](custom_components/vigie_alarm/docs/how-it-works.md#doors-and-windows).
 
 </details>
 
@@ -112,7 +112,7 @@ Details: [alarm states](custom_components/vigie/docs/how-it-works.md#alarm-state
 
 When the alarm goes off, sirens ring, blinds close, every light goes off and stays off, and a voice keeps repeating that the intruder is being filmed. It doesn't stop after a fixed time: it lasts while there are signs of someone inside, stops 5 minutes after the last one, and starts again at the next. Tampering with the setup (a camera or siren going offline, the internet dropping) keeps it going longer.
 
-![The house during an alarm: sirens follow the signs of someone inside; lights stay off](custom_components/vigie/docs/images/sirens.svg)
+![The house during an alarm: sirens follow the signs of someone inside; lights stay off](custom_components/vigie_alarm/docs/images/sirens.svg)
 
 <details>
 <summary>How it works</summary>
@@ -134,7 +134,7 @@ stateDiagram-v2
 - **At night:** the sirens ring for 3 minutes, only in the zones where nobody sleeps, and one message is said in the bedroom.
 - **Sirens:** any `siren.*`, Zigbee2MQTT sirens, or a speaker playing an alarm sound (handy for cameras with a speaker).
 
-Details: [the alarm going off](custom_components/vigie/docs/how-it-works.md#the-alarm-going-off), [tampering](custom_components/vigie/docs/how-it-works.md#tampering).
+Details: [the alarm going off](custom_components/vigie_alarm/docs/how-it-works.md#the-alarm-going-off), [tampering](custom_components/vigie_alarm/docs/how-it-works.md#tampering).
 
 </details>
 
@@ -142,7 +142,7 @@ Details: [the alarm going off](custom_components/vigie/docs/how-it-works.md#the-
 
 You get photos of each person seen and, every 2 minutes, a summary: a vision model looks at all the pictures together and says how likely a burglary is, and why. Family or neighbours in a WhatsApp group get the same, and can disarm the alarm from there.
 
-<img src="custom_components/vigie/docs/images/phone.png" width="640" alt="Two notifications on an Android phone: a person seen in the kitchen, with the vision model's description and the photo; then a summary, likely burglary (90 %), with its key photo">
+<img src="custom_components/vigie_alarm/docs/images/phone.png" width="640" alt="Two notifications on an Android phone: a person seen in the kitchen, with the vision model's description and the photo; then a summary, likely burglary (90 %), with its key photo">
 
 <details>
 <summary>How it works</summary>
@@ -172,7 +172,7 @@ sequenceDiagram
 - Notifications work on Android and iOS: alarm-level ones ring through Do Not Disturb.
 - The group is only told after 30 s, so you can disarm a mistake first.
 
-Details: [notifications](custom_components/vigie/docs/how-it-works.md#notifications), [WhatsApp](custom_components/vigie/docs/whatsapp.md).
+Details: [notifications](custom_components/vigie_alarm/docs/how-it-works.md#notifications), [WhatsApp](custom_components/vigie_alarm/docs/whatsapp.md).
 
 </details>
 
@@ -180,7 +180,7 @@ Details: [notifications](custom_components/vigie/docs/how-it-works.md#notificati
 
 The cameras are captured to local disk all the time. As soon as a countdown starts, Vigie uploads the past 30 minutes to Google Drive, then every new picture as it is taken.
 
-![The panel during a break-in: the incident on every camera's timeline, one camera unplugged, the others still capturing](custom_components/vigie/docs/images/incident.png)
+![The panel during a break-in: the incident on every camera's timeline, one camera unplugged, the others still capturing](custom_components/vigie_alarm/docs/images/incident.png)
 
 <details>
 <summary>How it works</summary>
@@ -190,7 +190,7 @@ The cameras are captured to local disk all the time. As soon as a countdown star
 - **Off-site:** during an incident, each picture goes to the incident's Drive folder as it is taken.
 - **The panel** shows each camera's timeline, the journal grouped by arm session, and every vision-model check with its pictures.
 
-Details: [disk use](custom_components/vigie/docs/configuration.md#disk-use), [the panel](custom_components/vigie/docs/panel.md).
+Details: [disk use](custom_components/vigie_alarm/docs/configuration.md#disk-use), [the panel](custom_components/vigie_alarm/docs/panel.md).
 
 </details>
 
@@ -200,7 +200,7 @@ Most alarms stay off because arming them is a chore. Vigie arms when the last pe
 
 When a cleaner or guests come while you're out, they can use visitor's mode in many ways (card, code, WhatsApp, voice, device, ...).
 
-![A day with Vigie: armed when you leave, a cleaner's visit, disarmed when you're back, night mode](custom_components/vigie/docs/images/day.svg)
+![A day with Vigie: armed when you leave, a cleaner's visit, disarmed when you're back, night mode](custom_components/vigie_alarm/docs/images/day.svg)
 
 <details>
 <summary>How it works</summary>
@@ -222,7 +222,7 @@ When a cleaner or guests come while you're out, they can use visitor's mode in m
 
 You are notified each time, with a "Not expected" button that sets off the alarm.
 
-Details: [arming](custom_components/vigie/docs/how-it-works.md#arming-and-disarming), [visits](custom_components/vigie/docs/modes.md#visits).
+Details: [arming](custom_components/vigie_alarm/docs/how-it-works.md#arming-and-disarming), [visits](custom_components/vigie_alarm/docs/modes.md#visits).
 
 </details>
 
@@ -233,17 +233,17 @@ Details: [arming](custom_components/vigie/docs/how-it-works.md#arming-and-disarm
 
 ## What you need
 
-![The base: contacts, a speaker, sirens, cameras and your phone. Plus a vision model, if your sensors give false alarms: it ignores a cat and raises the alarm for a person](custom_components/vigie/docs/images/setup.svg)
+![The base: contacts, a speaker, sirens, cameras and your phone. Plus a vision model, if your sensors give false alarms: it ignores a cat and raises the alarm for a person](custom_components/vigie_alarm/docs/images/setup.svg)
 
 - **The base:** door and window contacts, a speaker with TTS, sirens, cameras, and the HA Companion app on your phones. Your presence sensors (PIRs, the cameras' own detection) are trusted, or only recorded, sensor by sensor.
-- **A vision model, if your sensors give false alarms** (pets, cheap cameras, shadows, rain). It also watches the cameras during an alarm and writes the summaries. A cloud model (Gemini, OpenAI) costs a few euros at most; a [local model](custom_components/vigie/docs/setup.md#an-openai-compatible-or-local-model) keeps the pictures at home.
-- **Optional:** [Google Drive](custom_components/vigie/docs/setup.md#google-drive-off-site-copies) for off-site copies, [WhatsApp](custom_components/vigie/docs/setup.md#whatsapp-alert-groups-and-visitor-chats) (through WAHA) for alert groups, [Google Assistant](custom_components/vigie/docs/setup.md#google-assistant).
+- **A vision model, if your sensors give false alarms** (pets, cheap cameras, shadows, rain). It also watches the cameras during an alarm and writes the summaries. A cloud model (Gemini, OpenAI) costs a few euros at most; a [local model](custom_components/vigie_alarm/docs/setup.md#an-openai-compatible-or-local-model) keeps the pictures at home.
+- **Optional:** [Google Drive](custom_components/vigie_alarm/docs/setup.md#google-drive-off-site-copies) for off-site copies, [WhatsApp](custom_components/vigie_alarm/docs/setup.md#whatsapp-alert-groups-and-visitor-chats) (through WAHA) for alert groups, [Google Assistant](custom_components/vigie_alarm/docs/setup.md#google-assistant).
 
 Vigie also runs without cameras (doors and sirens only), but you lose most of what makes it different. Requires Home Assistant 2026.x.
 
 ## Quick start
 
-1. **Install Vigie.** In HACS, add `https://github.com/ThomasRobertFr/homeassistant_vigie` as a custom repository (type *Integration*) and install it. Or copy `custom_components/vigie/` into `/config/custom_components/`.
+1. **Install Vigie.** Search for **Vigie** in HACS and install it. If HACS doesn't list it yet, add `https://github.com/ThomasRobertFr/homeassistant_vigie` as a custom repository (type *Integration*) first. Or copy `custom_components/vigie_alarm/` into `/config/custom_components/`.
 2. **Add it:** **Settings › Devices & services › Add integration › Vigie**. Two panels appear in the sidebar, **Vigie** and **Vigie tools**, and a notification says Vigie has no configuration yet.
 3. **Fill in what Vigie needs** in **Vigie tools › Settings**. Type `required` in the search box: only the settings that must be set are left.
    - **Codes** (`alarm.codes`): a name and a code for each resident. Write `!secret alarm_code` to keep the code in `secrets.yaml`.
@@ -256,19 +256,19 @@ Vigie also runs without cameras (doors and sirens only), but you lose most of wh
 4. **Restart Home Assistant.** The alarm starts with the configuration you saved.
 5. **Check it** in **Vigie tools › Overview**: each zone with its parts, what each one does when you're away or asleep, and what is missing or unavailable. Then **Vigie tools › Tests** to hear the speakers and get a test notification.
 
-   ![Vigie tools › Overview: the house's settings, then each zone's camera, doors and windows, sensors and sirens, with what each does at night](custom_components/vigie/docs/images/overview.png)
-6. **Add the cards to a dashboard:** `custom:vigie-keypad-card`, `custom:vigie-row-card` and `custom:vigie-sensors-card`. [The cards](custom_components/vigie/docs/panel.md#dashboard-cards)
+   ![Vigie tools › Overview: the house's settings, then each zone's camera, doors and windows, sensors and sirens, with what each does at night](custom_components/vigie_alarm/docs/images/overview.png)
+6. **Add the cards to a dashboard:** `custom:vigie-alarm-keypad-card`, `custom:vigie-alarm-row-card` and `custom:vigie-alarm-sensors-card`. [The cards](custom_components/vigie_alarm/docs/panel.md#dashboard-cards)
 
-   <img src="custom_components/vigie/docs/images/cards.png" width="560" alt="The dashboard cards: the keypad, armed away, with a kitchen window bypassed; the alarm in one row; a row of icons for the doors and windows of each zone, the kitchen window open, then the cameras, sirens and internet all working">
+   <img src="custom_components/vigie_alarm/docs/images/cards.png" width="560" alt="The dashboard cards: the keypad, armed away, with a kitchen window bypassed; the alarm in one row; a row of icons for the doors and windows of each zone, the kitchen window open, then the cameras, sirens and internet all working">
 
-Then: [cameras, presence sensors and notifications](custom_components/vigie/docs/configuration.md), and the [vision model](custom_components/vigie/docs/setup.md#gemini-vision-model). Prefer YAML? **Settings › YAML** takes [a minimal configuration](custom_components/vigie/docs/configuration.md#a-minimal-configuration) or the fuller [`vigie.example.yaml`](vigie.example.yaml).
+Then: [cameras, presence sensors and notifications](custom_components/vigie_alarm/docs/configuration.md), and the [vision model](custom_components/vigie_alarm/docs/setup.md#gemini-vision-model). Prefer YAML? **Settings › YAML** takes [a minimal configuration](custom_components/vigie_alarm/docs/configuration.md#a-minimal-configuration) or the fuller [`vigie.example.yaml`](vigie.example.yaml).
 
 ## Before you rely on it
 
-- **The sirens start muted.** Turn "Sounds" on in Vigie tools › Settings once you've watched for false alarms for a while. [Sounds](custom_components/vigie/docs/modes.md#sounds-off)
-- **Privacy and cost.** With a cloud model, pictures of your home go to its provider; an alarm costs about $0.08 a minute with Gemini. A local model keeps them at home. [Setup](custom_components/vigie/docs/setup.md#gemini-vision-model)
-- **Disk.** About 60 MB per camera with the default retention; more if you keep more. [Capture and retention](custom_components/vigie/docs/configuration.md#disk-use)
-- **Who can silence it.** Several things can start a visit or disarm: only enable the ones you need. [Visits](custom_components/vigie/docs/modes.md#visits)
+- **The sirens start muted.** Turn "Sounds" on in Vigie tools › Settings once you've watched for false alarms for a while. [Sounds](custom_components/vigie_alarm/docs/modes.md#sounds-off)
+- **Privacy and cost.** With a cloud model, pictures of your home go to its provider; an alarm costs about $0.08 a minute with Gemini. A local model keeps them at home. [Setup](custom_components/vigie_alarm/docs/setup.md#gemini-vision-model)
+- **Disk.** About 60 MB per camera with the default retention; more if you keep more. [Capture and retention](custom_components/vigie_alarm/docs/configuration.md#disk-use)
+- **Who can silence it.** Several things can start a visit or disarm: only enable the ones you need. [Visits](custom_components/vigie_alarm/docs/modes.md#visits)
 - **WhatsApp through WAHA** uses an unofficial protocol. Use a dedicated number.
 
 Tested with Tapo cameras, a Reolink doorbell, NEO Zigbee sirens, Google and Nest speakers, and Android phones.
@@ -278,18 +278,18 @@ Tested with Tapo cameras, a Reolink doorbell, NEO Zigbee sirens, Google and Nest
 The full documentation is on [www.thomas-robert.fr/ha/vigie](https://www.thomas-robert.fr/ha/vigie/), with a [live demo](https://www.thomas-robert.fr/ha/demo/#vigie). The same pages are in this repository:
 
 **Setting it up**, in this order:
-1. [Configuration](custom_components/vigie/docs/configuration.md): zones, cameras, presence sensors, sirens, notifications, disk use.
-2. [Modes, visits and rehearsals](custom_components/vigie/docs/modes.md): the sounds start off, how a cleaner or a guest comes in, and the rehearsal that tests everything. Read it before relying on the alarm.
-3. [External services](custom_components/vigie/docs/setup.md): the vision model, Google Drive, WhatsApp, Google Assistant.
+1. [Configuration](custom_components/vigie_alarm/docs/configuration.md): zones, cameras, presence sensors, sirens, notifications, disk use.
+2. [Modes, visits and rehearsals](custom_components/vigie_alarm/docs/modes.md): the sounds start off, how a cleaner or a guest comes in, and the rehearsal that tests everything. Read it before relying on the alarm.
+3. [External services](custom_components/vigie_alarm/docs/setup.md): the vision model, Google Drive, WhatsApp, Google Assistant.
 
 **Using it:**
-- [The panel and the cards](custom_components/vigie/docs/panel.md): what each page shows, the dashboard cards, entities and services.
-- [WhatsApp](custom_components/vigie/docs/whatsapp.md): alert groups, visitor chats, commands.
+- [The panel and the cards](custom_components/vigie_alarm/docs/panel.md): what each page shows, the dashboard cards, entities and services.
+- [WhatsApp](custom_components/vigie_alarm/docs/whatsapp.md): alert groups, visitor chats, commands.
 
 **Going further:**
-- [How it works](custom_components/vigie/docs/how-it-works.md): what Vigie does for each event, in each alarm state.
-- [Migrating from Alarmo](custom_components/vigie/docs/migrating-from-alarmo.md).
-- [Development](custom_components/vigie/docs/development.md): the code layout, checks and conventions. For AI agents: [AGENTS.md](AGENTS.md).
+- [How it works](custom_components/vigie_alarm/docs/how-it-works.md): what Vigie does for each event, in each alarm state.
+- [Migrating from Alarmo](custom_components/vigie_alarm/docs/migrating-from-alarmo.md).
+- [Development](custom_components/vigie_alarm/docs/development.md): the code layout, checks and conventions. For AI agents: [AGENTS.md](AGENTS.md).
 
 ## Licence
 
