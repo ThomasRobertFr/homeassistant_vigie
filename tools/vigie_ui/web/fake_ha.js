@@ -80,16 +80,25 @@
   // minute at every request (a hash of the camera and the minute).
   const H = D.health;
   function rnd(room, t) { let h = 2166136261; for (const ch of room + t) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; }
+  // Frigate's footage: a 10-s segment is there unless the camera was unplugged or Frigate dropped it (D.health's `dropped`)
+  const segmentThere = (room, t) => !offline(room, t)
+    && !(H.rooms[room]?.dropped || []).some(([a, b, share]) => a <= t && t < b && rnd(room, Math.floor(t / 10)) < share);
+  function footageBucket(room, t) {  // s recorded and missing in the minute, measured 10 min later as Vigie does
+    if (!H.rooms[room]?.dropped || t + 60 > now() - 600) return {};
+    const got = [0, 10, 20, 30, 40, 50].filter((s) => segmentThere(room, t + s)).length * 10;
+    return { f: [got, 60 - got] };
+  }
   function minuteBucket(room, t) {
     const R = H.rooms[room];
     if (!R || !R.capture) return null;
     const slots = Math.round(60 / H.every), k = R.hd ? Math.max(1, Math.round(H.hd_every / H.every)) : 0;
     const hd = k ? Math.floor(slots / k) : 0, direct = slots - hd, r = rnd(room, t);
-    if (offline(room, t)) return { d: [0, direct], h: [0, hd], e: { timeout: direct + hd }, x: 1 };
+    const f = footageBucket(room, t);
+    if (offline(room, t)) return { d: [0, direct], h: [0, hd], e: { timeout: direct + hd }, x: 1, ...f };
     const flaky = R.flaky.find(([a, b]) => a <= t && t < b);
     const fail = flaky ? (r < flaky[2] ? Math.ceil(direct * (0.3 + r)) : 0) : r < 0.002 ? 1 : 0;
     const dt = R.slow ? [0, 0, direct - 1, 1] : [0, direct - 1, 1];
-    const b = { d: [direct - Math.min(fail, direct), Math.min(fail, direct)], dt };
+    const b = { d: [direct - Math.min(fail, direct), Math.min(fail, direct)], dt, ...f };
     if (hd) b.h = [hd, 0], b.ht = [0, 0, 0, 0, 0, 0, 0, hd - (r < 0.3 ? 1 : 0), r < 0.3 ? 1 : 0];
     if (fail) b.e = { timeout: Math.min(fail, direct) }, b.s = flaky ? 1 : 0;
     if (!b.s) delete b.s;
@@ -120,7 +129,43 @@
     return { since: m.since, step: m.step, edges: H.edges, run, rooms, total };
   }
 
+  // Frigate (camera.frigate): footage of the last FOOTAGE_KEEP s (as Frigate's own retention keeps it) in 10-s segments,
+  // none while the camera was unplugged; its still at a second is the capture's picture of that moment.
+  const FOOTAGE_KEEP = 86400;
+  const frigateRoom = (cam) => D.state.cameras.find((c) => c.frigate?.camera === cam)?.room;
+  const footageAt = (room, t) => t >= now() - FOOTAGE_KEEP && t <= now() - 10 && segmentThere(room, t);
+  function frigateRecordings(m) {  // a JSON text, as Frigate's integration answers it
+    const room = frigateRoom(m.camera), out = [];
+    if (room) for (let t = Math.floor(Math.max(m.after, now() - FOOTAGE_KEEP) / 10) * 10; t < Math.min(m.before, now() - 10); t += 10) {
+      if (footageAt(room, t)) out.push({ id: `${t}.0-demo`, start_time: t, end_time: t + 10, duration: 10, motion: 0, objects: 0 });
+    }
+    return JSON.stringify(out);
+  }
+  function frigateStill(m) {
+    if (!footageAt(m.room, m.t) || !D.pool[m.room]) return null;
+    return { url: file(captureAt(m.room, m.t).path) };
+  }
+
+  // A camera's live video (camera.live; the demo house sets none, `live: image` on its living room tries it): offered
+  // as HLS only (no WebRTC in the demo), its fake footage played as the stream; it ends after 40 s and the panel opens
+  // it again, as when Home Assistant's stream stops.
+  const liveCam = (entity) => D.state.cameras.find((c) => c.live === entity);
   const handlers = {
+    "camera/capabilities": (m) => ({ frontend_stream_types: liveCam(m.entity_id)?.frigate ? ["hls"] : [], two_way_audio: false }),
+    "camera/stream": (m) => {
+      const c = liveCam(m.entity_id);
+      if (!c?.frigate) throw { code: "start_stream_failed", message: "demo: no stream" };
+      return { url: `media/footage/${c.room}/footage.m3u8` };
+    },
+    // no WebRTC in the demo (camera/capabilities offers HLS only): refused, as Home Assistant does for a camera without it
+    "camera/webrtc/get_client_config": () => { throw { code: "webrtc_get_client_config_failed", message: "demo: no WebRTC" }; },
+    "camera/webrtc/offer": () => { throw { code: "webrtc_offer_failed", message: "demo: no WebRTC" }; },
+    "camera/webrtc/candidate": () => { throw { code: "webrtc_candidate_failed", message: "demo: no WebRTC" }; },
+    "frigate/recordings/get": frigateRecordings,
+    "vigie_alarm/frigate_still": frigateStill,
+    // the player: always the same 40 s of fake footage (house/footage/<room>/), from any moment
+    "vigie_alarm/frigate_vod": (m) => (D.state.cameras.find((c) => c.room === m.room)?.frigate
+      ? { url: `media/footage/${m.room}/footage.m3u8` } : null),
     "vigie_alarm/state": state,
     "vigie_alarm/config": () => config,
     "vigie_alarm/config_check": (m) => ({ changed: m.changes ? Object.keys(m.changes) : [], applied: m.changes ? Object.keys(m.changes) : [], restart: [] }),

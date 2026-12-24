@@ -626,7 +626,7 @@ def test_sirens_refreshed_before_device_stops(eng2, clk):
 
 def test_disarm_ends_incident(eng2, clk):
     trigger(eng2)
-    out = eng2.alarm_changed(E.TRIGGERED, E.DISARMED, {})
+    out = [c for c in eng2.alarm_changed(E.TRIGGERED, E.DISARMED, {}) if not isinstance(c, E.Privacy)]
     assert out[0] == E.SirensOff()
     assert E.CancelTimer(E.T_TICK) in out and E.CancelTimer(E.T_MESSAGE) in out
     assert out[-2] == E.Say("living", "Alarm off.")
@@ -887,7 +887,7 @@ def test_garden_handed_over_when_triggered(eng3):
 
 def test_camera_down_at_arming_alerts(eng3):
     eng3.camera_ping("living", False)
-    out = arm(eng3)
+    out = [c for c in arm(eng3) if not isinstance(c, E.Privacy)]  # its cameras leave privacy too
     assert kinds(out) == ["RecordEvent", "Notify"] and "living" in out[1].message
     assert out[0].event["event"] == "cameras_unreachable_at_arming" and "living" in out[0].event["msg"]
     assert eng3.monitored == {"garden"}
@@ -950,7 +950,7 @@ def test_camera_loss_ignored_when_disarmed(eng3):
 
 def test_siren_down_at_arming_alerts(eng3):
     eng3.siren_link("bedroom", False)
-    out = arm(eng3)
+    out = [c for c in arm(eng3) if not isinstance(c, E.Privacy)]
     assert kinds(out) == ["RecordEvent", "Notify"] and "bedroom" in out[1].message
     assert out[0].event["event"] == "sirens_unreachable_at_arming" and out[0].event["sirens"] == ["bedroom"]
     assert out[0].event["rooms"] == ["bedroom"]  # their zones
@@ -1468,9 +1468,9 @@ def test_be_config():
     assert cfg.capture.rooms == ("living",) and cfg.capture.every == 10 and cfg.capture.hd_every == 20  # the defaults
     assert cfg.night.at == "22:00" and cfg.night.wake_at == "07:00" and cfg.arming.residents == ("person.me",)
     priv = {p.key: p for p in cfg.privacy}
-    assert priv["bedroom"] == E.PrivacyCam("bedroom", "switch.bedroom_privacy", "select.bedroom_preset",
-                                           None, "Normal", "away")
-    assert priv["living"].private_preset == "Private" and priv["living"].normal_when == "armed"
+    assert priv["bedroom"] == E.PrivacyCam("bedroom", "switch.bedroom_privacy",  # normal_when: away, converted
+                                           ("away", "vacation", "visit", "triggered"), True, "select.bedroom_preset")
+    assert priv["living"].private_preset == "Private" and "night" in priv["living"].watch_during
 
 
 def test_panel_timeline_hours():
@@ -1520,7 +1520,7 @@ def test_panel_config_errors(panel, match):
     ({"arming": {"night_at": "22:00"}}, "arming: unknown key"),
     ({"privacy": {"cameras": {}}}, "the configuration: unknown key"),
     ({"zones": {"x": {"camera": {"image": "camera.x", "privacy": {"switch": "light.x"}}}}}, "not a switch"),
-    ({"zones": {"x": {"camera": {"image": "camera.x", "privacy": {"switch": "switch.x", "normal_when": "never"}}}}}, "normal_when"),
+    ({"zones": {"x": {"camera": {"image": "camera.x", "privacy": {"switch": "switch.x", "watch_during": ["never"]}}}}}, "watch_during"),
     ({"zones": {"x": {"camera": {"image": "camera.x", "privacy": {"switch": "switch.x", "preset": "P"}}}}}, "privacy: unknown key"),
 ])
 def test_be_config_errors(patch, match):
@@ -1658,21 +1658,32 @@ def test_wake_time_disarms_night_mode_only(engE):
     assert engE.wake_time() == []
 
 
-def test_privacy_off_when_arming_away(engE):
-    engE.alarm_changed(E.DISARMED, E.ARMING, {"arm_mode": E.ARMED_AWAY})
+def test_privacy_when_arming_away(engE):
+    out = engE.alarm_changed(E.DISARMED, E.ARMING, {"arm_mode": E.ARMED_AWAY})
+    assert out[0] == E.Privacy("away")  # the exit delay follows the mode being armed, the cameras first
     out = engE.alarm_changed(E.ARMING, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
-    assert E.Privacy(on=False, away=True) in out
+    assert not any(isinstance(c, E.Privacy) for c in out)  # the same situation: nothing new
 
 
-def test_privacy_off_when_arming_night(engE):
+def test_privacy_when_arming_night(engE):
     out = engE.alarm_changed(E.DISARMED, E.ARMED_NIGHT, {"arm_mode": E.ARMED_NIGHT})
-    assert E.Privacy(on=False, away=False) in out
+    assert E.Privacy("night") in out
 
 
-def test_privacy_on_when_disarmed(engE):
+def test_privacy_when_disarmed(engE):
     arm(engE)
     out = engE.alarm_changed(E.ARMED_AWAY, E.DISARMED, {})
-    assert E.Privacy(on=True) in out
+    assert E.Privacy("disarmed") in out
+
+
+def test_privacy_when_triggered_and_visits(engE):
+    arm(engE, E.ARMED_NIGHT)
+    out = engE.alarm_changed(E.ARMED_NIGHT, E.TRIGGERED, {"arm_mode": E.ARMED_NIGHT})
+    assert out[0] == E.Privacy("triggered")
+    engE.alarm_changed(E.TRIGGERED, E.DISARMED, {})
+    arm(engE)
+    assert engE.set_visitor(True)[0] == E.Privacy("visit")
+    assert engE.set_visitor(False)[0] == E.Privacy("away")
 
 
 def test_no_privacy_change_back_from_pending(engE):
@@ -2346,7 +2357,7 @@ def test_visit_end_without_delay_stays_armed_and_bypasses_what_is_open(engA, clk
     arm(engA)
     engA.set_visitor(True)
     engA.contact_changed(WINDOW, "off", "on")
-    out = engA.set_visitor(False)  # nobody seen for a while, the Wi-Fi, a resident
+    out = [c for c in engA.set_visitor(False) if not isinstance(c, E.Privacy)]  # nobody seen for a while, the Wi-Fi…
     assert engA.state == E.ARMED_AWAY and engA.bypassed == [WINDOW]
     assert kinds(out) == ["Notify"] and "Kitchen window" in out[0].message
 

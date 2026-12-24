@@ -4,7 +4,7 @@
 import copy
 
 import pytest
-from test_engine import RAW
+from test_engine import RAW, RAWE
 
 import vigie_core as E  # noqa: F401  (conftest loads custom_components/vigie_alarm/core as this package)
 
@@ -80,3 +80,31 @@ def test_person_check_borrows_the_capture_only_when_dense_enough():
     assert not E.capture_feeds_person_check(10, 4, window)  # the default rate: its own direct images
     assert E.capture_feeds_person_check(10, 1, window)  # one image is always there
     assert E.capture_feeds_person_check(5, 3, window) and not E.capture_feeds_person_check(6, 3, window)
+
+
+
+def test_slot_action():
+    assert E.slot_action("direct", True, True) == "take"  # a still never waits for HD
+    assert E.slot_action("hd", False, False) == "take"  # one queue: the loop waits, as before
+    assert E.slot_action("hd", True, False) == "background"  # separate: the next stills stay on time
+    assert E.slot_action("hd", True, True) == "skip"  # one HD frame at a time
+
+
+def _cfg_with_camera_pace(pace: dict) -> dict:
+    raw = copy.deepcopy(RAWE)  # living has a camera (capture on); others may
+    raw["zones"]["living"]["camera"].update(pace)
+    return raw
+
+
+def test_camera_own_capture_pace():
+    raw = _cfg_with_camera_pace({"every": 30, "hd_every": 60})
+    zone = "living"
+    cfg = E.parse_config(raw)
+    assert cfg.capture_pace(zone) == (30, 60)
+    others = [r for r in cfg.cameras if r != zone]
+    for r in others:
+        assert cfg.capture_pace(r) == (cfg.capture.every, cfg.capture.hd_every)
+    with pytest.raises(E.ConfigError, match=f"zones.{zone}.camera.hd_every"):
+        E.parse_config(_cfg_with_camera_pace({"every": 30}))  # the global hd_every (20) is below it
+    with pytest.raises(E.ConfigError, match="every"):
+        E.parse_config(_cfg_with_camera_pace({"every": 45, "hd_every": 60}))  # above 30 s

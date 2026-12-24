@@ -51,9 +51,8 @@ async def async_register_services(hass: HomeAssistant, vigie: Vigie) -> None:
         return vigie.check_cameras(CheckCameras(r, f"test_{_stamp()}", why="manual"))
 
     def privacy(d: dict) -> None:
-        # without rooms: every camera at "off" (as at arming); at "on", every camera with house privacy on,
-        # none without (as at a disarm); `all`: every camera either way
-        vigie.request_privacy(d["on"], d["away"], [c.key for c in cfg.privacy] if d["all"] else d.get("rooms"))
+        # rooms: those; `all`: every camera with privacy; neither: every camera Vigie drives (privacy.auto)
+        vigie.request_privacy(d["on"], [c.key for c in cfg.privacy] if d["all"] else d.get("rooms"))
 
     async def capture_test(d: dict) -> None:
         if vigie.incident_capture() is not None:
@@ -108,8 +107,7 @@ async def async_register_services(hass: HomeAssistant, vigie: Vigie) -> None:
         ("mark_closed", vol.Schema({vol.Required("entity"): vol.In([*cfg.main_doors, *cfg.other_contacts])}),
          lambda d: vigie.mark_closed(d["entity"])),
         ("garden_check", none, lambda d: vigie._check_garden(why="manual")),
-        ("privacy", vol.Schema({vol.Required("on"): cv.boolean, vol.Optional("away", default=False): cv.boolean,
-                                vol.Optional("all", default=False): cv.boolean,
+        ("privacy", vol.Schema({vol.Required("on"): cv.boolean, vol.Optional("all", default=False): cv.boolean,
                                 vol.Optional("rooms"): vol.All(cv.ensure_list, [vol.In([c.key for c in cfg.privacy])])}),
          privacy),
         ("capture_test", vol.Schema({vol.Optional("rooms"): rooms,

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from .capture import CamState
     from .core import CamMetrics, HealthCache, CaptureIndex, CodeCheck, LiveHub, Command, GroupGate, Config, Engine, Quiet, RoomCheck, SessionManager, Verdict, VisitorWatch
     from .core.clients import Drive, VisionClient
+    from .core.frigate import FrigateRef
     from .core.whatsapp import Waha
 
 
@@ -30,6 +31,7 @@ class VigieBase:
     sounds_on: bool
     camera_loud: bool
     house_privacy: bool
+    private_rooms: set[str]
     _timers: dict[str, Callable[[], None]]
     _unsubs: list[Callable[[], None]]
     _checking_rooms: set[str]
@@ -56,6 +58,7 @@ class VigieBase:
     health: CamMetrics
     _health_cache: HealthCache
     _health_failing: bool
+    health_late: list[dict]
     _incident_files: dict[str, set[str]]
     _reports: dict[str, dict]
     _last_frame: dict[str, tuple[str, float]]
@@ -78,7 +81,8 @@ class VigieBase:
     _siren_keys: dict[str, str]
     _person_rooms: dict[str, str]
     _privacy_tasks: dict[str, asyncio.Task]
-    _privacy_want: dict[str, tuple]
+    _privacy_want: dict[str, bool]
+    _privacy_situation: Optional[str]
     _last_trigger_reason: str
     _leds_task: Optional[asyncio.Task]
     _leds_want: Optional[bool]
@@ -212,6 +216,12 @@ class VigieBase:
         def _private(self, room: str) -> bool:
             ...
 
+        def forget_images(self, room: str) -> None:
+            ...
+
+        def set_logical_privacy(self, room: str, on: bool) -> None:
+            ...
+
         def _contact_room(self, entity: str) -> Optional[str]:
             ...
 
@@ -246,7 +256,7 @@ class VigieBase:
         async def _snap(self, room: str, kind: str, path: str, low: bool=False, max_age: Optional[float]=None) -> bool:
             ...
 
-        def _leave_alone(self, st: CamState, kind: str) -> bool:
+        def _leave_alone(self, room: str, kind: str) -> bool:
             ...
 
         def _latest(self, room: str, max_age: float=60) -> Optional[tuple[str, float, str]]:
@@ -284,6 +294,15 @@ class VigieBase:
         async def _report_loop(self, inc: dict) -> None:
             ...
 
+        def footage_after(self, inc: dict) -> None:
+            ...
+
+        def frigate_ref(self, room: str) -> Optional[FrigateRef]:
+            ...
+
+        async def frigate_get(self, ref: FrigateRef, path: str, timeout: float=10) -> Optional[bytes]:
+            ...
+
         async def _ensure_in_folder(self, paths: list[str], folder: str) -> int:
             ...
 
@@ -299,5 +318,8 @@ class VigieBase:
         def refresh(self) -> None:
             ...
 
-        def request_privacy(self, on: bool, away: bool, rooms: Optional[list]=None) -> None:
+        def request_privacy(self, on: bool, rooms: Optional[list]=None) -> None:
+            ...
+
+        def apply_privacy(self, situation: Optional[str]=None, unknown: bool=True) -> None:
             ...

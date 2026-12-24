@@ -118,7 +118,7 @@ function timelineHtml(c, hist, selT, win = null, capAt = undefined) {
   const evs = hist.filter((e) => e.t >= t0 - 1 && e.t <= t1 + (sess ? 30 : 60)).sort((a, b) => tlRank(a) - tlRank(b));
   const pct = (t) => Math.max(0, Math.min(100, (t - t0) / span * 100));
   const bands = capBands(c, t0, t1, now, pct, capAt);
-  const tlData = c.capture ? ` data-room="${c.room}" data-t0="${t0}" data-t1="${t1}"` : "";  // a click: the capture at that moment
+  const tlData = c.capture || c.frigate ? ` data-room="${c.room}" data-t0="${t0}" data-t1="${t1}"` : "";  // a click: the capture (or Frigate's frame) at that moment
   const marks = evs.map((e) => {
     const st = evSt(e);
     const minor = st === "trace" || st === "false_positive" || st === "area";
@@ -143,27 +143,66 @@ function timelineHtml(c, hist, selT, win = null, capAt = undefined) {
 }
 
 function capBands(c, t0, t1, now, pct, capAt = undefined) {
-  // The capture on a timeline: a line at the image shown, hatching where there is none.
+  // The capture on a timeline: a line at the image shown; hatching where nothing records, missing footage (recGaps).
   // capAt: the capture moment shown (the viewer's); undefined: the card's, null: none
   const v = view[c.room] || {};
   let curT = capAt;
   if (capAt === undefined) {  // the card's: the image it shows (its window loaded), else nothing yet
     const W = !v.t && v.cap ? capWin(c.room, v.cap.at) : null;
-    curT = W && W.L.length ? W.L[capNearest(W.L, v.cap.at)].t : null;
+    curT = !v.t && v.cap && showsStill(c, W ? W.L : null, v.cap.at) ? v.cap.at  // Frigate's frame: the moment clicked, not the nearest capture image
+      : W && W.L.length ? W.L[capNearest(W.L, v.cap.at)].t : null;
   }
   const cur = curT != null && curT >= t0 && curT <= t1 ? `<span class="capcur" style="left:${pct(curT).toFixed(2)}%"></span>` : "";
-  return cur + capGaps(c, t0, Math.min(t1, now), pct);
+  return cur + recGaps(c, t0, t1, pct);
 }
-function capGaps(c, t0, t1, pct) {  // the stretches of [t0, t1] without any capture image: hatched
-  if (!c.capture) return "";  // a camera the capture doesn't take: nothing to say
-  const spans = (c.captures || []).map((k) => [k.t0, k.t1 ?? t1]).filter(([a, b]) => b >= t0 && a <= t1).sort((x, y) => x[0] - y[0]);
-  const gaps = [];
-  let at = t0;
-  for (const [a, b] of spans) { if (a > at) gaps.push([at, a]); at = Math.max(at, b); }
-  if (at < t1) gaps.push([at, t1]);
-  return gaps.filter(([a, b]) => pct(b) - pct(a) >= 0.3).map(([a, b]) => `<span class="capgap" style="left:${pct(a).toFixed(2)}%;width:${(pct(b) - pct(a)).toFixed(2)}%"></span>`).join("");
+// Where a camera has nothing to show, and where Frigate's footage is missing (footage.js reads it):
+// - a capture image or Frigate's footage: the plain track;
+// - neither: hatched (a Frigate camera: only once its footage of that stretch has been read);
+// - every gap in Frigate's footage, however short (after its first footage read, before its newest FOOT_SETTLE s):
+//   an amber mark along the bottom, where the camera's health shows.
+const FOOT_SETTLE = 60;
+function spanSub(A, B, t0, t1) {  // the parts of A (merged, sorted) within [t0, t1] outside B (merged, sorted)
+  return A.flatMap(([a, b]) => (b > t0 && a < t1 ? spanMissing(B, Math.max(a, t0), Math.min(b, t1)) : []));
+}
+function privSpans(room) {  // the stretches the camera health (health.js) says were private: Frigate pauses recording then (frigate.pause_in_privacy)
+  const D = TLH.data, bins = D?.rooms[room];
+  return bins ? bins.flatMap((b, i) => (b?.p ? [[D.since + i * D.step, D.since + (i + 1) * D.step]] : [])) : [];
+}
+function recGaps(c, t0, t1, pct, tid = "") {  // tid: a prefix for the tooltips' ids (the viewer's bar)
+  if (!c.capture && !c.frigate) return "";  // nothing records it: nothing to say
+  const now = nowS(), end = Math.min(t1, now);
+  if (end <= t0) return "";
+  const caps = spanMerge(c.capture ? (c.captures || []).map((k) => [k.t0, k.t1 ?? now]) : [], 0);
+  const F = c.frigate ? FOOT.by[c.room] : null, foot = F?.spans || [];
+  const unread = c.frigate ? spanMissing(F?.seen || [], t0, end) : [];
+  const box = (a, b) => `--l:${pct(a).toFixed(2)};left:${pct(a).toFixed(2)}%;width:${(pct(b) - pct(a)).toFixed(2)}%`;
+  const hatch = spanMissing(spanMerge([...caps, ...foot, ...unread], 0), t0, end)
+    .filter(([a, b]) => pct(b) - pct(a) >= 0.3).map(([a, b]) => `<span class="capgap" style="${box(a, b)}"></span>`);
+  let miss = [];
+  if (foot.length) {
+    const from = Math.max(t0, foot[0][0]), to = Math.min(end, now - FOOT_SETTLE);
+    if (to > from) miss = spanMissing(spanMerge([...foot, ...unread, ...privSpans(c.room)], 0), from, to);  // not recorded while private: no fault
+  }
+  return hatch.join("") + miss.map(([a, b]) => `<span class="nofoot" style="${box(a, b)}"`
+    + ` data-tipid="${tid}nf-${c.room}-${Math.round(a)}" data-tip="${esc(`Frigate footage missing · ${b - a < 120 ? `${hhmmss(a)} → ${hhmmss(b)}` : `${hm(a)} → ${hm(b)}`} (${dur(b - a)})`)}"></span>`).join("");
 }
 function tlAt(tl, x) {  // the moment under x on a timeline (its data-t0 / data-t1: the times at its edges)
   const r = tl.getBoundingClientRect(), t0 = +tl.dataset.t0, t1 = +tl.dataset.t1;
   return t0 + Math.max(0, Math.min(1, (x - r.left) / (r.width || 1))) * (t1 - t0);
 }
+// The time under the pointer over a camera's timeline or the period bar, just above it (a mouse: a touch has no hover).
+const tlHov = document.createElement("div");
+tlHov.className = "tlhov"; tlHov.hidden = true;
+document.body.append(tlHov);
+document.addEventListener("pointermove", (ev) => {
+  const tl = ev.pointerType !== "touch" && ev.target.closest?.(".cam .tl[data-room], #ptrack");
+  const r = tl && tl.getBoundingClientRect();
+  const t = !tl ? 0 : tl.id === "ptrack" ? PV.a + Math.max(0, Math.min(1, (ev.clientX - r.left) / (r.width || 1))) * (PV.b - PV.a) : tlAt(tl, ev.clientX);
+  if (!tl || t > nowS()) { tlHov.hidden = true; return; }
+  const host = tl.closest("dialog") || document.body;  // the viewer is in the top layer
+  if (tlHov.parentNode !== host) host.append(tlHov);
+  tlHov.textContent = hhmmss(t);
+  tlHov.style.left = `${ev.clientX}px`; tlHov.style.top = `${r.top}px`;
+  tlHov.hidden = false;
+}, { passive: true });
+document.addEventListener("pointerleave", () => { tlHov.hidden = true; });

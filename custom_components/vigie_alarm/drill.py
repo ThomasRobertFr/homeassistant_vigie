@@ -71,7 +71,9 @@ class DrillMixin(VigieBase):
             return
         minutes = max(DRILL_MINUTES[0], min(DRILL_MINUTES[1], int(minutes)))
         e = self.engine
-        private = [c.key for c in self.cfg.privacy if (s := self.hass.states.get(c.switch)) and s.state == "on"]
+        private = [c.key for c in self.cfg.privacy
+                   if (c.key in self.private_rooms if c.logical
+                       else (s := self.hass.states.get(c.switch)) is not None and s.state == "on")]
         self.drill = {"started": time.time(), "until": time.time() + minutes * 60, "minutes": minutes,
                       "disarmed_at": e.disarmed_at, "incident": None, "cheap": cheap, "private": private}
         e.id_prefix = "drill_"
@@ -134,11 +136,11 @@ class DrillMixin(VigieBase):
         return [c for c in run if not isinstance(c, Privacy)]
 
     def _drill_close_shutters(self, private: Optional[list]) -> None:
-        """The end of a drill, as a disarm: every camera closes with house privacy on. Those that were private
-        when it started (made private by hand) close again too, whatever house privacy says."""
-        self.request_privacy(True, False)
+        """The end of a drill, as a disarm: each camera as the real situation wants it (core/privacy.py). Those that
+        were private when it started (made private by hand) close again too, whatever it says."""
+        self.apply_privacy()
         if private:
-            self.request_privacy(True, False, rooms=list(private))
+            self.request_privacy(True, rooms=list(private))
 
     def _drill_clear(self) -> dict:
         d = self.drill or {}

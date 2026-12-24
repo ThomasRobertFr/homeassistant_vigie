@@ -296,8 +296,8 @@ class Sim:
                 self.log(f"🎞️ capture → {self.capture['folder']} ended after {mins:.1f} min: " + " · ".join(parts))
                 self.capture = None
         elif isinstance(cmd, Privacy):
-            what = "👁️ cameras active" + (" (away)" if cmd.away else "")
-            if not cmd.on and (self.last_privacy[0] != what or self.t - self.last_privacy[1] > 600):
+            what = f"👁️ cameras active ({cmd.situation})"
+            if cmd.situation != "disarmed" and (self.last_privacy[0] != what or self.t - self.last_privacy[1] > 600):
                 self.last_privacy = (what, self.t)
                 self.log(what, action="privacy", rooms=[c.key for c in cfg.privacy])
         elif isinstance(cmd, Summarize):

@@ -21,7 +21,7 @@ from typing import Any, Callable, Optional
 import yaml
 
 from .config import ConfigError
-from .schema import SCHEMA, Node, node_at
+from .schema import SCHEMA, Node, entry_of, node_at
 
 __all__ = ["SECRET", "OFF", "secret", "secret_key", "load", "resolve", "dump", "render", "get", "with_changes",
            "changed_paths", "secret_keys", "form_value", "from_form"]
@@ -152,6 +152,10 @@ def with_changes(doc: dict, changes: dict[str, Any]) -> dict:
     for path, value in changes.items():
         if node_at(path) is None:
             raise ConfigError(f"{path}: not a setting")
+        entry = entry_of(path)
+        if entry is not None and get(out, entry, _MISSING) is _MISSING:  # a zone: changed, never created here
+            raise ConfigError(f"{path}: no {entry.rsplit('.', 1)[0]} entry '{entry.rsplit('.', 1)[1]}' "
+                              "(add it with the YAML)")
         parts = path.split(".")
         cur = out
         for i, part in enumerate(parts[:-1]):
@@ -173,7 +177,7 @@ def with_changes(doc: dict, changes: dict[str, Any]) -> dict:
                 section = ".".join(parts[:i])
                 sec = get(out, section)
                 node = node_at(section)
-                if sec == {} and not (node is not None and node.optional):
+                if sec == {} and section != entry and not (node is not None and node.optional):  # an entry stays
                     parent = get(out, ".".join(parts[:i - 1])) if i > 1 else out
                     parent.pop(parts[i - 1], None)
     return out

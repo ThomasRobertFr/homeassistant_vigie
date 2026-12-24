@@ -12,6 +12,8 @@ Capture images (core/capstore.py), by age:
 Other files under /media/cameras (person checks, checks, door pictures): kept while `protected` or in
 a span, else up to `thin_until`; after `keep`, none. A camera's own recordings (`zones.<name>.camera.recordings`:
 its FTP pictures and clips, `recording`): up to `recordings` (7 days), longer only in a span.
+An incident's copied Frigate footage (`footage/<incident>/`, core/frigate.py) is dated inside the incident, so it
+goes with the incident.
 
 The journal (sessions, events outside them, camera events, Gemini calls) is kept `keep`; the cameras'
 recording events `recordings`.

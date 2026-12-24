@@ -35,7 +35,7 @@ from .messages import LEVELS, NOTIFY, NOTIFY_GROUPS, SPOKEN, SPOKEN_GROUPS
 from .prompts import LANGUAGES
 from .retention import Retention
 
-__all__ = ["Node", "SCHEMA", "node_at", "nodes", "leaves", "LIVE", "schema_json"]
+__all__ = ["Node", "SCHEMA", "node_at", "entry_of", "nodes", "leaves", "LIVE", "schema_json"]
 
 
 @dataclass(frozen=True)
@@ -135,8 +135,8 @@ _ZONES_HELP = (
     "- night: full (alarm sound and checks, the default), check (checks, no sound), \"off\" (someone sleeps here).\n"
     "- check, summary (default true): its camera is checked during the alarm, its pictures go to the summaries; "
     "note: told to the vision model in those checks.\n"
-    "- camera: {image, hd, ping, led, capture, privacy: {switch, preset_select, private_preset, normal_preset, "
-    "normal_when}, recordings, timeouts: {direct, hd, hd_hold}}.\n"
+    "- camera: {image, hd, ping, led, capture, every, hd_every, separate_queues, privacy: {switch, watch_during, auto, preset_select, private_preset, "
+    "normal_preset} (no switch: Vigie keeps the camera private itself), recordings, frigate: {camera, copy, before, max, pause_in_privacy, events}, timeouts: {direct, hd, hd_hold}}.\n"
     "- contacts: its doors and windows, [{entity, name, main}]. name is said in the messages; main: true for a main "
     "door (the entry countdown), the others alarm at once while away.\n"
     "- sirens: switch.<id>_alarm (a Zigbee2MQTT siren, or {entity, duration, melody, volume} to name its "
@@ -211,8 +211,8 @@ _RETENTION_HELP = {
     "keep": "An incident's or an event's pictures, and the journal, are kept this long.",
     "recordings": "The cameras' own recordings and their events. At most keep.",
     "visit": "A visit's record. Between full and keep.",
-    "metrics": "The cameras' health (Vigie tools › Monitoring › Camera health), a file per day: a day's goes once it "
-               "ended this long ago.",
+    "metrics": "The cameras' health, Frigate's missing footage included (Vigie tools › Monitoring › Camera health), a file "
+               "per day: a day's goes once it ended this long ago.",
 }
 _RETENTION = tuple(_secs(f"retention.{f.name}", _RETENTION_HELP[f.name], getattr(Retention(), f.name))
                    for f in fields(Retention))
@@ -235,10 +235,16 @@ _ZONE = Node(key="", path=_Z, kind="section", children=(
            choices=["full", "check", "off"], show={"false": "off", "true": "full"}),
     _section(f"{_Z}.camera", "Its camera, at most one.", (
         *_hint(_fields(C.Camera, f"{_Z}.camera"), "image", suggest=["camera"]),
-        _section(f"{_Z}.camera.privacy", "Its shutter: driven by Vigie (closed while disarmed), or only read.",
-                 _hint(_fields(C.PrivacyCam, f"{_Z}.camera.privacy"), "switch", suggest=["switch"]), optional=True),
+        _section(f"{_Z}.camera.privacy", "Its privacy, while house privacy is on: it watches during `watch_during` and "
+                 "is private the rest of the time (by default: private while disarmed, and at night where someone "
+                 "sleeps). With its shutter's switch, Vigie closes the shutter; without one, Vigie keeps the camera "
+                 "private itself (Vigie takes and shows no image, Frigate doesn't record it).",
+                 _hint(_fields(C.PrivacyCam, f"{_Z}.camera.privacy"), "switch", suggest=["switch"])),
         _node(f"{_Z}.camera.recordings", "yaml", "The camera's own uploads, shown as traces: a folder, or {path, "
               "folders, time} (strftime patterns of its day sub-folders and file names)."),
+        _section(f"{_Z}.camera.frigate", "Its continuous footage in a Frigate video recorder: the panel's footage "
+                 "line and player, and a copy of each incident's footage. true or {} turns it on.",
+                 _fields(C.FrigateCam, f"{_Z}.camera.frigate"), optional=True),
         _section(f"{_Z}.camera.timeouts", "For cameras slow to open a stream.",
                  _fields(C.Camera, f"{_Z}.camera.timeouts", part="timeouts")),
     ), optional=True),
@@ -461,7 +467,34 @@ _ALL = {n.path: n for n in _walk(SCHEMA)}
 
 
 def node_at(path: str) -> Optional[Node]:
-    return _ALL.get(path)
+    """The node of a path; a keyed collection's entry (zones.living_room.camera.capture) is read through the
+    collection's `item` layout (zones.*.camera.capture), whatever the key. None: not a setting."""
+    node = _ALL.get(path)
+    if node is not None:
+        return node
+    parts = path.split(".")
+    for i in range(len(parts) - 1, 0, -1):
+        base = _ALL.get(".".join(parts[:i]))
+        if base is None or base.widget != "keyed" or base.item is None:
+            continue
+        node = base.item  # parts[i] is the entry's key
+        for part in parts[i + 1:]:
+            node = next((c for c in node.children if c.key == part), None)
+            if node is None:
+                return None
+        return node
+    return None
+
+
+def entry_of(path: str) -> Optional[str]:
+    """The path of the keyed collection's entry that `path` is inside (or is): zones.living_room; None for a
+    path outside every keyed collection."""
+    parts = path.split(".")
+    for i in range(len(parts) - 1, 0, -1):
+        base = _ALL.get(".".join(parts[:i]))
+        if base is not None and base.widget == "keyed" and base.item is not None:
+            return ".".join(parts[:i + 1])
+    return None
 
 
 def nodes() -> list[Node]:

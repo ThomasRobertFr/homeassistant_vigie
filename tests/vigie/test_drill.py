@@ -19,7 +19,7 @@ def test_split_drill_is_an_allow_list():
             E.Disarm(), E.ArmAway(), E.ArmNight(), E.Presence("living"), E.CameraLeds(True), E.LightOn("light.x"),
             E.Chime("living"), E.GardenSiren(120), E.ClearNotification("t"),
             E.StartCapture("drill_x"), E.CheckCameras(("living",), "drill_x"), E.Summarize("drill_x"),
-            E.StartTimer("t", 1), E.CancelTimer("t"), E.Notify("a", "b"), E.Privacy(on=False),
+            E.StartTimer("t", 1), E.CancelTimer("t"), E.Notify("a", "b"), E.Privacy("away"),
             E.GroupPost("start", kind="start")]
     run, posts, held = E.split_drill(cmds)
     assert [type(c).__name__ for c in run] == ["StartCapture", "CheckCameras", "Summarize", "StartTimer",

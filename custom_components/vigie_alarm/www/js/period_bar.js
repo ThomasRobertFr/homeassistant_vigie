@@ -141,8 +141,8 @@ function drawBar() {
   tr.classList.toggle("zt", !!zc);
   let marks = "";
   if (zc) {
-    const sel = Z.evT, capAt = Z.capt ? Z.capt.at : null;
-    h += capGaps(zc, PV.a, Math.min(PV.b, now), pct);
+    const sel = Z.evT, capAt = pDrag?.scrub ?? ZS.show ?? (Z.capt ? Z.capt.at : Z.foot || null);  // the capture image, or the footage's moment (footage.js); a drag: under the pointer
+    h += recGaps(zc, PV.a, PV.b, pct, "z") + tlHealth(zc, PV.a, PV.b, pct).replace(/data-tipid="/g, 'data-tipid="z');  // as on the card
     if (capAt != null) h += `<span class="capcur" style="left:${f(pct(capAt))}%"></span>`;
     marks = motionMarks(zc, PV.a, PV.b, pct).replace(/data-tipid="/g, 'data-tipid="z')  // its sensors' key points, under its events, as on the card
       + [...(zc.history || [])].filter((ev) => { const x = pct(ev.t); return x >= -1 && x <= 101; }).sort((p, q) => tlRank(p) - tlRank(q)).map((ev) => {
@@ -209,10 +209,16 @@ $("ptrack").addEventListener("pointerdown", (ev) => {
 });
 $("ptrack").addEventListener("pointermove", (ev) => {
   const d = pDrag;
-  if (!d || !d.kind) return;
+  if (!d || (!d.kind && !zoomBarRoom())) return;
   const dx = ev.clientX - d.x0;
   if (!d.moved && Math.abs(dx) < 4) return;
   d.moved = true;
+  if (!d.kind) {  // the viewer, not on the window or a handle: the moment under the pointer, as a click would show it (a drag along the card's timeline)
+    d.scrub = Math.min(d.va + (ev.clientX - d.left) / d.w * (d.vb - d.va), nowS());
+    drawBar();
+    zoomScrub(d.scrub);
+    return;
+  }
   const dt = dx / d.w * (d.vb - d.va), now = nowS();
   pSnap = { s: false, e: false };
   let s = PERIOD.s, e = tlRange()[1];
@@ -226,6 +232,7 @@ function pDragEnd() {
   const d = pDrag;
   if (!d) return;
   pDrag = null; pSnap = { s: false, e: false };
+  if (d.scrub != null) { zoomScrub(d.scrub); drawBar(); return; }  // the viewer's drag: its last moment
   if (!d.moved && d.sess && d.kind !== "s" && d.kind !== "e" && !zoomFit()) {  // (the fitted viewer: a click is a moment)  // a click on a session band (not a drag): select it
     if (d.span) return openSpan(d.sess, +d.span, false, false);  // on one of its spans: that span alone (its card, its period)
     if (d.sess !== selectedSession) return openJournal(d.sess, false, false);
@@ -291,8 +298,11 @@ $("tl-period").onclick = () => { pPinned = !pPinned; updatePbarStuck(); };  // p
 // and every card's cursor back to now (live), the film stopped.
 $("p-live").onclick = () => {
   if (selectedSession && journalTab === "sessions") { selectedSession = null; renderJournal(); }  // the session no longer drives the period
+  const zoomed = zoomBarRoom();  // the button of the viewer's bar: the viewer goes live too
+  if (zoomed) Z.follow = false;  // the film's end must not bring the viewer back to its last image
   playStop();
   Object.keys(view).forEach(toLive);
   lastHours();
   renderCams();
+  if (zoomed) zoomToLive(zoomed);
 };

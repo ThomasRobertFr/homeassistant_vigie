@@ -69,7 +69,7 @@ class DoorsMixin(VigieBase):
         if self.engine.cam_up.get(room) is False:
             return "unreachable"
         kind = "hd" if self.cfg.cameras[room].hd else "direct"
-        return "busy" if self._leave_alone(self._cam(room), kind) else None
+        return "busy" if self._leave_alone(room, kind) else None
 
     async def _door_burst(self, room: str, entry: dict) -> None:
         start, frames = entry["t"], entry["frames"]

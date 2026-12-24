@@ -234,25 +234,83 @@ def _section(cls: type[_T], raw: Any, where: str, *, extra: tuple = (), defaults
 # --------------------------------------------------------------------------- config
 
 
+WATCH_SITUATIONS = ("disarmed", "night", "away", "vacation", "visit", "triggered")  # privacy.watch_during's values
+WATCH_DEFAULT = ("night", "away", "vacation", "visit", "triggered")  # without night in a `night: off` zone
+
+
+def _watch_fn(v: Any, where: str) -> Optional[tuple]:
+    if v is None:
+        return None  # the default
+    items = v if isinstance(v, (list, tuple)) else [v]
+    bad = [str(x) for x in items if str(x) not in WATCH_SITUATIONS]
+    if bad:
+        raise ConfigError(f"{where}: a list among {', '.join(WATCH_SITUATIONS)}, got {', '.join(bad)}")
+    return tuple(x for x in WATCH_SITUATIONS if x in [str(i) for i in items])
+
+
 @dataclass(frozen=True)
 class PrivacyCam:
-    """A camera's shutter (`camera.privacy`). Driven (`drive`, the default): Vigie closes it while disarmed (with
-    house privacy) and opens it when arming. Either way, no image is asked while it is closed."""
+    """A camera's privacy (`camera.privacy`). It watches in the situations of `watch_during` (core/privacy.py's
+    `watch_situation`) and is private in the others, while house privacy is on; house privacy off, it always
+    watches. `auto` false: Vigie never makes it private or opens it on its own (the panel's button and its switch
+    still do). With a shutter (`switch`), Vigie closes and opens it; without one (`logical`), Vigie keeps the
+    camera private itself with its own switch (`switch.vigie_<zone>_privacy`, `logical_switch`): Vigie takes and
+    shows no image, Frigate doesn't record it. Either way, no image is asked while it is private."""
     key: str
-    switch: str = field(metadata=_m(_ent("switch"), required=True,
-                                    help="The camera's privacy switch: on closes its shutter."))
+    switch: Optional[str] = _opt(None, _ent("switch"),
+                                 help="The camera's privacy switch: on closes its shutter. Empty: no shutter; Vigie "
+                                      "keeps the camera private itself (Vigie takes and shows no image, Frigate doesn't "
+                                      "record it).")
+    watch_during: tuple = _opt(WATCH_DEFAULT, _watch_fn,
+                               help="When the camera watches, among disarmed, night, away, vacation, visit (a visit "
+                                    "while armed) and triggered (the alarm going off, whatever the mode); it is private "
+                                    "the rest of the time. During the exit delay it follows the mode being armed, during "
+                                    "the entry countdown the armed mode. Default: night, away, vacation, visit, "
+                                    "triggered; without night when the zone is night: off (someone sleeps there). "
+                                    "With disarmed in it, it is never private. Without triggered or away, it gives an alarm no "
+                                    "images, checks or evidence.")
+    auto: bool = _opt(True, _flag,
+                      help="Vigie makes the camera private or not after `watch_during`. false: never on its own; the "
+                           "panel's button, its switch or your automations do it (left private, it stays dark during an "
+                           "alarm).")
     preset_select: Optional[str] = _opt(None, _ent("select"),
                                         help="A select of the camera's position presets: it moves to `private_preset`"
-                                             " before closing, to `normal_preset` when it opens.")
+                                             " before going private, to `normal_preset` when it starts watching.")
     private_preset: Optional[str] = _opt(None, _raw, kind="text",
-                                         help="The preset it goes to before closing (none: it doesn't move).")
+                                         help="The preset it goes to before going private (none: it doesn't move).")
     normal_preset: str = _opt("Normal", _text,
-                              help="The preset it goes back to when it opens.")
-    normal_when: str = _opt("armed", _choice("armed", "away"),
-                            help="When the shutter opens: armed (any armed mode) or away (away and vacation only).")
-    drive: bool = _opt(True, _flag,
-                       help="Vigie drives the shutter (closed while disarmed with house privacy, open when armed). "
-                            "false: something else does; Vigie only reads it (no images while it is closed).")
+                              help="The preset it goes back to when it starts watching.")
+    logical: bool = False  # no shutter: `switch` is Vigie's own (logical_switch)
+
+
+def logical_switch(key: str) -> str:
+    """The switch Vigie makes for a camera it keeps private itself (no shutter)."""
+    return f"switch.vigie_{key}_privacy"
+
+
+@dataclass(frozen=True)
+class FrigateCam:
+    """A camera's continuous footage kept by a Frigate video recorder (`camera.frigate`), read through Frigate's
+    integration: the panel's footage line and player, and a copy of each incident's footage. `camera` None: the
+    Frigate name of the zone's `image` entity, found at startup (frigate.py)."""
+    key: str
+    camera: Optional[str] = _opt(None, _text,
+                                 help="The camera's name in Frigate. Empty: the name of the `image` entity, when that "
+                                      "entity is Frigate's.")
+    copy: bool = _opt(True, _flag,
+                      help="At the end of an incident, copy its footage into Vigie's storage and its Drive folder, "
+                           "kept and deleted with the incident (Frigate deletes its own sooner).")
+    before: int = _opt(60, _n(lo=0, hi=600), unit="s",
+                       help="The copy starts this long before the incident.")
+    max: int = _opt(1800, _n(lo=60, hi=7200), unit="s",
+                    help="At most this much footage copied per incident and camera (its first minutes).")
+    pause_in_privacy: bool = _opt(True, _flag,
+                                  help="Frigate stops recording the camera while it is private and records again when "
+                                       "it leaves privacy. Vigie then owns the camera's Frigate recordings switch: it "
+                                       "keeps it on whenever the camera isn't private.")
+    events: bool = _opt(False, _flag,
+                        help="Frigate's detections (its review items) become this camera's events, as traces: on its "
+                             "timeline with Frigate's thumbnail, ▶ playing its footage. Needs detection on in Frigate.")
 
 
 @dataclass(frozen=True)
@@ -270,6 +328,21 @@ class Camera:
                                   "Optional.")
     capture: bool = _opt(True, _flag,
                          help="Capture this camera's images all the time (the local evidence).")
+    every: Optional[float] = _opt(None, _n(_DEC, gt=0, hi=30), unit="s",
+                                  help="This camera's image interval (at most 30 s, so its timeline bands stay "
+                                       "whole), instead of `capture.every`. Empty: the global one.")
+    hd_every: Optional[float] = _opt(None, _n(_DEC, gt=0), unit="s",
+                                     help="This camera's HD frame interval, instead of `capture.hd_every`. Empty: "
+                                          "the global one.")
+    separate_queues: bool = _opt(False, _flag,
+                                 help="The still images don't come from the camera itself (e.g. a video recorder's "
+                                      "latest frame): still images and HD frames each wait in their own queue, so "
+                                      "an HD frame being taken never delays a still image.")
+    live: str = _opt("captures", _choice("captures", "image", "hd"),
+                     help="What the panel's live view of this camera shows: captures (Vigie's images), image (the "
+                          "live video of the `image` entity) or hd (that of the `hd` entity: one more stream opened "
+                          "on the camera while it is watched, which may slow its HD frames). Without that entity, "
+                          "or while its video is down: the captures.")
     note: str = ""  # told to Gemini in the camera checks (what the camera sees, who is normal there)
     check: bool = True  # Gemini check while the alarm goes off (false: e.g. a camera that sees the street)
     summary: bool = True  # its pictures go to the incident summaries (false: e.g. a camera that sees the street)
@@ -280,6 +353,7 @@ class Camera:
     recordings: Optional[str] = None  # folder of the camera's own uploads (`recordings.path`): shown as traces
     recordings_folders: str = DEFAULT_FOLDERS  # their day sub-folders (strftime; "": none)
     recordings_time: str = DEFAULT_TIME  # the start time in their file names (strftime)
+    frigate: Optional[FrigateCam] = None  # camera.frigate: its continuous footage in Frigate (None: none)
     # camera.timeouts (s), tuned for cameras slow to open a stream (capture.py's docstring): a still image given up after
     # `direct` (before the camera integration's own fallback at 4 s opens a whole stream); an HD frame after `hd`, then
     # watched `hd_hold` more (its RTSP session isn't closed): no HD frame of that camera meanwhile.
@@ -388,7 +462,7 @@ class Sensor:
                            "checks the camera's pictures), trust (the detection alarms by itself), record (pictures "
                            "and a notification, no alarm).")
     stuck_reload: bool = _opt(False, _flag,
-                              help="Still on after person_check.stuck_reset_after: reload its integration.")
+                              help="Still on after person_check.stuck_reset_after: its state is forced to off.")
     event_only: bool = _opt(False, _flag,
                             help="It only reports detections (some cameras' ONVIF sensors): it is unavailable "
                                  "until its first detection and drops back to it at random, which means "
@@ -648,7 +722,7 @@ class PersonCheck:
                            help="From this confidence the strong model looks again (0 to 1). Lower: more double "
                                 "checks. At most confirm_threshold.")
     stuck_after: int = _opt(60, _n(lo=1), yaml="stuck_reset_after", unit="s",
-                            help="A detection still on this long: its integration is reloaded (sensors with "
+                            help="A detection still on this long: its state is forced to off (sensors with "
                                  "stuck_reload).")
 
 
@@ -1064,6 +1138,12 @@ class Config:
         zone = self.zones.get(self.entry.zone)
         return [k for k in (zone.sirens if zone else ()) if getattr(self.sounds.chime, self.sirens[k].kind) is not None]
 
+    def capture_pace(self, room: str) -> tuple[float, float]:
+        """(every, hd_every) of this camera's capture: its own `every` / `hd_every`, else `capture`'s."""
+        cam = self.cameras[room]
+        return (cam.every if cam.every is not None else self.capture.every,
+                cam.hd_every if cam.hd_every is not None else self.capture.hd_every)
+
     def check_sensors(self) -> dict[str, Sensor]:
         """entity -> Sensor, the sensors that start their zone camera's person check."""
         return {s.entity: s for z in self.zones.values() for s in z.sensors if s.check}
@@ -1248,6 +1328,18 @@ def _recordings(value: Any, where: str) -> tuple[Optional[str], str, str]:
     return _folder(value["path"], f"{where}.path"), folders, time
 
 
+def _frigate(value: Any, where: str, key: str) -> Optional[FrigateCam]:
+    """A camera's `frigate`: absent, null or false: none; true or a mapping: its FrigateCam."""
+    if value is None or value is False:
+        return None
+    if value is True:
+        value = {}
+    if not isinstance(value, dict):
+        raise ConfigError(f"{where}: expected a mapping ({{camera, copy, before, max, pause_in_privacy, events}}), true or false, "
+                          f"got {value!r}")
+    return _section(FrigateCam, value, where, key=key)
+
+
 def _folder(value: Any, where: str) -> Optional[str]:
     if value in (None, ""):
         return None
@@ -1363,20 +1455,21 @@ def _camera(zone: Zone, c: Any, where: str) -> tuple[Camera, Optional[PrivacyCam
     if not isinstance(c, dict):
         raise ConfigError(f"{where}: expected a mapping (image, hd, person…)")
     if "privacy_switch" in c:
-        raise ConfigError(f"{where}.privacy_switch: replaced by privacy: {{switch: …, drive: false}} (a shutter Vigie "
+        raise ConfigError(f"{where}.privacy_switch: replaced by privacy: {{switch: …, auto: false}} (a shutter Vigie "
                           "only reads)")
-    vals = _read(Camera, c, where, extra=("privacy", "recordings", "timeouts"))
-    priv = None
-    if c.get("privacy") is not None:
-        priv = _section(PrivacyCam, c["privacy"], f"{where}.privacy", key=zone.key)
+    vals = _read(Camera, c, where, extra=("privacy", "recordings", "timeouts", "frigate"))
+    raw_priv = c.get("privacy")
+    if raw_priv is None or raw_priv is True:
+        raw_priv = {}  # absent: the defaults (no shutter: Vigie keeps the camera private itself)
+    defaults = {"watch_during": tuple(s for s in WATCH_DEFAULT if not (s == "night" and zone.night == "off"))}
+    priv = _section(PrivacyCam, raw_priv, f"{where}.privacy", key=zone.key, defaults=defaults)
+    if priv.switch is None:
+        priv = replace(priv, switch=logical_switch(zone.key), logical=True)
+    else:
         vals["privacy_switch"] = priv.switch
-        if not priv.drive:
-            moves = [k for k in ("preset_select", "private_preset", "normal_preset", "normal_when") if k in c["privacy"]]
-            if moves:
-                raise ConfigError(f"{where}.privacy: {', '.join(moves)} only with drive (Vigie moves the camera)")
-            priv = None
     rec_path, rec_folders, rec_time = _recordings(c.get("recordings"), f"{where}.recordings")
     vals.update(_read(Camera, c.get("timeouts"), f"{where}.timeouts", part="timeouts"))
+    vals["frigate"] = _frigate(c.get("frigate"), f"{where}.frigate", zone.key)
     return Camera(key=zone.key, **vals, recordings=rec_path, recordings_folders=rec_folders,
                   recordings_time=rec_time, night=zone.night, check=zone.check, summary=zone.summary,
                   note=zone.note), priv
@@ -1639,6 +1732,11 @@ def _validate(cfg: Config) -> Config:
         raise ConfigError("garden: level2_after must be shorter than alarm_after")
     if cfg.capture.hd_every < cfg.capture.every:
         raise ConfigError("capture.hd_every: at least capture.every (every image is then HD)")
+    for room in cfg.capture.rooms:
+        every, hd_every = cfg.capture_pace(room)
+        if hd_every < every:
+            raise ConfigError(f"zones.{room}.camera.hd_every: at least its `every` ({every:g} s; every image is then "
+                              "HD): set both when only `every` is raised above the global `capture.hd_every`")
     for where, (length, _margin) in plays.items():
         if cfg.cameras and cfg.night.sirens_for > length:
             # At night the sirens are never refreshed: the device would stop before Vigie does.

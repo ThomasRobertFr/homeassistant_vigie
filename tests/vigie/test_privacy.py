@@ -14,6 +14,91 @@ def test_open_steps():
     assert E.open_steps("on", False) == (True, False)
     assert E.open_steps("unavailable", True) == (True, True)  # not known to be open: opened
     assert E.open_steps(None, True) == (True, True)
+    assert E.open_steps("on", True, shutter=False) == (True, False)  # kept private by Vigie: no shutter to wait for
+
+
+def _cam_cfg(privacy):
+    """A one-zone configuration whose camera has this `privacy` (the key left out for `...`)."""
+    cam = {"image": "camera.lounge"}
+    if privacy is not ...:
+        cam["privacy"] = privacy
+    return E.parse_config({"alarm": {"codes": [{"name": "Alice", "code": "1234"}]}, "language": "en",
+                           "notify": {"targets": ["notify.mobile_app_phone"]}, "tts": {"entity": "tts.x"},
+                           "entry": {"zone": "lounge"}, "gemini": {"api_key": "K", "strong": ["m"]},
+                           "zones": {"lounge": {"camera": cam, "sirens": ["switch.lounge_siren_alarm"], "speakers": [{"entity": "media_player.lounge", "volume": 0.5}],
+                                                "contacts": [{"entity": "binary_sensor.door", "name": "Door", "main": True}]}}})
+
+
+def test_privacy_without_a_shutter_is_vigies():
+    for raw in (..., True, {}, {"preset_select": "select.lounge_preset", "private_preset": "Wall"}):
+        cfg = _cam_cfg(raw)
+        (p,) = cfg.privacy
+        assert p.logical and p.switch == E.logical_switch("lounge") == "switch.vigie_lounge_privacy"
+        assert cfg.cameras["lounge"].privacy_switch is None  # no shutter's switch to read
+    assert _cam_cfg({"preset_select": "select.lounge_preset"}).privacy[0].preset_select == "select.lounge_preset"
+
+
+def test_privacy_shutters_and_auto():
+    cfg = _cam_cfg({"switch": "switch.lounge_privacy"})  # a shutter, driven
+    assert not cfg.privacy[0].logical and cfg.privacy[0].auto
+    assert cfg.cameras["lounge"].privacy_switch == "switch.lounge_privacy"
+    cfg = _cam_cfg({"switch": "switch.lounge_privacy", "auto": False})  # a shutter Vigie doesn't move on its own
+    assert not cfg.privacy[0].auto and cfg.cameras["lounge"].privacy_switch == "switch.lounge_privacy"
+    assert not _cam_cfg({"auto": False}).privacy[0].auto  # kept private by hand, without a shutter
+
+
+def test_watch_during_defaults_and_values():
+    assert _cam_cfg(...).privacy[0].watch_during == ("night", "away", "vacation", "visit", "triggered")
+    cfg = _cam_cfg({"watch_during": ["triggered", "away"]})
+    assert cfg.privacy[0].watch_during == ("away", "triggered")  # in the usual order
+    try:
+        _cam_cfg({"watch_during": ["home"]})
+        raise AssertionError("an unknown situation accepted")
+    except E.ConfigError as err:
+        assert "watch_during" in str(err)
+
+
+def test_watch_during_default_without_night_where_someone_sleeps():
+    raw = {"alarm": {"codes": [{"name": "Alice", "code": "1234"}]}, "language": "en",
+           "notify": {"targets": ["notify.mobile_app_phone"]}, "tts": {"entity": "tts.x"},
+           "entry": {"zone": "lounge"}, "gemini": {"api_key": "K", "strong": ["m"]},
+           "zones": {"lounge": {"camera": {"image": "camera.lounge"}, "sirens": ["switch.lounge_siren_alarm"],
+                                "speakers": [{"entity": "media_player.lounge", "volume": 0.5}],
+                                "contacts": [{"entity": "binary_sensor.door", "name": "Door", "main": True}]},
+                     "bedroom": {"night": "off", "camera": {"image": "camera.bedroom"}}}}
+    priv = {p.key: p for p in E.parse_config(raw).privacy}
+    assert "night" in priv["lounge"].watch_during and "night" not in priv["bedroom"].watch_during
+
+
+def test_old_privacy_keys_are_converted():
+    from vigie_core.messages import migrate
+
+    raw = {"zones": {
+        "a": {"camera": {"privacy": {"switch": "switch.a", "normal_when": "away"}}},
+        "b": {"camera": {"privacy": {"switch": "switch.b", "drive": False}}},
+        "c": {"camera": {"privacy": None}},
+        "d": {"night": False, "camera": {"privacy": {"switch": "switch.d", "normal_when": "armed"}}},  # YAML off
+        "e": {"camera": {"privacy": {"switch": "switch.e", "normal_when": "armed"}}}}}
+    out, changed = migrate(raw)
+    cams = {k: z["camera"]["privacy"] for k, z in out["zones"].items()}
+    assert changed and cams["a"] == {"switch": "switch.a", "watch_during": ["away", "vacation", "visit", "triggered"]}
+    assert cams["b"] == {"switch": "switch.b", "auto": False}
+    assert cams["c"] == {"watch_during": ["disarmed", "night", "away", "vacation", "visit", "triggered"]}
+    assert cams["d"]["watch_during"] == ["night", "away", "vacation", "visit", "triggered"]  # watched at night
+    assert cams["e"] == {"switch": "switch.e"}
+    assert migrate(out) == (out, False)
+
+
+def test_watch_situation_and_watches():
+    ws = E.watch_situation
+    assert ws(E.DISARMED, E.ARMED_AWAY, False) == "disarmed" and ws(None, None, False) == "disarmed"
+    assert ws(E.ARMING, E.ARMED_NIGHT, False) == "night" and ws(E.ARMING, E.ARMED_AWAY, False) == "away"
+    assert ws(E.ARMED_VACATION, E.ARMED_VACATION, False) == "vacation"
+    assert ws(E.PENDING, E.ARMED_NIGHT, False) == "night"  # the entry countdown: the armed mode
+    assert ws(E.ARMED_AWAY, E.ARMED_AWAY, True) == "visit" and ws("armed_custom_bypass", E.ARMED_AWAY, False) == "visit"
+    assert ws(E.TRIGGERED, E.ARMED_NIGHT, True) == "triggered"  # wins over a visit and the mode
+    assert E.watches(("away",), "away", True) and not E.watches(("away",), "night", True)
+    assert E.watches(("away",), "disarmed", False)  # house privacy off: every camera watches
 
 
 class Cam:
@@ -118,3 +203,35 @@ def test_a_command_tried_three_times_with_the_capture_held_off_after_a_failure()
     assert cam.log == [("send", False), "hold", ("sleep", E.COMMAND_GAP), ("send", True),
                        ("sleep", E.COMMAND_GAP), ("send", True), "release"]
     assert E.COMMAND_TRIES == 3
+
+
+def test_panel_privacy_state():
+    from vigie_core.panel_state import privacy_state
+
+    logical = _cam_cfg(...).privacy[0]
+    missing = lambda e: None  # noqa: E731 - its switch entity isn't there yet (startup)
+    assert privacy_state(logical, missing, {"lounge"}) == {"entity": "switch.vigie_lounge_privacy", "state": "on"}
+    assert privacy_state(logical, missing, set())["state"] == "off"  # never taken for private when it isn't
+    shutter = _cam_cfg({"switch": "switch.lounge_privacy"}).privacy[0]
+    assert privacy_state(shutter, lambda e: {"entity": e, "state": "unavailable"}, {"lounge"})["state"] == "unavailable"
+
+
+def test_privacy_plan():
+    armed = ("night", "away", "vacation", "visit", "triggered")
+    away_only = ("away", "vacation", "visit", "triggered")
+    cams = [("living", armed, True), ("bedroom", away_only, True), ("garden", ("disarmed", *armed), False)]
+    # arming night: the living room opens, the bedroom stays private, the garden (open) goes back to its preset
+    assert E.privacy_plan(cams, "disarmed", "night", True) == ([], ["living", "garden"])
+    # already as wanted, no arming: nothing to do
+    assert E.privacy_plan([("living", armed, False), ("bedroom", away_only, True)], "night", "night", True) == ([], [])
+    # the alarm goes off at night: the bedroom opens too
+    assert E.privacy_plan([("living", armed, False), ("bedroom", away_only, True)], "night", "triggered", True) == (
+        [], ["bedroom"])
+    # disarm: private but the garden
+    assert E.privacy_plan([("living", armed, False), ("garden", ("disarmed", *armed), False)], "away", "disarmed",
+                          True) == (["living"], [])
+    # house privacy off: every camera watches
+    assert E.privacy_plan([("bedroom", away_only, True)], "away", "disarmed", False) == ([], ["bedroom"])
+    # a state not known: set as wanted, or left alone at a restart
+    assert E.privacy_plan([("living", armed, None)], "away", "disarmed", True) == (["living"], [])
+    assert E.privacy_plan([("living", armed, None)], "disarmed", "disarmed", True, unknown=False) == ([], [])

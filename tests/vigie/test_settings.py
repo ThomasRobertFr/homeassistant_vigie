@@ -159,6 +159,30 @@ def test_with_changes_sets_and_removes():
         D.with_changes(doc, {"summary.nope": 1})
 
 
+def test_a_zone_key_is_a_setting_whatever_the_zone():
+    assert node_at("zones.living.camera.capture") is node_at("zones.kitchen.camera.capture")
+    assert node_at("zones.living.camera.capture").kind == "bool"
+    assert node_at("zones.living").kind == "section" and node_at("zones.living.name").kind == "text"
+    assert node_at("zones.living.nope") is None and node_at("zones.living.camera.nope") is None
+    assert node_at("summary.nope.x") is None
+
+
+def test_with_changes_sets_a_zone_key():
+    doc = copy.deepcopy(RAW)
+    out = D.with_changes(doc, {"zones.living.camera.capture": True, "zones.kitchen.name": "Kitchen"})
+    assert out["zones"]["living"]["camera"] == {"capture": True}  # the missing level is made
+    assert out["zones"]["kitchen"]["name"] == "Kitchen" and doc["zones"]["living"].get("camera") is None
+    back = D.with_changes(out, {"zones.kitchen.name": None})
+    assert "name" not in back["zones"]["kitchen"] and back["zones"]["kitchen"]["contacts"]
+    only = D.with_changes({"zones": {"a": {"name": "A"}}}, {"zones.a.name": None})
+    assert only["zones"] == {"a": {}}  # a zone emptied stays: it isn't deleted by changing its key
+
+
+def test_with_changes_refuses_a_zone_that_does_not_exist():
+    with pytest.raises(E.ConfigError, match="no zones entry 'nowhere'"):
+        D.with_changes(copy.deepcopy(RAW), {"zones.nowhere.camera.capture": True})
+
+
 def test_changed_paths():
     old = {"summary": {"every": 120}, "zones": {"a": {}}}
     new = {"summary": {"every": 90}, "zones": {"a": {"name": "A"}}, "garden": {"zone": "a"}}
@@ -245,7 +269,7 @@ def test_a_zone_has_every_key_its_parser_reads():
     assert {c.key for c in zone.children} == keyed | set(ZONE_KEYS)
     cam = next(c for c in zone.children if c.key == "camera")
     assert {c.key for c in cam.children} == {f.metadata["yaml"] or f.name for f in fields(C.Camera)
-                                             if f.metadata.get("part") == ""} | {"privacy", "recordings", "timeouts"}
+                                             if f.metadata.get("part") == ""} | {"privacy", "recordings", "timeouts", "frigate"}
     lists = {c.key: c.item for c in zone.children if c.item is not None}
     assert {c.key for c in lists["contacts"].children} == {"entity", "name", "main"}  # _contact's
     assert {c.key for c in lists["sirens"].children} == {"entity", "duration", "melody", "volume"}  # _siren's
@@ -346,7 +370,9 @@ def test_the_house_zones_round_trip_unchanged():
     if store is None:
         pytest.skip("no Store of Vigie's in .storage")
     import json
-    doc = json.loads(store.read_text())["data"]["doc"]
+    from vigie_core.messages import migrate
+
+    doc, _ = migrate(json.loads(store.read_text())["data"]["doc"])  # as the Store loads it
     zones = node_at("zones")
     assert isinstance(D.form_value(zones, doc["zones"]), dict)
     new = D.with_changes(doc, {"zones": D.from_form(zones, D.form_value(zones, doc["zones"]))})

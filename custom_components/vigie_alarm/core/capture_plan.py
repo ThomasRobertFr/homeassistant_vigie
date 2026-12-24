@@ -5,13 +5,15 @@
 - Once the alarm goes off, each camera's slots are re-timed (`retime`) so that an HD frame starts 4 s
   before each camera check round (0.5 s earlier per camera before it): every check gets an HD frame
   under 10 s old.
+- `slot_action`: with separate queues (`camera.separate_queues`) an HD slot's frame is taken in the background,
+  so the direct slots after it stay on time; one HD frame at a time per camera.
 - A person check takes its frames from the capture only when the capture is dense enough
   (`capture_feeds_person_check`).
 """
 
 from __future__ import annotations
 
-__all__ = ["hd_slot_every", "retime", "capture_feeds_person_check"]
+__all__ = ["hd_slot_every", "retime", "capture_feeds_person_check", "slot_action"]
 
 
 def capture_feeds_person_check(every: float, frames: int, window: float) -> bool:
@@ -37,3 +39,11 @@ def retime(now: float, target: float, every: float, k: int) -> tuple[float, int]
         target -= every * k
     back = max(0, int((target - now) // every))
     return target - back * every, k - 1 - back % k
+
+
+def slot_action(kind: str, separate: bool, hd_running: bool) -> str:
+    """What a capture slot does: "take" (the loop waits for the image), "background" (an HD frame taken while
+    the next slots go on: separate queues only), "skip" (its previous HD frame is still being taken)."""
+    if kind != "hd" or not separate:
+        return "take"
+    return "skip" if hd_running else "background"

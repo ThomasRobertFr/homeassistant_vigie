@@ -130,7 +130,10 @@ def count_events(events: Iterable[dict]) -> dict[str, int]:
         elif kind == "contact":
             counts["contact"] += 1
         elif kind == "tamper":
-            counts["tamper"] += 1
+            # a reconnection (camera_back, siren_back, internet_back) closes the incident its loss opened:
+            # one incident, one count
+            if not str(ev.get("event") or "").endswith("_back"):
+                counts["tamper"] += 1
         elif kind == "garden":
             if ev.get("milestone") != "ended":
                 counts["garden"] += 1

@@ -96,7 +96,8 @@ What your automations can read or switch. Entity ids are the same in every langu
 | `binary_sensor.vigie_silent_alarm` | The silent alarm or a visit is on. Attributes `until`, `visitor` |
 | `switch.vigie_sounds` | The sirens really sound. **Admins and automations only** |
 | `switch.vigie_silent_alarm` | The silent alarm, without an end (`vigie_alarm.silent` sets one). **Admins and automations only**. Never ends or replaces a visit |
-| `switch.vigie_privacy` | House privacy (the cameras' shutters) |
+| `switch.vigie_privacy` | House privacy: the cameras private while disarmed (on by default) |
+| `switch.vigie_<zone>_privacy` | A camera without a shutter, kept private by Vigie: on while private |
 | `event.vigie` | The events above |
 
 **Never expose `switch.vigie_sounds` or `switch.vigie_silent_alarm` to a voice assistant:** anyone near a speaker could silence the alarm. They are config entities, so Assist and Google leave them out unless you add them.

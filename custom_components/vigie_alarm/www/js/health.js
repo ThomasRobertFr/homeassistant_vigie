@@ -9,7 +9,9 @@
 // - the camera timelines (main page): a thin line under each, only where something went wrong.
 // Colours: the theme's (HA's success, warning, error, disabled, deep orange colours: applyTheme). Failed requests: the
 // error colour lightened, as is, darkened by their share of the bin (under 5 %, under 25 %, more); ping down, a deep
-// orange band along the top. A ruler under each strip ticks every bar; the hovered bar glows, the pinned one is boxed.
+// orange band along the top. Frigate's missing footage (a camera with `frigate`; measured by Vigie ~10 min later:
+// frigate.py): an amber band along the bottom, higher with its share of the bin. It isn't in the bin's state (hState):
+// the camera timelines draw it from Frigate itself (timeline.js recGaps). A ruler under each strip ticks every bar; the hovered bar glows, the pinned one is boxed.
 // Durations are histograms (the answer's `edges`): a percentile reads "≤ its bucket's upper edge". The text is kept
 // short: the legend's red shades explain themselves in its tooltip.
 // Alignment: a segment is `flex: <its bins>` with nothing else taking width (no border, gap or separator), so bin i
@@ -65,15 +67,17 @@ function hState(b, ran) {  // a bin's state: its class on the strip
   if (ko) { const s = ko / (ok + ko); return s >= 0.25 ? "h-bad3" : s >= 0.05 ? "h-bad2" : "h-bad1"; }
   if (slots) return "h-warn";
   if (ok) return "h-ok";
-  return priv ? "h-off" : "h-idle";
+  return priv ? "h-off" : b.f?.[0] ? "h-ok" : "h-idle";  // not captured but recorded by Frigate: fine
 }
+const hMissing = (b) => { const [got, miss] = b?.f || [0, 0]; return miss ? miss / (got + miss) : 0; };  // the share of Frigate's footage missing
 const HEALTH_ERRORS = { timeout: "timeout", empty: "empty image", hd_busy: "HD frame still running" };
 const hSpan = (s) => s % 86400 === 0 ? `${s / 86400} d` : s % 3600 === 0 ? `${s / 3600} h` : `${Math.round(s / 60)} min`;
 const hWhen = (t0, t1) => `${shortDay(t0)} ${hm(t0)}–${dayStart(t0) === dayStart(t1 - 1) ? "" : shortDay(t1) + " "}${hm(t1)}`;
 function hProblems(b) {  // what went wrong in a bucket, in words ("" when nothing)
   const errs = Object.entries(b?.e || {}).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${HEALTH_ERRORS[k] || k} ${n}`);
   return [errs.length && errs.join(", "), b?.s && `${b.s} skipped`, b?.m && `${b.m} missed`,
-    b?.p && `${b.p} private`, b?.x && `ping down ${b.x} min`].filter(Boolean).join(" · ");
+    b?.p && `${b.p} private`, b?.x && `ping down ${b.x} min`,
+    b?.f?.[1] && `footage missing ${dur(b.f[1])}`].filter(Boolean).join(" · ");
 }
 function hTip(b, ran, mins, edges, title) {  // a bucket's details as tooltip lines (the timelines' line)
   const out = [title];
@@ -82,6 +86,7 @@ function hTip(b, ran, mins, edges, title) {  // a bucket's details as tooltip li
   for (const [name, c, hist] of [["Direct", b.d, b.dt], ["HD", b.h, b.ht]]) {
     if (c && c[0] + c[1]) out.push(`${name} ${hRate(c[0], c[1])} % ok of ${c[0] + c[1]} · median ${hPct(hist, 0.5, edges) || "—"}, p95 ${hPct(hist, 0.95, edges) || "—"}`);
   }
+  if (b.f) out.push(`Frigate footage ${hRate(...b.f)} %`);
   const p = hProblems(b);
   if (p) out.push(p);
   if (ran < mins) out.push(`Vigie ran ${ran} of ${mins} min`);
@@ -99,6 +104,10 @@ function healthNow(c) {  // what the camera is doing now, when something is wron
   for (const [k, t] of back) tips.push(`${kn(k)} images paused for ${dur(t - now)} after failures`);
   if (!back.length && fails.length) { cls = cls || "warn"; label = label || `${fails.reduce((a, [, n]) => a + n, 0)} failed in a row`; }
   for (const [k, n] of fails) tips.push(`${kn(k)}: ${n} failed in a row`);
+  if (c.footage_failing) {
+    if (!label) { cls = cls || "warn"; label = "no Frigate"; }
+    tips.push(`Frigate hasn't answered for this camera since ${hm(c.footage_failing)}: its footage isn't measured`);
+  }
   const le = im.last_error;
   if (le) tips.push(`Last error ${ago(le.t)} (${kn(le.kind)}): ${le.error}`);
   if (!label) return le ? `<span class="small muted" data-tipid="hn-${c.room}" data-tip="${esc(lines(tips.join("\n")))}">last error ${ago(le.t)}</span>` : "";
@@ -116,12 +125,12 @@ function hWorst(D) {  // the period's worst moments: runs of bins in trouble, by
   for (const [room, bins] of Object.entries(D.rooms)) {
     let cur = null;
     for (let i = 0; i <= n; i++) {
-      const b = i < n ? bins[i] : null, { ok, ko, down } = hCounts(b), bad = ko && ko / (ok + ko) >= 0.02;
+      const b = i < n ? bins[i] : null, { ok, ko, down } = hCounts(b), bad = (ko && ko / (ok + ko) >= 0.02) || hMissing(b) >= 0.1;  // footage: not for the odd segment lost
       if (!bad && !down) { if (cur) { out.push(cur); cur = null; } continue; }
       cur = cur || { room, i, j: i, b: {}, score: 0 };
       cur.j = i;
       mergeBucket(cur.b, b);
-      cur.score += (ok + ko ? ko / (ok + ko) : 0) * (b.n || mins) + down;
+      cur.score += (ok + ko ? ko / (ok + ko) : 0) * (b.n || mins) + down + (b.f?.[1] || 0) / 60;
     }
   }
   // Vigie not running for most of a bin: every camera. Only between the period's first bin with data and the last bin
@@ -135,7 +144,7 @@ function hWorst(D) {  // the period's worst moments: runs of bins in trouble, by
   return out.sort((x, y) => y.score - x.score).slice(0, 3);
 }
 
-function healthCams() { return [...S.cameras].filter((c) => c.capture).sort((a, b) => camRank(a.room) - camRank(b.room)); }
+function healthCams() { return [...S.cameras].filter((c) => c.capture || c.recorded).sort((a, b) => camRank(a.room) - camRank(b.room)); }
 
 function renderCamStats() {  // called at every vigie_alarm/state (3 s): the strips are drawn again only when their data changes
   const box = $("cam-health");
@@ -157,7 +166,7 @@ function healthHtml(D, cams, w) {
   const pct = (t) => (t - since) / (until - since) * 100;
   const rows = cams.map((c) => {
     const bins = D.rooms[c.room] || [];
-    let segs = "", downs = "";
+    let segs = "", bands = "";
     for (let i = 0; i < n;) {
       const st = hState(bins[i], D.run[i]);
       let j = i;
@@ -165,22 +174,30 @@ function healthHtml(D, cams, w) {
       segs += `<span class="h-seg ${st}" style="flex:${j - i + 1} 1 0"></span>`;
       i = j + 1;
     }
-    for (let i = 0; i < n; i++) if (bins[i]?.x) downs += `<span class="h-down" style="left:${(100 * i / n).toFixed(3)}%;width:${(100 / n).toFixed(3)}%"></span>`;
-    return `<div class="h-row"><div class="h-strip" data-hstrip="${c.room}"><div class="h-bars">${segs}${downs}</div>`
+    for (let i = 0; i < n; i++) {
+      if (bins[i]?.x) bands += `<span class="h-down" style="left:${(100 * i / n).toFixed(3)}%;width:${(100 / n).toFixed(3)}%"></span>`;
+    }
+    const high = (i) => { const m = hMissing(bins[i]); return !m ? 0 : m >= 0.25 ? 11 : m >= 0.05 ? 7 : 3; };  // px
+    for (let i = 0, j; i < n; i = j) {  // bins of the same height in one band
+      for (j = i + 1; j < n && high(j) === high(i);) j++;
+      if (high(i)) bands += `<span class="h-nofoot" style="left:${(100 * i / n).toFixed(3)}%;width:${(100 * (j - i) / n).toFixed(3)}%;height:${high(i)}px"></span>`;
+    }
+    return `<div class="h-row"><div class="h-strip" data-hstrip="${c.room}"><div class="h-bars">${segs}${bands}</div>`
       + `<span class="h-label">${esc(roomName(c.room))}</span><span class="h-pin" hidden></span><span class="h-cur" hidden></span></div>`
       + `<div class="h-ruler" style="--n:${n}"></div></div>`;
   }).join("");
   const sw = (cls, label) => `<span><span class="h-sw ${cls}"></span>${label}</span>`;
   const legend = `<div class="h-legend small muted">${sw("h-ok", "fine")}<span data-tip="${esc(lines("Failed requests: under 5 %, under 25 %, more"))}"><span class="h-sw h-bad1"></span><span class="h-sw h-bad2"></span><span class="h-sw h-bad3"></span>failed</span>`
-    + `${sw("h-warn", "skipped")}${sw("h-off", "private")}${sw("h-nd", "no data")}${sw("h-ping", "ping down")}</div>`;
+    + `${sw("h-warn", "skipped")}${sw("h-off", "private")}${sw("h-nd", "no data")}${sw("h-ping", "ping down")}`
+    + (cams.some((c) => c.recorded) ? `<span data-tip="${esc(lines("Frigate's footage missing: under 5 %, under 25 %, more (the band's height). Known about 10 min later"))}"><span class="h-sw h-sw-foot"></span>footage missing</span>` : "") + `</div>`;
   const worst = hWorst(D);
   HEALTH.worst = worst;
   const wm = worst.length ? worst.map((x, k) => {
     const t0 = since + x.i * step, t1 = since + (x.j + 1) * step;
     if (!x.room) return `<div class="h-wm small" data-hworst="${k}"><span class="h-sw h-nd"></span><b>All cameras</b><span class="muted">${esc(hWhen(t0, t1))}</span><span class="muted">no data</span></div>`;
     const { ok, ko } = hCounts(x.b), r = hRate(ok, ko), st = hState(x.b, 1);
-    const what = [ko && `${Math.round(100 - r)} % failed`, hProblems({ e: x.b.e, x: x.b.x })].filter(Boolean).join(" · ");  // "72 % failed · timeout 90 · ping down 5 min"
-    return `<div class="h-wm small" data-hworst="${k}"><span class="h-sw ${st === "h-ok" || st === "h-idle" ? "h-bad3" : st}"></span><b>${esc(roomName(x.room))}</b>`
+    const what = [ko && `${Math.round(100 - r)} % failed`, hProblems({ e: x.b.e, x: x.b.x, f: x.b.f })].filter(Boolean).join(" · ");  // "72 % failed · timeout 90 · ping down 5 min"
+    return `<div class="h-wm small" data-hworst="${k}"><span class="h-sw ${ok + ko && ko / (ok + ko) >= 0.02 || x.b.x ? st === "h-ok" || st === "h-idle" ? "h-bad3" : st : "h-sw-foot"}"></span><b>${esc(roomName(x.room))}</b>`
       + `<span class="muted">${esc(hWhen(t0, t1))}</span><span class="muted">${esc(what)}</span></div>`;  // its swatch: its worst state
   }).join("") : `<div class="small muted">None</div>`;
   return head + rows + `<div class="h-axis tlaxis">${niceAxis(since, until, pct)}</div>` + legend
@@ -210,7 +227,8 @@ function healthDetails() {  // the glow, the pin and the panel under the strips:
     const { ok, ko } = hCounts(b), r = hRate(ok, ko);
     const durs = (name, hist) => { const p50 = hPct(hist, 0.5, D.edges); return p50 ? `${nw(`${name} ${p50},`)} ${nw(`p95 ${hPct(hist, 0.95, D.edges)}`)}` : ""; };
     const probs = hProblems(b).split(" · ").filter(Boolean);
-    return [`<span${ko ? ' class="bad"' : ""}>${r == null ? "—" : `${r} % ok`}</span> <span class="muted nw">(${ok + ko})</span>`,
+    const foot = b.f ? `<br>footage ${hRate(...b.f)} %` : "";
+    return [(r == null ? "no request" : `<span${ko ? ' class="bad"' : ""}>${r} % ok</span> <span class="muted nw">(${ok + ko})</span>`) + foot,
       [durs("direct", b.dt), durs("HD", b.ht)].filter(Boolean).join("<br>"), probs.length ? probs.map((x) => x.split(", ").map(nw).join(", ")).join(" · ") : "fine"];
   };
   let title, note = "";

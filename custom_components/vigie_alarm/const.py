@@ -47,3 +47,4 @@ PERSON_CAPTURE_WAIT = 3.5  # s it waits after the detection for the capture's ne
 PANEL_URL = "vigie_alarm"
 TOOLS_PANEL_URL = "vigie-tools"  # the same page with ?view=tools
 PAGE_URL = "/vigie_panel"
+HLS_URL = "/vigie_panel_hls.js"  # hls.js, beside the page: the page asks for it relatively (www/js/footage.js)

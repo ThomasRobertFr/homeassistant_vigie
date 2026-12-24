@@ -22,19 +22,25 @@ Vigie adds two pages to the sidebar, for admins only:
 | Part | Shows |
 |---|---|
 | **Top bar** | The alarm state, who is home, the internet. While they apply: the countdown, the alarm and its time left, tampering, the silent alarm, the latest burglary likelihood, the garden watch, bypassed contacts. **?** opens this documentation |
-| **Period bar** | The time shown: live by default (the last `panel.timeline_hours`). ▶ plays the capture as a film |
-| **Cameras** | One card per zone: the live picture, the zone's sirens and contacts, and a timeline of its events (person checks coloured by verdict, doors, presence sensors, tampering, Vigie's actions). A zone without a camera shows its timeline only |
+| **Period bar** | The time shown: live by default (the last `panel.timeline_hours`) |
+| **Cameras** | One card per zone: the live picture, the zone's sirens and contacts, and a timeline of its events (person checks coloured by verdict, doors, presence sensors, tampering, Vigie's actions). Over the picture, top left: its time (or the live dot) and what Vigie made of the camera (the event's status; live: "Checking…" while a person check runs, then its verdict for a minute; nothing while disarmed, when no check runs); bottom right: the event's LLM check, images and clip, or "not answering". An event without a picture of its own (a camera back online) shows the capture image nearest it. A zone without a camera shows its timeline only |
 | **Journal** | One entry per arm session (its mode, times and counts), each followed by its parts: a countdown, the alarm, the garden watch, a visit |
 
 On the period bar and every timeline, an arm session is a band. Where something happened in it, that part of the band takes its colour, icon and name.
 
 Along the bottom of a camera's timeline, a thin line marks where its image requests failed (red, also while its ping was down) or capture slots were skipped (amber); hover it for the details. Where the capture has no image (hatched), it tells a camera failing from privacy or Vigie not running. The whole history: [Camera health](#monitoring).
 
+For a camera recorded by Frigate (`camera.frigate`), its timeline and the viewer's bar are plain where there is a capture image or Frigate's footage, hatched only where there is neither, and every gap in Frigate's footage, however short, except while the camera is private (Frigate doesn't record then, `frigate.pause_in_privacy`), is an amber mark along the bottom, with the camera's health (hover it for the times; Frigate's newest 10 minutes are read again every minute). A click shows the capture's image of that moment, or, where the capture has none near and Frigate has footage, Frigate's frame of that second (the cursor is at the moment clicked either way); where Frigate has no footage, the nearest capture image. Dragging along a timeline shows the moments under the pointer; hovering it shows the time. In the viewer, the bar does the same, with the camera's health and footage gaps (Frigate's frame where the capture has none, ← → by 10 s; "no footage or capture image" where there is nothing). Opening an alarm in the journal puts these cameras on its start. With `frigate.events`, Frigate's detections are on the timeline too ("Frigate · person").
+
+**Live video** (`camera.live: image` or `hd`): the card's live view plays that camera entity's video instead of Vigie's images (the glowing live dot, without an age), and a click opens it in the viewer. The panel opens it itself, through Home Assistant's camera API (WebRTC, else HLS), only while the page is visible and the card on screen (or open in the viewer), and closes it at once when the camera goes private (the grey eye-off box) or the card shows a past moment. Vigie's images go on underneath: while the video connects, or when it fails ("no live video", hover it for why; it tries again after 10 s, then longer), the card shows them, so a camera is never blank because of it. The HD button changes the images under it, not the video.
+
+**Playing:** a card showing a past moment (a capture image, Frigate's frame, an event) has ▶, its speed and, while playing, ■ at the bottom left; **Space** plays or pauses the card last used. With **Keep cursors in sync** on, every camera plays together on the same clock. The speed menu has two groups: **Footage** (1× with sound, 2×, 4×, 8×) plays Frigate's video where the camera has footage; **Images** (15× to 240×) steps through the capture's images. A camera without footage at that moment shows its capture images at any speed; in a gap in its footage, its latest capture image shows, tagged "no footage", while the clock goes on, and the video comes back after the gap. Stretches where no camera playing has anything are skipped. ❚❚ (or a click on the video in the viewer) holds the picture; ■ goes back to the capture's still of that moment. A click on a timeline while playing goes on playing from there. A click on a playing card opens the viewer, which follows it with the same controls (bottom left; the time is in its title); there the period bar is where you move, by a click or a drag. ■ in the viewer leaves the capture's image of that moment on screen; the bar's live button takes the viewer back to the live view. The playing picture zooms like the others, in the card and in the viewer.
+
 **Clicking:**
 
 | Click on | Shows |
 |---|---|
-| A timeline | The capture at that moment |
+| A timeline | The capture at that moment (Frigate's frame where the capture has none) |
 | A camera's picture | The viewer: the event's pictures, its clip and the vision model's answer |
 | A session's band, or its journal entry | The whole session: its events, and every timeline set to it |
 | A part of a band (a countdown, the alarm…), or its journal entry | That part alone |
@@ -76,7 +82,7 @@ Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name o
 
 #### Settings
 
-- **At the top, the switches:** sounds, the loud camera alarm sound, house privacy, the silent alarm, visitor mode. Hover a title for what it does. [Modes](modes.md)
+- **At the top, the switches:** sounds, the loud camera alarm sound, house privacy (on by default; while it is off, an open-eye pill in the header says the cameras keep capturing), the silent alarm, visitor mode. Hover a title for what it does. [Modes](modes.md)
 - **Below, the configuration editor**, as a form or as YAML. [Editing the configuration](configuration.md#editing-the-configuration)
   - **Search:** keeps the settings whose name or help match the words typed; `required` keeps those that must be set.
   - **Changed:** shows only what you changed and haven't saved. A dot marks each card holding such a change.
@@ -90,7 +96,7 @@ Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name o
 - Six cards, two by two: **the engine** and **camera health**, **today's use** and **disk use**, **the last events** and **the vision-model calls** (these two lists scroll in their card).
 - **The engine:** its level, then one line per stage (the countdown, the garden watch, the alarm, the vision-model checks, the capture). A stage that isn't running says what starts it.
 - **Today's use** of the vision model and Drive.
-- **Camera health:** a strip per captured camera over 6 h, 24 h, 7 d or 30 d, about 100 bars (3 min to 6 h each). Green, all requests worked; red, some failed (light red under 5 %, red under 25 %, dark red beyond); amber, capture slots skipped (the camera paused after failures) or missed (a slow request ran past them); grey, privacy on; hatched, no data (Vigie wasn't running); an orange band along the top, the camera's ping said down. A ruler under each strip marks every bar. The colours are the Home Assistant theme's. Point anywhere on a strip: that bar glows on every camera and the panel below gives each one's success rate, durations (median, p95) and what went wrong; a click pins it, **Zoom in** looks closer. Each camera's name sits at the start of its strip. With nothing pointed at or pinned, the panel shows the whole period: each camera's success rate, durations and problems, and under its name what it is doing now when something is wrong (lost, paused after failures, failures in a row; hover it for the last error). **Worst moments** lists the period's three worst stretches (a camera failing, or Vigie not running); a click zooms on one. Kept `retention.metrics`.
+- **Camera health:** a strip per camera captured, or recorded by Frigate, over 6 h, 24 h, 7 d or 30 d, about 100 bars (3 min to 6 h each). Green, all requests worked; red, some failed (light red under 5 %, red under 25 %, dark red beyond); amber, capture slots skipped (the camera paused after failures) or missed (a slow request ran past them); grey, privacy on; hatched, no data (Vigie wasn't running); an orange band along the top, the camera's ping said down; an amber band along the bottom, footage missing in Frigate (for a camera recorded by it; the higher the band, the more is missing: under 5 %, under 25 %, beyond). Vigie measures the footage about 10 min later and keeps the result, so it covers the whole period even when Frigate keeps its own footage for less. Not counted: the time the camera's Frigate recording was off (privacy, or by hand), gaps of up to 3 s between two segments, and the 10 min or so before a restart of Home Assistant. While Frigate doesn't answer, the camera says so and its footage is measured once it does (the last 6 h at most). A ruler under each strip marks every bar. The colours are the Home Assistant theme's. Point anywhere on a strip: that bar glows on every camera and the panel below gives each one's success rate, durations (median, p95) and what went wrong; a click pins it, **Zoom in** looks closer. Each camera's name sits at the start of its strip. With nothing pointed at or pinned, the panel shows the whole period: each camera's success rate, share of footage recorded, durations and problems, and under its name what it is doing now when something is wrong (lost, paused after failures, failures in a row; hover it for the last error). **Worst moments** lists the period's three worst stretches (a camera failing, a tenth or more of its footage missing, or Vigie not running); a click zooms on one. Kept `retention.metrics`.
 - **Disk use** by category.
 - **WhatsApp:** its state.
 - **The last events** fired for automations ([Automations](automations.md)): their type, fields and context; open one for all of it.
@@ -174,7 +180,8 @@ A wrong code, a locked code, or a visitor's code used for something it can't do 
 | `binary_sensor.vigie_lockdown` | The house must not respond: an away or vacation alarm going off, not silent (a rehearsal counts) |
 | `binary_sensor.vigie_problem` | Something Vigie needs is failing now. Attribute `issues` |
 | `sensor.vigie_burglary_likelihood` | The last summary's likelihood (%), while its incident goes on |
-| `switch.vigie_privacy` | House privacy ([Camera privacy](how-it-works.md#camera-privacy)) |
+| `switch.vigie_privacy` | House privacy, on by default ([Camera privacy](how-it-works.md#camera-privacy)) |
+| `switch.vigie_<zone>_privacy` | A camera without a shutter, kept private by Vigie: on while private |
 | `switch.vigie_sounds`, `switch.vigie_silent_alarm` | The panel's sounds and silent alarm switches, for automations. Admins and automations only |
 | `event.vigie` | Vigie's events, for automations |
 
@@ -198,7 +205,7 @@ Entity ids are the same in every language. What automations can use, and Vigie's
 | `vigie_alarm.drill` | Starts (`minutes`, `cheap`) or stops the [rehearsal](modes.md#rehearsal) |
 | `vigie_alarm.visit` | Starts (`action: start`, optional `minutes`) or ends (`action: end`, through the exit delay unless `exit_delay: false`) a [visit](modes.md#visits), named `source` in the journal and the notifications. For an automation: a wall button, say |
 | `vigie_alarm.silent` | The [silent alarm](modes.md#silent-alarm) on (`action: on`, optional `minutes`) or off, named `source`. Never ends or replaces a visit |
-| `vigie_alarm.privacy` | Camera privacy on or off (`on`, `rooms`, `all`) |
+| `vigie_alarm.privacy` | Camera privacy on or off by hand, until the situation next changes (`on`; `rooms`, `all`, or neither: every camera Vigie drives) |
 | `vigie_alarm.mark_closed` | Sets back to closed a contact whose "closed" message was lost (its next real opening still counts) |
 | `vigie_alarm.capture_test` | Sends some cameras' capture to Drive for `seconds`, as during an incident; `backfill` minutes adds the archives |
 | `vigie_alarm.drive_test` | Uploads a tiny file to Drive and notifies the result |

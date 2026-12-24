@@ -1,12 +1,16 @@
-"""The panel's live images, pushed: every new camera image Vigie keeps in memory is announced to the
-panels subscribed (`vigie_alarm/live/subscribe`), so a card shows it at once instead of asking every 3 s."""
+"""The panel's live view of a camera.
+
+- Its live images, pushed: every new camera image Vigie keeps in memory is announced to the panels subscribed
+  (`vigie_alarm/live/subscribe`), so a card shows it at once instead of asking every 3 s (`LiveHub`).
+- Its live video (`zones.<key>.camera.live`): the entity whose stream the panel plays instead (`live_stream`). The
+  panel opens it itself, through Home Assistant's camera API; Vigie only says which one."""
 
 from __future__ import annotations
 
 import logging
-from typing import Callable
+from typing import Callable, Optional
 
-__all__ = ["LiveHub"]
+__all__ = ["LiveHub", "live_stream"]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,3 +46,9 @@ class LiveHub:
                 listener(room, kind, t)
             except Exception:  # noqa: BLE001 - one broken panel never stops the others (or the capture)
                 _LOGGER.exception("vigie_alarm: live image listener failed")
+
+
+def live_stream(mode: str, image: Optional[str], hd: Optional[str]) -> Optional[str]:
+    """The camera entity whose live video the panel plays for `camera.live` = `mode`, or None: the captures (the
+    default, or the entity it names isn't set)."""
+    return {"image": image, "hd": hd}.get(mode) or None

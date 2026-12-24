@@ -105,6 +105,9 @@ const ISSUE = {  // core/setup.py's issue codes -> words; {e}: the entity, {z}: 
   sounds_off: "Sounds are off: the sirens won't play (Settings › Modes)",
   quiet_silent: "The silent alarm is on (Settings › Modes)",
   quiet_visit: "Visitor mode is on: nothing sets the alarm off",
+  frigate_no_frigate: "{z}: camera.frigate is set, but Frigate's integration isn't loaded (or doesn't have this camera's Frigate): no footage",
+  frigate_not_frigate: "{z}: camera.frigate is set without a camera name, and the image entity isn't Frigate's: set frigate.camera",
+  frigate_which_frigate: "{z}: camera.frigate names a camera, but there are several Frigates and the image entity isn't one of theirs",
 };
 const ISSUE_IC = { error: "alert-outline", warn: "alert-outline", info: "help-circle-outline" };
 function renderHealth(issues) {

@@ -6,6 +6,7 @@ Vigie is configured in **Vigie tools › Settings**. The [Quick start](../../../
 - [A minimal configuration](#a-minimal-configuration)
 - [Zones](#zones)
 - [Cameras](#cameras)
+  - [Camera privacy](#camera-privacy)
 - [Presence sensors](#presence-sensors)
 - [Sirens](#sirens)
 - [Notifications](#notifications)
@@ -92,7 +93,42 @@ zones:
 
 - Only `image` is required. Without `hd`, the checks and the evidence use the still images.
 - **Slow or fast camera:** the timeouts suit Tapo cameras (a still image in about 0.2 s, an HD frame in about 2.5 s). Change them with `timeouts: {direct, hd, hd_hold}`, in seconds.
+- **A camera captured more or less often than the others:** `every` and `hd_every` (seconds) replace the global `capture.every` and `capture.hd_every` for that camera. `every` is at most 30 s, and `hd_every` at least `every`: when you raise `every` above the global `capture.hd_every`, set `hd_every` too. They apply at the next restart.
+- **Still images that don't come from the camera itself** (e.g. a video recorder's latest frame, while `hd` still reads the camera): `separate_queues: true`. By default a camera serves one request at a time, so a still image waits behind a slow HD frame and the capture skips its slots meanwhile. With separate queues, still images and HD frames each have their own queue: the capture keeps the same rhythm (an image every `capture.every`, an HD frame in place of one every `capture.hd_every`), but a still image no longer waits for an HD frame being taken. Leave it off when both come from the camera: most cameras can't take two requests at once.
+- **A live video in the panel** instead of Vigie's images: `live: image` plays the video of the `image` entity (e.g. a video recorder's restream), `live: hd` that of the `hd` entity. The panel opens it through Home Assistant's camera API (WebRTC, else HLS), only while the camera is on screen; Vigie's images go on underneath and show whenever the video is down. `hd` opens one more stream on the camera for as long as it is watched, which may slow its HD frames. `captures` (the default), or a `live` naming an entity the camera doesn't have: Vigie's images only. Details: [the panel](panel.md#vigie-watching-the-house).
 - **A camera that uploads its own clips by FTP** (a doorbell): `recordings: /media/doorbell` reads a Reolink layout; `recordings: {path, folders, time}` describes another one.
+- **A camera recorded all the time by [Frigate](https://frigate.video)** (through Frigate's Home Assistant integration): `frigate: true`, or `frigate: {camera: living_room}` to name its Frigate camera. With `true` (or `{}`), the name is that of the `image` entity when that entity is Frigate's; otherwise the Overview tab says what is missing. Absent, empty or `false`: off.
+  - When an incident ends, Vigie copies each such camera's footage of it, from `before` (60 s) before its start to its end, at most `max` (30 min), into its own storage (`<storage.root>/footage/<incident>/`, about 1.3 MB a minute for a sub-stream) and the incident's Drive folder. The copy is kept and deleted with the incident (`retention.keep`), whatever Frigate's own retention. `copy: false`: no copy.
+  - `events: true` (off by default, needs detection on in Frigate): Frigate's detections (its review items) become the camera's events, as traces like a doorbell's clips: on its timeline with Frigate's thumbnail (copied, kept `retention.recordings`), ▶ playing the footage.
+  - `pause_in_privacy` (on by default): Frigate stops recording the camera while it is private and records again when it leaves privacy (see [Camera privacy](#camera-privacy)). Vigie then owns the camera's Frigate recordings switch: it keeps it on whenever the camera isn't private. `false`: Vigie leaves it alone.
+  - Vigie measures how much of the footage is missing and keeps it with the cameras' health ([Monitoring](panel.md#monitoring)). It expects continuous recording in Frigate (`record.continuous`): with motion-only recording, the rest counts as missing.
+  - Vigie never deletes Frigate's files.
+  - It can sit beside `recordings` on the same camera: a doorbell can upload its clips and be recorded by Frigate.
+
+### Camera privacy
+
+While house privacy is on (the default), each camera watches only in the situations of its `watch_during` and is private the rest of the time: Vigie takes no image of it, the panel shows none, and Frigate doesn't record it. The rules: [Camera privacy](how-it-works.md#camera-privacy).
+
+```yaml
+zones:
+  living_room:
+    camera:
+      image: camera.living_room_snapshot
+      privacy:                                  # optional
+        switch: switch.living_room_privacy      # the camera's privacy mode (its shutter): on closes it
+        preset_select: select.living_room_move_to_preset
+        private_preset: Wall                    # it turns there before going private
+  street:
+    camera:
+      image: camera.doorbell
+      privacy:
+        watch_during: [disarmed, night, away, vacation, visit, triggered]   # never private
+```
+
+- **`watch_during`:** when the camera watches, among `disarmed`, `night`, `away`, `vacation`, `visit` (a visit while armed) and `triggered` (the alarm going off, whatever the mode). Default: `[night, away, vacation, visit, triggered]`, so private while disarmed; in a zone set to `night: off`, without `night`, so private at night too. With `disarmed` in it, the camera is never private. Without `triggered` or `away`, the camera gives an alarm no images, checks or evidence.
+- **`switch`:** the camera's privacy switch (a Tapo's privacy mode): Vigie closes and opens it. Without one, the camera has no shutter and Vigie keeps it private itself (its state is `switch.vigie_<zone>_privacy`). The camera still films then: clips it uploads on its own (`recordings`) still show on its timeline.
+- **`auto`** (default true): Vigie makes the camera private or not after `watch_during`. `false`: never on its own; the panel's button, its switch or your automations do it. A camera left private that way stays dark during an alarm.
+- **`preset_select`, `private_preset`, `normal_preset`:** a camera that can turn goes to `private_preset` before going private (none: it doesn't move), and back to `normal_preset` (`Normal`) when it starts watching.
 
 ## Presence sensors
 
@@ -299,11 +335,12 @@ The cameras are captured all the time, so an incident has the pictures from befo
 | Kept | every image for 1 h, then one per 30 min up to 24 h | about 60 MB per camera in all |
 | Events and incidents | their pictures, 45 days | depends on how many |
 | Visits | their capture, 15 days | |
-| Camera health | a file per day, 30 days (`retention.metrics`) | about 1 MB a day |
+| Camera health | a file per day, 30 days (`retention.metrics`) | about 1 MB a day, 0.3 MB more with Frigate cameras |
+| Frigate footage (`camera.frigate`) | each incident's, with the incident (45 days) | about 1.3 MB a minute per camera |
 
 - **More costs disk fast:** a day of every image (`retention.full: 86400`) is about 1.2 GB per camera.
 - **To use less:** shorten `retention`, or capture less often (`capture`).
-- **To stop capturing a camera at some moments,** use its privacy settings (`camera.privacy`): a camera with its shutter closed isn't captured.
+- **To stop capturing a camera at some moments,** use its privacy ([Camera privacy](#camera-privacy)): a private camera isn't captured.
 
 The **Monitoring** tab of Vigie tools shows what each category takes.
 

@@ -64,6 +64,7 @@ function areaMeta(ev) {
 function camStatusMeta(ev) {
   if (ev.pending) return { label: "Checking…", icon: ic("timer-sand"), cls: "info" };
   if (ev.mode === "area") return areaMeta(ev);
+  if (ev.source === "frigate") return { label: ev.label ? `Frigate · ${ev.label}` : "Frigate", icon: ic("video-outline"), cls: "" };  // Frigate's detection (frigate.events)
   if (ev.status === "trace" && ev.mode === "recording") return { label: "Recording", icon: ic("video-outline"), cls: "" };  // a camera's own (camera.recordings)
   if (ev.status === "trace" && ev.mode === "trace") return { label: "Snapshot", icon: ic("camera-outline"), cls: "" };  // the periodic one
   if (ev.mode === "contact") return contactMeta(ev);  // a door or window opened or closed (doors.py)
@@ -112,13 +113,15 @@ function camExtraInfo(ev) {
 }
 
 // On the picture, bottom left: a pill with the event's kind, and one with a robot if the LLM checked it, its pictures when more than one, a film for a clip.
-function evPill(ev) {
-  const m = camStatusMeta(ev), v = ev.verdict, { files } = evFiles(ev);
+function evStatusPill(ev) {  // the card's event: its status (top left, by the time)
+  const m = camStatusMeta(ev), v = ev.verdict;
   const conf = !ev.pending && ev.status === "human" && v?.confidence != null ? ` ${(v.confidence * 100).toFixed(0)}%` : "";
-  const llm = ev.calls?.length || ev.verdict;  // checked by the LLM
+  return `<span class="evpill st-${esc(evSt(ev))}" title="${esc(m.label)}">${m.icon} <span class="lbl">${esc(m.label)}${conf}</span>${ev.burglary ? " · " + ic("magnify") : ""}</span>`;
+}
+function evMediaPill(ev) {  // the card's event: what it holds (bottom right): checked by the LLM, its images, its clip
+  const { files } = evFiles(ev), llm = ev.calls?.length || ev.verdict;
   const media = [llm ? ic("robot-outline") : "", files.length > 1 ? `${files.length} ${ic("image-multiple-outline")}` : "", ev.video ? ic("filmstrip") : ""].filter(Boolean).join(" ");
-  return `<span class="evpills"><span class="evpill st-${esc(evSt(ev))}">${m.icon} ${esc(m.label)}${conf}${ev.burglary ? " · " + ic("magnify") : ""}</span>`
-    + `${media ? `<span class="evpill plain">${media}</span>` : ""}</span>`;
+  return media ? `<span class="evpill plain">${media}</span>` : "";
 }
 // A camera event's text over the viewer's picture: what the camera info says, the changes, the description (one line, a click opens it).
 function evNote(ev) {

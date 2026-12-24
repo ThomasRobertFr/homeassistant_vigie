@@ -93,7 +93,7 @@ class CamerasMixin(VigieBase):
         hd, direct = st.latest.get("hd"), st.latest.get("direct")
         if hd and hd[0] != exclude and now - hd[1] <= HD_MAX_AGE:
             return hd[0], "hd", hd[1]
-        if direct and direct[0] != exclude and now - direct[1] <= 3 * self.cfg.capture.every:
+        if direct and direct[0] != exclude and now - direct[1] <= 3 * self.cfg.capture_pace(room)[0]:
             return direct[0], "direct", direct[1]
         return None
 
@@ -232,7 +232,7 @@ class CamerasMixin(VigieBase):
         cap = self._capture
         if cap is None or room not in cap["rooms"]:
             return []
-        if not capture_feeds_person_check(self.cfg.capture.every, n, PERSON_CAPTURE_BEFORE + PERSON_CAPTURE_WAIT):
+        if not capture_feeds_person_check(self.cfg.capture_pace(room)[0], n, PERSON_CAPTURE_BEFORE + PERSON_CAPTURE_WAIT):
             return []  # too sparse for a sequence: the check takes its own direct images
         since = time.time() - PERSON_CAPTURE_BEFORE
         await asyncio.sleep(PERSON_CAPTURE_WAIT)
@@ -286,7 +286,7 @@ class CamerasMixin(VigieBase):
             borrowed = await self._person_capture_frames(room, n)
             if borrowed:  # the capture runs: its images around the detection (on Drive during an incident)
                 frames.extend(path for path, _t, _hd in borrowed)
-                phrase = sequence_phrase([hd for _p, _t, hd in borrowed], cfg.capture.every)
+                phrase = sequence_phrase([hd for _p, _t, hd in borrowed], cfg.capture_pace(room)[0])
                 main_hd = next((path for path, _t, hd in reversed(borrowed) if hd), None)
             else:
                 main_hd = None

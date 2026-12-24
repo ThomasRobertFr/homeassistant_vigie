@@ -105,12 +105,9 @@ def test_privacy_drives_the_shutter_or_only_reads_it():
     raw["zones"]["living"]["camera"]["privacy"] = {"switch": "switch.living_privacy"}
     cfg = E.parse_config(raw)
     assert cfg.cameras["living"].privacy_switch == "switch.living_privacy"
-    assert "living" in [c.key for c in cfg.privacy]  # driven
-    assert "garden" not in [c.key for c in cfg.privacy]  # drive: false: only read
-    raw["zones"]["living"]["camera"]["privacy"] = {"switch": "switch.living_privacy", "drive": False,
-                                                   "preset_select": "select.living_preset"}
-    with pytest.raises(E.ConfigError, match="only with drive"):
-        E.parse_config(raw)
+    priv = {c.key: c for c in cfg.privacy}
+    assert priv["living"].auto  # driven
+    assert not priv["garden"].auto and cfg.cameras["garden"].privacy_switch == "switch.garden_privacy"  # drive: false
     raw["zones"]["living"]["camera"] = {"image": "camera.living", "privacy_switch": "switch.living_privacy"}
     with pytest.raises(E.ConfigError, match="replaced by privacy"):
         E.parse_config(raw)

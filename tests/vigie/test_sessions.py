@@ -155,6 +155,14 @@ def test_event_cap_drops_detail_actions_first():
     assert any(e.get("kind") == "camera" for e in evs)
 
 
+def test_tamper_count_ignores_reconnections():
+    evs = [{"kind": "tamper", "event": "camera_lost", "room": "living"},
+           {"kind": "tamper", "event": "camera_back", "room": "living"},
+           {"kind": "tamper", "event": "internet_lost"}, {"kind": "tamper", "event": "internet_back"},
+           {"kind": "tamper", "event": "light_on"}]
+    assert E.count_events(evs)["tamper"] == 3
+
+
 def test_low_confidence_human_is_possible_human():
     assert E.classify_camera_event("llm", E.Verdict(True, 0.3, False), 0.5) == E.STATUS_POSSIBLE_HUMAN
     assert E.classify_camera_event("llm", E.Verdict(True, 0.3, True), 0.5) == E.STATUS_PET

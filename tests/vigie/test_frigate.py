@@ -1,0 +1,226 @@
+"""Frigate's continuous footage: the setting, which Frigate camera a zone is, the copy of an incident's footage."""
+
+from datetime import datetime, timezone
+
+import pytest
+import yaml
+
+import vigie_core as E  # noqa: E402 - loaded by conftest.py
+from vigie_core import frigate as F
+from vigie_core.config import ConfigError
+
+RAW = yaml.safe_load("""
+alarm: {codes: [{name: Alice, code: "1234"}]}
+language: en
+notify: {targets: [notify.mobile_app_phone]}
+tts: {entity: tts.test}
+entry: {zone: living}
+zones:
+  living: {contacts: [{entity: binary_sensor.door, name: Door, main: true}], sirens: [switch.siren_1_alarm], speakers: [{entity: media_player.living, volume: 0.5}],
+           camera: {image: camera.living}}
+gemini: {api_key: KEY, strong: [gemini-4-carbon]}
+""")
+
+
+def cam_with(frigate):
+    raw = yaml.safe_load(yaml.safe_dump(RAW))
+    if frigate != "absent":
+        raw["zones"]["living"]["camera"]["frigate"] = frigate
+    return E.parse_config(raw).cameras["living"]
+
+
+def test_frigate_is_off_unless_set():
+    for value in ("absent", None, False):
+        assert cam_with(value).frigate is None
+
+
+def test_frigate_on():
+    for value in (True, {}):
+        fr = cam_with(value).frigate
+        assert fr is not None and fr.camera is None and fr.copy and (fr.before, fr.max) == (60, 1800)
+    fr = cam_with({"camera": "salon", "copy": False, "before": 120, "max": 600}).frigate
+    assert (fr.key, fr.camera, fr.copy, fr.before, fr.max) == ("living", "salon", False, 120, 600)
+
+
+def test_frigate_refused():
+    for value in ("salon", 3, {"cam": "salon"}, {"before": -1}, {"max": 10}):
+        with pytest.raises(ConfigError):
+            cam_with(value)
+
+
+def test_resolve_from_the_image_entity():
+    attrs = {"camera_name": "salon", "client_id": "frigate1"}
+    assert F.resolve(None, attrs, ["frigate1"]) == (F.FrigateRef("frigate1", "salon"), "")
+    assert F.resolve("other", attrs, ["frigate1", "frigate2"]) == (F.FrigateRef("frigate1", "other"), "")
+    assert F.resolve(None, attrs, ["frigate2"]) == (None, "no_frigate")
+
+
+def test_resolve_a_named_camera():
+    assert F.resolve("salon", {}, ["frigate1"]) == (F.FrigateRef("frigate1", "salon"), "")
+    assert F.resolve("salon", None, ["a", "b"]) == (None, "which_frigate")
+
+
+def test_resolve_without_frigate():
+    assert F.resolve(None, {"friendly_name": "Living"}, ["frigate1"]) == (None, "not_frigate")
+    assert F.resolve("salon", {}, []) == (None, "no_frigate")
+
+
+def test_paths():
+    assert F.clip_path("salon", 100.4, 400.6) == "api/salon/start/100/end/401/clip.mp4"
+    assert F.still_path("salon", 1234.2) == "api/salon/recordings/1234/snapshot.jpg"
+    assert F.still_path("salon", 1234, height=360) == "api/salon/recordings/1234/snapshot.jpg?height=360"
+    assert F.vod_path("salon", 100.4, 400.6) == "vod/salon/start/100/end/401/master.m3u8"
+
+
+def test_copy_windows():
+    # 10 min 30 s incident, 60 s before: 11.5 min in clips of 5 min
+    assert F.copy_windows(1000, 1630, before=60, most=1800) == [(940, 1240), (1240, 1540), (1540, 1630)]
+    # capped: only the first `most` seconds
+    assert F.copy_windows(1000, 99999, before=0, most=600) == [(1000, 1300), (1300, 1600)]
+    assert F.copy_windows(1000, 1000.2, before=0, most=600) == [(1000, 1001)]
+
+
+def test_footage_files():
+    assert F.footage_dir("/media/cameras/", "incident_20261221_1430") == "/media/cameras/footage/incident_20261221_1430"
+    t = datetime(2026, 12, 21, 14, 30, 5, tzinfo=timezone.utc).timestamp()
+    assert F.clip_name("living", t, timezone.utc) == "living_20261221_143005.mp4"
+    # the file's time stays inside the incident, so the purge keeps it with the incident
+    assert F.file_time(940, 1240, 1000, 1630) == 1090
+    assert F.file_time(900, 940, 1000, 1630) == 1000
+    assert F.file_time(1600, 1900, 1000, 1630) == 1630
+
+
+def test_copy_rooms():
+    copying = ["living", "garden", "street"]
+    # a real incident: every camera with frigate.copy, captured or not
+    assert F.copy_rooms(copying, {"living"}, test=False) == copying
+    # a test capture: only those it captured
+    assert F.copy_rooms(copying, {"living", "bedroom"}, test=True) == ["living"]
+
+
+def test_copy_starts_at_the_incident_start():
+    assert F.copy_start(1000.0, 1000.4) == 1000.0
+    assert F.copy_start(1000.0, 5000.0) == 1000.0  # the capture restarted with Home Assistant during the alarm
+    assert F.copy_start(None, 5000.0) == 5000.0
+
+
+def test_frigate_events_off_by_default():
+    assert cam_with(True).frigate.events is False
+    assert cam_with({"events": True}).frigate.events is True
+
+
+ITEM = {"id": "1797845413.0-abc", "camera": "salon", "start_time": 1000.0, "end_time": 1030.0, "severity": "alert",
+        "thumb_path": "/media/frigate/clips/review/thumb-salon-1797845413.0-abc.webp",
+        "data": {"objects": ["person", "person"], "sub_labels": [], "zones": ["door"], "audio": []}}
+
+
+def test_new_reviews():
+    ongoing = {**ITEM, "id": "b", "end_time": None}
+    old = {**ITEM, "id": "c", "start_time": 10.0}
+    later = {**ITEM, "id": "d", "start_time": 1500.0}
+    assert [i["id"] for i in F.new_reviews([later, ITEM, ongoing, old], set(), now=2000, since=500)] == [ITEM["id"], "d"]
+    assert F.new_reviews([ITEM], {ITEM["id"]}, now=2000, since=500) == []
+    assert F.new_reviews("not a list", set(), now=2000, since=500) == []
+
+
+def test_review_event():
+    assert F.thumb_path(ITEM) == "clips/review/thumb-salon-1797845413.0-abc.webp"
+    assert F.thumb_path({"thumb_path": "/media/frigate/clips/../secrets"}) is None
+    path = F.thumb_file("/media/cameras", "living", ITEM, timezone.utc)
+    assert path == "/media/cameras/frigate/1970-01-01/living_001640_1797845413.0-abc.webp"
+    ev = F.review_event(ITEM, path, "trace")
+    assert (ev["t"], ev["end"], ev["mode"], ev["why"], ev["source"], ev["label"]) == (1000.0, 1030.0, "recording", "recording", "frigate", "person")
+    assert ev["frames"] == [path] and ev["video"] is None
+
+
+
+def test_recording_follows_the_shutter():
+    assert F.recording_action("on", "on") == "turn_off"      # shutter closed, still recording: stop
+    assert F.recording_action("on", "off") is None           # already stopped
+    assert F.recording_action("off", "off") == "turn_on"     # shutter open, not recording: record
+    assert F.recording_action("off", "on") is None
+
+
+def test_recording_untouched_on_a_doubt():
+    for priv in ("unavailable", "unknown", None, ""):
+        assert F.recording_action(priv, "on") is None and F.recording_action(priv, "off") is None
+    for rec in ("unavailable", "unknown", None):
+        assert F.recording_action("on", rec) is None and F.recording_action("off", rec) is None
+
+
+def test_recordings_switch_suffix():
+    assert F.recordings_suffix("salon") == ":switch:salon_recordings"
+
+
+# ---------------------------------------------------------------------------- missing footage (the cameras' health)
+T0 = 1_800_000_000 // 60 * 60
+
+
+def segs_of(a, b, skip=()):
+    """10-s segments of [a, b), but those starting in one of the `skip` spans."""
+    return [(t, t + 10) for t in range(a, b, 10) if not any(x <= t < y for x, y in skip)]
+
+
+def test_footage_minutes():
+    whole = segs_of(T0 - 60, T0 + 240)
+    assert F.footage_minutes(whole, T0, T0 + 180) == {T0: [60, 0], T0 + 60: [60, 0], T0 + 120: [60, 0]}
+    # a gap across two minutes: each its part
+    holed = segs_of(T0 - 60, T0 + 240, [(T0 + 40, T0 + 90)])
+    assert F.footage_minutes(holed, T0, T0 + 180) == {T0: [40, 20], T0 + 60: [30, 30], T0 + 120: [60, 0]}
+    # nothing at all: all missing
+    assert F.footage_minutes([], T0, T0 + 120) == {T0: [0, 60], T0 + 60: [0, 60]}
+
+
+def test_footage_small_gaps_are_normal():
+    assert F.footage_minutes([(T0 - 60, T0 + 30), (T0 + 33, T0 + 120)], T0, T0 + 60) == {T0: [60, 0]}
+    # judged whole, not by its part in each minute: 2 s + 3 s is a gap of 5 s
+    got = F.footage_minutes([(T0 - 60, T0 + 58), (T0 + 63, T0 + 180)], T0, T0 + 120)
+    assert got == {T0: [58, 2], T0 + 60: [57, 3]}
+    # a segment across the edge that Frigate didn't list: the margin takes it, not the first minute
+    assert F.footage_minutes([(T0 - 52, T0 + 120)], T0, T0 + 60) == {T0: [60, 0]}
+
+
+def test_footage_pauses_are_not_missing():
+    holed = segs_of(T0 - 60, T0 + 660, [(T0 + 110, T0 + 300)])  # its recording off from T0 + 120 to T0 + 295
+    got = F.footage_minutes(holed, T0, T0 + 600, [(T0 + 120, T0 + 295)])
+    assert sorted(got) == [T0, *range(T0 + 360, T0 + 600, 60)]  # the minutes around it left out too
+    assert all(v == [60, 0] for v in got.values())
+
+
+def test_pause_log():
+    log = F.PauseLog()
+    log.state("unavailable", 0)
+    log.state("on", 10)
+    assert log.spans(20) == []
+    log.state("off", 100)
+    log.state("off", 100)  # looked at again
+    log.state("unavailable", 150)  # Frigate restarts: still paused
+    assert log.spans(200) == [(100, 200)]
+    log.state("on", 300)
+    assert log.spans(400) == [(100, 300)]
+    log.state("off", 500)
+    log.state("on", 500.8)  # Home Assistant restarting: no pause
+    assert log.spans(600) == [(100, 300)]
+    log.forget(301)
+    assert log.spans(600) == []
+
+
+def test_footage_window():
+    assert F.footage_window(T0 + 1, T0 + 600) is None
+    assert F.footage_window(T0 + 1, T0 + 60 + 600 + 59) is None  # the first minute isn't whole
+    assert F.footage_window(T0 + 1, T0 + 180 + 600) == (T0 + 60, T0 + 180)
+    late = T0 + 86400
+    assert F.footage_window(T0, late + 600) == (late - F.FOOTAGE_CATCH_UP, late)  # Frigate away for a day
+
+
+def test_segments():
+    assert F.segments([]) == []  # an answer: nothing recorded
+    assert F.segments([{"start_time": 1, "end_time": 11.5}]) == [(1.0, 11.5)]
+    assert F.segments({"message": "error"}) is None and F.segments([{"id": 1}]) is None
+    assert F.recordings_path("living_room", 1.2, 9) == "api/living_room/recordings?after=1&before=9"
+
+
+def test_camera_of_a_registry_entry():
+    assert F.camera_of("01ABC:camera:living_room") == "living_room"
+    assert F.camera_of("01ABC:switch:living_room_recordings") is None
+    assert F.camera_of("living_room") is None and F.camera_of("01ABC:camera:") is None

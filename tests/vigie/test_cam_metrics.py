@@ -128,3 +128,27 @@ def test_cache_from_threads(tmp_path):
 
     with ThreadPoolExecutor(8) as pool:
         assert set(map(tuple, pool.map(read, range(32)))) == {(14, 0)}
+
+
+def test_late_lines(tmp_path):
+    """Frigate's footage, known after the minute was written: added to its minute, not a minute more of Vigie."""
+    root, t = str(tmp_path), int(at(14, 23, 58))
+    E.append_lines(root, [{"t": t + 60 * k, "c": {"living": {"d": [6, 0]}}} for k in range(2)], TZ)
+    cache = E.HealthCache()
+    ask = (root, TZ, at(14), at(15), 3600, at(15, 0, 12), [])
+    assert "f" not in E.read_health(*ask, cache)["total"]["living"]
+    late = E.late_lines("f", {"living": {t: [60, 0], t + 60: [48, 12]}, "garden": {t: [0, 60]}})
+    assert late == [{"t": t, "late": {"living": {"f": [60, 0]}, "garden": {"f": [0, 60]}}},
+                    {"t": t + 60, "late": {"living": {"f": [48, 12]}}}]
+    E.append_lines(root, late, TZ)  # after midnight, to the day before: its cached hours are read again
+    for res in (E.read_health(*ask, cache), E.read_health(*ask)):
+        assert res["run"][23] == 2
+        assert res["rooms"]["living"][23] == {"d": [12, 0], "n": 2, "f": [108, 12]}
+        assert res["total"]["garden"] == {"f": [0, 60]}  # not captured: footage only
+
+
+def test_late_lines_of_a_live_minute(tmp_path):
+    root, t = str(tmp_path), int(at(16, 9))
+    E.append_lines(root, E.late_lines("f", {"living": {t: [50, 10]}}), TZ)
+    res = E.read_health(root, TZ, t, t + 60, 60, t + 61, [{"t": t, "c": {"living": {"d": [5, 0]}}}])
+    assert res["run"] == [1] and res["rooms"]["living"][0] == {"d": [5, 0], "n": 1, "f": [50, 10]}

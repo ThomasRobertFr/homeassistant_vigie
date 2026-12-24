@@ -158,7 +158,7 @@ def running(cfg: Any, week: sim.Week, lookup: dict, story: Any, pool: dict) -> d
 
     day = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
     return {
-        "engine": week.engine, "sounds_on": True, "camera_loud": True, "house_privacy": False,
+        "engine": week.engine, "sounds_on": True, "camera_loud": True, "house_privacy": False, "private_rooms": set(),
         "quiet": {"mode": "off", "until": None}, "drill": None, "summary": week.last_summary, "alarm": week.alarm,
         "person": {"state": household({e: lookup[e]["state"] for e in cfg.arming.residents if e in lookup}),
                    "residents": [{"entity": e, "state": lookup.get(e, {}).get("state")} for e in cfg.arming.residents],
@@ -181,6 +181,8 @@ def running(cfg: Any, week: sim.Week, lookup: dict, story: Any, pool: dict) -> d
         "presence": {r for r in rooms if f"binary_sensor.vigie_presence_{r}" in lookup},
         "captures": {r: bands(r) for r in rooms},
         "timelines": story.timelines([*cfg.zones]),
+        "frigate": {r: {"instance": "frigate", "camera": c.frigate.camera or r}
+                    for r, c in cfg.cameras.items() if c.frigate is not None},  # fake_ha.js answers its footage
     }
 
 
@@ -188,11 +190,15 @@ def running(cfg: Any, week: sim.Week, lookup: dict, story: Any, pool: dict) -> d
 def health(cfg: Any, week: sim.Week) -> dict:
     """What fake_ha.js makes vigie_alarm/camera_health's answers from: the capture's pace, each camera's usual durations,
     a night of Wi-Fi trouble on the garden camera (some requests time out), and the week's unplugged cameras
-    (`offline`, apart: every request fails, the ping is down)."""
+    (`offline`, apart: every request fails, the ping is down), and the stretches Frigate lost some of its footage in
+    (`dropped`: [from, until, share of its 10-s segments])."""
     night = datetime.fromtimestamp(week.end - 2 * 86400).replace(hour=2, minute=10, second=0).timestamp()
+    lost = datetime.fromtimestamp(week.end - 5 * 3600).replace(second=0).timestamp()
     rooms = {}
     for i, (room, cam) in enumerate(cfg.cameras.items()):
         rooms[room] = {"hd": bool(cam.hd), "capture": room in cfg.capture.rooms, "slow": i % 3 == 2,
+                       "dropped": [[lost, lost + 9 * 60, 1], [lost + 20 * 60, lost + 50 * 60, 0.1]]
+                       if cam.frigate is not None else None,
                        "flaky": [[night, night + 45 * 60, 0.35]] if room == cfg.garden.zone else []}
     return {"start": week.start, "every": cfg.capture.every, "hd_every": cfg.capture.hd_every,
             "edges": list(DUR_EDGES), "rooms": rooms}

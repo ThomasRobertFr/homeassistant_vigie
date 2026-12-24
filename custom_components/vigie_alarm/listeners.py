@@ -100,7 +100,7 @@ class ListenersMixin(VigieBase):
             return
         if old is not None and old.state == "on":
             return  # anything else (off, unavailable: an `event_only` sensor's first detection) is a new detection
-        # Tapo detections often never turn off: reload the camera integration after a while (`stuck_reload`),
+        # Tapo detections often never turn off: force the state to off after a while (`stuck_reload`),
         # so the next detection is a new off -> on.
         if sensor.stuck_reload and ent not in self._stuck:
             self._stuck[ent] = async_call_later(self.hass, self.cfg.person_check.stuck_after, self._stuck_cb(ent))
@@ -113,14 +113,10 @@ class ListenersMixin(VigieBase):
         def _fired(_now: Any) -> None:
             self._stuck.pop(ent, None)
             st = self.hass.states.get(ent)
-            if st is not None and st.state == "on" and self.engine.state in (PENDING, TRIGGERED):
-                # A reload is a new login and setup of the camera: never during an alert (the
-                # capture runs; a repeated detection is only a sign anyway). Again later.
-                self._stuck[ent] = async_call_later(self.hass, self.cfg.person_check.stuck_after, self._stuck_cb(ent))
-                return
             if st is not None and st.state == "on":
-                self.hass.async_create_task(self.hass.services.async_call(
-                    "homeassistant", "reload_config_entry", target={"entity_id": ent}))
+                # Force the state to off, as in Developer tools > States: the integration only rewrites it
+                # at its next event, so that one is a new off -> on, with no reload of the camera.
+                self.hass.states.async_set(ent, "off", st.attributes, context=st.context)
         return _fired
 
     @callback

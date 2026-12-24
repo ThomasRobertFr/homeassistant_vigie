@@ -6,6 +6,8 @@ each capture slot not taken; listeners.py: the camera pings) and, every minute, 
 (`take`) and appends them to `<storage.root>/metrics/<YYYY-MM-DD>.jsonl` (local day of the minute), one JSON line
 each: `{"t": minute start (epoch s), "c": {room: bucket}}`. A line is written every minute Vigie runs, even with no
 camera in it: a minute without a line is a minute Vigie wasn't running ("no data", not a failure).
+What is only known later (Frigate's footage, frigate.py) comes in a second line for the same minute, `{"t": …, "late":
+{room: bucket}}` (`late_lines`): its buckets add to the minute's, and it says nothing about Vigie running.
 
 A bucket (only its non-zero keys):
 - `d`, `h`: direct and HD requests [ok, failed]; `dt`, `ht`: their successful durations, a histogram over
@@ -14,7 +16,8 @@ A bucket (only its non-zero keys):
   an HD frame still running), missed (a slow request ran past them);
 - `x`: minutes the camera's ping said it was down (at any moment of the minute);
 - `e`: failures by class (`error_class`): timeout, empty, hd_busy, else the exception's type;
-- `n` (in bins only): minutes with any of the above.
+- `f`: s of Frigate footage [recorded, missing] (cameras with `frigate`; none where it wasn't measured);
+- `n` (in bins only): minutes with any of the above but `f`.
 
 `read_health` bins the files between two times: per bin the minutes Vigie ran (`run`) and each camera's bucket,
 plus each camera's total. A finished day is binned by the hour once and kept in memory (`HealthCache`): the long
@@ -33,7 +36,7 @@ from datetime import date, datetime, timedelta, tzinfo
 from typing import Any, Iterable, Optional
 
 __all__ = ["CamMetrics", "HealthCache", "DUR_EDGES", "MAX_BINS", "error_class", "merge_bucket", "metrics_file",
-           "append_lines", "read_health", "parse_day_file", "METRICS_RE"]
+           "append_lines", "late_lines", "read_health", "parse_day_file", "METRICS_RE"]
 
 DUR_EDGES = (0.15, 0.25, 0.4, 0.6, 1, 1.5, 2, 2.5, 3, 4, 6, 10)  # s: each histogram bucket's upper edge (last: more)
 MAX_BINS = 1500
@@ -144,6 +147,15 @@ class CamMetrics:
         return [*self._done, {"t": self.t, "c": self.cur}]
 
 
+def late_lines(key: str, minutes: dict[str, dict[int, Any]]) -> list[dict]:
+    """The lines of what was measured after the fact: `minutes` {room: {minute: value}}, under `key` in the buckets."""
+    by: dict[int, dict[str, Bucket]] = {}
+    for room, values in minutes.items():
+        for t, v in values.items():
+            by.setdefault(t, {})[room] = {key: v}
+    return [{"t": t, "late": rooms} for t, rooms in sorted(by.items())]
+
+
 # ---------------------------------------------------------------------------- the files
 def metrics_file(root: str, t: float, tz: tzinfo) -> str:
     return os.path.join(root, datetime.fromtimestamp(t, tz).strftime("%Y-%m-%d") + ".jsonl")
@@ -168,7 +180,8 @@ def parse_day_file(path: str) -> list[dict]:
             for row in f:
                 try:
                     line = json.loads(row)
-                    if isinstance(line, dict) and isinstance(line.get("t"), (int, float)) and isinstance(line.get("c"), dict):
+                    if isinstance(line, dict) and isinstance(line.get("t"), (int, float)) \
+                            and isinstance(line.get("late" if "late" in line else "c"), dict):
                         out.append(line)
                 except ValueError:
                     continue
@@ -181,7 +194,8 @@ Record = tuple[float, int, dict[str, Bucket]]  # (start, minutes Vigie ran in it
 
 
 def _minute_records(lines: Iterable[dict]) -> list[Record]:
-    return [(line["t"], 1, {r: {**b, "n": 1} for r, b in line["c"].items()}) for line in lines]
+    return [(line["t"], 0, line["late"]) if "late" in line
+            else (line["t"], 1, {r: {**b, "n": 1} for r, b in line["c"].items()}) for line in lines]
 
 
 def _hourly(lines: Iterable[dict]) -> list[Record]:
@@ -252,7 +266,8 @@ def read_health(root: str, tz: tzinfo, since: float, until: float, step: int, no
         if hourly and d < today and cache is not None:
             records += cache.hourly(path)
         else:
-            records += _minute_records(line for line in parse_day_file(path) if line["t"] not in live_t)
+            records += _minute_records(line for line in parse_day_file(path)
+                                       if "late" in line or line["t"] not in live_t)
     records += _minute_records(live)
     run = [0] * n
     rooms: dict[str, list[Optional[Bucket]]] = {}

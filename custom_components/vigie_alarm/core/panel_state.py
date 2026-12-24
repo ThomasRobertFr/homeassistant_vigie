@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any, Callable, Optional
 
 from . import document
+from .live import live_stream
 from .samples import sample_kinds
 from .schema import leaves, nodes, schema_json
 from .service_options import message_speakers
@@ -39,7 +40,7 @@ def zone_sensors(cfg: Any, state_of: StateOf, zone: str) -> list[dict]:
 
 def check_state(cfg: Any, state_of: StateOf, zone: str) -> Optional[dict]:
     """The state of the zone's sensors that start its camera's check: one that is on, else the first; None
-    without any (the page: "detecting", and what the camera watches)."""
+    without any (the page: what the camera watches)."""
     states = [state_of(s.entity) for s in cfg.zones[zone].sensors if s.check]
     return next((x for x in states if x and x.get("state") == "on"), states[0] if states else None)
 
@@ -62,15 +63,27 @@ def session_detail(sessions: SessionManager, sid: Optional[str]) -> Optional[dic
     return None
 
 
+def privacy_state(priv: Any, state_of: StateOf, private_rooms: Any) -> dict:
+    """A camera's privacy for the panel: its switch's state ("on": private). A camera Vigie keeps private itself
+    (`logical`): Vigie's own state, known even before its switch entity is there."""
+    st = dict(state_of(priv.switch) or {})
+    if priv.logical:
+        st.update(entity=priv.switch, state="on" if priv.key in private_rooms else "off")
+    return st
+
+
 def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sessions: SessionManager, run: dict,
                 msg: dict, now: float) -> dict:
     """vigie_alarm/state's answer. `msg`: the request (history, browse, hours, since, until, session_id). `run`: Vigie's
     running parts:
-    - engine (its snapshot), sounds_on, camera_loud, house_privacy, quiet {mode, until}, drill, summary, alarm
+    - engine (its snapshot), sounds_on, camera_loud, house_privacy, private_rooms (the cameras Vigie keeps private
+      itself that are private now), quiet {mode, until}, drill, summary, alarm
       ({state, since, delay, bypassed_sensors, changed_by} or None), person (the household), last_check, capture,
       llm_stats, uploads, storage, drive (bool), wa_stats (None: WhatsApp off);
     - per camera: images {room: its requests now}, presence (the rooms with a presence entity), captures
-      {room: bands}, timelines {room: (camera events, door events, area events)}."""
+      {room: bands}, timelines {room: (camera events, door events, area events)}, frigate {room: {instance, camera}}
+      (the cameras whose Frigate footage is found; absent: none), footage_failing {room: since when Frigate hasn't
+      answered for its footage}."""
     hours = msg.get("hours") or cfg.panel.timeline_hours
     cutoff = msg["since"] if msg.get("since") is not None else now - hours * 3600
     count, browse = msg.get("history", 25), msg.get("browse") or ()
@@ -88,13 +101,21 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
             "room": room,
             "image": cam.image,
             "hd": cam.hd, "night": cam.night, "capture": cam.capture, "check": cam.check,
+            # camera.live: the entity whose live video its live view plays (www/js/stream.js), None: Vigie's images
+            "live": live_stream(cam.live, cam.image, cam.hd),
+            "frigate": run.get("frigate", {}).get(room),  # {instance, camera}: its Frigate footage (core/frigate.py)
+            "recorded": cam.frigate is not None,  # Frigate should record it, found or not
+            "footage_failing": run.get("footage_failing", {}).get(room),  # since when Frigate hasn't answered (None: it does)
+            # what the panel needs to tell a slow camera from one not answering (live.js)
+            "timing": {"every": cfg.capture_pace(room)[0], "hd_every": cfg.capture_pace(room)[1],
+                       "direct": cam.direct_timeout, "hd": cam.hd_timeout, "separate": cam.separate_queues},
             "images": run["images"].get(room, {}),  # requests now (failures in a row, backoff, last error), latest image; `captured`: live images pushed, never asked
             "ping": state_of(cam.ping),
             "person": check_state(cfg, state_of, room),
             "sensors": zone_sensors(cfg, state_of, room),
             "presence": state_of(f"binary_sensor.vigie_presence_{room}") if room in run["presence"] else None,
             "history": timeline(room),
-            "privacy": None if priv is None else (state_of(priv.switch) or {}),
+            "privacy": None if priv is None else privacy_state(priv, state_of, run["private_rooms"]),
             "garden": room == cfg.garden.zone,
             "captures": run["captures"].get(room, []),  # the stretches of capture images on disk: bands on the timeline
             "sirens": zone_sirens(cfg, state_of, room),

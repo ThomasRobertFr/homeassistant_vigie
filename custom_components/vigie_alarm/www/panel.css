@@ -202,6 +202,9 @@
   .h-bars { position: absolute; inset: 0; display: flex; border-radius: 4px; overflow: hidden; background: var(--soft2); }
   .h-bars > .h-seg { height: 100%; }
   .h-down { position: absolute; top: 0; height: 5px; background: var(--ping); pointer-events: none; }
+  /* Frigate's footage missing: along the bottom, its height set by the share missing; its edge shows on an amber bar */
+  .h-nofoot { position: absolute; bottom: 0; background: var(--warn); box-shadow: 0 -1px 0 var(--panel); pointer-events: none; }
+  .h-sw-foot { background: linear-gradient(to top, var(--warn) 45%, var(--soft2) 45%); }
   .h-ruler { height: 4px; margin-top: 2px;
     background: repeating-linear-gradient(to right, color-mix(in srgb, var(--text) 35%, transparent) 0 1px, transparent 1px calc(100% / var(--n))); }
   .h-cur, .h-pin { position: absolute; top: -2px; bottom: -2px; border-radius: 3px; pointer-events: none; }
@@ -225,6 +228,11 @@
   .h-det table { width: 100%; border-collapse: collapse; table-layout: fixed; }
   .h-det td { padding: 3px 4px; vertical-align: top; color: var(--muted); line-height: 20px; }
   .h-det td > div { height: 40px; overflow: hidden; }  /* two lines, filled or not */
+  @media (max-width: 800px) {  /* narrow: every line shown (a touch doesn't hover: no height to keep) */
+    .h-det td > div { height: auto; min-height: 40px; }
+    .h-det td .nw { white-space: normal; }
+    .h-det td .pill.sm { padding: 1px 4px; }
+  }
   .h-det td:first-child { color: var(--text); }
   .h-det .bad { color: var(--bad); }
   .h-det .nw { white-space: nowrap; }
@@ -303,8 +311,13 @@
   .cam h3 .doors .dot.ok { cursor: default; }
   .cam .view { position: relative; background: #000 center / cover no-repeat; border-radius: var(--r-card); }  /* the bubble's full width */  /* the previous frame sits behind the new <img> until it is painted */
   .cam .view img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: var(--r-card); display: block; cursor: zoom-in; }
-  .cam .view .tag { position: absolute; left: 14px; top: 14px; background: rgba(0,0,0,.5); color: #fff; font-size: 12px;
-    border-radius: var(--r-chip); padding: 3px 10px; display: flex; align-items: center; gap: 6px;
+  /* top left: the time (or the live dot) and what the camera saw (the event's status, its detection now); ⟲ keeps the top right */
+  .cam .view .ttop { position: absolute; left: 14px; top: 14px; right: 60px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; pointer-events: none; }
+  .cam .view .ttop > * { pointer-events: auto; }
+  .cam .view .ttop .evpill { max-width: 100%; min-width: 0; }  /* a long label (an area event's) cut with … */
+  .cam .view .ttop .evpill .lbl { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .cam .view .tag { background: rgba(0,0,0,.5); color: #fff; font-size: 12px;
+    border-radius: var(--r-chip); padding: 0 10px; min-height: 22px; box-sizing: border-box; display: flex; align-items: center; gap: 6px;  /* min-height: the same box with the live dot alone as with its age beside it */
     backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
   .cam .noimg { width: 100%; aspect-ratio: 16/9; border-radius: var(--r-card); background: var(--soft); display: flex;
     align-items: center; justify-content: center; color: var(--muted); font-size: 13px; text-align: center; padding: 8px; }
@@ -329,8 +342,8 @@
   .cam .view a.vid:hover { background: rgba(0,0,0,.8); }
   .cam .evpill { display: inline-flex; align-items: center; gap: 6px; background: rgba(0,0,0,.5); color: #fff; font-size: 12px;
     border-radius: var(--r-chip); padding: 3px 11px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); white-space: nowrap; }
-  .cam .view > .evpill, .cam .view > .evpills { position: absolute; left: 14px; bottom: 14px; }
-  .cam .evpills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .cam .view > .evpills { position: absolute; right: 14px; bottom: 14px; max-width: calc(100% - 140px); }  /* right: the play controls are bottom left */
+  .cam .evpills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .cam .evpill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c, transparent); flex: none; }
   .cam .evpill.st-human { --c: var(--st-human); } .cam .evpill.st-likely_human { --c: var(--st-likely_human); }
   .cam .evpill.st-possible_human { --c: var(--st-possible_human); } .cam .evpill.st-pet { --c: var(--st-pet); }
@@ -349,7 +362,7 @@
     --st-area: color-mix(in srgb, #7b61ff 55%, var(--panel)); }
   .tlb > .tl { height: 28px; border-radius: 12px; background-color: var(--panel); }  /* the rounded box is the timeline itself, the hours under it */
   .tlb > .tlaxis { margin: 3px 0 0; }
-  .tl { position: relative; height: 26px; overflow: hidden; }
+  .tl { position: relative; height: 26px; overflow: hidden; container-type: inline-size; }
   /* Every tick stands on the timeline's bottom edge, its height saying how much it matters: an event
      (all the height), a minor one (trace, false positive, area: 11 px), a sensor's key point (6 px, grey) */
   .tl .m { position: absolute; top: 0; bottom: 0; width: 9px; margin: 0 0 0 -4px; padding: 0; border: 0; border-radius: 0;
@@ -368,11 +381,38 @@
      hatching; the frame shown: a line */
   .tl[data-room] { cursor: pointer; }
   .tl .capgap { position: absolute; top: 4px; bottom: 4px; border-radius: 3px;
-    background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 16%, transparent) 0 2px, transparent 2px 6px); }
+    background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 16%, transparent) 0 2px, transparent 2px 6px);
+    background-size: 100cqw 100%; background-position-x: calc(var(--l) * -1cqw); }  /* --l: the block's left edge in % of the track: the stripes line up across blocks */
   .tl .capcur { position: absolute; top: 1px; bottom: 1px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--accent); pointer-events: none; }
   /* the zone's presence sensors (a camera's own detection, a PIR…): a key point per pulse, among the events, under them */
   /* the camera's health (health.js): where requests failed (red), slots were skipped or missed (amber), the ping was down */
-  .tl .hl { position: absolute; bottom: 0; height: 3px; border-radius: 1px; opacity: .85; }
+  :is(.tl, .ptrack) .hl { position: absolute; bottom: 0; height: 3px; border-radius: 1px; opacity: .85; }
+  .view video.fvid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; background: transparent; border-radius: var(--r-card); }  /* footage.js: shown at its first frame */
+  .view video.fvid.on { opacity: 1; }
+  .view video.lvid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; background: transparent; border-radius: var(--r-card); cursor: zoom-in; }  /* stream.js: a live video, shown at its first frame */
+  .view video.lvid.on { opacity: 1; }
+  .view video.lvid:not(.on) { pointer-events: none; }  /* still connecting: a click reaches the images under it */
+  /* the card's playing controls (playback.js), bottom left */
+  .view .pctl { position: absolute; left: 14px; bottom: 14px; display: flex; gap: 6px; z-index: 2; }  /* the pills' size */
+  .view .pctl button { min-width: 24px; height: 24px; border-radius: var(--r-chip); border: 0; padding: 0 7px; cursor: pointer;
+    background: rgba(0,0,0,.5); color: #fff; font: inherit; font-size: 12px; display: grid; place-items: center; }
+  .view .pctl button:hover { background: rgba(0,0,0,.75); }
+  .view .pctl button .mdi { width: 16px; height: 16px; fill: currentColor; }
+  .view .pctl .pspeed { font-variant-numeric: tabular-nums; }
+  /* a gap in the footage while playing: "no footage" in the tag */
+  .tag .nofoot-t { color: var(--warn); }
+  /* the speed menu (playback.js), over its button */
+  .smenu { position: fixed; z-index: 1000; display: grid; grid-template-columns: repeat(4, auto); gap: 4px; padding: 8px; border-radius: 14px;
+    background: var(--panel); box-shadow: 0 6px 24px rgba(0,0,0,.35); border: 1px solid var(--line, transparent); }
+  .smenu .smh { grid-column: 1 / -1; font-size: 11px; color: var(--muted); margin: 2px 2px 0; }
+  .smenu button { min-width: 48px; padding: 5px 8px; border-radius: 10px; font-variant-numeric: tabular-nums; }
+  .smenu button.on { background: var(--accent); color: #fff; }
+  /* the time under the pointer over a timeline (timeline.js) */
+  .tlhov { position: fixed; z-index: 1000; transform: translate(-50%, calc(-100% - 3px)); pointer-events: none; padding: 1px 6px; border-radius: 6px;
+    font-size: 11px; font-variant-numeric: tabular-nums; background: var(--text); color: var(--bg); white-space: nowrap; }
+  .tlhov[hidden] { display: none; }
+  /* every gap in Frigate's footage (timeline.js recGaps): amber along the bottom, under the camera's health */
+  :is(.tl, .ptrack) .nofoot { position: absolute; bottom: 0; height: 3px; min-width: 2px; border-radius: 1px; background: var(--warn); opacity: .85; }
   :is(.tl, .ptrack) .mk { position: absolute; bottom: 0; height: 13px; width: 7px; margin-left: -3px; cursor: pointer; }
   :is(.tl, .ptrack) .mk::before { content: ""; position: absolute; left: 2px; bottom: 0; width: 3px; height: 6px; border-radius: 2px 2px 0 0;
     background: color-mix(in srgb, var(--text) 10%, transparent); }  /* faint: where pulses pile up, they add up to a brighter patch */
@@ -395,9 +435,6 @@
   .rng > label, .rng > button { line-height: 1.2; display: inline-flex; align-items: center; gap: 4px; border-radius: var(--r-chip); padding: 3px 10px; font-size: 13px; background: none; cursor: pointer; }
   .rng > button:hover { background: var(--soft); }
   .rng > .on, .rng > button.on:hover { background: var(--tint); color: var(--accent); }
-  #tl-speed { padding: 3px 8px 3px 2px; min-width: 40px; justify-content: center; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }  /* next to ▶: a click cycles */
-  #tl-speed:hover { color: var(--text); }
-  #tl-speed.playing { color: var(--accent); }
   .rng > button:disabled { opacity: .35; cursor: default; background: none; }
 
   /* ---- Period bar (above the cameras): sessions as bands, incidents as stripes, every camera event as a tick,
@@ -424,11 +461,12 @@
   .nudge button { display: inline-flex; align-items: center; justify-content: center; padding: 4px 6px; min-width: 34px; min-height: 28px; }
   .ptrack-wrap { flex: 1; min-width: 0; }
   .ptrack-wrap .tlaxis { margin: 2px 0 0; }
-  .ptrack { position: relative; height: 28px; border-radius: 12px; background: var(--soft); overflow: hidden; touch-action: none;
+  .ptrack { position: relative; height: 28px; border-radius: 12px; background: var(--soft); overflow: hidden; container-type: inline-size; touch-action: none;
     user-select: none; -webkit-user-select: none; cursor: crosshair; }
   .ptrack .future { position: absolute; top: 0; bottom: 0; right: 0;
     background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text) 6%, transparent) 0 3px, transparent 3px 7px); }
   .ptrack .nowl { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); opacity: .7; }
+  .ptrack.zt .nowl { width: 0; margin: 0; background: none; border-left: 1px dashed var(--muted); opacity: 1; }  /* the viewer: now, not the image shown (its line is blue) */
   .ptrack .mid { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed color-mix(in srgb, var(--text) 30%, transparent); }
   .ptrack .sb { position: absolute; top: 0; bottom: 0; cursor: pointer; background: color-mix(in srgb, var(--c) 15%, transparent);
     border-top: 3px solid color-mix(in srgb, var(--c) 75%, transparent); }
@@ -456,7 +494,8 @@
   .ptrack .zm.pending::before { animation: live 1.4s ease-in-out infinite; }
   .ptrack .zm.sel { background: color-mix(in srgb, var(--accent) 28%, transparent); }
   .ptrack .capgap { position: absolute; top: 12px; bottom: 2px; border-radius: 3px; pointer-events: none;
-    background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 16%, transparent) 0 2px, transparent 2px 6px); }
+    background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 16%, transparent) 0 2px, transparent 2px 6px);
+    background-size: 100cqw 100%; background-position-x: calc(var(--l) * -1cqw); }  /* --l: the block's left edge in % of the track: the stripes line up across blocks */
   .ptrack .capcur { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--accent); pointer-events: none; }
   .ptrack .dim { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--panel) 62%, transparent); pointer-events: none; }
   .ptrack .win { position: absolute; top: 0; bottom: 0; cursor: grab; box-shadow: inset 0 2px 0 var(--accent), inset 0 -2px 0 var(--accent); }
@@ -486,7 +525,7 @@
     .when .ds { display: inline; }
     #p-pb { background: none; padding: 0; }
     #p-pb > button { padding: 3px 6px; }
-    #tl-rng > button, #tl-pbh > button, #tl-img > button { padding: 3px 8px; }
+    #tl-rng > button, #tl-img > button { padding: 3px 8px; }
     .prow { flex-wrap: wrap; }
     .ptrack-wrap { order: -1; flex-basis: 100%; }
     .nudge { margin: 0 0 4px; }
@@ -619,8 +658,12 @@
   .zpz { position: relative; overflow: hidden; touch-action: pan-y; }
   .zpz.pzon { touch-action: none; cursor: grab; }
   .zpz.pzon:active { cursor: grabbing; }
-  :is(.zpz, .cam .view) > img { transform-origin: 0 0; -webkit-user-drag: none; user-select: none; }
-  :is(.zpz, .cam .view) > img.pz-anim { transition: transform .2s ease; }
+  :is(.zpz > img, .cam .view > img, .cam .view > video.fvid, .cam .view > video.lvid, .zmedia > video) { transform-origin: 0 0; -webkit-user-drag: none; user-select: none; }
+  :is(.zpz > img, .cam .view > img, .cam .view > video.fvid, .cam .view > video.lvid, .zmedia > video).pz-anim { transition: transform .2s ease; }
+  .zmedia > video.lvid { position: static; opacity: 1; aspect-ratio: 16/9; border-radius: 0; cursor: default; }  /* a live video brought to the viewer (stream.js lvHost) */
+  .zmedia > video.fvid { position: static; opacity: 1; aspect-ratio: 16/9; border-radius: 0; }  /* a camera's footage brought to the viewer (viewer.js zoomHost) */
+  .zmedia.pzon { overflow: hidden; }  /* the viewer's zoomed video (pinchzoom.js), clipped to its frame */
+  #zoom .zmedia.pzon > video { touch-action: none; cursor: grab; }
   .cam .view.pzon { overflow: hidden; touch-action: none; }  /* a zoomed card: its picture clipped to the card's rounded box */
   .zpz.pzon { background: #000; }  /* grown taller than the picture (a phone held upright): black around it */
   .zpz.pz-anim { transition: height .2s ease; }
@@ -639,6 +682,7 @@
   @media (min-aspect-ratio: 3/4) { #zoom.cam :is(.zpz > img, .zmedia > video) { max-height: 72vh; } }
   /* swipe surfaces: a horizontal swipe steps, vertical scrolling and pinch-zoom stay the browser's */
   .zmedia { touch-action: pan-y pinch-zoom; }
+  .zmedia > video { touch-action: pan-y; }  /* its pinch is ours (pinchzoom.js) */
   .cam .view { touch-action: pan-y; }  /* its pinch is ours (pinchzoom.js) */
   #zoom .zbar { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px;
     color: #fff; background: linear-gradient(rgba(0,0,0,.55), transparent); font-size: 13px; pointer-events: none; }
@@ -668,6 +712,10 @@
   #zoom .zbot .zctl button[hidden] { display: none; }
   #zoom .zctl .mdi { width: 20px; height: 20px; }
   #zoom .zctl input { flex: 1; min-width: 0; accent-color: var(--accent); cursor: pointer; }
+  #zoom .zctl input[hidden] { display: none; }
+  #zoom .zctl.tp { justify-self: start; padding-right: 4px; }  /* playing a camera: ▶, speed, ■ only (the period bar above seeks, the title says the time) */
+  #zoom .zctl.tp .zc-time { display: none; }
+  #zoom .zbot .zctl button.zc-speed { width: auto; min-width: 34px; padding: 0 8px; border-radius: 17px; font: inherit; font-size: 13px; color: inherit; font-variant-numeric: tabular-nums; }
   #zoom .zmedia > video { cursor: pointer; }
   #zoom .znote { min-width: 0; max-width: 50%; padding: 10px 12px; color: #fff; font-size: 13px; line-height: 1.45; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     text-shadow: 0 1px 2px rgba(0,0,0,.9), 0 0 8px rgba(0,0,0,.7); }  /* readable on any picture without a box */

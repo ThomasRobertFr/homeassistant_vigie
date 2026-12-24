@@ -1,4 +1,9 @@
-"""Camera privacy's steps (privacy.py runs them), without Home Assistant.
+"""Camera privacy's decisions and steps (privacy.py runs them), without Home Assistant.
+
+- Which cameras watch (`watch_situation`, `watches`): the alarm's situation (disarmed, night, away, vacation,
+  visit, triggered) against each camera's `privacy.watch_during`. Triggered wins, then a visit, then the mode; the
+  exit delay follows the mode being armed, the entry countdown the armed mode. House privacy off: every camera
+  watches. The engine asks for a new look (commands.Privacy) whenever the situation changes.
 
 - Opening (arming): a shutter already open is left alone, and its camera moves to its normal preset at once;
   a closed one (or one whose switch doesn't answer) opens, and the camera moves 5 s later (`open_steps`).
@@ -14,17 +19,58 @@ from __future__ import annotations
 from typing import AsyncContextManager, Awaitable, Callable, Iterable, Optional
 
 from .camcommand import send_with_tries
+from .const import ARMED_NIGHT, ARMED_VACATION, ARMING, DISARMED, PENDING, TRIGGERED
 
-__all__ = ["SHUTTER_WAIT", "open_steps", "move_preset"]
+__all__ = ["SHUTTER_WAIT", "open_steps", "move_preset", "watch_situation", "watches", "privacy_plan"]
+
+_VISIT_STATE = "armed_custom_bypass"  # the alarm panel shows a visit so
+
+
+def watch_situation(state: Optional[str], arm_mode: Optional[str], visitor: bool) -> str:
+    """The alarm's situation for the cameras' privacy (config.WATCH_SITUATIONS)."""
+    if state == TRIGGERED:
+        return "triggered"
+    if state in (None, DISARMED):
+        return "disarmed"
+    if visitor or state == _VISIT_STATE:
+        return "visit"
+    mode = arm_mode if state in (ARMING, PENDING) else state
+    return {ARMED_NIGHT: "night", ARMED_VACATION: "vacation"}.get(mode or "", "away")
+
+
+def watches(watch_during: Iterable[str], situation: str, house_privacy: bool) -> bool:
+    """A camera Vigie drives watches now (else it is private)."""
+    return not house_privacy or situation in watch_during
+
+
+def privacy_plan(cams: Iterable[tuple[str, Iterable[str], Optional[bool]]], prev: Optional[str], situation: str,
+                 house_privacy: bool, unknown: bool = True) -> tuple[list[str], list[str]]:
+    """The cameras Vigie drives to make private and to open: (close, open), their keys. `cams`: (key,
+    watch_during, private now: True, False or None when not known). A camera already as wanted is left alone,
+    except that at an arming (`prev` disarmed) one watching goes back to its normal preset. A camera whose
+    privacy isn't known is set as wanted, or left alone with `unknown` False (a restart: its switch may not be
+    there yet)."""
+    arming = prev == "disarmed" and situation != "disarmed"
+    close, open_ = [], []
+    for key, watch_during, now in cams:
+        if now is None and not unknown:
+            continue
+        if watches(watch_during, situation, house_privacy):
+            if now is not False or arming:
+                open_.append(key)
+        elif now is not True:
+            close.append(key)
+    return close, open_
 
 SHUTTER_WAIT = 5.0  # s: a shutter that just opened, before the camera can move
 
 
-def open_steps(switch_state: Optional[str], move: bool) -> tuple[bool, bool]:
+def open_steps(switch_state: Optional[str], move: bool, shutter: bool = True) -> tuple[bool, bool]:
     """Opening one camera: (turn its privacy switch off, wait SHUTTER_WAIT before the move). `switch_state`: the
-    switch's HA state; only "off" (open) is left alone. `move`: the camera goes to its normal preset."""
+    switch's HA state; only "off" (open) is left alone. `move`: the camera goes to its normal preset. `shutter`
+    False: a camera Vigie keeps private itself, nothing to wait for."""
     close = switch_state != "off"
-    return close, close and move
+    return close, close and move and shutter
 
 
 async def move_preset(preset: str, *, options: Callable[[], Iterable[str]], refresh: Callable[[], Awaitable[None]],

@@ -1,0 +1,279 @@
+"""Frigate's continuous footage: the rules, apart from Home Assistant (frigate.py runs them).
+
+A camera with `camera.frigate` is recorded all the time by a Frigate video recorder, read through Frigate's Home
+Assistant integration:
+- **Which Frigate camera** (`resolve`): `frigate.camera` names it; empty, it is the Frigate camera of the zone's `image`
+  entity, from that entity's `camera_name` and `client_id` attributes (Frigate's camera entities have them; while the
+  camera is down the entity is unavailable, without attributes: then from its registry entry, `camera_of`). The
+  Frigate instance is that entity's, else the only one there is.
+- **Frigate's API** (`clip_path`, `still_path`): a clip of any past span, and a still frame of any past second.
+  Frigate writes 10-s segments and serves only closed ones, so footage is complete only `SETTLE` s after the fact.
+- **An incident's copy** (`copy_windows`): Frigate deletes its footage after its own retention, often sooner than
+  an incident is kept. When an incident ends, Vigie copies each such camera's footage, from `frigate.before` before
+  its start to its end (at most `frigate.max`), in clips of `WINDOW` s, into `<storage.root>/footage/<incident>/`.
+  Each clip's file time is set to a moment inside the incident (`file_time`), so the purge keeps it with the
+  incident (core/retention.py's spans) and deletes it with it; Frigate's own files are never touched.
+- **Privacy** (`recording_action`): a private camera (its shutter closed, or kept private by Vigie) is not recorded:
+  Vigie turns its Frigate recording off while it is private and on again when it isn't (`frigate.pause_in_privacy`).
+- **Frigate's detections** (`frigate.events`, `review_event`): each ended review item of the camera becomes one of its
+  events, built as a camera's own recording is (mode and why `recording`, a trace: no LLM, kept
+  `retention.recordings`), with `source: frigate`, what Frigate saw (`label`) and Frigate's thumbnail copied under
+  `<storage.root>/frigate/<day>/` (Frigate deletes its own); the panel's ▶ plays its footage.
+- **Missing footage** (`footage_minutes`, `PauseLog`): how much of each minute Frigate recorded, for the cameras' health
+  (core/cam_metrics.py), measured `FOOTAGE_SETTLE` s after the fact (Frigate files its segments late) and kept by Vigie:
+  Frigate forgets its own. A gap of up to `FOOTAGE_JOIN` s between two segments is normal. A minute in which the camera's
+  Frigate recording was off (privacy, or by hand), or within `PAUSE_PAD` s of it, isn't measured: nothing is missing.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Iterable, Mapping, Optional, Sequence
+
+__all__ = ["FOOTAGE_CATCH_UP", "FOOTAGE_MARGIN", "FOOTAGE_SETTLE", "PauseLog", "camera_of", "footage_minutes", "footage_window",
+           "recordings_path", "segments", "FrigateRef", "REVIEW_BACKFILL", "SETTLE", "WINDOW", "new_reviews", "review_event", "thumb_file", "thumb_path", "clip_name", "clip_path", "copy_rooms", "copy_start", "copy_windows",
+           "file_time", "footage_dir", "recording_action", "recordings_suffix", "resolve", "still_path", "vod_path"]
+
+SETTLE = 30  # s after the end of a span before Frigate serves all of its footage (10-s segments, closed ones only)
+WINDOW = 300  # s of footage per copied clip (~6.5 MB in SD): a failed one is fetched again alone
+REVIEW_BACKFILL = 6 * 3600  # s: at startup, the review items this recent become events (older ones: missed)
+FOOTAGE_SETTLE = 600  # s before a minute's footage is measured: Frigate files its segments late (footage.js FOOT_RECENT)
+FOOTAGE_CATCH_UP = 6 * 3600  # s measured at most after Frigate didn't answer: well under its shortest retention (a day)
+FOOTAGE_JOIN = 3.0  # s between two segments that is no gap (footage.js FOOT_JOIN)
+FOOTAGE_MARGIN = 60  # s asked on each side of what is measured: a gap across its edge is seen whole
+PAUSE_PAD = 30  # s around a pause: Frigate drops the segment in progress, and starts again a little later
+PAUSE_MIN = 5  # s: a shorter pause isn't one (the switch reads off for an instant when Home Assistant restarts)
+
+
+@dataclass(frozen=True)
+class FrigateRef:
+    """A camera in Frigate: its Frigate instance (`client_id`, which the integration's URLs and websocket
+    commands take) and its Frigate name."""
+    instance: str
+    camera: str
+
+    def as_dict(self) -> dict:
+        return {"instance": self.instance, "camera": self.camera}
+
+
+def resolve(configured: Optional[str], image_attrs: Optional[Mapping[str, Any]],
+            instances: list[str]) -> tuple[Optional[FrigateRef], str]:
+    """The Frigate camera of a zone: (its FrigateRef, "") or (None, why). `configured`: `frigate.camera`;
+    `image_attrs`: the state attributes of the zone's `image` entity (None: no state); `instances`: the Frigate
+    instances (client ids) Home Assistant has."""
+    attrs = image_attrs or {}
+    own_name, own_instance = attrs.get("camera_name"), attrs.get("client_id")
+    if not instances:
+        return None, "no_frigate"
+    if configured:
+        if own_instance and str(own_instance) in instances:
+            return FrigateRef(str(own_instance), configured), ""
+        if len(instances) == 1:
+            return FrigateRef(instances[0], configured), ""
+        return None, "which_frigate"
+    if not own_name or not own_instance:
+        return None, "not_frigate"
+    if str(own_instance) not in instances:
+        return None, "no_frigate"
+    return FrigateRef(str(own_instance), str(own_name)), ""
+
+
+def camera_of(unique_id: str) -> Optional[str]:
+    """The Frigate name of a Frigate camera entity, from its `unique_id` (Frigate's integration: `<entry>:camera:<camera>`)."""
+    _entry, kind, name = (unique_id.split(":", 2) + ["", ""])[:3]
+    return name if kind == "camera" and name else None
+
+
+def clip_path(camera: str, start: float, end: float) -> str:
+    """Frigate's API path of a clip of continuous footage (an mp4 a plain <video> plays)."""
+    return f"api/{camera}/start/{start:.0f}/end/{end:.0f}/clip.mp4"
+
+
+def still_path(camera: str, t: float, height: Optional[int] = None) -> str:
+    """Frigate's API path of the frame its footage has at second `t` (decoded on demand: ~0.1-0.2 s)."""
+    return f"api/{camera}/recordings/{t:.0f}/snapshot.jpg" + (f"?height={int(height)}" if height else "")
+
+
+def vod_path(camera: str, start: float, end: float) -> str:
+    """The path (after Frigate's integration's `/api/frigate/<instance>/`, or Frigate's own root) of the HLS
+    playlist of a camera's footage from `start` to `end`: its 10-s segments, gaps skipped."""
+    return f"vod/{camera}/start/{start:.0f}/end/{end:.0f}/master.m3u8"
+
+
+def copy_windows(start: float, end: float, before: float, most: float, window: float = WINDOW) -> list[tuple[int, int]]:
+    """An incident from `start` to `end`: the spans of footage to copy, [(s, e)] in whole seconds, from `before`
+    before its start, at most `most` s in all, by `window`."""
+    t0 = int(start - before)
+    t1 = int(min(end, t0 + most) + 0.999)
+    out = []
+    s = t0
+    while s < t1:
+        e = min(s + int(window), t1)
+        out.append((s, e))
+        s = e
+    return out
+
+
+def copy_rooms(copying: list[str], captured: set[str], test: bool) -> list[str]:
+    """The cameras whose footage an ended incident copies, of those with `frigate.copy` (`copying`): all of them for a
+    real incident, captured or not; for a test capture, only those it captured."""
+    return [r for r in copying if not test or r in captured]
+
+
+def copy_start(from_folder: Optional[float], capture_started: float) -> float:
+    """When the copied footage of an incident starts (before `frigate.before`): the incident's start, from its
+    folder's name; after a restart during the alarm the capture restarted later, while Frigate kept recording."""
+    return min(from_folder, capture_started) if from_folder is not None else capture_started
+
+
+def footage_dir(root: str, incident: str) -> str:
+    """The folder of an incident's copied footage (under storage.root: Vigie's retention)."""
+    return f"{root.rstrip('/')}/footage/{incident}"
+
+
+def clip_name(room: str, start: float, tz: Any = None) -> str:
+    """A copied clip's file name: the zone and the local time it starts (sorts in time)."""
+    return f"{room}_{time.strftime('%Y%m%d_%H%M%S', _local(start, tz))}.mp4"
+
+
+def file_time(s: float, e: float, incident_start: float, incident_end: float) -> float:
+    """The time given to a copied clip's file: its middle, held inside the incident, so the purge sees it as the
+    incident's (core/retention.py, by file time)."""
+    return min(max((s + e) / 2, incident_start), incident_end)
+
+
+def _local(t: float, tz: Any) -> time.struct_time:
+    if tz is None:
+        return time.localtime(t)
+    return datetime.fromtimestamp(t, tz).timetuple()
+
+
+def new_reviews(items: Any, seen: set, now: float, since: float) -> list[dict]:
+    """Frigate's review items (`api/review`'s answer) that become events now: ended, not seen, started after
+    `since`; oldest first."""
+    out = []
+    for it in items if isinstance(items, list) else ():
+        if not isinstance(it, dict) or not it.get("id") or it["id"] in seen or it.get("end_time") is None:
+            continue
+        try:
+            t0 = float(it["start_time"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if since <= t0 <= now:
+            out.append(it)
+    return sorted(out, key=lambda it: float(it["start_time"]))
+
+
+def thumb_path(item: dict) -> Optional[str]:
+    """The Frigate path (from its root) of a review item's thumbnail: `thumb_path` is where it sits on Frigate's
+    disk (…/clips/review/thumb-<camera>-<id>.webp); Frigate serves its `clips/` folder."""
+    p = str(item.get("thumb_path") or "")
+    i = p.find("/clips/")
+    return p[i + 1:] if i >= 0 and ".." not in p.split("/") else None
+
+
+def thumb_file(root: str, room: str, item: dict, tz: Any = None) -> str:
+    """Where Vigie keeps a review item's thumbnail: `<root>/frigate/<day>/<zone>_<HHMMSS>_<id>.webp`."""
+    t = float(item["start_time"])
+    day = time.strftime("%Y-%m-%d", _local(t, tz))
+    safe = "".join(ch for ch in str(item["id"]) if ch.isalnum() or ch in "-.")[:40]
+    return f"{root.rstrip('/')}/frigate/{day}/{room}_{time.strftime('%H%M%S', _local(t, tz))}_{safe}.webp"
+
+
+def review_event(item: dict, thumb: Optional[str], status: str) -> dict:
+    """A review item -> a camera event (a camera's own recording's shape: journal, retention and report treat it so)."""
+    data = item.get("data") or {}
+    labels = [*dict.fromkeys([*(data.get("objects") or ()), *(data.get("sub_labels") or ()), *(data.get("audio") or ())])]
+    t0, t1 = float(item["start_time"]), float(item.get("end_time") or item["start_time"])
+    return {"t": t0, "done": t1, "end": t1, "mode": "recording", "why": "recording", "status": status,
+            "source": "frigate", "frigate_id": str(item["id"]), "severity": str(item.get("severity") or ""),
+            "label": ", ".join(str(x).replace("_", " ") for x in labels), "zones": list(data.get("zones") or ()),
+            "frames": [thumb] if thumb else [], "video": None, "files": [thumb] if thumb else []}
+
+
+def recordings_suffix(camera: str) -> str:
+    """The end of the `unique_id` of a Frigate camera's "recordings" switch (Frigate's integration: `<entry>:switch:<camera>_recordings`)."""
+    return f":switch:{camera}_recordings"
+
+
+def recording_action(privacy: Optional[str], recordings: Optional[str]) -> Optional[str]:
+    """What to do to a Frigate camera's recordings switch so that it follows its privacy shutter: "turn_off" while the
+    shutter is closed (`privacy` "on"), "turn_on" while it is open ("off"); None when it already does, or when either
+    state isn't known (unavailable, unknown, missing): then nothing changes, and a recording is never cut on a doubt."""
+    if privacy not in ("on", "off") or recordings not in ("on", "off"):
+        return None
+    want = "off" if privacy == "on" else "on"
+    return None if recordings == want else f"turn_{want}"
+
+
+# ---------------------------------------------------------------------------- missing footage (the cameras' health)
+Span = tuple[float, float]
+
+
+def recordings_path(camera: str, after: float, before: float) -> str:
+    """Frigate's API path of the segments a camera has between two times."""
+    return f"api/{camera}/recordings?after={after:.0f}&before={before:.0f}"
+
+
+def segments(answer: Any) -> Optional[list[Span]]:
+    """`recordings_path`'s answer as (start, end) spans; None when it isn't a list of segments (not an answer: an empty
+    list is one, and means nothing was recorded)."""
+    if not isinstance(answer, list):
+        return None
+    try:
+        return [(float(s["start_time"]), float(s["end_time"])) for s in answer]
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def footage_window(cursor: float, now: float) -> Optional[tuple[int, int]]:
+    """The whole minutes to measure now, [t0, t1): from `cursor` (the first not measured yet) to `FOOTAGE_SETTLE` s ago,
+    the oldest beyond `FOOTAGE_CATCH_UP` given up. None: none yet."""
+    t1 = int((now - FOOTAGE_SETTLE) // 60 * 60)
+    t0 = max(int(-(-cursor // 60) * 60), t1 - FOOTAGE_CATCH_UP)
+    return (t0, t1) if t0 < t1 else None
+
+
+def footage_minutes(segs: Iterable[Span], t0: int, t1: int, paused: Sequence[Span] = ()) -> dict[int, list[int]]:
+    """{minute: [s recorded, s missing]} of the minutes of [t0, t1), from the segments of that span and
+    `FOOTAGE_MARGIN` s on each side; the minutes near a pause are left out."""
+    gaps: list[Span] = []
+    at = float(t0 - FOOTAGE_MARGIN)
+    for a, b in [*sorted(segs), (float(t1 + FOOTAGE_MARGIN),) * 2]:
+        if a - at > FOOTAGE_JOIN:
+            gaps.append((at, a))
+        at = max(at, b)
+    out = {}
+    for m in range(t0, t1, 60):
+        if any(a - PAUSE_PAD < m + 60 and b + PAUSE_PAD > m for a, b in paused):
+            continue
+        missing = round(sum(max(0.0, min(b, m + 60) - max(a, m)) for a, b in gaps))
+        out[m] = [60 - missing, missing]
+    return out
+
+
+class PauseLog:
+    """When a camera's Frigate recording was off, from its recordings switch's states."""
+
+    def __init__(self) -> None:
+        self._off: Optional[float] = None  # off since
+        self._spans: list[Span] = []
+
+    def state(self, state: Optional[str], since: float) -> None:
+        """The switch reads `state` since `since`. Neither on nor off (unavailable: Frigate or MQTT away): as before."""
+        if state == "off" and self._off is None:
+            self._off = since
+        elif state == "on" and self._off is not None:
+            if since - self._off >= PAUSE_MIN:
+                self._spans.append((self._off, since))
+            self._off = None
+
+    def spans(self, now: float) -> list[Span]:
+        """The pauses, the one going on up to `now`."""
+        return [*self._spans, (self._off, now)] if self._off is not None else list(self._spans)
+
+    def forget(self, before: float) -> None:
+        """Drops the pauses that ended before `before`."""
+        self._spans = [s for s in self._spans if s[1] >= before]

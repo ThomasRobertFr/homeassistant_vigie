@@ -25,10 +25,6 @@
     <button id="tl-period" data-tipid="tl-period" data-tip="Pin timeline" aria-label="Pin timeline"><span data-ic="timeline-clock-outline"></span></button>
     <button id="tl-sync" data-tipid="tl-sync" data-tip="Keep cursors in sync" aria-label="Keep cursors in sync"><span data-ic="format-horizontal-align-center"></span></button>
   </span>
-  <span id="tl-pbh" class="rng main-only">  <!-- play -->
-    <button id="tl-play" data-tipid="tl-play" data-tip="Play over capture" aria-label="Play over capture"><span data-ic="play"></span></button>
-    <button id="tl-speed" data-tipid="tl-speed"></button>
-  </span>
   <span id="tl-img" class="rng main-only">  <!-- the images: what the arrows step through, HD -->
     <button id="tl-step"></button>
     <button id="hd-only" data-tipid="hd-only" data-tip="Only HD images" aria-label="Only HD images">HD</button>
@@ -93,7 +89,7 @@
     <label class="tg-row"><span class="tg-ic"><span data-ic="bullhorn"></span></span>
       <span class="tg-t" data-tip="The alarm sound the camera speakers play when the alarm goes off (their own sirens play only ~1 s). Off: the quiet version, for tests. Applies from the next play."><b>Loud camera alarm sound</b><span class="muted small">Off: a quiet version on the camera speakers, for tests</span></span><input type="checkbox" class="switch" id="h-camera-loud"></label>
     <label class="tg-row"><span class="tg-ic"><span data-ic="eye-off-outline"></span></span>
-      <span class="tg-t" data-tip="On: every camera goes private at each disarm, and at once while disarmed; off, they open at once while disarmed. Arming always opens them. Visitor mode doesn't touch it. Same as switch.vigie_privacy."><b>House privacy</b><span class="muted small">Camera shutters closed while disarmed, for guests</span></span><input type="checkbox" class="switch" id="h-privacy"></label>
+      <span class="tg-t" data-tip="On (the default): each camera watches only in the situations of its privacy's watch_during (by default armed and alarms; not at night where someone sleeps) and is private the rest of the time: Vigie takes and shows no image of it, Frigate doesn't record it. Off: every camera watches all the time, so they keep capturing while you're home. Visitor mode doesn't touch it. Same as switch.vigie_privacy."><b>House privacy</b><span class="muted small">Cameras private while you're home; off: they keep capturing</span></span><input type="checkbox" class="switch" id="h-privacy"></label>
     <div class="tg-row"><span class="tg-ic"><span data-ic="volume-off"></span></span>
       <span class="tg-t" data-tip="The alarm still goes off: Vigie records, checks, summarises and notifies you, but says nothing, sounds nothing and leaves lights, blinds and LEDs alone. Not the same as Sounds off (the sirens alone). A timed one never ends while the alarm is going off (+10 min each time)."><b>Silent alarm</b> <span id="h-silent-until" class="small"></span><span class="muted small">Goes off, records and notifies, without a sound</span></span>
       <span class="tg-for"><button data-silent="60">1 h</button><button data-silent="120">2 h</button><button data-silent="180">3 h</button></span>
@@ -217,6 +213,7 @@
   <button class="zpzreset" id="zoom-pzreset" title="Whole picture" hidden><span data-ic="magnify-minus-outline"></span> ×1</button></div><video id="zoom-vid" playsinline hidden></video><div class="zgone" id="zoom-gone" hidden></div>
   <div class="zbot"><div class="zctl" id="zoom-ctl" hidden><button id="zc-play" aria-label="Play / pause"><span data-ic="play"></span></button>
     <span class="zc-time" id="zc-time">0:00 / 0:00</span><input type="range" id="zc-seek" min="0" max="1000" value="0" aria-label="Position">
+    <button id="zc-speed" class="zc-speed" aria-label="Speed" hidden></button><button id="zc-stop" aria-label="Stop" hidden><span data-ic="stop"></span></button>
     <button id="zc-mute" aria-label="Sound on / off"><span data-ic="volume-high"></span></button>
     <button id="zc-full" aria-label="Full screen"><span data-ic="fullscreen"></span></button></div><div class="znote" id="zoom-note"></div><div class="zthumbs" id="zoom-thumbs"></div></div>
   <div class="zbar"><span id="zoom-cap" class="zpills"></span><span style="flex:1"></span>
@@ -232,6 +229,8 @@
 <!-- include js/cards.js -->
 <!-- include js/live.js -->
 <!-- include js/timeline.js -->
+  <!-- include js/footage.js -->
+<!-- include js/stream.js -->
 <!-- include js/playback.js -->
 <!-- include js/period_bar.js -->
 <!-- include js/journal.js -->

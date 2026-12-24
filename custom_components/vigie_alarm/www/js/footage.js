@@ -1,0 +1,229 @@
+// ---- Frigate's footage (zones.<key>.camera.frigate; the camera's `frigate`: {instance, camera} in vigie_alarm/state).
+// Where Frigate has footage (timeline.js recGaps draws it with the capture: hatched where neither, amber where it
+// is missing although captured), read by the page from Frigate's integration (frigate/recordings/get) for the
+// timelines' window, on demand: Vigie keeps nothing. Each camera's 10-s segments are merged into spans; what was read is kept (`got`), except the
+// newest FOOT_RECENT s, read again every minute (Frigate files its segments late). At most FOOT_MAX s of a window are read (the latest), by requests of FOOT_CHUNK s, one camera at a time.
+// Stills: a moment picked on a timeline shows Vigie's capture image of it (within capture.every / 2) or, when there
+// is none, Frigate's frame at that second (vigie_alarm/frigate_still: a signed URL, fetched from Frigate by Vigie).
+// One request in flight per camera; a newer moment replaces the one waiting, never a burst (Frigate decodes each).
+const FOOT_MAX = 48 * 3600, FOOT_CHUNK = 6 * 3600, FOOT_LIVE = 60e3, FOOT_RECENT = 600, FOOT_JOIN = 3;
+const FOOT = { busy: false, by: {} };  // by: room -> {key, spans: [[a, b]], got: [[a, b]] read for good, seen: read at least once, at: ms of the last recent read}
+const frigateCams = () => (S?.cameras || []).filter((c) => c.frigate);
+
+function spanMerge(L, gap = FOOT_JOIN) {  // [[a, b]] sorted and joined where they touch (within `gap` s)
+  const out = [];
+  for (const [a, b] of [...L].sort((x, y) => x[0] - y[0])) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1] + gap) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+function spanMissing(got, t0, t1) {  // the parts of [t0, t1] not in `got`
+  const out = [];
+  let at = t0;
+  for (const [a, b] of got) {
+    if (b <= at) continue;
+    if (a >= t1) break;
+    if (a > at) out.push([at, a]);
+    at = Math.max(at, b);
+  }
+  if (at < t1) out.push([at, t1]);
+  return out.filter(([a, b]) => b - a >= 1);
+}
+function footState(c) {
+  const key = `${c.frigate.instance}/${c.frigate.camera}`;
+  let F = FOOT.by[c.room];
+  if (!F || F.key !== key) F = FOOT.by[c.room] = { key, spans: [], got: [], seen: [], at: 0 };
+  return F;
+}
+async function footRead(c, a, b) {  // Frigate's segments of [a, b] -> spans
+  const r = await ws({ type: "frigate/recordings/get", instance_id: c.frigate.instance, camera: c.frigate.camera,
+                       after: Math.floor(a), before: Math.ceil(b) });
+  const segs = typeof r === "string" ? JSON.parse(r) : r || [];
+  return segs.map((s) => [s.start_time, s.end_time]).filter(([x, y]) => y > x);
+}
+function ensureFootage() {
+  const cams = frigateCams();
+  if (!cams.length || FOOT.busy) return;
+  const [w0, w1] = tlRange(), now = nowS(), t1 = Math.min(w1, now), t0 = Math.max(w0, t1 - FOOT_MAX);
+  // The newest FOOT_RECENT s are never kept as read: Frigate files its segments late, so they are read again once a
+  // minute (`at`), and only then; else the moving end would always be missing and the first camera read again and again.
+  const edge = Math.max(t0, Math.min(t1, now - FOOT_RECENT));
+  for (const c of cams) {
+    const F = footState(c);
+    let todo = spanMissing(F.got, t0, edge), recent = null;
+    if (t1 > edge && Date.now() - F.at > FOOT_LIVE) {
+      recent = [edge, t1];
+      todo = spanMerge([...todo, recent], 0);
+      F.at = Date.now();
+    }
+    if (!todo.length) continue;
+    const [a, b] = todo[todo.length - 1], s = Math.max(a, b - FOOT_CHUNK);  // the latest part first
+    const keep = Math.min(b, edge);  // what stays read: not the recent part
+    FOOT.busy = true;
+    footRead(c, s, b)
+      .then((L) => {
+        if (recent) F.spans = spanSub(F.spans, [[Math.max(s, edge), b]], -Infinity, Infinity);  // read again: what it says now
+        F.spans = spanMerge([...F.spans, ...L]);
+        if (keep > s) F.got = spanMerge([...F.got, [s, keep]], 0);
+        F.seen = spanMerge([...F.seen, [s, b]], 0);
+        renderCams();
+      })
+      .catch(() => { if (keep > s) F.got = spanMerge([...F.got, [s, keep]], 0); F.seen = spanMerge([...F.seen, [s, b]], 0); })  // not answering: not asked again for this part
+      .finally(() => { FOOT.busy = false; setTimeout(ensureFootage, 50); });
+    return;  // one request at a time, the others follow
+  }
+}
+const hasFootage = (room, t) => (FOOT.by[room]?.spans || []).some(([a, b]) => t >= a - 1 && t <= b + 1);
+const footMaybe = (room, t) => hasFootage(room, t)  // footage there, or not read yet
+  || !(FOOT.by[room]?.seen || []).some(([a, b]) => t >= a && t <= b);
+
+// ---- Stills: {room: {want: the second asked, url, t: the second of `url`, busy}}
+const STILL = {};
+function frigateStillNow(room, at) {
+  // Frigate's frame of `room` at second `at`: its signed URL if known, else "" (asked, the cards redrawn when it comes).
+  const t = Math.round(at), st = STILL[room] || (STILL[room] = { want: 0, url: "", t: 0, busy: false, failed: 0 });
+  if (st.t === t && st.url) return st.url;
+  st.want = t;
+  if (!st.busy && !(st.failed === t)) stillFetch(room, st);
+  return "";
+}
+const frigateStillFailed = (room, at) => STILL[room]?.failed === Math.round(at);  // Frigate has no frame there
+function stillFetch(room, st) {
+  const t = st.want;
+  st.busy = true;
+  ws({ type: "vigie_alarm/frigate_still", room, t })
+    .then((r) => new Promise((ok) => {  // loaded before it is shown: no blank between two stills
+      if (!r?.url) return ok(null);
+      const im = new Image();
+      im.onload = () => ok(r.url); im.onerror = () => ok(null); im.src = r.url;
+    }))
+    .then((url) => { if (url) Object.assign(st, { url, t }); else st.failed = t; })
+    .catch(() => { st.failed = t; })
+    .finally(() => {
+      st.busy = false;
+      if (st.want !== t && st.failed !== st.want) stillFetch(room, st);  // a newer moment waited: it now
+      scheduleCams();
+    });
+}
+
+// ---- The footage's videos, played by playback.js (its clock): one <video> per camera, fed by hls.js (www/vendor/,
+// loaded on the first play, served beside the page) from Frigate's HLS playlist of [a moment, the end of the timelines'
+// window] (at most VOD_MAX s; vigie_alarm/frigate_vod), its requests carrying the token of the connection the page
+// borrows. The playlist skips the gaps in the footage, so the video's time isn't the clock's: the footage's spans map
+// one to the other (vodClock, vodTime). The video sits in its card over the still (footAttach), or in the viewer while
+// the viewer follows that camera (viewer.js zoomHost: `hosted`). Nothing is fetched before ▶.
+const VOD_MAX = 6 * 3600, VID_WAIT = 8000;
+const FV = {};  // room -> {video, hls, s, e, pieces, ready, waiting, since: ms it started waiting, bad: [a, b] that failed, poster, hosted, tok}
+let hlsP = null;
+function loadHls() {
+  if (window.Hls) return Promise.resolve(window.Hls);
+  return hlsP || (hlsP = new Promise((ok, ko) => {
+    const el = document.createElement("script");
+    el.src = "vigie_panel_hls.js";  // beside the page (const.py HLS_URL)
+    el.onload = () => (window.Hls ? ok(window.Hls) : ko(new Error("hls.js didn't load")));
+    el.onerror = () => { hlsP = null; ko(new Error("hls.js didn't load")); };
+    document.head.append(el);
+  }));
+}
+async function haAuth() {  // the frontend's auth of the connection the page borrows (none in the demo)
+  try { const hc = await window.parent.hassConnection; return hc?.auth || null; } catch (_) { return null; }
+}
+function vodPieces(room, s, e) {  // the footage the playlist holds, in order: the spans of [s, e]
+  return (FOOT.by[room]?.spans || []).filter(([a, b]) => b > s && a < e).map(([a, b]) => [Math.max(a, s), Math.min(b, e)]);
+}
+function vodClock(F, vt) {  // the video's time -> the clock's
+  let left = vt;
+  for (const [a, b] of F.pieces) { if (left <= b - a) return a + left; left -= b - a; }
+  return F.pieces.length ? F.pieces[F.pieces.length - 1][1] : F.s + vt;
+}
+function vodTime(F, t) {  // the clock's -> the video's (a moment in a gap: where the footage goes on)
+  let vt = 0;
+  for (const [a, b] of F.pieces) { if (t < a) return vt; if (t <= b) return vt + t - a; vt += b - a; }
+  return vt;
+}
+function vidOf(room) {  // the camera's video element (made once)
+  let F = FV[room];
+  if (F) return F;
+  const video = document.createElement("video");
+  video.className = "fvid"; video.playsInline = true; video.preload = "auto"; video.muted = true;
+  F = FV[room] = { video, hls: null, s: null, e: 0, pieces: [], ready: false, waiting: false, since: 0, bad: null, poster: "", hosted: false, tok: 0 };
+  video.addEventListener("playing", () => { F.ready = true; F.waiting = false; });
+  video.addEventListener("waiting", () => { if (!F.waiting) { F.waiting = true; F.since = Date.now(); } });
+  video.addEventListener("canplay", () => { F.waiting = false; });
+  return F;
+}
+async function vidLoad(room, at) {  // its footage from `at` (a new playlist)
+  const F = vidOf(room), s = Math.floor(at), e = Math.max(s + 60, Math.min(s + VOD_MAX, tlRange()[1], nowS() - 15)), tok = ++F.tok;
+  try { F.hls?.destroy(); } catch (_) {}
+  Object.assign(F, { hls: null, s, e, pieces: vodPieces(room, s, e), ready: false, waiting: true, since: Date.now() });
+  if (!F.poster) F.poster = document.querySelector(`.cam[data-room="${room}"] .view > img`)?.getAttribute("src") || "";
+  const fail = () => { if (F.tok === tok) { F.bad = [s, e]; F.waiting = false; } };  // that stretch plays from the capture
+  try {
+    const [Hls, r, auth] = await Promise.all([loadHls(), ws({ type: "vigie_alarm/frigate_vod", room, start: s, end: e }), haAuth()]);
+    if (F.tok !== tok) return;
+    if (!r?.url || !Hls.isSupported()) return fail();
+    if (auth?.expired) await auth.refreshAccessToken();
+    clearInterval(F.refresh);
+    F.refresh = setInterval(() => { if (auth?.expired) auth.refreshAccessToken().catch(() => {}); }, 60e3);
+    F.hls = new Hls({ maxBufferLength: 30 * Math.max(1, PLAY.speed), backBufferLength: 30,
+                      xhrSetup: (xhr) => { if (auth?.accessToken) xhr.setRequestHeader("Authorization", `Bearer ${auth.accessToken}`); } });
+    F.hls.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal) fail(); });
+    F.hls.loadSource(r.url);
+    F.hls.attachMedia(F.video);
+  } catch (_) { fail(); }
+}
+const vidBad = (room, t) => { const b = FV[room]?.bad; return !!b && t >= b[0] && t <= b[1]; };
+function vidHolding(room) {  // its video is loading or buffering: the clock waits (VID_WAIT at most, then it plays from the capture)
+  const F = FV[room];
+  if (!F || !(F.waiting || !F.ready)) return false;
+  if (Date.now() - F.since < VID_WAIT) return true;
+  F.bad = [F.s ?? PLAY.at, F.e]; F.waiting = false;
+  return false;
+}
+function vidDrop(room) {
+  const F = FV[room];
+  if (!F) return;
+  delete FV[room];
+  F.tok++; clearInterval(F.refresh);
+  try { F.hls?.destroy(); } catch (_) {}
+  F.video.remove();
+}
+function footAttach() {  // after the cards are drawn: each video back in its card, just above the still (same task: it doesn't pause)
+  for (const [room, F] of Object.entries(FV)) {
+    if (F.hosted) continue;
+    const box = document.querySelector(`.cam[data-room="${room}"] .view`);
+    const under = box?.querySelector(":scope > img, :scope > .noimg");
+    if (box && (F.video.parentNode !== box || F.video.previousElementSibling !== under)) {
+      if (under) under.after(F.video); else box.prepend(F.video);
+    }
+  }
+  playPaint();
+}
+const FOOT_STEP = 10;  // the viewer's ← → on Frigate's frames (viewer.js)
+
+// ---- Dragging along a card's timeline (Frigate cameras and captured ones): the moment under the pointer, as a click
+// would show it, at most every DRAG_EVERY ms (a Frigate frame: one request in flight, the newest waiting).
+const DRAG_EVERY = 120;
+let tlDrag = null;
+document.addEventListener("pointerdown", (ev) => {
+  const tl = !ev.target.closest(".m, .mk") && ev.target.closest?.(".cam .tl[data-room]");
+  tlDrag = tl && ev.button === 0 ? { room: tl.dataset.room, x: ev.clientX, at: 0, moved: false } : null;
+});
+document.addEventListener("pointermove", (ev) => {
+  if (!tlDrag || !(ev.buttons & 1) || Math.abs(ev.clientX - tlDrag.x) < 4 && !tlDrag.moved) return;
+  tlDrag.moved = true;
+  if (Date.now() - tlDrag.at < DRAG_EVERY) return;
+  const tl = document.querySelector(`.cam[data-room="${tlDrag.room}"] .tl[data-room]`);  // the timeline may have been redrawn
+  if (!tl) return;
+  tlDrag.at = Date.now();
+  capGoto(tlDrag.room, Math.min(tlAt(tl, ev.clientX), nowS()));
+});
+document.addEventListener("pointerup", () => { tlDrag = null; });
+
+// ---- An incident opened (journal.js openSpan): each camera recorded by Frigate shows its start on its card (its
+// capture image or Frigate's frame), its ▶ playing the incident from there.
+function footIncident(t0) {
+  for (const c of frigateCams()) capShow(c.room, Math.min(t0, nowS()));
+}

@@ -1,4 +1,6 @@
-// ---- Zoom into a picture: the viewer's (#zoom-pz holds #zoom-img) and each camera card's (.cam .view > img).
+// ---- Zoom into a picture: the viewer's (#zoom-pz holds #zoom-img), the viewer's video (#zoom-vid: Frigate's footage,
+// a clip; its own zoom, back to the whole picture with each new footage) and each camera card's (.cam .view > img, and
+// its playing footage, video.fvid, zoomed with it).
 // Pinch with two fingers, drag with one finger while zoomed; with a mouse, ctrl + wheel (a trackpad's pinch) and a
 // drag. The viewer also zooms ×2.5 where double-tapped (again: back to the whole picture), or double-clicked; a card
 // doesn't: its tap opens the viewer. A ×N button over the picture goes back to the whole picture.
@@ -10,24 +12,31 @@
 // zoom's height (the picture's height × the zoom), at most the screen below it, and shrinks back with the zoom. Never
 // during a gesture: the picture stays under the fingers. A card keeps its size.
 //
-// A target T: {box, img, st, viewer}; st = {s, x, y}: the scale and translation (px, transform-origin 0 0) of the img
-// at the box's top left. The viewer's st is PZ (with key: what it zooms); a card's is PZC[room].
+// A target T: {box, img, els, st, viewer}; st = {s, x, y}: the scale and translation (px, transform-origin 0 0) of the
+// img (what is measured: an <img> or a <video>) at the box's top left, given to each of els. The viewer's st is PZ
+// (with key: what it zooms), its video's PZV2; a card's is PZC[room].
 const PZ = { s: 1, x: 0, y: 0, key: null };
 const PZC = {};
 const PZ_MAX = 8, PZ_TAP = 2.5;
 const pzBox = $("zoom-pz"), pzImg = $("zoom-img"), pzBtn = $("zoom-pzreset");
 const PZV = { box: pzBox, img: pzImg, st: PZ, viewer: true };
+const pzVid = $("zoom-vid"), PZV2 = { box: pzVid.parentElement, img: pzVid, st: { s: 1, x: 0, y: 0 }, viewer: true, vid: true };
 const pzOn = (st = PZ) => st.s > 1.01;
 pzImg.draggable = false;  // a mouse drag pans, it doesn't carry the picture away
-function pzCardT(view) {  // a card's picture as a target (none while it shows no picture)
-  const img = view?.querySelector(":scope > img"), room = view?.closest(".cam")?.dataset.room;
-  if (!img || !room) return null;
-  img.draggable = false;
-  return { box: view, img, st: PZC[room] || (PZC[room] = { s: 1, x: 0, y: 0 }), viewer: false };
+function pzCardT(view) {  // a card's picture as a target (none while it shows no picture): its footage's video when on
+  const img = view?.querySelector(":scope > img"), vid = view?.querySelector(":scope > video.fvid, :scope > video.lvid.on");
+  const room = view?.closest(".cam")?.dataset.room;
+  if ((!img && !vid) || !room) return null;
+  if (img) img.draggable = false;
+  const els = [img, vid].filter(Boolean), on = vid?.classList.contains("on") ? vid : null;
+  return { box: view, img: on || img || vid, els, st: PZC[room] || (PZC[room] = { s: 1, x: 0, y: 0 }), viewer: false };
 }
 function pzTarget(el) {  // the zoomable picture under an element
   if (!el?.closest) return null;
   if (el.closest("#zoom-pz")) return PZV;
+  const zv = el.closest(".zmedia > video");  // the viewer's clip, or a camera's footage brought there (footage.js)
+  if (zv) { PZV2.img = zv; PZV2.els = [zv]; return PZV2; }
+  if (el.matches?.(".zpzreset") && el.parentElement === PZV2.box) return PZV2;
   const v = el.closest(".cam .view");
   return v ? pzCardT(v) : null;
 }
@@ -35,7 +44,7 @@ function pzZoomedAt(el) { const T = pzTarget(el); return !!T && pzOn(T.st); }  /
 function pzContent(T) {  // the box (w, h) and the picture's displayed rectangle at ×1 (object-fit: contain may leave
   // bands in the img, cover crops it)
   const w = T.box.clientWidth, h = T.box.clientHeight, iw = T.img.clientWidth, ih = T.img.clientHeight;
-  const nw = T.img.naturalWidth, nh = T.img.naturalHeight;
+  const nw = T.img.naturalWidth || T.img.videoWidth, nh = T.img.naturalHeight || T.img.videoHeight;
   if (!nw || !nh || !iw || !ih) return { w, h, ox: 0, oy: 0, cw: iw || w, ch: ih || h };
   const k = (getComputedStyle(T.img).objectFit === "cover" ? Math.max : Math.min)(iw / nw, ih / nh), cw = nw * k, ch = nh * k;
   return { w, h, ox: (iw - cw) / 2, oy: (ih - ch) / 2, cw, ch };
@@ -57,7 +66,7 @@ function pzGrow() {  // the viewer box's height for the zoom: grown when zoomed 
 }
 function pzButton(T) {  // the ×N button: the viewer's is in the page; a card's is made when needed (the card's markup
   // stays the same, so a zoom doesn't redraw it)
-  if (T.viewer) return pzBtn;
+  if (T.viewer && !T.vid) return pzBtn;
   let b = T.box.querySelector(":scope > .zpzreset");
   if (!b && pzOn(T.st)) {
     b = document.createElement("button");
@@ -70,10 +79,13 @@ function pzButton(T) {  // the ×N button: the viewer's is in the page; a card's
 function pzApply(T = PZV, anim = false) {
   const st = T.st, on = pzOn(st);
   if (!on) { st.s = 1; st.x = 0; st.y = 0; }
-  if (T.viewer && !pzPtrs.size) pzGrow();  // (not during a gesture)
+  if (T.viewer && !T.vid && !pzPtrs.size) pzGrow();  // (not during a gesture)
   if (on) pzClamp(T);
-  T.img.classList.toggle("pz-anim", anim); T.box.classList.toggle("pz-anim", anim);
-  T.img.style.transform = on ? `translate(${st.x}px, ${st.y}px) scale(${st.s})` : "";
+  T.box.classList.toggle("pz-anim", anim);
+  for (const el of T.els || [T.img]) {
+    el.classList.toggle("pz-anim", anim);
+    el.style.transform = on ? `translate(${st.x}px, ${st.y}px) scale(${st.s})` : "";
+  }
   T.box.classList.toggle("pzon", on);
   const b = pzButton(T);
   if (b) { b.hidden = !on; b.lastChild.textContent = ` ×${st.s < 9.95 ? st.s.toFixed(1) : Math.round(st.s)}`; }
@@ -86,6 +98,7 @@ function pzZoomAt(s, mx, my, anim = false, T = PZV) {  // to scale s, the point 
   pzApply(T, anim);
 }
 function pzReset(key = PZ.key, anim = false) { PZ.s = 1; PZ.key = key; pzApply(PZV, anim); }  // the viewer's
+function pzVidReset(el = pzVid) { PZV2.img = el; PZV2.els = [el]; PZV2.st.s = 1; pzApply(PZV2); }  // the viewer's video, each new clip or footage (viewer.js)
 function pzFollow(it) {  // viewer.js, each picture shown: the zoom stays on the same camera, else the whole picture
   const key = Z.room || it.src;
   if (key !== PZ.key) pzReset(key); else pzApply();
@@ -145,7 +158,7 @@ function pzEnd(ev) {
   const T = pzCur, at = pzPtrs.get(ev.pointerId), at0 = pzDown.get(ev.pointerId), g = pzG;
   pzPtrs.delete(ev.pointerId); pzDown.delete(ev.pointerId);
   if (g && (g.pinch || g.moved)) pzDragged = Date.now();
-  if (T.viewer && ev.type === "pointerup" && ev.pointerType !== "mouse" && !pzPtrs.size && !(g && (g.pinch || g.moved))
+  if (T === PZV && ev.type === "pointerup" && ev.pointerType !== "mouse" && !pzPtrs.size && !(g && (g.pinch || g.moved))
       && Math.hypot(at[0] - at0[0], at[1] - at0[1]) < 10) {  // a tap on the viewer's picture: the second one of a double-tap?
     const now = Date.now(), t = pzTap;
     if (t && now - t.t < 300 && Math.hypot(at[0] - t.x, at[1] - t.y) < 30) {
@@ -177,7 +190,7 @@ document.addEventListener("click", (ev) => {  // the ×N button; a drag isn't a 
   if (b) {
     ev.stopPropagation();
     const T = pzTarget(b);
-    if (T?.viewer) pzReset(PZ.key, true); else if (T) { T.st.s = 1; pzApply(T, true); }
+    if (T === PZV) pzReset(PZ.key, true); else if (T) { T.st.s = 1; pzApply(T, true); }
     return;
   }
   if (Date.now() - pzDragged < 400 && pzTarget(ev.target)) { ev.stopPropagation(); ev.preventDefault(); }
@@ -186,4 +199,4 @@ document.addEventListener("load", (ev) => {  // another picture (SD / HD, the ne
   const T = ev.target.tagName === "IMG" && pzTarget(ev.target);
   if (T && T.img === ev.target && pzOn(T.st)) pzApply(T);
 }, true);
-window.addEventListener("resize", () => { pzApply(); pzCards(); });
+window.addEventListener("resize", () => { pzApply(); pzApply(PZV2); pzCards(); });

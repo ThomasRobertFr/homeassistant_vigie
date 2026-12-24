@@ -368,6 +368,7 @@ function openSpan(sid, t0, toggle = false, scroll = true) {  // a span's card (o
   journalTab = "sessions"; selectedSession = sid; selectedSpan = t0;
   const live = i.t1 == null && s.ended == null, t1 = i.t1 ?? sessEnd(s), pad = Math.max(0, MIN_SPAN - (t1 - t0)) / 2;  // at least MIN_SPAN, around it
   setPeriod(t0 - pad, live ? nowS() : t1 + pad, { sid: null, live, render: false });
+  if (i.kind === "alarm") footIncident(t0);  // the cameras recorded by Frigate: on its start, ▶ to watch it (footage.js)
   $("sess-dlg-head").dataset.key = ""; $("sess-dlg-body").dataset.key = "";
   renderJournal(); renderCams(); load();
   if (scroll) requestAnimationFrame(() => $("sess-detail").scrollIntoView({ behavior: "smooth", block: "nearest" }));

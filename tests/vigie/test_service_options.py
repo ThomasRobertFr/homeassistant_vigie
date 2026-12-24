@@ -65,7 +65,8 @@ def test_describe_fills_the_selectors():
     assert d["test_sounds"]["fields"]["targets"]["selector"] == {"select": {"options": sound_targets(cfg), "multiple": True}}
     assert d["person_check"]["fields"]["room"]["selector"]["select"]["options"] == ["lounge", "yard"]
     assert d["person_check"]["fields"]["room"]["example"] == "lounge"
-    assert d["privacy"]["fields"]["rooms"]["selector"] == {"text": {}}  # no camera with privacy: free text
+    # every camera has privacy (no shutter: Vigie's own)
+    assert d["privacy"]["fields"]["rooms"]["selector"] == {"select": {"options": ["lounge", "yard"], "multiple": True}}
     assert d["mark_closed"]["fields"]["entity"]["selector"] == {
         "entity": {"include_entities": ["binary_sensor.front", "binary_sensor.skylight"]}}
     assert d["test_sounds"]["description"] == SERVICES["test_sounds"]["description"]  # kept

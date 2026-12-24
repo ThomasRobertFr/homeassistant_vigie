@@ -102,6 +102,7 @@ from .const import (
     UNKNOWN_STATES,
     VISIT_PREFIX,
 )
+from .privacy import watch_situation
 from .prompts import Verdict
 
 
@@ -524,9 +525,18 @@ class Engine:
         (nobody seen for a while, the Wi-Fi, a resident), armed at once, what is open bypassed."""
         if on == self.visitor:
             return []
-        if on:
-            return self._visit_start()
-        return self._visit_end(exit_delay)
+        before = self.watch_situation()
+        out = self._visit_start() if on else self._visit_end(exit_delay)
+        return [*self._privacy_from(before), *out]
+
+    def watch_situation(self) -> str:
+        """The alarm's situation for the cameras' privacy (core/privacy.py)."""
+        return watch_situation(self.state, self.arm_mode, self.visitor)
+
+    def _privacy_from(self, before: str) -> list[Command]:
+        """A new look at the cameras' privacy when the situation changed since `before`."""
+        now = self.watch_situation()
+        return [Privacy(now)] if self.cfg.privacy and now != before else []
 
     def _visit_start(self) -> list[Command]:
         now = self.clock()
@@ -1347,7 +1357,9 @@ class Engine:
             return []
         if old is None:  # the first state known (a test, a restart: restore_alarm calls resume itself)
             return self.resume(new, attrs)
+        before = self.watch_situation()
         out = self._alarm_reactions(old, new, attrs)
+        out = [*self._privacy_from(before), *out]  # the cameras first (an alarm: they open)
         ev = self._alarm_event(old, new, attrs)
         if ev is not None:
             self._emit(*ev)
@@ -1401,11 +1413,6 @@ class Engine:
             self.arm_mode = new
         out: list[Command] = []
 
-        # The cameras' privacy opens when arming starts (or arming without a delay), and at the end of an
-        # away exit delay.
-        if cfg.privacy and ((old == DISARMED and new in (ARMING, *ARMED_STATES))
-                            or (old == ARMING and new in AWAY_MODES)):
-            out.append(Privacy(on=False, away=(self.arm_mode if new == ARMING else new) in AWAY_MODES))
         out += self._arming_messages(old, new, attrs)
         if new != TRIGGERED:
             self.trigger_reason, self.trigger_zone = "", None
@@ -1477,8 +1484,6 @@ class Engine:
                    *self._cancel_incident(), *self._end_garden(),
                    *[CancelTimer(LOST_PREFIX + r) for r in self.cfg.cameras],
                    *[CancelTimer(SIREN_LOST_PREFIX + k) for k in self.cfg.sirens], CancelTimer(T_INTERNET)]
-            if cfg.privacy and old is not None:
-                out.append(Privacy(on=True))
             if was_alert and mode_away:
                 out += cfg.say("disarmed", [cfg.entry.zone], who=self.changed_by or "")
             if was_alert or mode_away:  # from away or vacation: who and how (after a countdown: in its place)

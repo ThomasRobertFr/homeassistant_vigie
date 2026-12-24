@@ -1,0 +1,443 @@
+"""Vigie runtime: Frigate's continuous footage (`zones.<key>.camera.frigate`), read through Frigate's integration.
+
+The rules are core/frigate.py's. Here:
+- `frigate_ref(room)`: the zone's Frigate camera (instance and name), from its configuration and its `image`
+  entity's attributes, found again at each call (Frigate's integration may load after Vigie, or reload).
+  `frigate_issues()` says why a zone has none, for the Overview tab.
+- `frigate_get(ref, path)`: a GET on Frigate itself, at its config entry's URL with its client's auth headers, as the
+  integration's own proxy does. Frigate's integration is a HACS one that Vigie doesn't import: its config entries
+  and `hass.data["frigate"]` are read as plain data, and any surprise gives None. Nothing here runs at setup, and
+  nothing can stop the alarm.
+- `copy_footage(...)`: when an incident ends (capture.py's `stop_capture`), `SETTLE` s later, each such camera's
+  footage of the incident, by clips of `WINDOW` s, into `<storage.root>/footage/<incident>/`, then to the
+  incident's Drive folder. A clip already there is skipped; a failed one is tried once more. Each file's time is
+  set inside the incident, so the purge keeps and deletes it with the incident (core/frigate.py). A restart during
+  the copy leaves it unfinished.
+- `frigate.pause_in_privacy`: a camera's Frigate recording is off while it is private and on while it isn't, whoever
+  made it private (it follows its privacy switch's state: its shutter's, or Vigie's own, switch.py); also checked
+  every PRIVACY_CHECK s and after startup. Frigate's recordings switch is found in the entity registry. A doubt (a state unavailable) changes
+  nothing, and a failure never delays the shutter or the alarm: it is logged and tried again.
+- `frigate.events`: every FRIGATE_EVENTS_POLL s, each such camera's ended review items (Frigate's `api/review`) become
+  its events (core/frigate.py's `review_event`), with Frigate's thumbnail copied under `<storage.root>/frigate/`;
+  those of the last REVIEW_BACKFILL s at startup. Like a camera's own recording, one this recent belongs to the arm
+  session in progress, and goes to the incident's Drive folder while an incident runs.
+- Missing footage: every FOOTAGE_POLL s, the segments each Frigate camera has of the minutes not measured yet (those over
+  for FOOTAGE_SETTLE s) are read, and what is missing goes to the cameras' health (health.py). While Frigate doesn't
+  answer, nothing is written and the minutes wait (at most FOOTAGE_CATCH_UP s of them), `footage_failing` says since when.
+  Measured from Vigie's start: before it, the pauses aren't known. Its recordings switch says when a camera is paused."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import time
+from datetime import timedelta
+from typing import Any, Optional
+
+import aiohttp
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
+from homeassistant.util import dt as dt_util
+
+from .base import VigieBase
+from .const import RECORDINGS_LIVE
+from .core import STATUS_TRACE
+from .core.cam_metrics import late_lines
+from .core.report import folder_start
+from .core.frigate import (
+    FOOTAGE_CATCH_UP,
+    FOOTAGE_MARGIN,
+    FOOTAGE_SETTLE,
+    REVIEW_BACKFILL,
+    SETTLE,
+    FrigateRef,
+    PauseLog,
+    camera_of,
+    footage_minutes,
+    footage_window,
+    new_reviews,
+    review_event,
+    thumb_file,
+    thumb_path,
+    clip_name,
+    clip_path,
+    copy_rooms,
+    copy_start,
+    copy_windows,
+    file_time,
+    footage_dir,
+    recording_action,
+    recordings_path,
+    recordings_suffix,
+    resolve,
+    segments,
+)
+
+_LOGGER = logging.getLogger(__package__)
+
+FRIGATE = "frigate"  # Frigate's integration's domain
+CLIP_TIMEOUT = 120  # s for one copied clip (5 min of SD footage: ~1-4 s on a LAN)
+FOOTAGE_POLL = 300  # s between two reads of what Frigate recorded (missing footage)
+FRIGATE_EVENTS_POLL = 60  # s between two looks at Frigate's review items (frigate.events)
+PRIVACY_CHECK = 300  # s between two looks at whether Frigate records what the shutters allow (frigate.pause_in_privacy)
+PRIVACY_TRIES = 3  # a recordings switch that doesn't answer: tried this many times, PRIVACY_RETRY s apart
+PRIVACY_RETRY = 5
+REVIEW_OVERLAP = 1800  # s looked back at each poll after the first: a review item ends at most this long after it starts
+
+
+def _instances(hass: Any) -> dict[str, tuple[str, Any, bool]]:
+    """Frigate's instances in Home Assistant: {client_id: (url, client, verify_ssl)}. Empty when Frigate's
+    integration isn't there or loaded."""
+    out: dict[str, tuple[str, Any, bool]] = {}
+    data = hass.data.get(FRIGATE)
+    if not isinstance(data, dict):
+        return out
+    for entry in hass.config_entries.async_entries(FRIGATE):
+        try:
+            loaded = data.get(entry.entry_id)
+            if not isinstance(loaded, dict):
+                continue
+            client, config = loaded.get("client"), loaded.get("config") or {}
+            instance = (config.get("mqtt") or {}).get("client_id")
+            url = entry.data.get("url")
+            if client is None or not instance or not url or not hasattr(client, "get_auth_headers"):
+                continue
+            out[str(instance)] = (str(url), client, bool(entry.data.get("validate_ssl", True)))
+        except (AttributeError, TypeError):
+            continue
+    return out
+
+
+class FrigateMixin(VigieBase):
+    def frigate_ref(self, room: str) -> Optional[FrigateRef]:
+        return self._frigate_resolve(room)[0]
+
+    def _frigate_resolve(self, room: str, cfg: Any = None) -> tuple[Optional[FrigateRef], str]:
+        cam = (cfg or self.cfg).cameras.get(room)
+        if cam is None or cam.frigate is None:
+            return None, ""
+        st = self.hass.states.get(cam.image)
+        attrs = dict(st.attributes) if st is not None else {}
+        if not attrs.get("camera_name"):  # the camera is down: its entity is unavailable, without attributes
+            attrs.update(self._frigate_registered(cam.image))
+        return resolve(cam.frigate.camera, attrs, list(_instances(self.hass)))
+
+    def _frigate_registered(self, entity: str) -> dict[str, str]:
+        """The `camera_name` and `client_id` of a Frigate camera entity, from its registry entry ({}: not Frigate's)."""
+        ent = er.async_get(self.hass).async_get(entity)
+        name = camera_of(ent.unique_id) if ent is not None and ent.platform == FRIGATE else None
+        if ent is None or name is None:
+            return {}
+        try:
+            return {"camera_name": name,
+                    "client_id": str(self.hass.data[FRIGATE][ent.config_entry_id]["config"]["mqtt"]["client_id"])}
+        except (KeyError, TypeError):  # its integration isn't loaded
+            return {}
+
+    def frigate_refs(self) -> dict[str, dict]:
+        """{room: {instance, camera}} of the zones whose Frigate camera is found (the panel's footage)."""
+        out = {}
+        for room in self.cfg.cameras:
+            ref = self.frigate_ref(room)
+            if ref is not None:
+                out[room] = ref.as_dict()
+        return out
+
+    def frigate_issues(self, cfg: Any = None) -> dict[str, str]:
+        """{room: why} of the zones with `frigate` whose Frigate camera isn't found (core/frigate.py's reasons).
+        `cfg`: another configuration than the running one (the saved one, waiting for a restart)."""
+        out = {}
+        for room, cam in (cfg or self.cfg).cameras.items():
+            if cam.frigate is not None:
+                ref, why = self._frigate_resolve(room, cfg)
+                if ref is None:
+                    out[room] = why
+        return out
+
+    async def frigate_get(self, ref: FrigateRef, path: str, timeout: float = 10) -> Optional[bytes]:
+        """GET `path` on Frigate itself (core/frigate.py's paths): its body, or None (no such instance, an error,
+        not a 200)."""
+        found = _instances(self.hass).get(ref.instance)
+        if found is None:
+            return None
+        url, client, verify = found
+        try:
+            headers = await client.get_auth_headers()
+            session = async_get_clientsession(self.hass, verify_ssl=verify)
+            async with session.get(f"{url.rstrip('/')}/{path}", headers=dict(headers or {}),
+                                   timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
+                if resp.status != 200:
+                    _LOGGER.debug("vigie_alarm: Frigate %s: HTTP %s", path, resp.status)
+                    return None
+                return await resp.read()
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as err:
+            _LOGGER.debug("vigie_alarm: Frigate %s: %s", path, err)
+            return None
+        except Exception as err:  # noqa: BLE001 - another integration's internals: never let it reach the alarm
+            _LOGGER.warning("vigie_alarm: Frigate %s: %s %s", path, type(err).__name__, err)
+            return None
+
+    def footage_after(self, inc: dict) -> None:
+        """An incident's capture ended: copy its cameras' Frigate footage, in the background. A real incident's
+        are all the cameras with `frigate.copy`, captured or not; a test's, those it captured. It starts at the
+        incident's start (its folder's name): after a restart during the alarm, the capture's `started` is the
+        restart's, while Frigate kept recording."""
+        copying = [r for r, c in self.cfg.cameras.items() if c.frigate is not None and c.frigate.copy]
+        rooms = copy_rooms(copying, set(inc["rooms"]), bool(inc["test"]))
+        if rooms:
+            start = copy_start(folder_start(inc["folder"]), inc["started"])
+            self._spawn(self.copy_footage(inc["folder"], start, time.time(), rooms), "footage copy")
+
+    async def copy_footage(self, folder: str, start: float, end: float, rooms: list[str]) -> None:
+        await asyncio.sleep(max(0.0, end + SETTLE - time.time()))  # Frigate serves only closed segments
+        tz = dt_util.get_default_time_zone()
+        out = footage_dir(self.cfg.storage.root, folder)
+        done: list[str] = []
+        parts, failed = [], 0
+        for room in rooms:
+            cam = self.cfg.cameras[room]
+            assert cam.frigate is not None
+            ref = self.frigate_ref(room)
+            if ref is None:
+                parts.append(f"{room}: no Frigate camera")
+                continue
+            n = size = 0
+            for s, e in copy_windows(start, end, cam.frigate.before, cam.frigate.max):
+                path = f"{out}/{clip_name(room, s, tz)}"
+                if await self.hass.async_add_executor_job(os.path.exists, path):
+                    done.append(path)
+                    continue
+                data = None
+                for _ in range(2):
+                    data = await self.frigate_get(ref, clip_path(ref.camera, s, e), timeout=CLIP_TIMEOUT)
+                    if data:
+                        break
+                if not data:
+                    failed += 1
+                    continue
+                await self.hass.async_add_executor_job(_write, path, data, file_time(s, e, start, end))
+                done.append(path)
+                n, size = n + 1, size + len(data)
+            parts.append(f"{room} {n} clip(s), {size / 1e6:.0f} MB")
+        await self._log(f"🎬 footage of {folder} copied: " + " · ".join(parts)
+                        + (f", ⚠️ {failed} clip(s) not available" if failed else ""), detail=False)
+        if done and self.drive is not None:
+            await self._ensure_in_folder(done, folder)
+
+
+class FrigateEventsMixin(VigieBase):
+    """frigate.events: Frigate's review items -> camera events (the module's docstring)."""
+
+    def _start_frigate_events(self) -> None:
+        rooms = [r for r, c in self.cfg.cameras.items() if c.frigate is not None and c.frigate.events]
+        if not rooms:
+            return
+        self._frigate_polled: dict[str, float] = {}
+
+        @callback
+        def _tick(_now: Any = None) -> None:
+            self._spawn(self._poll_reviews(rooms), "Frigate events")
+
+        self._unsubs.append(async_track_time_interval(self.hass, _tick, timedelta(seconds=FRIGATE_EVENTS_POLL)))
+        self._unsubs.append(async_call_later(self.hass, 30, _tick))  # soon after start (Frigate's integration loaded)
+
+    async def _poll_reviews(self, rooms: list[str]) -> None:
+        now = time.time()
+        for room in rooms:
+            ref = self.frigate_ref(room)
+            if ref is None:
+                continue
+            since = now - (REVIEW_OVERLAP if room in self._frigate_polled else REVIEW_BACKFILL)
+            body = await self.frigate_get(ref, f"api/review?cameras={ref.camera}&after={since:.0f}&limit=200")
+            if body is None:
+                continue
+            try:
+                items = json.loads(body)
+            except ValueError:
+                continue
+            self._frigate_polled[room] = now
+            seen = {ev.get("frigate_id") for ev in self.history.get(room, ()) if ev.get("source") == "frigate"}
+            for it in new_reviews(items, seen, now, since):
+                await self._record_review(room, ref, it, now)
+
+    async def _record_review(self, room: str, ref: FrigateRef, item: dict, now: float) -> None:
+        thumb = None
+        src = thumb_path(item)
+        if src:
+            data = await self.frigate_get(ref, src)
+            if data:
+                thumb = thumb_file(self.cfg.storage.root, room, item, dt_util.get_default_time_zone())
+                await self.hass.async_add_executor_job(_write, thumb, data, float(item["start_time"]))
+        ev = review_event(item, thumb, STATUS_TRACE)
+        live = now - ev["t"] <= RECORDINGS_LIVE
+        ev["alarm"] = self.engine.state if live else None
+        self._history_add(room, ev, record_session=live and self.sessions.active is not None)
+        if live and thumb and self.engine.capture:  # an incident runs: its evidence goes to the incident's folder
+            self._spawn(self._ensure_in_folder([thumb], self.engine.capture), "Drive upload")
+
+    # ------------------------------------------------------------------ privacy: no recording behind a closed shutter
+    def _frigate_recordings_entity(self, room: str) -> Optional[str]:
+        """The entity id of the zone's Frigate camera's recordings switch (Frigate's integration), from the entity registry."""
+        ref = self.frigate_ref(room)
+        if ref is None:
+            return None
+        suffix = recordings_suffix(ref.camera)
+        for ent in er.async_get(self.hass).entities.values():
+            if ent.platform == FRIGATE and ent.domain == "switch" and ent.disabled_by is None \
+                    and ent.unique_id.endswith(suffix):
+                return ent.entity_id
+        return None
+
+    def _start_frigate_privacy(self) -> None:
+        priv = {p.key: p.switch for p in self.cfg.privacy}
+        rooms = {r: priv[r] for r, c in self.cfg.cameras.items()
+                 if c.frigate is not None and c.frigate.pause_in_privacy and r in priv}
+        if not rooms:
+            return
+        self._frigate_privacy_rooms = rooms
+        self._frigate_privacy_failed: dict[str, str] = {}
+        by_switch = {sw: r for r, sw in rooms.items()}
+
+        @callback
+        def _switch_changed(event: Any) -> None:
+            room = by_switch.get(event.data.get("entity_id"))
+            if room is not None:
+                self._spawn(self._frigate_follow_privacy(room), f"Frigate privacy {room}")
+
+        @callback
+        def _check(_now: Any = None) -> None:
+            for room in rooms:
+                self._spawn(self._frigate_follow_privacy(room), f"Frigate privacy {room}")
+
+        self._unsubs.append(async_track_state_change_event(self.hass, list(rooms.values()), _switch_changed))
+        self._unsubs.append(async_track_time_interval(self.hass, _check, timedelta(seconds=PRIVACY_CHECK)))
+        self._unsubs.append(async_call_later(self.hass, 30, _check))  # Frigate's integration loaded; also a recording left as it was at a restart
+
+    async def _frigate_follow_privacy(self, room: str) -> None:
+        """Make the zone's Frigate recording follow its shutter. Never raises: a failure is logged (the journal, once
+        per run of failures) and the next look tries again."""
+        try:
+            sw = self.hass.states.get(self._frigate_privacy_rooms[room])
+            entity = self._frigate_recordings_entity(room)
+            if entity is None:
+                return
+            for attempt in range(PRIVACY_TRIES):
+                rec = self.hass.states.get(entity)
+                act = recording_action(sw.state if sw else None, rec.state if rec else None)
+                if act is None:
+                    self._frigate_privacy_failed.pop(room, None)
+                    return
+                try:
+                    await self.hass.services.async_call("switch", act, target={"entity_id": entity}, blocking=True)
+                except Exception as err:  # noqa: BLE001 - nothing here may reach the alarm
+                    why = f"{type(err).__name__}: {err}"
+                    _LOGGER.warning("vigie_alarm: Frigate recording of %s (%s %s) failed: %s", room, act, entity, why)
+                    if attempt + 1 == PRIVACY_TRIES and self._frigate_privacy_failed.get(room) != why:
+                        self._frigate_privacy_failed[room] = why
+                        await self._log(f"⚠️ {room}: Frigate recording {act.replace('turn_', 'switch ')} failed ({why})", rooms=[room])
+                    await asyncio.sleep(PRIVACY_RETRY)
+                    continue
+                self._frigate_privacy_failed.pop(room, None)
+                await self._log("⏸️ Frigate recording paused (privacy)" if act == "turn_off"
+                                else "⏺️ Frigate recording resumed (shutter open)", action="privacy", rooms=[room])
+                return
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("vigie_alarm: Frigate privacy follow of %s", room)
+
+
+class FrigateHealthMixin(FrigateEventsMixin):
+    """The Frigate cameras' missing footage, for the cameras' health (the module's docstring)."""
+
+    def _start_frigate_health(self) -> None:
+        self._footage_failing: dict[str, float] = {}  # room -> since when Frigate hasn't answered for it
+        rooms = [r for r, c in self.cfg.cameras.items() if c.frigate is not None]
+        if not rooms:
+            return
+        self._footage_from = {r: time.time() for r in rooms}  # the first moment not measured yet
+        self._footage_pauses = {r: PauseLog() for r in rooms}
+        self._footage_switch: dict[str, str] = {}  # recordings switch -> room, as they are found
+        self._footage_reading = False
+
+        @callback
+        def _tick(_now: Any = None) -> None:
+            self._footage_watch(rooms)
+            self._spawn(self._footage_measure(rooms), "Frigate footage")
+
+        self._unsubs.append(async_track_time_interval(self.hass, _tick, timedelta(seconds=FOOTAGE_POLL)))
+        self._unsubs.append(async_call_later(self.hass, 30, _tick))  # Frigate's integration loaded
+
+    def footage_failing(self) -> dict[str, float]:
+        """{room: since when} of the cameras whose footage can't be read: Frigate, or its integration, doesn't answer."""
+        return dict(self._footage_failing)
+
+    @callback
+    def _footage_watch(self, rooms: list[str]) -> None:
+        """Follow each camera's Frigate recordings switch: found again at each look (Frigate's integration loads after
+        Vigie, or later), its changes in between by a listener."""
+        for room in rooms:
+            entity = self._frigate_recordings_entity(room)
+            if entity is None:
+                continue
+            if entity not in self._footage_switch:
+                self._footage_switch[entity] = room
+                self._unsubs.append(async_track_state_change_event(self.hass, [entity], self._footage_paused))
+            st = self.hass.states.get(entity)
+            if st is not None:
+                self._footage_pauses[room].state(st.state, st.last_changed.timestamp())
+
+    @callback
+    def _footage_paused(self, event: Any) -> None:
+        st, room = event.data.get("new_state"), self._footage_switch.get(event.data.get("entity_id"))
+        if st is not None and room is not None:
+            self._footage_pauses[room].state(st.state, st.last_changed.timestamp())
+
+    async def _footage_measure(self, rooms: list[str]) -> None:
+        if self._footage_reading:  # the last read still runs (Frigate slow): the minutes wait for the next one
+            return
+        self._footage_reading = True
+        try:
+            measured = {}
+            for room in rooms:
+                got = await self._footage_read(room)
+                if got:
+                    measured[room] = got
+            self.health_late += late_lines("f", measured)
+        finally:
+            self._footage_reading = False
+
+    async def _footage_read(self, room: str) -> dict[int, list[int]]:
+        """The camera's minutes not measured yet: {minute: [s recorded, s missing]}, or nothing (none yet, no answer)."""
+        now = time.time()
+        window = footage_window(self._footage_from[room], now)
+        if window is None:
+            return {}
+        t0, t1 = window
+        ref, segs = self.frigate_ref(room), None
+        if ref is not None:
+            body = await self.frigate_get(ref, recordings_path(ref.camera, t0 - FOOTAGE_MARGIN, t1 + FOOTAGE_MARGIN))
+            try:
+                segs = segments(json.loads(body)) if body is not None else None
+            except ValueError:
+                pass
+        if segs is None:
+            self._footage_failing.setdefault(room, now)
+            return {}
+        self._footage_failing.pop(room, None)
+        self._footage_from[room] = t1
+        pauses = self._footage_pauses[room]
+        out = footage_minutes(segs, t0, t1, pauses.spans(now))
+        pauses.forget(now - FOOTAGE_CATCH_UP - FOOTAGE_SETTLE - 3600)
+        return out
+
+
+def _write(path: str, data: bytes, mtime: float) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".part"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.utime(tmp, (mtime, mtime))
+    os.replace(tmp, path)

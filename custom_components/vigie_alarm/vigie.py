@@ -132,6 +132,7 @@ from .journal import JournalMixin
 from .leds import LedsMixin
 from .listeners import ListenersMixin
 from .privacy import PrivacyMixin
+from .frigate import FrigateHealthMixin, FrigateMixin
 from .purge import PurgeMixin
 from .recordings import RecordingsMixin
 from .sirens import SirensMixin
@@ -151,7 +152,7 @@ _LOGGER = logging.getLogger(__package__)
 
 class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, HealthMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,
             CloudMixin, IncidentMixin, PrivacyMixin, TtsMixin, TestingMixin, WhatsAppMixin, DrillMixin,
-            CardMixin, HouseholdMixin, VacationMixin, EventsMixin):
+            CardMixin, HouseholdMixin, VacationMixin, EventsMixin, FrigateMixin, FrigateHealthMixin):
     """Runtime: feeds the engine and executes its commands."""
 
     def __init__(self, hass: HomeAssistant, cfg: Config) -> None:
@@ -164,7 +165,9 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
         self.google_pin = ""  # Google Home's PIN (secrets.yaml google_assistant.pin_secret; alarm_control_panel.py)
         self.sounds_on = False  # the sirens really sound (Vigie tools › Settings); kept in Vigie's Store
         self.camera_loud = True  # the camera speakers' alarm sound: loud, else quiet (Settings); in the Store
-        self.house_privacy = False  # guests: every camera private while disarmed, else none (switch.vigie_privacy); in the Store
+        self.house_privacy = True  # each camera private outside its watch_during (the default); off: every camera
+        # watches, they keep capturing while someone is home (switch.vigie_privacy); in the Store
+        self.private_rooms: set[str] = set()  # cameras Vigie keeps private itself (no shutter): those private now; in the Store
         # Off, the silent alarm (the alarm still goes off, records, checks, uploads and notifies the owner, but
         # nothing is seen or heard in the house; not the mute, sounds_on) or a visit (silent too, and nothing sets
         # the alarm off: Engine.set_visitor). Changed by journal.set_quiet only; in the Store.
@@ -212,6 +215,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
         self.health = CamMetrics(time.time())  # the cameras' health, the minute in progress (health.py)
         self._health_cache = HealthCache()  # finished days, by the hour
         self._health_failing = False  # the last write failed (logged once)
+        self.health_late: list[dict] = []  # what was measured after the fact (Frigate's footage), for the next write
         self._incident_files: dict[str, set[str]] = {}  # incident folder -> the file names in its Drive folder
         self._reports: dict[str, dict] = {}  # incident folder -> its report's Drive id, last content hash, failures
         self._last_frame: dict[str, tuple[str, float]] = {}  # room -> (last check image, time)
@@ -235,7 +239,8 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
         self._siren_keys: dict[str, str] = {}  # a siren's entity (NEO alarm switch, siren.*) -> siren key
         self._person_rooms: dict[str, str] = {}  # zone sensor with `check` -> its zone
         self._privacy_tasks: dict[str, asyncio.Task] = {}  # per camera: its sequence running or run last
-        self._privacy_want: dict[str, tuple] = {}  # per camera: (on, away) being applied or applied last
+        self._privacy_want: dict[str, bool] = {}  # per camera: private (True) or not, being applied or applied last
+        self._privacy_situation: Optional[str] = None  # the alarm's situation the cameras' privacy last followed
         self._leds_task: Optional[asyncio.Task] = None  # camera LEDs being switched (leds.py)
         self._leds_want: Optional[bool] = None  # applied last
         self.door_events: dict[str, deque] = {r: deque(maxlen=HISTORY_SIZE) for r in cfg.zones}  # doors.py, every zone's
@@ -322,11 +327,15 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
             self.engine.dark = bool(sun and cfg.entrance_light.is_dark(sun.state, sun.attributes.get("elevation")))
             self._unsubs.append(async_track_state_change_event(hass, [cfg.entrance_light.sun], self._on_sun))
         self._start_recordings()
+        self._start_frigate_events()
+        self._start_frigate_privacy()
         self._start_capture_index()
         self._start_purge()
         self._start_health()
+        self._start_frigate_health()
         self._start_whatsapp()
         self._start_drill()
+        self._start_privacy()
         self._spawn(self.capture_sync(), "capture")  # all the time, once HA runs
         # garden (optional external trigger; normally the person check starts the watch)
         if cfg.garden.trigger:
@@ -651,7 +660,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
         elif isinstance(cmd, StopCapture):
             await self.stop_capture()
         elif isinstance(cmd, Privacy):
-            self.request_privacy(cmd.on, cmd.away)
+            self.apply_privacy(cmd.situation)
         elif isinstance(cmd, Summarize):
             self._spawn(self.summarize(cmd.incident), "incident summary")
         elif isinstance(cmd, GroupPost):

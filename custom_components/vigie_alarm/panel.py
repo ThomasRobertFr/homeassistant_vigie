@@ -5,7 +5,8 @@ style and scripts, www/panel.css and www/js/*.js, by core/page.py).
 same page with `?view=tools` (tabs: setup, settings, monitoring, tests).
 
 The page borrows the frontend's websocket connection
-(`window.parent.hassConnection`): it calls `vigie_alarm/state`, `vigie_alarm/image` (a live image of a camera the capture doesn't take) and services,
+(`window.parent.hassConnection`): it calls `vigie_alarm/state`, Frigate's `frigate/recordings/get` (footage.js), `vigie_alarm/image` (a live image of a camera the capture doesn't take), Home Assistant's own `camera/…`
+commands (the live video of a camera with `camera.live`, stream.js) and services,
 subscribes to `vigie_alarm/live/subscribe` (each new live image, pushed) and listens to `vigie_alarm_event` bus events. The page is served with `no-store`: editing it only
 needs a page reload.
 
@@ -15,7 +16,9 @@ Websocket commands (all admin-only):
   (`core.incident_spans`: alarms, the garden watch, visits).
 - `vigie_alarm/live/subscribe`, `vigie_alarm/image` (a camera's live image through Vigie's queue, served from memory
   by `/api/vigie_alarm/image/…` with signed URLs), `vigie_alarm/capture_images` (one camera's capture around a
-  moment, for its timeline).
+  moment, for its timeline), `vigie_alarm/frigate_still` (the frame of a camera's Frigate footage at a second,
+  fetched from Frigate by `/api/vigie_alarm/frigate/…` with signed URLs; frigate.py), `vigie_alarm/frigate_vod` (the
+  HLS playlist of a camera's footage over a span, for the player; hls.js is served beside the page, HLS_URL).
 - `vigie_alarm/camera_health`: the cameras' health in bins (health.py, core/cam_metrics.py), for the Monitoring tab's
   Camera health card and the camera timelines' health line.
 - `vigie_alarm/llm_calls` (the call log, on demand), `vigie_alarm/events` (the last public events, on demand), `vigie_alarm/set_flag`, `vigie_alarm/set_quiet` (the
@@ -44,8 +47,9 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.core import HomeAssistant, callback
 
-from .const import DATA_CONFIG, DOMAIN, PAGE_URL, PANEL_URL, TOOLS_PANEL_URL
+from .const import DATA_CONFIG, DOMAIN, HLS_URL, PAGE_URL, PANEL_URL, TOOLS_PANEL_URL
 from .core.config import MAX_TIMELINE_HOURS
+from .core.frigate import still_path, vod_path
 from .core.const import VIGIE_ALARM
 from .core.page import assemble_page
 from .core.panel_state import panel_state
@@ -86,9 +90,45 @@ class LiveImage(HomeAssistantView):
                             headers={"Cache-Control": "private, max-age=600"})
 
 
+class FrigateStill(HomeAssistantView):
+    """The frame a camera's Frigate footage has at second `t`: `<t>.jpg`, or `<t>-<height>.jpg` scaled down by Frigate
+    (`vigie_alarm/frigate_still` signs its URL; in the path, since a signed URL keeps no query). Frigate's integration
+    doesn't proxy this endpoint: Vigie fetches it (frigate.py)."""
+
+    url = r"/api/vigie_alarm/frigate/{room}/{t:\d+}-{h:\d+}.jpg"
+    extra_urls = [r"/api/vigie_alarm/frigate/{room}/{t:\d+}.jpg"]
+    name = "api:vigie:frigate_still"
+    requires_auth = True
+
+    async def get(self, request: web.Request, room: str, t: str, h: str = "") -> web.Response:
+        vigie = request.app["hass"].data.get(DOMAIN)
+        ref = vigie.frigate_ref(room) if vigie is not None else None
+        if vigie is None or ref is None or not t.isdigit() or (h and not h.isdigit()):
+            return web.Response(status=404)
+        img = await vigie.frigate_get(ref, still_path(ref.camera, int(t), int(h) if h else None))
+        if img is None:
+            return web.Response(status=404)
+        return web.Response(body=img, content_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+class HlsScript(HomeAssistantView):
+    """hls.js (www/vendor/, its licence beside it), for the footage player: loaded by the page only when a video plays,
+    from beside the page (no auth: a public library)."""
+
+    url = HLS_URL
+    name = "vigie:hls"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        body = await request.app["hass"].async_add_executor_job((WWW_DIR / "vendor" / "hls.light.min.js").read_bytes)
+        return web.Response(body=body, content_type="text/javascript", headers={"Cache-Control": "public, max-age=86400"})
+
+
 def async_setup_panel(hass: HomeAssistant) -> None:
     hass.http.register_view(PanelPage())
+    hass.http.register_view(HlsScript())
     hass.http.register_view(LiveImage())
+    hass.http.register_view(FrigateStill())
     frontend.async_register_built_in_panel(
         hass,
         component_name="iframe",
@@ -115,6 +155,8 @@ def async_setup_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_capture_images)
     websocket_api.async_register_command(hass, ws_camera_health)
     websocket_api.async_register_command(hass, ws_image)
+    websocket_api.async_register_command(hass, ws_frigate_still)
+    websocket_api.async_register_command(hass, ws_frigate_vod)
     websocket_api.async_register_command(hass, ws_live_subscribe)
     websocket_api.async_register_command(hass, ws_set_flag)
     websocket_api.async_register_command(hass, ws_set_quiet)
@@ -151,6 +193,7 @@ def ws_state(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
         "sounds_on": vigie.sounds_on,
         "camera_loud": vigie.camera_loud,
         "house_privacy": vigie.house_privacy,
+        "private_rooms": set(vigie.private_rooms),
         "quiet": {"mode": vigie.quiet.mode, "until": vigie.quiet.until},
         "drill": vigie.drill_state(),
         "summary": vigie.last_summary,
@@ -171,6 +214,8 @@ def ws_state(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
         "images": {room: vigie.camera_summary(room) for room in cfg.cameras},
         "presence": set(vigie.presence),
         "captures": {room: vigie.captures_of(room) for room in cfg.cameras},
+        "frigate": vigie.frigate_refs(),
+        "footage_failing": vigie.footage_failing(),
         "timelines": {room: (vigie.history.get(room, ()), vigie.door_events.get(room, ()), vigie.area_events.get(room, ()))
                       for room in {*cfg.cameras, *cfg.zones}},
     }
@@ -258,6 +303,37 @@ async def ws_image(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None
         return
     kind, t = got
     connection.send_result(msg["id"], {"kind": kind, "t": t, "url": _live_url(hass, connection, room, kind, t)})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "vigie_alarm/frigate_still", vol.Required("room"): str,
+                                  vol.Required("t"): vol.Coerce(float), vol.Optional("height"): int})
+@callback
+def ws_frigate_still(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """The URL of a camera's Frigate frame at second `t` (`FrigateStill`, signed for 10 min), or None when the
+    camera has no Frigate footage."""
+    vigie = hass.data[DOMAIN]
+    room = msg["room"]
+    if vigie.frigate_ref(room) is None:
+        connection.send_result(msg["id"], None)
+        return
+    path = f"/api/vigie_alarm/frigate/{room}/{int(msg['t'])}" + (f"-{msg['height']}" if msg.get("height") else "") + ".jpg"
+    connection.send_result(msg["id"], {"url": async_sign_path(hass, path, timedelta(minutes=10),
+                                                              refresh_token_id=connection.refresh_token_id)})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "vigie_alarm/frigate_vod", vol.Required("room"): str,
+                                  vol.Required("start"): vol.Coerce(float), vol.Required("end"): vol.Coerce(float)})
+@callback
+def ws_frigate_vod(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """The HLS playlist of a camera's Frigate footage from `start` to `end` (s): {url}, Frigate's integration's
+    proxy (the page sends its own token with each request), or None when the camera has no Frigate footage."""
+    ref = hass.data[DOMAIN].frigate_ref(msg["room"])
+    if ref is None or msg["end"] <= msg["start"]:
+        connection.send_result(msg["id"], None)
+        return
+    connection.send_result(msg["id"], {"url": f"/api/frigate/{ref.instance}/{vod_path(ref.camera, msg['start'], msg['end'])}"})
 
 
 def _live_url(hass: HomeAssistant, connection, room: str, kind: str, t: float) -> str:
@@ -351,5 +427,6 @@ async def ws_setup(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None
         if st and st["state"] != "missing":
             states[e] = {k: v for k, v in st.items() if k != "entity"}
     runtime = {} if vigie is None else {"sounds_on": vigie.sounds_on, "quiet": vigie.quiet.mode,
-                                        "loaded_at": vigie.loaded_at, "wa_chats": vigie.wa_stats.get("chats")}
+                                        "loaded_at": vigie.loaded_at, "wa_chats": vigie.wa_stats.get("chats"),
+                                        "frigate": vigie.frigate_issues(cfg)}
     connection.send_result(msg["id"], {**setup_view(cfg, states, runtime), "saved": saved})

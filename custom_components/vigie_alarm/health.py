@@ -5,6 +5,8 @@
   (listeners.py `_on_ping`);
 - a little after each minute, the finished minutes are appended to `storage.metrics/<YYYY-MM-DD>.jsonl`; a write
   that fails is logged once until one works again (the minutes are dropped: health data, never worth a backlog);
+- the Frigate cameras' missing footage (frigate.py `FrigateHealthMixin`), known ~10 min later, goes to the same files
+  as lines of its own (`health_late`), written with the next minute;
 - `camera_health` (websocket `vigie_alarm/camera_health`) bins them for a period; finished days come from a cache
   binned by the hour (`HealthCache`), the minutes not written yet from memory;
 - the purge deletes the files a retention.metrics after their day (purge.py, core/retention.py).
@@ -44,7 +46,7 @@ class HealthMixin(VigieBase):
         self._unsubs.append(async_track_time_change(self.hass, _tick, second=2))
 
     async def _health_write(self) -> None:
-        lines = self.health.take(time.time())
+        lines, self.health_late = [*self.health.take(time.time()), *self.health_late], []
         if not lines:
             return
         try:

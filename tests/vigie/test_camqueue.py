@@ -120,3 +120,36 @@ def test_cancelled_request_hands_the_camera_on():
         assert await job(False) is True
 
     run(main())
+
+
+def test_lane_shared_by_default_separate_on_demand():
+    assert E.lane("direct", False) == E.lane("hd", False) == "camera"
+    assert E.lane("direct", True) == "direct" and E.lane("hd", True) == "hd"
+
+
+def test_leave_alone_shared_lane_couples_the_kinds():
+    none: dict = {}
+    assert not E.leave_alone("direct", False, False, False, none, 100)
+    assert E.leave_alone("direct", False, True, False, none, 100)  # urgent
+    assert E.leave_alone("direct", False, False, True, none, 100)  # an HD frame still running holds the stills
+    assert E.leave_alone("hd", False, False, False, {"direct": 101}, 100)  # the stills' backoff holds HD
+    assert not E.leave_alone("direct", False, False, False, {"hd": 101}, 100)  # not the other way round
+    assert not E.leave_alone("hd", False, False, False, {"direct": 99}, 100)  # a backoff over
+
+
+def test_leave_alone_separate_lanes_hold_only_themselves():
+    assert not E.leave_alone("direct", True, False, True, {}, 100)  # an HD frame still running: stills go on
+    assert E.leave_alone("hd", True, False, True, {}, 100)
+    assert not E.leave_alone("hd", True, False, False, {"direct": 101}, 100)
+    assert E.leave_alone("direct", True, False, False, {"direct": 101}, 100)
+    assert E.leave_alone("direct", True, True, False, {}, 100)  # urgent: the camera itself, both lanes
+
+
+def test_pick_image_separate_lanes_join_only_the_preferred_kind():
+    hd = E.Req("hd", False)
+    hd.go = asyncio.Future(loop=asyncio.new_event_loop())
+    hd.go.set_result(None)
+    assert E.pick_image({}, {"hd": hd}, ("direct", "hd"), 3, 0) == ("join", "hd")  # shared: the camera is busy anyway
+    assert E.pick_image({}, {"hd": hd}, ("direct", "hd"), 3, 0, separate=True) is None  # a new still, not a wait
+    assert E.pick_image({}, {"hd": hd}, ("hd", "direct"), 3, 0, separate=True) == ("join", "hd")
+    assert E.pick_image({"hd": (b"x", 0.0)}, {}, ("direct", "hd"), 3, 1, separate=True) == ("mem", "hd")  # memory: any

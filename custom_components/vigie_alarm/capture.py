@@ -1,7 +1,8 @@
 """Vigie runtime: every image request to the cameras, and the capture, all the time.
 
-Two kinds of image: direct, the camera's own snapshot (on a Tapo: over HTTPS, ~0.2 s, 640x352); HD, a
-new RTSP session for one frame (~2.5 s, 1080p or 2304x1296). Several cameras can each be asked for HD
+Two kinds of image: direct, the `image` entity's still (a Tapo's own snapshot over HTTPS, ~0.2 s, 640x352; or a
+video recorder's latest frame, which doesn't reach the camera); HD, the `hd` entity: a new RTSP session for one
+frame (~2.5 s, 1080p or 2304x1296). Several cameras can each be asked for HD
 frames at once; what a camera can't take is several requests to itself at once.
 
 Every image Vigie asks for goes through `_get` (`_fetch`, `_snap`), the camera's queue
@@ -10,12 +11,15 @@ Every image Vigie asks for goes through `_get` (`_fetch`, `_snap`), the camera's
   cards 3 s; the alarm's requests always want a new one);
 - a request of an accepted kind already running or waiting is joined: one camera request, the same
   image to every caller;
-- otherwise a new request waits its turn: one at a time per camera, SD or HD (no limit across
+- otherwise a new request waits its turn in its queue: one at a time per camera, SD or HD (no limit across
   cameras). The alarm's requests (capture, checks, person check, doors) go before the background ones
   waiting (the panel: `low`); a background request waits QUEUE_WAIT s at most
   and gets nothing then. One already running still delays an alarm request (~0.5 s SD, ~2.5 s HD);
+- `separate_queues` (zones.<key>.camera): the still images don't come from the camera itself (e.g. a video
+  recorder's latest frame, the HD frames still from the camera). Then each kind has its own queue (core.lane)
+  and its own backoff; an HD frame still running only holds the HD frames;
 - a background request isn't made during a backoff, an urgent action or an HD frame still running
-  (below): it gets nothing (the panel then shows its newest image);
+  (below; core.leave_alone): it gets nothing (the panel then shows its newest image);
 - fail fast: one try per request, no fallback chain. A direct image is given up after
   `timeouts.direct` s (zones.<key>.camera, default 3), before tapo_control's own fallback (at 4 s) opens a whole stream. An HD frame
   is given up after `timeouts.hd` s, but tapo_control doesn't close its RTSP session: that camera gets
@@ -31,7 +35,9 @@ Every image Vigie asks for goes through `_get` (`_fetch`, `_snap`), the camera's
   live images (`panel_image`) come from there.
 
 The capture (`_capture`): every camera with `capture` (default) whose privacy switch is off, an image every
-`capture.every` s and every k-th of them an HD frame (k = hd_every / every), day and night, each written
+`capture.every` s (a camera's own `every` overrides it, as `hd_every` does) and every k-th of them an HD frame
+(k = hd_every / every); with `separate_queues` the HD
+slots' frames are taken in the background, so the direct slots after them stay on time. Day and night, each written
 to disk as it comes (core/capstore.py's layout). From a countdown on (StartCapture: the incident's folder;
 also a rehearsal, a test capture) each one is also uploaded to the incident's Drive folder, until StopCapture. The images on disk
 are indexed in memory (`capture_index`, core.CaptureIndex): the panel's bands, the incident's upload and
@@ -64,8 +70,8 @@ from .const import (
     QUEUE_WAIT,
 )
 from .core.capstore import image_path, scan_tree
-from .core.capture_plan import hd_slot_every, retime
-from .core.camqueue import CamQueue, QueueTimeout, Req, pick_image
+from .core.capture_plan import hd_slot_every, retime, slot_action
+from .core.camqueue import CamQueue, QueueTimeout, Req, lane, leave_alone, pick_image
 from .util import _write_file
 
 _LOGGER = logging.getLogger(__package__)
@@ -84,7 +90,7 @@ class CamState:
     """What Vigie knows about one camera's image requests."""
 
     def __init__(self) -> None:
-        self.queue = CamQueue()  # one request at a time, SD or HD; the alarm's first
+        self.queues: dict[str, CamQueue] = {}  # lane -> its queue (core.lane: one for both kinds by default)
         self.urgent = 0  # privacy closing / a command retried: the capture leaves it alone
         self.fails = {k: 0 for k in KINDS}  # failures in a row
         self.backoff_until = {k: 0.0 for k in KINDS}  # epoch: the capture skips it until then
@@ -93,6 +99,14 @@ class CamState:
         self.mem: dict[str, tuple[bytes, float]] = {}  # kind -> (jpeg, epoch) of the last good image (panel)
         self.inflight: dict[str, Req] = {}  # kind -> the request running or waiting (others join it)
         self.hd_task: Optional[asyncio.Task] = None  # an HD frame given up on, still running
+
+    def queue(self, kind: str, separate: bool) -> CamQueue:
+        """The queue this kind of request waits in: one request at a time in it, the alarm's first."""
+        key = lane(kind, separate)
+        q = self.queues.get(key)
+        if q is None:
+            q = self.queues[key] = CamQueue()
+        return q
 
 
 class CaptureMixin(VigieBase):
@@ -126,13 +140,13 @@ class CaptureMixin(VigieBase):
         """An HD frame given up on is still running: its RTSP session is still open."""
         return st.hd_task is not None and not st.hd_task.done()
 
-    def _leave_alone(self, st: CamState, kind: str) -> bool:
-        """A background request (the capture, the panel) isn't made now: an urgent action, an HD frame given
-        up on still running (its RTSP session is open: direct images too), or a backoff (an HD frame: the
-        direct images' too)."""
-        now = time.time()
-        return bool(st.urgent or self._hd_busy(st) or now < st.backoff_until[kind]
-                    or (kind == "hd" and now < st.backoff_until["direct"]))
+    def _leave_alone(self, room: str, kind: str) -> bool:
+        """A background request (the capture, the panel) isn't made now (core.leave_alone): an urgent action,
+        an HD frame given up on still running (its RTSP session is open: on a shared lane direct images too),
+        or a backoff (on a shared lane, an HD frame: the direct images' too)."""
+        st = self._cam(room)
+        return leave_alone(kind, self.cfg.cameras[room].separate_queues, bool(st.urgent), self._hd_busy(st),
+                           st.backoff_until, time.time())
 
     async def _get(self, room: str, kinds: Iterable[str], low: bool = False,
                    max_age: Optional[float] = None) -> Optional[tuple[bytes, str]]:
@@ -143,11 +157,12 @@ class CaptureMixin(VigieBase):
         its image is taken after the event."""
         cam, st = self.cfg.cameras[room], self._cam(room)
         kinds = tuple(k for k in kinds if (cam.hd if k == "hd" else cam.image))
-        if not kinds:
-            return None
+        if not kinds or room in self.private_rooms or (low and self._private(room)):
+            return None  # private: none (an alarm request still tries a shutter whose switch doesn't answer)
         inflight = {k: r for k, r in st.inflight.items() if not r.task.done()}
         now = time.time()
-        choice = pick_image(st.mem, inflight, kinds, max_age, now, since=None if low else now)
+        choice = pick_image(st.mem, inflight, kinds, max_age, now, since=None if low else now,
+                            separate=cam.separate_queues)
         if choice is not None and choice[0] == "mem":
             return st.mem[choice[1]][0], choice[1]
         if choice is not None:
@@ -160,7 +175,7 @@ class CaptureMixin(VigieBase):
                 if len(kinds) == 1:
                     return None  # HD can't be asked now (not a camera failure: no backoff)
                 kind = kinds[1]  # the other kind
-            if low and self._leave_alone(st, kind):
+            if low and self._leave_alone(room, kind):
                 return None
             entity = (cam.hd if kind == "hd" else cam.image) or ""  # kinds kept above have one
             req = Req(kind, high=not low)
@@ -182,7 +197,7 @@ class CaptureMixin(VigieBase):
         sent = time.monotonic()
         try:
             try:
-                async with st.queue.turn(req, QUEUE_WAIT):
+                async with st.queue(kind, self.cfg.cameras[room].separate_queues).turn(req, QUEUE_WAIT):
                     sent = time.monotonic()  # the stats time the camera, not the wait
                     if kind == "hd":
                         img = await self._hd_image(st, entity, room)
@@ -301,21 +316,31 @@ class CaptureMixin(VigieBase):
         """(kind, epoch) of each kind's image in memory up to LIVE_MAX_AGE s old, oldest first: what a
         panel subscribing to the live images gets first (`vigie_alarm/live/subscribe`)."""
         st, now = self._cam(room), time.time()
+        if self._private(room):
+            return []
         return sorted(((k, st.mem[k][1]) for k in KINDS if k in st.mem and now - st.mem[k][1] <= LIVE_MAX_AGE),
                       key=lambda x: x[1])
 
     def panel_image_bytes(self, room: str, kind: str) -> Optional[bytes]:
-        got = self._cam(room).mem.get(kind) if room in self.cfg.cameras else None
+        """A camera's latest image of that kind in memory; none while it is private."""
+        got = self._cam(room).mem.get(kind) if room in self.cfg.cameras and not self._private(room) else None
         return got[0] if got else None
+
+    def forget_images(self, room: str) -> None:
+        """A camera going private: its latest images in memory go (the panel can't show them any more)."""
+        self._cam(room).mem.clear()
 
     # ------------------------------------------------------------------ the capture
     def is_capturing(self, room: str) -> bool:
-        """The running capture takes this camera (its images keep coming, every `capture.every` s)."""
+        """The running capture takes this camera (its images keep coming, every `capture.every` s or its own)."""
         cap = self._capture
         return cap is not None and room in cap["rooms"] and not self._private(room)
 
     def _private(self, room: str) -> bool:
-        """The camera's privacy switch is on (or doesn't answer): nothing to see, nothing asked."""
+        """The camera is private: Vigie keeps it so (no shutter: `private_rooms`), or its privacy switch is on (or
+        doesn't answer). Nothing to see, nothing asked."""
+        if room in self.private_rooms:
+            return True
         sw = self.cfg.cameras[room].privacy_switch
         if not sw:
             return False
@@ -363,8 +388,11 @@ class CaptureMixin(VigieBase):
         for i, room in enumerate(rooms):
             cap["tasks"][room] = self._spawn(self._capture_loop(cap, room, i, hd_rooms), f"capture {room}")
         cap["tasks"]["_watch"] = self._spawn(self._watch_loop(cap), "capture watch")
+        paces = {r: self.cfg.capture_pace(r) for r in rooms}
+        own = ", ".join(f"{r} {e:g}/{h:g} s" for r, (e, h) in paces.items() if (e, h) != (c.every, c.hd_every))
         self._spawn(self._log(f"🎞️ capture of {len(rooms)} cameras: an image every {c.every:g} s, HD every "
-                              f"{c.hd_every:g} s, kept locally"), "capture log")
+                              f"{c.hd_every:g} s" + (f" (except {own})" if own else "") + ", kept locally"),
+                    "capture log")
         self.refresh()
 
     def incident_capture(self) -> Optional[dict]:
@@ -428,6 +456,7 @@ class CaptureMixin(VigieBase):
             parts.append(txt + (f" ({', '.join(extra)})" if extra else ""))
         mins = (time.time() - inc["started"]) / 60
         await self._log(f"🎞️ capture → {inc['folder']} ended after {mins:.1f} min: " + " · ".join(parts))
+        self.footage_after(inc)  # the cameras' Frigate footage of the incident, copied (frigate.py)
         self.refresh()
 
     # ------------------------------------------------------------------ writes
@@ -468,37 +497,43 @@ class CaptureMixin(VigieBase):
         Cameras are staggered over `every`. Once the camera checks run, each camera's slots are
         re-timed so that an HD frame starts HD_LEAD s (plus HD_STAGGER s per camera before it) before
         the next check: it is done by then. The first slot is always a direct image (at once). A
-        change of the intervals (Vigie tools) applies at the next slot."""
-        cam, st = self.cfg.cameras[room], self._cam(room)
+        change of the intervals (Vigie tools) applies at the next slot.
+
+        With `separate_queues`, the same slots, but an HD slot's frame is taken in the background: the
+        next direct images don't wait for it (their own queue). An HD slot whose previous HD frame is still
+        being taken is skipped."""
+        cam = self.cfg.cameras[room]
         n = len(cap["rooms"])
         j = hd_rooms.index(room) if room in hd_rooms else 0
         c = self.cfg.capture
-        k = hd_slot_every(c.every, c.hd_every) if cam.hd else 0
-        slot = time.monotonic() + i * c.every / n  # the next slot
+        every, hd_every = self.cfg.capture_pace(room)  # its own interval, else the global one
+        k = hd_slot_every(every, hd_every) if cam.hd else 0
+        slot = time.monotonic() + i * every / n  # the next slot
         count = 0  # its number: an HD frame when k and count % k == k - 1
         anchor = cap["anchor"][0]
-        tz = dt_util.get_default_time_zone()
-        write_fails = 0
+        writes = {"fails": 0}  # images not written in a row
+        hd_bg: Optional[asyncio.Task] = None  # separate queues: the HD frame being taken in the background
         retimed = False  # the slots were just re-timed: those passed weren't missed
         while self._capture is cap:
             if self.cfg.capture is not c:  # the Vigie tools panel changed the intervals
                 c = self.cfg.capture
-                k = hd_slot_every(c.every, c.hd_every) if cam.hd else 0
+                every, hd_every = self.cfg.capture_pace(room)
+                k = hd_slot_every(every, hd_every) if cam.hd else 0
                 count = 0
             now = time.monotonic()
             seq, at = cap["anchor"]
             if seq != anchor:
                 anchor = seq
                 if k:  # the next check (`at`): an HD frame done by then, on a slot of the re-timed grid
-                    slot, count = retime(now, at - HD_LEAD - j * HD_STAGGER, c.every, k)
+                    slot, count = retime(now, at - HD_LEAD - j * HD_STAGGER, every, k)
                     retimed = True
             if slot > now:
-                await asyncio.sleep(min(slot - now, c.every))  # wakes up for a new anchor too
+                await asyncio.sleep(min(slot - now, every))  # wakes up for a new anchor too
                 continue
             kind = "hd" if k and count % k == k - 1 else "direct"
             passed = 0
             while slot <= time.monotonic():  # a slow request skips slots, never bursts
-                slot += c.every
+                slot += every
                 count += 1
                 passed += 1
             if not retimed:
@@ -508,34 +543,42 @@ class CaptureMixin(VigieBase):
                 self._count(room, "private")
                 self.health.slot(room, "private", time.time())
                 continue
-            if self._leave_alone(st, kind):
+            action = slot_action(kind, cam.separate_queues, hd_bg is not None and not hd_bg.done())
+            if action == "skip" or self._leave_alone(room, kind):
                 self._count(room, "skipped")
                 self.health.slot(room, "skipped", time.time())
                 continue
-            img = await self._fetch(room, kind)
-            if not img or self._capture is not cap:
-                continue
-            now_s = time.time()
-            ms = int(now_s * 1000)
-            hd = kind == "hd"
-            path = image_path(self.cfg.storage.capture, room, ms, hd, tz)
-            try:  # on disk at once: its path is only shared once it is there
-                await self.hass.async_add_executor_job(_write_file, path, img)
-            except OSError as err:
-                write_fails += 1
-                if write_fails <= 3:  # logged once per outage, not every few seconds
-                    _LOGGER.warning("vigie_alarm: capture image %s not written: %s", path, err)
-                continue
-            if write_fails:
-                _LOGGER.warning("vigie_alarm: capture images of %s written again (%d failed)", room, write_fails)
-                write_fails = 0
-            st.latest[kind] = (path, now_s)
-            self.capture_index.add(room, ms, hd, CAPTURE_GAP * 1000)
-            inc = cap["incident"]
-            if inc is not None and room in inc["rooms"]:
-                inc["first"].setdefault(room, (path, now_s))
-                # Direct images quietly (a Drive outage would notify every few seconds); HD ones notify.
-                self._send_to_incident([path], inc["folder"], quiet=not hd)
+            if action == "background":
+                hd_bg = self._spawn(self._capture_take(cap, room, kind, writes), f"capture {room} HD")
+            else:
+                await self._capture_take(cap, room, kind, writes)
+
+    async def _capture_take(self, cap: dict, room: str, kind: str, writes: dict) -> None:
+        """One capture image of this camera: taken, written to disk, indexed, sent to the incident if any."""
+        img = await self._fetch(room, kind)
+        if not img or self._capture is not cap:
+            return
+        now_s = time.time()
+        ms = int(now_s * 1000)
+        hd = kind == "hd"
+        path = image_path(self.cfg.storage.capture, room, ms, hd, dt_util.get_default_time_zone())
+        try:  # on disk at once: its path is only shared once it is there
+            await self.hass.async_add_executor_job(_write_file, path, img)
+        except OSError as err:
+            writes["fails"] += 1
+            if writes["fails"] <= 3:  # logged once per outage, not every few seconds
+                _LOGGER.warning("vigie_alarm: capture image %s not written: %s", path, err)
+            return
+        if writes["fails"]:
+            _LOGGER.warning("vigie_alarm: capture images of %s written again (%d failed)", room, writes["fails"])
+            writes["fails"] = 0
+        self._cam(room).latest[kind] = (path, now_s)
+        self.capture_index.add(room, ms, hd, CAPTURE_GAP * 1000)
+        inc = cap["incident"]
+        if inc is not None and room in inc["rooms"]:
+            inc["first"].setdefault(room, (path, now_s))
+            # Direct images quietly (a Drive outage would notify every few seconds); HD ones notify.
+            self._send_to_incident([path], inc["folder"], quiet=not hd)
 
     # ------------------------------------------------------------------ the index (the panel's timelines)
     def _start_capture_index(self) -> None:
@@ -559,7 +602,7 @@ class CaptureMixin(VigieBase):
         live = cap is not None and room in cap["rooms"]
         out = []
         for t0, t1, n, hd in bands:
-            running = live and now - t1 / 1000 <= CAPTURE_GAP + self.cfg.capture.every + 60  # + the flush
+            running = live and now - t1 / 1000 <= CAPTURE_GAP + self.cfg.capture_pace(room)[0] + 60  # + the flush
             out.append({"t0": t0 / 1000, "t1": None if running else t1 / 1000, "n": n, "hd": hd})
         return out
 

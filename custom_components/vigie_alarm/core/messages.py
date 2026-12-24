@@ -438,9 +438,14 @@ _OLD_ENTRY_WARNING = {"last60": 60, "last30": 30}
 
 
 def migrate(raw: Any) -> tuple[Any, bool]:
-    """An older configuration in the current shape: (configuration, changed). Never changes its meaning:
+    """An older configuration in the current shape: (configuration, changed). Its keys' meaning is kept (what
+    changed in the defaults is not: a camera without `privacy` is now private while disarmed, and a camera in a
+    `night: off` zone at night):
     - entry.warnings [{before, message}] -> messages.entry_warning.before [{before, text}] ([] stays none);
-    - messages.last60 / last30 (the default warnings' texts) -> messages.entry_warning.before."""
+    - messages.last60 / last30 (the default warnings' texts) -> messages.entry_warning.before;
+    - a camera's privacy: `drive: false` -> `auto: false`; `normal_when: away` -> `watch_during` without night;
+      `normal_when` otherwise dropped (in a `night: off` zone, night written in, as it watched then); `privacy:
+      null` or `false` (never private) -> `watch_during` with every situation (_migrate_privacy)."""
     if not isinstance(raw, dict):
         return raw, False
     out = copy.deepcopy(raw)
@@ -477,5 +482,37 @@ def migrate(raw: Any) -> tuple[Any, bool]:
         changed = True
     if out.get("messages") == {}:
         out.pop("messages")
+    changed = _migrate_privacy(out) or changed
     return out, changed
+
+
+_WATCH_ALL = ["disarmed", "night", "away", "vacation", "visit", "triggered"]
+_WATCH_ARMED = ["night", "away", "vacation", "visit", "triggered"]
+
+
+def _migrate_privacy(raw: dict) -> bool:
+    """The zones' camera privacy in the current shape (migrate), in place; True when something changed."""
+    changed = False
+    zones = raw.get("zones")
+    for z in (zones.values() if isinstance(zones, dict) else ()):
+        cam = z.get("camera") if isinstance(z, dict) else None
+        if not isinstance(cam, dict) or "privacy" not in cam:
+            continue
+        priv = cam["privacy"]
+        if priv is None or priv is False:
+            cam["privacy"] = {"watch_during": list(_WATCH_ALL)}
+            changed = True
+            continue
+        if not isinstance(priv, dict) or not ({"drive", "normal_when"} & set(priv)):
+            continue
+        changed = True
+        if priv.pop("drive", True) is False:
+            priv["auto"] = False
+        when = priv.pop("normal_when", "armed")
+        if "watch_during" not in priv:
+            if when == "away":
+                priv["watch_during"] = [s for s in _WATCH_ARMED if s != "night"]
+            elif z.get("night") in ("off", False):  # it watched at night: kept so (the default leaves night out there)
+                priv["watch_during"] = list(_WATCH_ARMED)
+    return changed
 

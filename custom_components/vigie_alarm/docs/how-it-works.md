@@ -41,12 +41,12 @@ stateDiagram-v2
 
 | Change | Vigie does |
 |---|---|
-| disarmed → arming or armed | Every camera leaves privacy mode ([Camera privacy](#camera-privacy)). The cameras and sirens that answer are watched; the others get one alert. Said in the entry zone: `arming` with the exit delay, then `open_at_arming` naming what is open (at night, in the night zone). Contacts still open when the exit delay ends are bypassed: "⚠️ Alarm armed with bypassed sensors". Arming away while the sirens won't sound (sounds off, the silent alarm, a visit): "🔕 Alarm on without sirens". |
+| disarmed → arming or armed | The cameras that watch in that mode leave privacy ([Camera privacy](#camera-privacy)). The cameras and sirens that answer are watched; the others get one alert. Said in the entry zone: `arming` with the exit delay, then `open_at_arming` naming what is open (at night, in the night zone). Contacts still open when the exit delay ends are bypassed: "⚠️ Alarm armed with bypassed sensors". Arming away while the sirens won't sound (sounds off, the silent alarm, a visit): "🔕 Alarm on without sirens". |
 | arming → armed | `armed` said in the entry zone, `night_armed` in the night zone (both off by default); the `armed` notification (off by default). |
 | armed → pending | The incident starts: the capture goes to Drive with the 30 min before, camera LEDs on. The countdown notification and the welcome message. |
 | pending or armed → triggered | The alarm goes off ([below](#the-alarm-going-off)). A garden watch ends. |
-| triggered → armed | The incident ends: sirens, checks and uploads stop. "✅ Alarm over": how long, who was seen, the last summary's likelihood, the Drive folder. |
-| any → disarmed | The same, plus every timer cancelled, camera privacy back on if house privacy is on, and "Alarm disarmed." said after a countdown or an alarm while away. From away or vacation, the `disarmed` notification says who and how (a code, coming home, WhatsApp, the notification's button). |
+| triggered → armed | The incident ends: sirens, checks and uploads stop. "✅ Alarm over": how long, who was seen, the last summary's likelihood, the Drive folder. Cameras recorded by Frigate (`camera.frigate`): their footage of the incident is copied to Vigie's storage and the Drive folder, half a minute later. |
+| any → disarmed | The same, plus every timer cancelled, the cameras private again after their `watch_during` while house privacy is on (the default), and "Alarm disarmed." said after a countdown or an alarm while away. From away or vacation, the `disarmed` notification says who and how (a code, coming home, WhatsApp, the notification's button). |
 | Home Assistant restarts | The saved state comes back, its delay going on (a countdown gets at least 30 s). An alarm still going off resumes as the same incident (same Drive folder), with the sirens only if someone was seen recently. |
 
 **Who disarms:** a code (keypad, card), the Disarm button of the countdown's or the alarm's notifications, "stop" in a WhatsApp alert group, or the first resident coming home. Arming needs no code; disarming does. Five wrong codes in a row lock every code for 2 minutes.
@@ -232,6 +232,7 @@ Every notification goes to each `notify.targets` entry, at the level shown ([lev
 - **Cameras** (`camera.ping`, for example HA's Ping integration): those that answer at arming are watched; the others get one alert and are watched once they answer. No answer for `tamper.lost_after` (60 s): "📵 Camera unreachable", then "back" when it answers.
 - **Sirens:** watched through their availability in HA. For a Zigbee2MQTT siren, turn on Z2M's per-device availability so a dead one shows within a minute or two. Only `unavailable` counts: `unknown` (available, no state sent yet) is reachable, so the short gap while HA restarts is no alert. Unavailable for `tamper.lost_after`: "🔕 Siren unreachable", then "back". Unreachable at arming: "🔕 Sirens unreachable at arming".
 - **Internet** (`tamper.internet_ping`, for example a ping of 1.1.1.1): lost for `internet_lost_after` (60 s) while armed: "🌐 Internet down".
+- A reconnection is journalled but not counted: a session's tamper count is one per loss (a camera, a siren, the internet) or switched-on light.
 - While the alarm goes off, each of these is a strong sign. **None sets the alarm off on its own**: a Wi-Fi or router failure must not make noise.
 - Exclude the ping sensors from the recorder.
 
@@ -251,16 +252,32 @@ Every notification goes to each `notify.targets` entry, at the level shown ([lev
 
 ## Camera privacy
 
-`zones.<zone>.camera.privacy` names the camera's shutter switch; `normal_preset` and `private_preset` its positions. Vigie drives it as below; with `drive: false` something else does (the camera's app, an automation) and Vigie only reads it.
+Privacy keeps the cameras from seeing you at home. **House privacy is on by default** (`switch.vigie_privacy`, or Vigie tools › Settings): each camera then watches only in the situations of its `watch_during` and is private the rest of the time. By default a camera is private while the alarm is disarmed, and also at night in a zone set to `night: off` (someone sleeps there). Turn house privacy off and every camera watches all the time, so they keep capturing while you're home.
+
+Each camera's privacy is set in `zones.<zone>.camera.privacy` ([Camera privacy](configuration.md#camera-privacy)): `watch_during`, `auto`, and its shutter's switch if it has one (without one, Vigie keeps the camera private itself: no image, and Frigate doesn't record it).
+
+| Situation in `watch_during` | When |
+|---|---|
+| `disarmed` | the alarm is disarmed. With it, the camera is never private |
+| `night` | armed night, its exit delay and its entry countdown |
+| `away`, `vacation` | armed away or vacation, their exit delay and entry countdown |
+| `visit` | a [visit](modes.md#visits) while armed |
+| `triggered` | the alarm going off, whatever the mode |
+
+The alarm going off wins over a visit, and a visit over the mode. The default is `night, away, vacation, visit, triggered`, without `night` in a `night: off` zone.
+
+**A camera that doesn't watch gives the alarm nothing:** no images, no checks by the vision model, no evidence. Leave `triggered` (and `away`) in its list unless you really want it dark during an alarm.
 
 | When | Cameras |
 |---|---|
-| Arming | every camera leaves privacy mode (even one closed by hand), then goes to its normal preset: at once if it was already open, else once its shutter has opened. With `normal_when: away`, only when armed away or vacation. The capture goes on meanwhile |
-| Disarm, house privacy on (`switch.vigie_privacy`, for guests) | every camera goes to its private preset, then privacy on |
-| Disarm, house privacy off | left as they are |
-| House privacy switched while disarmed | all private, or all active, at once |
-| The panel's button on one camera | that camera, until the next arming or disarm |
+| The situation changes (arming, a disarm, an alarm, a visit starting or ending) | each camera Vigie drives watches or goes private after its `watch_during`. One starting to watch opens, then goes to its `normal_preset`: at once if it was already open, else once its shutter has opened. One going private goes to its `private_preset`, then private. A camera already as wanted is left alone, except that at an arming one watching goes back to its normal preset. The capture goes on meanwhile |
+| House privacy switched | every camera watches (off), or each follows its `watch_during` again (on), at once |
+| The panel's button on one camera | that camera, until the situation next changes or Home Assistant restarts |
+| Home Assistant restarts | a minute in, each camera Vigie drives is set as its `watch_during` wants (one whose switch doesn't answer yet is left as it is) |
+| `auto: false` | Vigie never changes it on its own; only the panel's button, its switch or your automations do |
 
-A camera in privacy mode is never captured or photographed, nor while it turns to its private preset.
+A private camera is never captured or photographed, nor while it turns to its private preset; the panel shows no image of it.
+
+A camera also recorded by Frigate (`camera.frigate`) is not recorded either: Vigie turns off its Frigate recordings switch while the camera is private and turns it on again when it leaves privacy, whoever made it private (it follows its privacy switch's state; also checked every 5 minutes, and after a restart). A state it can't read (unavailable) changes nothing. `frigate.pause_in_privacy: false` leaves Frigate alone. Footage recorded before the shutter closed stays in Frigate until its own retention deletes it.
 
 A preset move the camera refuses (busy, no answer) is tried again, up to three tries, with the capture leaving that camera alone until it is done; a preset the camera doesn't list counts as a failure, not a move. A move that still fails is written to the journal, on that camera's timeline.

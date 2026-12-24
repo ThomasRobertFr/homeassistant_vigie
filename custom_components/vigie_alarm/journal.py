@@ -92,6 +92,9 @@ class JournalMixin(VigieBase):
         for key in ("sounds_on", "camera_loud", "house_privacy"):
             if isinstance(data.get(key), bool):
                 setattr(self, key, data[key])
+        logical = {c.key for c in self.cfg.privacy if c.logical}
+        if isinstance(data.get("private_rooms"), list):
+            self.private_rooms = {r for r in data["private_rooms"] if r in logical}
         self.quiet = Quiet.load(data.get("quiet"))
         self.events_feed.load(data.get("events"))
         self.engine.visitor = self.quiet.visit  # before any resume: a restart mid-visit stays a visit
@@ -228,6 +231,7 @@ class JournalMixin(VigieBase):
             "sounds_on": self.sounds_on,
             "camera_loud": self.camera_loud,
             "house_privacy": self.house_privacy,
+            "private_rooms": sorted(self.private_rooms),
             "quiet": self.quiet.dump(),
             "visit": self.engine.visit_state(),  # its record and times (Engine.resume_visit)
             "visitor_wifi": {"owned": self.visitor_watch.owned, "blocked": self.visitor_watch.blocked},

@@ -59,7 +59,7 @@ function renderHeaderExtra(e, a, now) {
   if (S.drill) pill("info", `🧪 ${leftClock(S.drill.until)}`);
   if (S.quiet?.mode === "visit") pill("warn ico-only", ic("account"));
   else if (S.quiet?.mode === "silent") pill("warn ico-only", ic("incognito"));
-  if (S.house_privacy) pill("info ico-only", ic("eye-off-outline"), "House privacy on (Settings): every camera private while disarmed");
+  if (!S.house_privacy) pill("info ico-only", ic("eye-outline"), "House privacy off (Settings): every camera keeps capturing while you're home");
   const sm = S.summary;
   if (sm && e.capture && sm.incident === e.capture) {
     const lk = sm.likelihood || 0;

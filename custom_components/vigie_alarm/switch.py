@@ -1,8 +1,10 @@
 """Vigie switches.
 
-- switch.vigie_privacy: house privacy, for guests (Vigie's Store). On: every camera goes private at each
-  disarm (and now, if disarmed). Off: none does (the private ones open now, if disarmed). Visitor mode
-  doesn't touch it.
+- switch.vigie_privacy: house privacy (Vigie's Store), on by default. On: each camera watches after its
+  `privacy.watch_during` and is private the rest of the time (privacy.py). Off: every camera watches, so they keep
+  capturing while someone is home. Visitor mode doesn't touch it.
+- switch.vigie_<zone>_privacy: one per camera without a shutter, which Vigie keeps private itself (privacy.py):
+  it stands for the shutter's switch (on: private: Vigie takes and shows no image, Frigate doesn't record it).
 - switch.vigie_sounds: the sirens really sound (off: only journalled and notified), as the panel's switch.
 - switch.vigie_silent_alarm: the silent alarm, with no end (`vigie_alarm.silent` sets one). Off during a visit, which
   it never ends or replaces.
@@ -29,7 +31,8 @@ from .util import VigieEntity
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     vigie = hass.data[DOMAIN]
-    async_add_entities([HousePrivacySwitch(vigie), SoundsSwitch(vigie), SilentSwitch(vigie)])
+    cams = [CameraPrivacySwitch(vigie, c.key, c.switch) for c in vigie.cfg.privacy if c.logical]
+    async_add_entities([HousePrivacySwitch(vigie), SoundsSwitch(vigie), SilentSwitch(vigie), *cams])
 
 
 class HousePrivacySwitch(VigieEntity, SwitchEntity):
@@ -50,6 +53,28 @@ class HousePrivacySwitch(VigieEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         self._vigie.set_house_privacy(False, "Home Assistant")
+
+
+class CameraPrivacySwitch(VigieEntity, SwitchEntity):
+    """A camera without a shutter, kept private by Vigie: its privacy, as a shutter's switch would show it."""
+
+    def __init__(self, vigie, room: str, entity_id: str) -> None:
+        super().__init__(vigie)
+        self._room = room
+        self._attr_unique_id = entity_id.split(".", 1)[1]
+        self.entity_id = entity_id  # whatever the name's language
+        self._attr_name = vigie.cfg.t("entities.camera_privacy", zone=room)
+        self._read()
+
+    def _read(self) -> None:
+        self._attr_is_on = self._room in self._vigie.private_rooms
+        self._attr_icon = "mdi:eye-off" if self._attr_is_on else "mdi:eye"
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        self._vigie.set_logical_privacy(self._room, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        self._vigie.set_logical_privacy(self._room, False)
 
 
 class _AdminSwitch(VigieEntity, SwitchEntity):

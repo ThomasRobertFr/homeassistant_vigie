@@ -1,8 +1,22 @@
 // ---- One click handler for everything drawn again at each poll (cards, timelines, journal, tests buttons).
 document.addEventListener("click", (ev) => {
   const t = ev.target;
+  const pb = t.closest("[data-pplay], [data-pspeed], [data-pstop]");  // a card's playing controls (playback.js)
+  if (pb) {
+    const d = pb.dataset;
+    if (d.pplay) playToggle(d.pplay);
+    else if (d.pspeed) speedMenu(pb);
+    else playStop();
+    return;
+  }
+  if (t.matches(".cam .view :is(img, video)") && playing(t.closest(".cam").dataset.room)) { zoomFollow(t.closest(".cam").dataset.room); return; }  // playing: the viewer follows it
   const camdev = t.closest("[data-camdev]");
   if (camdev) { openCameraDevice(camdev.dataset.camdev); return; }
+  if (t.matches(".cam .view video.lvid.on")) {  // a live video (stream.js): the viewer on it
+    const room = t.closest(".cam").dataset.room;
+    openViewer([{ src: "", kind: "host" }], 0, { room, live: true }); liveViewerOpened(room);
+    return;
+  }
   if (t.matches(".cam .view img")) {
     const room = t.closest(".cam").dataset.room, v = view[room];
     const ev = v.t ? S.cameras.find((c) => c.room === room)?.history.find((h) => h.t === v.t) : null;
@@ -28,7 +42,8 @@ document.addEventListener("click", (ev) => {
   const mk = t.closest(".cam .mk[data-mk]");
   if (mk) {  // a motion key point: the capture's image at its start
     const room = mk.dataset.mk;
-    if (S.cameras.find((c) => c.room === room)?.capture) capGoto(room, +mk.dataset.t);
+    const c = S.cameras.find((x) => x.room === room);
+    if (c?.capture || c?.frigate) capGoto(room, +mk.dataset.t);
     return;
   }
   const tlc = !t.closest(".m") && t.closest(".cam .tl[data-room]");

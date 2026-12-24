@@ -53,14 +53,10 @@ garden_check:
   description: One real garden check, fed to the garden watch if it runs.
   fields: {}
 privacy:
-  description: Camera privacy on or off. Without rooms - off is every camera, on is every camera with house privacy on; all - every camera; rooms - those, whatever their flag.
+  description: Camera privacy on or off by hand, until the alarm's situation next changes. rooms - those cameras; all - every camera with privacy; neither - every camera Vigie drives (privacy.auto).
   fields:
     "on":
       required: true
-      selector:
-        boolean:
-    away:
-      required: false
       selector:
         boolean:
     all:

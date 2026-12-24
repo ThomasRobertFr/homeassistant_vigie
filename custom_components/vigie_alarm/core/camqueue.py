@@ -7,6 +7,12 @@ Nobody asking for an image is turned away because the camera is busy:
   requests (`high`) go before the background ones waiting (the panel, the periodic snapshots), first
   come first served within each. A background request waits at most `wait` s (QueueTimeout), unless
   an alarm request joined it meanwhile (`Req.high` set): then it waits like one.
+- `lane`, `leave_alone`: which queue a kind of image waits in, and when a background request isn't made.
+  By default both kinds reach the camera itself: one queue (lane "camera"), and an HD frame still running
+  or a backoff of either kind holds both. With `separate` (the still images come from elsewhere, e.g. a
+  video recorder that already holds the camera's stream), each kind has its own queue and only holds itself;
+  an HD frame still running holds the HD lane only. An urgent action on the camera (privacy closing, a
+  command retried) holds both either way.
 """
 
 from __future__ import annotations
@@ -16,7 +22,7 @@ import contextlib
 import time
 from typing import Any, AsyncIterator, Iterable, Mapping, Optional
 
-__all__ = ["Req", "CamQueue", "QueueTimeout", "pick_image"]
+__all__ = ["Req", "CamQueue", "QueueTimeout", "pick_image", "lane", "leave_alone"]
 
 
 class QueueTimeout(Exception):
@@ -92,13 +98,15 @@ class CamQueue:
 
 
 def pick_image(mem: Mapping[str, tuple[Any, float]], inflight: Mapping[str, Req], kinds: Iterable[str],
-               max_age: Optional[float], now: float, since: Optional[float] = None) -> Optional[tuple[str, str]]:
+               max_age: Optional[float], now: float, since: Optional[float] = None,
+               separate: bool = False) -> Optional[tuple[str, str]]:
     """How a request for one of `kinds` is served without a new camera request:
     ("mem", kind): the newest image of these kinds in memory (`mem`: kind -> (image, epoch taken)),
     if `max_age` is given and it's at most that old; ("join", kind): a request of these kinds already
     running (preferred) or waiting; None: a new request is needed (of kinds[0], the preferred kind).
     `since` (epoch: the alarm's requests, an image taken after the event): a running request joined
-    only if the camera was asked at or after it (a waiting one always is)."""
+    only if the camera was asked at or after it (a waiting one always is). `separate` (each kind its own
+    queue): only a request of the preferred kind is joined, since a new one of it doesn't wait for the others."""
     kinds = tuple(kinds)
     if max_age is not None:
         best = max(((k, mem[k][1]) for k in kinds if k in mem), key=lambda x: x[1], default=None)
@@ -107,9 +115,26 @@ def pick_image(mem: Mapping[str, tuple[Any, float]], inflight: Mapping[str, Req]
     def running(r: Req) -> bool:
         return r.go is not None and r.go.done()
 
-    live = [k for k in kinds if k in inflight
+    live = [k for k in (kinds[:1] if separate else kinds) if k in inflight
             and not (since is not None and running(inflight[k]) and (inflight[k].sent or 0) < since)]
     for k in live:
         if running(inflight[k]):
             return "join", k
     return ("join", live[0]) if live else None
+
+
+def lane(kind: str, separate: bool) -> str:
+    """The queue a request of this kind waits in: "camera" (both kinds, the default), else the kind's own."""
+    return kind if separate else "camera"
+
+
+def leave_alone(kind: str, separate: bool, urgent: bool, hd_busy: bool, backoff_until: Mapping[str, float],
+                now: float) -> bool:
+    """Whether a background request (the capture, the panel) of this kind isn't made now: an urgent action on
+    the camera, an HD frame given up on still running (its stream is open: on a shared lane the still images
+    wait too), or a backoff (on a shared lane, the still images' backoff holds the HD frames too)."""
+    if urgent or now < backoff_until.get(kind, 0.0):
+        return True
+    if separate:
+        return kind == "hd" and hd_busy
+    return hd_busy or (kind == "hd" and now < backoff_until.get("direct", 0.0))

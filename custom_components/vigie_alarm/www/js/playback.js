@@ -1,5 +1,5 @@
 // ---- The capture on the cards: its images browsed from a moment (a click on a timeline, ◀ ▶), the cursors
-// (synced or not) and the film (▶).
+// (synced or not) and playing (▶: Frigate's footage or the capture's images).
 // The capture: an image of each camera every capture.every s, all the time; after retention.full one HD frame per
 // thin_every, after thin_until only what events point to. One band per stretch of images on the camera's timeline; a click
 // browses its images from that moment (◀ ▶), fetched as a window around it and again past either end.
@@ -36,11 +36,12 @@ function capNearest(L, at) {
 }
 
 // ---- Cursors: synced (the header's align button, remembered), a moment picked on one card's timeline (a click,
-// a motion key point, an event, ◀ ▶, back to live) is shown on every camera the capture takes; else on that card.
-// lastRoom: the card last acted on, the one ▶ plays when not synced.
+// a motion key point, an event, ◀ ▶, back to live) is shown on every camera the capture or Frigate records; else on
+// that card. lastRoom: the card last acted on (Space plays it).
 let SYNC = false, lastRoom = null;
 try { SYNC = localStorage.getItem("vigie_sync") === "1"; } catch (_) {}
 const capRooms = () => (S?.cameras || []).filter((c) => c.capture).map((c) => c.room);
+const recRooms = () => (S?.cameras || []).filter((c) => c.capture || c.frigate).map((c) => c.room);  // the capture or Frigate records them
 function capShow(room, at) {  // the card on the capture's image at `at` (its window fetched when needed)
   const v = viewOf(room);
   v.t = 0; v.img = 0; v.imgSet = false; v.cap = { at, i: -1 };
@@ -51,11 +52,11 @@ function cursorOf(room) {  // the moment a card shows (null: live)
   const v = view[room];
   return !v ? null : v.cap ? v.cap.at : v.t || null;
 }
-function followers(room) { return SYNC ? capRooms().filter((r) => r !== room) : []; }
+function followers(room) { return SYNC ? recRooms().filter((r) => r !== room) : []; }
 function capGoto(room, at) {  // a moment picked on a card: that card and, synced, the others
   lastRoom = room;
   const rooms = [room, ...followers(room)];
-  if (PLAY.on) { PLAY.at = at; PLAY.rooms = SYNC ? capRooms() : [room]; }
+  if (PLAY.on && (SYNC || PLAY.rooms.includes(room))) { PLAY.at = at; PLAY.rooms = SYNC ? recRooms() : [room]; }  // playing: it goes on from there
   const all = rooms.map((r) => capShow(r, at));
   renderCams();
   Promise.all(all).then(() => renderCams());
@@ -73,16 +74,23 @@ function setSync(on) {
   try { localStorage.setItem("vigie_sync", on ? "1" : "0"); } catch (_) {}
   $("tl-sync").classList.toggle("on", on);
   if (on && lastRoom) syncOthers(lastRoom);  // everyone on the last card's moment
-  if (PLAY.on) PLAY.rooms = on ? capRooms() : [lastRoom].filter(Boolean);
-  playButtons();
+  if (PLAY.on) PLAY.rooms = on ? recRooms() : [lastRoom].filter(Boolean);
+  renderCams();
 }
 
-// ---- Play: the capture as a film, at `speed` × real time, on the synced cameras or the last card. A playhead
-// advances every 250 ms; each card steps to its last image at or before it, only once that image is signed and
-// loaded (else it holds the one shown). The next ±15 min window is fetched 5 min before the end of the current
-// one (at high speeds, 3 s of real time before); a stretch without images (hatched) is skipped. Stops at the end of the period, or now.
-const PLAY = { on: false, at: 0, rooms: [], speed: 10, timer: 0, last: 0, busy: {} };
-try { PLAY.speed = +localStorage.getItem("vigie_play_speed") || 10; } catch (_) {}
+// ---- Play: one clock (PLAY.at) for the cameras playing (the synced ones, or the card's own), at PLAY.speed × real
+// time. At VID_MAX× or less, a camera with Frigate's footage at that moment plays it (footage.js: its video kept within
+// a few seconds of the clock; the clock waits while a video it needs loads or buffers); otherwise it shows the capture's
+// images, each card stepping to its last image at or before the clock once that image is signed and loaded (else it
+// holds the one shown; the next ±15 min window is fetched 5 min before the end of the current one, at high speeds 3 s
+// of real time before). In a gap in a camera's footage (VID_MAX× or less): its latest capture image, greyed, "no
+// footage" (no capture image at all: its last frame, greyed). A stretch where no camera playing has anything is
+// skipped. Pause holds the pictures; ■ (or the end of the period, or now) stops: the cards back on the capture's still
+// of that moment. A moment picked on a timeline while playing: playing goes on from there.
+const SPEEDS = [1, 2, 4, 8, 15, 30, 60, 120, 240], VID_MAX = 8;
+const PLAY = { on: false, paused: false, at: 0, rooms: [], speed: 1, timer: 0, last: 0, hold: false, busy: {}, mode: {}, gap: {} };
+try { PLAY.speed = +localStorage.getItem("vigie_play_speed") || 1; } catch (_) {}
+if (!SPEEDS.includes(PLAY.speed)) PLAY.speed = 1;
 const preImg = new Map();  // signed url -> Image (preloaded)
 function preload(path) {
   const url = signedNow(path, false);
@@ -91,32 +99,42 @@ function preload(path) {
   if (!im) { im = new Image(); im.src = url; preImg.set(url, im); if (preImg.size > 400) preImg.delete(preImg.keys().next().value); }
   return im.complete && im.naturalWidth > 0;
 }
-function playButtons() {
-  const b = $("tl-play"), icon = PLAY.on ? "pause" : "play";
-  if (b.dataset.ic !== icon) { b.dataset.ic = icon; b.innerHTML = ic(icon); }
-  b.classList.toggle("on", PLAY.on);
-  $("tl-speed").classList.toggle("playing", PLAY.on);
-  b.disabled = !PLAY.on && !SYNC && !(lastRoom && capRooms().includes(lastRoom));
+const playing = (room) => PLAY.on && PLAY.rooms.includes(room);
+const playVidOn = (room) => playing(room) && PLAY.mode[room] === "vid";  // its card shows the video
+function playButtons() { if ($("zoom").open) zoomCtlPaint(); }  // the viewer's controls (the cards' are in their markup)
+function playStart(room = lastRoom) {
+  if (!room || !recRooms().includes(room)) return;
+  lastRoom = room;
+  if ($("zoom").open && Z.room === room) zoomPlayPrep();  // the viewer on that camera: its moment, the viewer follows
+  const rooms = SYNC ? recRooms() : [room];
+  const [t0, t1] = tlRange();
+  let at = cursorOf(room) || t0;
+  if (at < t0 || at >= Math.min(t1, nowS()) - 10) at = t0;  // live or outside the period: from its start
+  clearInterval(PLAY.timer);
+  Object.assign(PLAY, { on: true, paused: false, at, rooms, last: performance.now(), hold: false, mode: {}, gap: {} });
+  rooms.forEach((r) => capShow(r, at));
+  PLAY.timer = setInterval(playTick, 250);
+  playTick();
 }
+function playPause() {
+  if (!PLAY.on) return;
+  PLAY.paused = !PLAY.paused; PLAY.last = performance.now();
+  playTick();
+}
+function playToggle(room) { if (PLAY.on && (!room || PLAY.rooms.includes(room))) playPause(); else playStart(room); }
 function playStop() {
   if (!PLAY.on) return;
   PLAY.on = false; clearInterval(PLAY.timer);
-  playButtons();
-}
-function playStart() {
-  zoomPlayPrep();  // the viewer open on a camera the capture takes: the film plays there
-  const rooms = SYNC ? capRooms() : [lastRoom].filter((r) => r && capRooms().includes(r));
-  if (!rooms.length) return;
-  const [t0, t1] = tlRange();
-  let at = (lastRoom && cursorOf(lastRoom)) || t0;
-  if (at < t0 || at >= Math.min(t1, nowS()) - 10) at = t0;  // live or outside the period: from its start
-  Object.assign(PLAY, { on: true, at, rooms, last: performance.now() });
-  rooms.forEach((r) => capShow(r, at));
+  for (const r of Object.keys(FV)) vidDrop(r);
+  PLAY.mode = {}; PLAY.gap = {};
   renderCams();
-  PLAY.timer = setInterval(playTick, 250);
-  playButtons();
 }
-function playWin(room) {  // the window holding the playhead: the card's, else the prefetched one (then the card's)
+function setSpeed(sp) {
+  PLAY.speed = sp;
+  try { localStorage.setItem("vigie_play_speed", String(sp)); } catch (_) {}
+  if (PLAY.on) playTick(); else renderCams();
+}
+function playWin(room) {  // the window holding the clock: the card's, else the prefetched one (then the card's)
   const W = capWin(room, PLAY.at);
   if (W) return W;
   const P = capWin("p:" + room, PLAY.at);
@@ -129,37 +147,114 @@ function playFetch(room, at, key) {
   PLAY.busy[k] = true;
   loadCapImages(room, at, key === "c" ? room : "p:" + room).finally(() => { delete PLAY.busy[k]; });
 }
+function wantsVid(r) {
+  const c = cardOf(r);
+  return PLAY.speed <= VID_MAX && !!c?.frigate && hasFootage(r, PLAY.at) && !vidBad(r, PLAY.at);
+}
+function playVid(r) {  // its footage at the clock
+  const v = view[r], sp = PLAY.speed;
+  v.cap.at = PLAY.at; v.cap.i = -1;
+  let F = FV[r];
+  const dur = F?.video.duration, past = F?.ready && dur > 0 && (F.video.ended || vodTime(F, PLAY.at) > dur - 1);  // beyond what it loaded
+  if (!F || F.s == null || PLAY.at < F.s - 1 || PLAY.at > F.e - 3 || past) { vidLoad(r, PLAY.at); F = FV[r]; }
+  else if (F.ready && !F.waiting && Math.abs(vodClock(F, F.video.currentTime) - PLAY.at) > Math.max(3, 2 * sp)) F.video.currentTime = vodTime(F, PLAY.at);
+  const vid = F.video;
+  if (vid.playbackRate !== sp) vid.playbackRate = sp;
+  if (F.hls) F.hls.config.maxBufferLength = 30 * sp;
+  const mute = sp !== 1 || r !== lastRoom;  // sound: real time, the card last used only
+  if (vid.muted !== mute) vid.muted = mute;
+  if (PLAY.paused) { if (!vid.paused) vid.pause(); }
+  else if (vid.paused && F.hls) vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
+  vid.classList.toggle("on", F.ready); vid.classList.remove("frozen");
+  return true;
+}
+function playImg(r) {  // its capture images at the clock (or Frigate's frames, for a camera the capture doesn't take)
+  const v = view[r], c = cardOf(r), F = FV[r];
+  if (F && !F.video.paused) F.video.pause();
+  PLAY.gap[r] = PLAY.speed <= VID_MAX && !!c?.frigate && !hasFootage(r, PLAY.at);
+  if (!c?.capture) { if (F) F.video.classList.remove("on"); if (v.cap.at !== PLAY.at) { v.cap.at = PLAY.at; return true; } return false; }
+  const W = playWin(r);
+  if (!W) { playFetch(r, PLAY.at, "c"); return false; }
+  if (W.until - PLAY.at < Math.max(300, PLAY.speed * 3)) playFetch(r, W.until + 900, "p");  // the next window, ahead of time
+  const L = W.L, frozen = !!F && F.ready && PLAY.gap[r] && !L.some((x) => x.t <= PLAY.at);  // no capture image yet: its last frame
+  if (F) { F.video.classList.toggle("on", frozen); F.video.classList.toggle("frozen", frozen); }
+  if (!L.length) return false;
+  const want = Math.max(0, L.findLastIndex((x) => x.t <= PLAY.at));
+  for (let j = want + 1; j <= want + 8 && j < L.length; j++) preload(L[j].path);
+  const cur = L.findIndex((x) => x.t === v.cap.at);
+  let pick = -1;
+  for (let j = want; j > cur && j >= 0; j--) if (preload(L[j].path)) { pick = j; break; }  // the latest one ready
+  if (pick < 0 && cur < 0 && preload(L[want].path)) pick = want;  // from video back to images: the one at the clock
+  if (pick >= 0 && L[pick].t !== v.cap.at) { v.cap.at = L[pick].t; v.cap.i = pick; return true; }
+  return false;
+}
 function playTick() {
+  if (!PLAY.on) return;
   const nowMs = performance.now(), dt = (nowMs - PLAY.last) / 1000;
   PLAY.last = nowMs;
   const end = Math.min(tlRange()[1], nowS());
-  PLAY.rooms = PLAY.rooms.filter((r) => view[r]?.cap);  // a card sent live or to an event leaves the film
+  PLAY.rooms = PLAY.rooms.filter((r) => view[r]?.cap);  // a card sent live or to an event leaves
   if (!PLAY.rooms.length) return playStop();
-  PLAY.at += dt * PLAY.speed;
-  // in a stretch without any image on any of its cameras: on to the next stretch
-  const spans = PLAY.rooms.flatMap((r) => (S.cameras.find((c) => c.room === r)?.captures || []).map((k) => [k.t0, k.t1 ?? nowS()]));
+  for (const r of Object.keys(FV)) if (!PLAY.rooms.includes(r)) vidDrop(r);
+  if (!PLAY.paused && !PLAY.hold) PLAY.at += dt * PLAY.speed;
+  // a stretch where no camera playing has anything: on to the next one
+  const spans = PLAY.rooms.flatMap((r) => {
+    const c = cardOf(r), caps = c?.capture ? (c.captures || []).map((k) => [k.t0, k.t1 ?? nowS()]) : [];
+    return c?.frigate && (PLAY.speed <= VID_MAX || !c.capture) ? [...caps, ...(FOOT.by[r]?.spans || [])] : caps;
+  });
   if (spans.length && !spans.some(([a, b]) => PLAY.at >= a && PLAY.at <= b)) {
     const next = spans.map(([a]) => a).filter((a) => a > PLAY.at).sort((x, y) => x - y)[0];
     if (next != null) PLAY.at = next;
   }
-  if (PLAY.at >= end) { PLAY.at = end; playStop(); }
-  let changed = false;
+  if (PLAY.at >= end) { PLAY.at = end; playStop(); return; }
   for (const r of PLAY.rooms) {
-    const v = view[r], W = playWin(r);
-    if (!W) { playFetch(r, PLAY.at, "c"); continue; }
-    if (W.until - PLAY.at < Math.max(300, PLAY.speed * 3)) playFetch(r, W.until + 900, "p");  // the next window, ahead of time
-    const L = W.L;
-    if (!L.length) continue;
-    const want = Math.max(0, L.findLastIndex((x) => x.t <= PLAY.at));
-    for (let j = want + 1; j <= want + 8 && j < L.length; j++) preload(L[j].path);
-    const cur = L.findIndex((x) => x.t === v.cap.at);
-    let pick = -1;
-    for (let j = want; j > cur && j >= 0; j--) if (preload(L[j].path)) { pick = j; break; }  // the latest one ready
-    if (pick >= 0) { v.cap.at = L[pick].t; v.cap.i = pick; changed = true; }
+    PLAY.mode[r] = wantsVid(r) ? "vid" : "img";
+    if (PLAY.mode[r] === "vid") { PLAY.gap[r] = false; playVid(r); } else playImg(r);
   }
-  if (changed || !PLAY.on) renderCams();
+  PLAY.hold = !PLAY.paused && PLAY.rooms.some((r) => PLAY.mode[r] === "vid" && vidHolding(r));
+  renderCams();
 }
-$("tl-play").onclick = () => (PLAY.on ? playStop() : playStart());
+function playPaint() {  // the clock on the cards showing their video, in place (the card's markup stays the same)
+  for (const r of PLAY.rooms) {
+    const el = document.querySelector(`.cam[data-room="${r}"] .ftime`);
+    if (el) el.textContent = hhmmss(PLAY.at);
+  }
+}
+function playControls(c, v, ev) {  // a card on a moment (a capture image, Frigate's frame, an event): ▶ / ❚❚, the speed, ■ while playing
+  if ((!v.cap && !ev) || !(c.capture || c.frigate)) return "";
+  const mine = playing(c.room), on = mine && !PLAY.paused;
+  return `<span class="pctl"><button data-pplay="${c.room}" aria-label="${on ? "Pause" : "Play"}">${ic(on ? "pause" : "play")}</button>`
+    + `<button class="pspeed" data-pspeed="${c.room}" aria-label="Speed">${PLAY.speed}×</button>`
+    + (mine ? `<button data-pstop="${c.room}" aria-label="Stop">${ic("stop")}</button>` : "") + `</span>`;
+}
+// The speed: a menu under its button (the cards' and the viewer's). 1× (with sound) to 8×: Frigate's footage; above:
+// the capture's images.
+let smenu = null;
+function speedMenu(btn) {
+  if (smenu) { smenu.remove(); smenu = null; return; }
+  const grp = (name, L) => `<div class="smh">${name}</div>` + L.map((sp) => `<button data-sp="${sp}"${sp === PLAY.speed ? ' class="on"' : ""}>${sp}×</button>`).join("");
+  smenu = document.createElement("div");
+  smenu.className = "smenu";
+  smenu.innerHTML = grp("Footage", SPEEDS.filter((x) => x <= VID_MAX)) + grp("Images", SPEEDS.filter((x) => x > VID_MAX));
+  (btn.closest("dialog") || document.body).append(smenu);
+  const r = btn.getBoundingClientRect(), h = smenu.offsetHeight, w = smenu.offsetWidth;
+  smenu.style.left = `${Math.max(4, Math.min(innerWidth - w - 4, r.left))}px`;
+  smenu.style.top = `${r.top - h - 6 > 4 ? r.top - h - 6 : r.bottom + 6}px`;
+}
+document.addEventListener("click", (ev) => {
+  if (!smenu) return;
+  const b = ev.target.closest?.(".smenu [data-sp]");
+  if (b) setSpeed(+b.dataset.sp);
+  if (b || !ev.target.closest?.(".smenu, [data-pspeed], #zc-speed")) { smenu.remove(); smenu = null; }
+}, true);
+// Space: plays / pauses the card last used (in the viewer, the camera it shows; a clip there: the clip).
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== " " || ev.repeat || ev.target.closest?.("input, select, textarea, button, [contenteditable]")) return;
+  if (document.querySelector("dialog[open]:not(#zoom)")) return;
+  if ($("zoom").open) { if (!zoomTransport()) return; ev.preventDefault(); playToggle(Z.room); return; }
+  if (!lastRoom || !recRooms().includes(lastRoom)) return;
+  ev.preventDefault(); playToggle(lastRoom);
+});
 
 // ---- What ◀ ▶ (the cards) and ← → (the viewer) step through, for a camera the capture takes (the header's arrows
 // button, remembered): events (an event's own pictures first in the viewer; from a capture image, the event before
@@ -181,27 +276,13 @@ $("tl-step").onclick = () => {
 };
 stepButton();
 $("tl-sync").onclick = () => setSync(!SYNC);
-// The speed, next to ▶ in its pill: a click goes to the next one (5× → … → 240× → 5×), remembered.
-const SPEEDS = [5, 10, 30, 60, 120, 240];
-if (!SPEEDS.includes(PLAY.speed)) PLAY.speed = 10;
-function speedButton() {
-  const b = $("tl-speed"), i = SPEEDS.indexOf(PLAY.speed), next = SPEEDS[(i + 1) % SPEEDS.length];
-  b.textContent = `${PLAY.speed}×`;
-  b.dataset.tip = `Speed ${PLAY.speed}× · click: ${next}×`; b.setAttribute("aria-label", b.dataset.tip);
-}
-$("tl-speed").onclick = () => {
-  PLAY.speed = SPEEDS[(SPEEDS.indexOf(PLAY.speed) + 1) % SPEEDS.length];
-  try { localStorage.setItem("vigie_play_speed", String(PLAY.speed)); } catch (_) {}
-  speedButton(); showTip($("tl-speed"));
-};
-speedButton();
 $("tl-sync").classList.toggle("on", SYNC);
 const phoneMQ = matchMedia("(max-width: 700px)");
-function placePlayback() {  // sync and speed move (their handlers stay): header on wide screens, period card on phones
-  if (zoomBarRoom()) return;  // the period bar is in the viewer: they're placed back when it closes
+function placePlayback() {  // sync moves (its handler stays): header on wide screens, period card on phones
+  if (zoomBarRoom()) return;  // the period bar is in the viewer: it's placed back when it closes
   $("hd-only").before($("tl-step"));  // the arrows button: always in the header, with HD
-  if (phoneMQ.matches) $("p-pb").append($("tl-sync"), $("tl-speed"));
-  else { $("tl-period").after($("tl-sync")); $("tl-play").after($("tl-speed")); }  // pin | sync, play | speed, arrows | HD
+  if (phoneMQ.matches) $("p-pb").append($("tl-sync"));
+  else $("tl-period").after($("tl-sync"));  // pin | sync, arrows | HD
 }
 phoneMQ.addEventListener("change", placePlayback);
 placePlayback();

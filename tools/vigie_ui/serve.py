@@ -30,7 +30,7 @@ sys.path.insert(0, str(VIGIE / "core"))
 from page import assemble_page  # noqa: E402  (core/page.py: no Home Assistant import)
 
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".json": "application/json",
-         ".jpg": "image/jpeg", ".css": "text/css"}
+         ".jpg": "image/jpeg", ".css": "text/css", ".m3u8": "application/vnd.apple.mpegurl", ".ts": "video/mp2t"}
 
 
 def panel_html() -> str:
@@ -109,6 +109,12 @@ def serve(port: int) -> None:
                 demos = {data_file(k): v for k, v in data.get().items()} if path.endswith(".json") else {}
                 if path[1:] in demos:
                     return self.send(json.dumps(demos[path[1:]], ensure_ascii=False).encode(), TYPES[".json"])
+                if path == "/vigie_panel_hls.js":  # hls.js, beside the page as in Home Assistant (panel.py HlsScript)
+                    return self.send((VIGIE / "www" / "vendor" / "hls.light.min.js").read_bytes(), TYPES[".js"])
+                if path.startswith("/media/footage/"):  # the fake Frigate footage (house/footage/<room>/: HLS)
+                    f = (HOUSE / "footage" / path[len("/media/footage/"):]).resolve()
+                    if f.is_relative_to(HOUSE / "footage") and f.is_file():
+                        return self.send(f.read_bytes(), TYPES.get(f.suffix, "application/octet-stream"))
                 if path.startswith("/media/demo/"):
                     f = (HOUSE / "pictures" / path[len("/media/demo/"):]).resolve()
                     if f.is_relative_to(HOUSE / "pictures") and f.is_file():
@@ -134,6 +140,8 @@ def export(out: Path) -> None:
         (out / data_file(name)).write_text(json.dumps(d, ensure_ascii=False))
     (out / "moments.json").write_text(json.dumps(moments(demos)))
     shutil.copytree(HOUSE / "pictures", out / "media" / "demo")
+    shutil.copytree(HOUSE / "footage", out / "media" / "footage")
+    shutil.copy(VIGIE / "www" / "vendor" / "hls.light.min.js", out / "vigie_panel_hls.js")
     print(f"{out}: " + " · ".join(f"{f.name} {f.stat().st_size / 1e6:.1f} MB" for f in sorted(out.glob("data*.json"))))
 
 

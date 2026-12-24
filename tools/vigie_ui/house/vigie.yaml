@@ -16,6 +16,8 @@ zones:
     camera:
       image: camera.living_room_direct
       hd: camera.living_room
+      frigate: {camera: living_room}   # recorded all the time by a Frigate video recorder (fake footage in the demo)
+      # live: image                    # its live view as a video: the fake footage (daytime colour, so off for the screenshots)
       ping: binary_sensor.living_room_camera_ping
       led: switch.living_room_camera_led
       privacy:

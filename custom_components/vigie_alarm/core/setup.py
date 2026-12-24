@@ -35,7 +35,8 @@ EFFECTS = ("countdown", "alarm", "none", "check", "check_garden", "believed", "r
            "rings", "silent", "chime")
 ISSUES = ("missing", "unavailable", "unavailable_private", "unavailable_since_start", "open", "no_ping", "no_check",
           "zone_silent", "no_main_door", "no_sirens", "night_silent", "no_residents", "no_internet_ping",
-          "sounds_off", "quiet_silent", "quiet_visit")
+          "sounds_off", "quiet_silent", "quiet_visit", "frigate_no_frigate", "frigate_not_frigate",
+          "frigate_which_frigate")
 
 ISSUE_LEVELS = ("error", "warn", "info")
 _BAD = ("unavailable",)  # "unknown" is normal for some (a TTS entity, an event sensor after a restart)
@@ -49,7 +50,8 @@ def entities(cfg: Any) -> list[str]:
     for z in cfg.zones.values():
         cam = z.camera
         if cam is not None:
-            out += [e for e in (cam.image, cam.hd, cam.ping, cam.led, cam.privacy_switch) if e]
+            priv = next((p.switch for p in cfg.privacy if p.key == z.key), None)
+            out += [e for e in (cam.image, cam.hd, cam.ping, cam.led, cam.privacy_switch, priv) if e]
         out += list(z.contacts) + [s.entity for s in z.sensors] + [cfg.sirens[k].entity for k in z.sirens]
         out += list(z.sound_speakers) + [s.entity for s in z.speakers]
     out += list(cfg.arming.residents) + list(cfg.visitors.devices)
@@ -180,6 +182,8 @@ def _issues(cfg: Any, zones: list[dict], house: dict, states: Mapping[str, Mappi
             add("info", "no_check", zone=z["key"])
         if not z["sirens"] and (z["contacts"] or any(s["check"] for s in z["sensors"])):
             add("info", "zone_silent", zone=z["key"])
+    for room, why in (runtime.get("frigate") or {}).items():  # camera.frigate set, its Frigate camera not found
+        add("warn", f"frigate_{why}", zone=room)
     if not cfg.main_doors:
         add("warn", "no_main_door")
     if not any(z["sirens"] for z in zones):
@@ -197,7 +201,7 @@ def _issues(cfg: Any, zones: list[dict], house: dict, states: Mapping[str, Mappi
 def setup_view(cfg: Any, states: Mapping[str, Mapping[str, Any]], runtime: Optional[Mapping[str, Any]] = None) -> dict:
     """The Setup view. `states`: entity -> {state, name, since} for every entity of `entities(cfg)` that
     exists (absent: missing); `runtime`: {sounds_on, quiet (off, silent, visit), loaded_at (Vigie's start, a
-    timestamp)}."""
+    timestamp), frigate ({zone: why} of the zones whose Frigate camera isn't found, core/frigate.py)}."""
     runtime = runtime or {}
     asked = _ask_engine(cfg)
     zones = [_zone(cfg, k, states, asked) for k in cfg.zones]

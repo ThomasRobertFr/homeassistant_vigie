@@ -134,9 +134,9 @@ class StopCapture:
 
 @dataclass(frozen=True)
 class Privacy:
-    """on: shutters closed (disarmed). off: shutters open; `away` also moves away-only cameras."""
-    on: bool
-    away: bool = False
+    """The alarm's situation changed (core/privacy.py's watch_situation): each camera Vigie drives watches or goes
+    private after its `watch_during`."""
+    situation: str
 
 
 @dataclass(frozen=True)

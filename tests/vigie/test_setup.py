@@ -106,6 +106,12 @@ def test_the_page_has_words_for_every_code():
     assert effects <= set(E.EFFECTS)
 
 
+def test_a_frigate_camera_not_found_is_a_warning():
+    cfg = E.parse_config(RAW)
+    v = E.setup_view(cfg, _all_ok(cfg), {"frigate": {"living": "not_frigate"}})
+    assert {"level": "warn", "code": "frigate_not_frigate", "zone": "living"} in v["issues"]
+
+
 def test_house_keeps_no_secret():
     v = view()
     assert v["house"]["codes"] == [{"name": "Alex", "google": False, "visitor": False},
