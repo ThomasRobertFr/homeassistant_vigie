@@ -438,6 +438,7 @@ class CaptureMixin(VigieBase):
             self._spawn(self._capture_end(inc, seconds), "test capture")
         if self.drive:  # the incident report in its Drive folder, rebuilt while it runs
             self._spawn(self._report_loop(inc), "incident report")
+            self._spawn(self._footage_live(inc), "Frigate files")
         self.refresh()
 
     async def _capture_end(self, inc: dict, seconds: float) -> None:

@@ -3,9 +3,10 @@ upload of the last `drive.backfill` s of images and clips to the incident's Driv
 HTML page of the session's events in that folder, core/report.py).
 
 - Backfill: at the incident's start, every local image and clip of the last `drive.backfill` s (capture,
-  person checks, door pictures, camera recordings), newest first, pictures as 5-min archives then the
+  person checks, door pictures, camera recordings, Frigate's files), newest first, pictures as 5-min archives then the
   clips (cloud.py). The journal gives the count and how long it took. After a restart during the alarm it
-  runs again; what the folder already holds is skipped.
+  runs again; what the folder already holds is skipped. What an outage keeps from Drive waits (resend.py), the last
+  report too.
 - Summaries, only while the alarm goes off: `summary.first_after` after the trigger, then every
   `summary.every`, up to `summary.max_images` pictures since the last one (core.pick_pictures), with a
   legend, the session's events meanwhile and the previous summary, to the `strong` models. One at a time;
@@ -29,24 +30,28 @@ from homeassistant.util import dt as dt_util
 
 from .base import VigieBase
 from .core import (
+    FAILED,
+    HELD,
     PENDING,
+    SENT,
     GroupPost,
     STATUS_HUMAN,
     STATUS_LIKELY_HUMAN,
     TRIGGERED,
     Picture,
     Summary,
+    alarm_for,
     likelihood_label,
     pick_pictures,
     summary_prompt,
     summary_schema,
 )
 from .const import BACKFILL_PARALLEL
-from .core.capstore import backfill_chunks, write_archive
+from .core.capstore import backfill_chunks
 from .core.clients import ApiError
 from .core.report import MODES, REPORT_NAME, build_report, extra_camera_events, folder_start, pick_session
 from .core.whatsapp import summary_text, summary_tiles
-from .util import _remove, media_url
+from .util import media_url
 
 _LOGGER = logging.getLogger(__package__)
 
@@ -96,8 +101,9 @@ class IncidentMixin(VigieBase):
     async def upload_recent(self, folder: str, seconds: int) -> None:
         """An incident starts: the last `seconds` of evidence to its Drive folder. The pictures as tar.gz
         archives of BACKFILL_CHUNK s each (core.capstore.backfill_chunks), newest first, built here and streamed
-        one at a time; then the clips as they are. Each picture is claimed in `_incident_files` (the live
-        uploads and the report never send it again); an archive not sent is sent once more, then given up.
+        one at a time, and Frigate's files of that time the same way; then the clips as they are. Each picture is claimed in `_incident_files` (the live
+        uploads and the report never send it again); an archive Drive refuses is sent once more, then given up; the
+        pictures of one an outage stops wait (`_hold`).
         After a restart during the alarm it runs again: an archive the folder already holds is skipped."""
         if not self.drive:
             return
@@ -112,9 +118,14 @@ class IncidentMixin(VigieBase):
         chunks = backfill_chunks([(t, p) for t, p in items if os.path.basename(p) not in sent], tz)
         videos = [p for _, p in items if p.endswith(".mp4")]
         n_pics = sum(len(c) for _, c in chunks)
-        await self._log(f"☁️ incident {folder}: uploading the last {seconds // 60} min ({n_pics} pictures in "
-                        f"{len(chunks)} archives, {len(videos)} videos)")
-        ok = files = size_all = 0
+        segments = [(t, p) for t, p in await self.recent_segments(folder, seconds) if os.path.basename(p) not in sent]
+        footage = backfill_chunks(segments, tz, prefix="backfill_footage")
+        # by stretch, the newest first, its pictures before its footage (the names end with the stretch's time)
+        chunks = sorted([*chunks, *footage], key=lambda c: c[0][-20:], reverse=True)
+        await self._log(f"☁️ incident {folder}: uploading the last {seconds // 60} min ({n_pics} pictures"
+                        + (f" and {len(segments)} of Frigate's files" if segments else "")
+                        + f" in {len(chunks)} archives, {len(videos)} videos)")
+        ok = files = size_all = late = 0
         for name, paths in chunks:
             if name in sent:
                 sent.update(os.path.basename(p) for p in paths)
@@ -122,21 +133,18 @@ class IncidentMixin(VigieBase):
             claimed = [p for p in paths if os.path.basename(p) not in sent]
             sent.update(os.path.basename(p) for p in claimed)
             sent.add(name)
-            tmp = f"{self.cfg.storage.tmp}/{folder}_{name}"
-            for attempt in (1, 2):  # _upload_one already tries 4 times: one more round, then given up
-                try:
-                    n, size = await self.hass.async_add_executor_job(write_archive, tmp, claimed)
-                    if await self._upload_one(tmp, folder, self._backfill_sem, name):
-                        ok += 1
-                        files += n
-                        size_all += size
-                        break
-                except OSError as err:
-                    _LOGGER.warning("vigie_alarm: backfill archive %s: %s", name, err)
-                finally:
-                    await self.hass.async_add_executor_job(_remove, tmp)
-                if attempt == 1:
-                    await self._log(f"⚠️ incident {folder}: archive {name} not sent, sending it again", detail=False)
+            outcome, n, size = await self._send_archive(name, claimed, folder)
+            if outcome == FAILED:
+                await self._log(f"⚠️ incident {folder}: archive {name} not sent, sending it again", detail=False)
+                outcome, n, size = await self._send_archive(name, claimed, folder)
+            if outcome == SENT:
+                ok += 1
+                files += n
+                size_all += size
+            elif outcome == HELD:
+                sent.discard(name)
+                self._hold(claimed, folder)
+                late += len(claimed)
             else:
                 sent.discard(name)
                 sent.difference_update(os.path.basename(p) for p in claimed)
@@ -145,15 +153,15 @@ class IncidentMixin(VigieBase):
         n_vid = await self._ensure_in_folder(exists, folder)
         dt = time.monotonic() - t0
         await self._log(f"☁️ incident {folder}: past {seconds // 60} min uploaded in {dt / 60:.1f} min: "
-                        f"{ok}/{len(chunks)} archives ({files} pictures, {size_all / 1e6:.0f} MB), "
-                        f"{n_vid}/{len(exists)} videos")
+                        f"{ok}/{len(chunks)} archives ({files} files, {size_all / 1e6:.0f} MB), "
+                        f"{n_vid}/{len(exists)} videos" + (f", {late} files waiting for Drive" if late else ""))
 
     # ------------------------------------------------------------------ incident report
     async def _ensure_in_folder(self, paths: list[str], folder: str) -> int:
         """These local files into the incident's Drive folder, unless already there (claimed before the
         upload, so the backfill and the report never send one twice), in this order: the pictures
         BACKFILL_PARALLEL at a time (their own slots: the live images go on), then the videos one by one (never two
-        clips at once). Returns how many were sent."""
+        clips at once). Returns how many were sent; what an outage stops waits (`_hold`)."""
         sent = self._incident_files.setdefault(folder, set())
         ok = 0
 
@@ -163,8 +171,11 @@ class IncidentMixin(VigieBase):
             if name in sent:
                 return
             sent.add(name)
-            if await self._upload_one(p, folder, self._backfill_sem):
+            outcome = await self._try_upload(p, folder, self._backfill_sem)
+            if outcome == SENT:
                 ok += 1
+            elif outcome == HELD:
+                self._hold([p], folder)
             else:
                 sent.discard(name)
 
@@ -199,7 +210,8 @@ class IncidentMixin(VigieBase):
                     break
                 await asyncio.sleep(1)
         await asyncio.sleep(REPORT_FINAL_AFTER)
-        await self.incident_report(folder, running=False)
+        if not await self.incident_report(folder, running=False):
+            self._hold_report(folder)
 
     async def incident_report(self, folder: str, running: bool = False) -> bool:
         """Build the report of incident `folder` and put it in its Drive folder (created once, then updated
@@ -333,7 +345,7 @@ class IncidentMixin(VigieBase):
             await self._log("🧠 summary: no picture since the last one, skipped")
             return
         state = self.engine.state
-        situation = ("the alarm is going off" if state == TRIGGERED else
+        situation = (alarm_for(self.engine.clock() - self.engine.incident_started) if state == TRIGGERED else
                      "an entry countdown is running (the alarm goes off unless disarmed)" if state == PENDING
                      else f"the alarm is {state}") + (" — night mode, the owner is inside" if self.engine.incident_night
                                                       or self.engine.arm_mode == "armed_night" else "")

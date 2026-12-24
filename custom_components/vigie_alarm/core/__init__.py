@@ -33,3 +33,4 @@ from .setup import *  # noqa: F401,F403
 from .sessions import *  # noqa: F401,F403
 from .summary import *  # noqa: F401,F403
 from .notify import *  # noqa: F401,F403
+from .uplink import *  # noqa: F401,F403

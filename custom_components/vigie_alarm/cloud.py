@@ -8,13 +8,14 @@ Vision model calls (HTTP: core/clients.py):
 
 Drive uploads (HTTP: core/clients.py):
 - Two sets of slots, so neither waits behind the other: UPLOAD_PARALLEL for what comes live (the
-  capture, events, the report), BACKFILL_PARALLEL for the incident's backfill and the report's missing
+  capture, events, the report), BACKFILL_PARALLEL for the incident's backfill, Frigate's files and the report's missing
   pictures.
 - Drive takes ~2 s to create a file whatever its size, so the backfill sends its pictures as tar.gz
   archives of 5 min each (incident.py, core.capstore.backfill_chunks): an hour of pictures (~1 GB) in
-  ~20 s instead of ~30 min one file per picture. An archive that fails all its tries is sent once more,
+  ~20 s instead of ~30 min one file per picture. An archive Drive refuses is sent once more,
   then given up (journalled).
-- A failed HD frame upload sends one notification. A test upload runs daily at 12:00 and notifies only
+- What gets no answer (an outage) or stays rate limited is held, and sent once Drive answers again (resend.py).
+- An HD frame Drive refuses sends one notification. A test upload runs daily at 12:00 and notifies only
   on failure.
 
 Today's stats (LLM calls, tokens and errors per model; Drive files, size and errors) are kept in the
@@ -32,12 +33,16 @@ import time
 import uuid
 from typing import Any, Callable, Optional
 
+from homeassistant.core import callback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from .core import (
+    FAILED,
+    HELD,
     PERSON_SCHEMA,
     ROOM_CHECK_SCHEMA,
+    SENT,
     RoomCheck,
     Verdict,
     frames_phrase,
@@ -45,7 +50,7 @@ from .core import (
     is_hd,
     room_check_prompt,
 )
-from .const import CHECK_BUDGET, CHECK_CALL_TIMEOUT
+from .const import CHECK_BUDGET, CHECK_CALL_TIMEOUT, UPLOAD_PAUSES
 from .core.clients import MULTIPART_MAX, ApiError
 from .util import _read_bytes, _remove, _write_file, day_stats
 
@@ -66,16 +71,17 @@ def _load(path: str) -> tuple[bytes | str, int]:
 class CloudMixin(VigieBase):
     """Vision model calls and Drive uploads, with today's stats. Mixed into Vigie (vigie.py)."""
 
-    def _send_to_incident(self, files: list[str], folder: str, quiet: bool = False) -> None:
+    def _send_to_incident(self, files: list[str], folder: str, quiet: bool = False,
+                          sem: Optional[asyncio.Semaphore] = None) -> None:
         """These files to the incident's Drive folder, in the background, each once (claimed in
-        `_incident_files`, as the backfill and the report do; a failed one is free again)."""
+        `_incident_files`, as the backfill and the report do; one Drive refused is free again)."""
         if not files or not self.drive:
             return
         sent = self._incident_files.setdefault(folder, set())
         new = [f for f in files if os.path.basename(f) not in sent]
         sent.update(os.path.basename(f) for f in new)
         if new:
-            self._spawn(self._upload_batch(new, folder, quiet), "Drive upload")
+            self._spawn(self._upload_batch(new, folder, quiet, sem), "Drive upload")
 
     def _evidence(self, files: list[str], quiet: bool = False) -> None:
         """Pictures taken for an event (person check, door, check): to the incident's Drive folder while
@@ -83,9 +89,11 @@ class CloudMixin(VigieBase):
         if self.engine.capture:
             self._send_to_incident(files, self.engine.capture, quiet)
 
-    async def _upload_batch(self, files: list[str], folder: str, quiet: bool) -> None:
-        results = await asyncio.gather(*(self._upload_one(f, folder) for f in files))
-        failed = [f for f, ok in zip(files, results) if not ok]
+    async def _upload_batch(self, files: list[str], folder: str, quiet: bool,
+                            sem: Optional[asyncio.Semaphore] = None) -> None:
+        results = await asyncio.gather(*(self._try_upload(f, folder, sem) for f in files))
+        self._hold([f for f, res in zip(files, results) if res == HELD], folder)
+        failed = [f for f, res in zip(files, results) if res == FAILED]
         for f in failed:
             self._incident_files.get(folder, set()).discard(os.path.basename(f))
         if failed and not quiet:
@@ -97,29 +105,43 @@ class CloudMixin(VigieBase):
 
     async def _upload_one(self, path: str, folder: str, sem: Optional[asyncio.Semaphore] = None,
                           name: Optional[str] = None) -> bool:
-        """One local file -> Drive sub-folder `folder`, named `name` (default: the file's). 4 tries, longer
-        pauses (with jitter) after Google's rate limit. `sem`: the upload slots (default: the live ones).
+        """`_try_upload`, for a file not worth sending later."""
+        return await self._try_upload(path, folder, sem, name) == SENT
+
+    async def _try_upload(self, path: str, folder: str, sem: Optional[asyncio.Semaphore] = None,
+                          name: Optional[str] = None) -> str:
+        """One local file -> Drive sub-folder `folder`, named `name` (default: the file's): SENT, HELD (no answer:
+        the caller may `_hold` it, resend.py) or FAILED. 4 tries, longer pauses (with jitter) after Google's rate
+        limit; none while Drive is out of reach. `sem`: the upload slots (default: the live ones).
         A file over MULTIPART_MAX (clips, the incident's archives) is streamed from disk."""
         name = name or os.path.basename(path)
         if self.drive is None:
-            return False
+            return FAILED
+        if self._uplink.down:
+            return HELD
         mime = MIME.get(os.path.splitext(name)[1].lower(), "application/octet-stream")
         try:
             src, size = await self.hass.async_add_executor_job(_load, path)
         except OSError as err:
-            return self._upload_done(name, None, f"not readable: {err.strerror or err}")
+            self._upload_done(name, None, f"not readable: {err.strerror or err}")
+            return FAILED
         last: Optional[ApiError] = None
-        for attempt, pause in enumerate((0, 3, 10, 30)):
+        for attempt, pause in enumerate(UPLOAD_PAUSES):
             if pause:
                 if last is not None and last.rate_limited:
                     pause *= 1 + random.random()  # spread the retries: they'd all hit the limit again together
                 await asyncio.sleep(pause)  # outside the semaphore: other files go on meanwhile
             try:
                 async with sem or self._upload_sem:
+                    if self._uplink.down:  # since this file waits: the slot is for what comes once it is back
+                        return HELD
                     await self.drive.upload(name, src, mime, await self.drive.subfolder(folder))
-                return self._upload_done(name, size, None)
+                self._link_answered()
+                self._upload_done(name, size, None)
+                return SENT
             except ApiError as err:
                 last = err
+                self._link_failed(name, err)
                 _LOGGER.warning("vigie_alarm: Drive upload %s (try %d): %s", name, attempt + 1, err)
                 if err.status == 404:
                     self.drive.forget(folder)  # the folder was deleted in Drive: recreate it next try
@@ -127,25 +149,29 @@ class CloudMixin(VigieBase):
                     break
             except Exception as err:  # noqa: BLE001 - counted as a failed upload, never raised
                 _LOGGER.exception("vigie_alarm: Drive upload %s failed", name)
-                return self._upload_done(name, None, f"{type(err).__name__}: {err}")
-        return self._upload_done(name, None, str(last))
+                self._upload_done(name, None, f"{type(err).__name__}: {err}")
+                return FAILED
+        held = last is not None and last.retryable
+        self._upload_done(name, None, str(last), held)
+        return HELD if held else FAILED
 
-    def _upload_done(self, name: str, size: Optional[int], error: Optional[str]) -> bool:
+    def _upload_done(self, name: str, size: Optional[int], error: Optional[str], held: bool = False) -> None:
+        """In today's counters. `held`: it is sent later, not failed yet."""
         st = day_stats(self.uploads, ok=0, failed=0, bytes=0)
         if error is None:
             st["ok"] += 1
             st["bytes"] += size or 0
             st["last_ok"] = time.time()
         else:
-            st["failed"] += 1
+            st["failed"] += not held
             st["last_error"] = {"t": time.time(), "file": name, "error": error[:200]}
         self._save()
         if self._upload_refresh is None:  # the panel's counters: once every 2 s at most (an incident: ~5 files a second)
+            @callback  # without it Home Assistant runs it in a thread, where refresh() raises
             def _go(_now: Any) -> None:
                 self._upload_refresh = None
                 self.refresh()
             self._upload_refresh = async_call_later(self.hass, 2, _go)
-        return error is None
 
     async def drive_test(self, notify: bool) -> bool:
         """Upload a tiny text file to the `tests` sub-folder; notify the owner if it fails."""

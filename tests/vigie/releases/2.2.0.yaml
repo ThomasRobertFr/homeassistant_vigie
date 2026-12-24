@@ -1,0 +1,12 @@
+# The settings 2.2.0 brought, each with a value of its own.
+alarm: {codes: [{name: Me, code: !secret alarm_code}]}
+language: en
+notify: {targets: [notify.mobile_app_phone]}
+tts: {entity: tts.test}
+entry: {zone: living_room}
+notifications: {drive_back: {enabled: false}}
+zones:
+  living_room:
+    contacts: [{entity: binary_sensor.front_door, name: Front door, main: true}]
+    speakers: [{entity: media_player.living_room, volume: 0.5}]
+    camera: {image: camera.living_room, frigate: {files: /media/nvr/recordings}}

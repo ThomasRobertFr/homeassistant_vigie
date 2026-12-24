@@ -357,6 +357,10 @@ class Drive:
             if not token or (one and out):
                 return out[:1] if one else out
 
+    async def ping(self) -> None:
+        """A small request, to know whether Drive answers (ApiError if not)."""
+        await self._list(f"'{self.folder}' in parents and trashed = false", "id", one=True)
+
     async def list_names(self, parent: str) -> set[str]:
         """The names of every file in this folder (all pages: an hour of capture is thousands of files)."""
         return {f["name"] for f in await self._list(f"'{parent}' in parents and trashed = false", "name")}

@@ -42,9 +42,18 @@ DEFAULT_SUMMARY_PROMPT = (
     "switches lights off, closes blinds and makes cameras switch to night vision: ignore those changes.\n"
     "{cameras}\nImages, in time order:\n{images}\n\nWhat the alarm saw meanwhile:\n{events}\n{previous}"
     "\nSummarise what is happening, in {language}, for the owner reading it on their phone, and say how "
-    "likely a burglary is in progress (people searching rooms, carrying things, forcing doors or "
-    "windows, covering cameras: likely; one person walking straight to where the alarm is disarmed, "
-    "or nobody at all: unlikely). Pick the image that best shows the situation."
+    "likely a burglary is in progress. Pick the image that best shows the situation.\n"
+    "You can't know who a person is: write \"a person\", never \"a resident\" or \"the owner\", unless the "
+    "situation above says that someone is home. Say what they do, and mention every \"possible burglary "
+    "sign\" noted on the images.\n"
+    "The likelihood:\n"
+    "- nobody seen, or only pets: under 0.1\n"
+    "- one person who just came in and goes straight to where the alarm is disarmed: about 0.1\n"
+    "- a person inside for more than 2 minutes without disarming, doing nothing suspicious: 0.3 to 0.5\n"
+    "- a person opening drawers or cupboards, going from room to room, or carrying things: 0.6 to 0.8\n"
+    "- several people, a forced door or window, a hidden face, or a covered camera: 0.8 or more\n"
+    "Calm behaviour doesn't lower it: burglars can be calm. If the situation above says that someone is home, "
+    "a person resting or moving about there is expected: judge the others."
 )
 
 # Each template's placeholders (a template may use any of its own, each at most as often as it likes).

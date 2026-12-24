@@ -4,20 +4,27 @@ pytest-homeassistant-custom-component, see docs/development.md): the sirens, the
 from __future__ import annotations
 
 import asyncio
+import io
+import os
+import tarfile
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
 pytest.importorskip("pytest_homeassistant_custom_component")
 
+from homeassistant.core import callback  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
+from homeassistant.helpers.dispatcher import async_dispatcher_connect  # noqa: E402
 from homeassistant.util import dt as dt_util  # noqa: E402
 from pytest_homeassistant_custom_component.common import async_fire_time_changed  # noqa: E402
 from test_config_store import VIGIE_YAML, _custom, _start  # noqa: E402,F401
 
+from custom_components.vigie_alarm.const import SIGNAL_UPDATE  # noqa: E402
 from custom_components.vigie_alarm.core import Chime, GardenSiren, SirensOff  # noqa: E402
+from custom_components.vigie_alarm.core.clients import ApiError  # noqa: E402
 
 HOUSE = VIGIE_YAML.replace("[notify.mobile_app_phone]", "[notify.gone, notify.mobile_app_phone]").replace(
     "summary:", """  yard:
@@ -67,6 +74,259 @@ async def _go_off(v):
     await v.handle(v.engine.timer_fired("alarm_exit"))
     await v.alarm_request("trigger", reason="test")
     assert v.engine.state == "triggered"
+
+
+async def test_the_panel_follows_the_uploads(hass, house, caplog):
+    """The panel's counters after an upload: refreshed once per 2 s, in the event loop (a refresh from a thread raises)."""
+    v, *_ = house
+    seen = []
+    async_dispatcher_connect(hass, SIGNAL_UPDATE, callback(lambda: seen.append(v.uploads["ok"])))
+    v._upload_done("a.jpg", 10, None)
+    v._upload_done("b.jpg", 10, None)
+    assert not seen
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=3))
+    await hass.async_block_till_done()
+    assert seen == [2] and v._upload_refresh is None
+    assert "from a thread" not in caplog.text
+
+
+class FakeDrive:
+    """Drive in memory: `files` {folder: {name: names in the archive, or None}}, `error` what every request gets."""
+
+    folder = "root"
+
+    def __init__(self):
+        self.files, self.error, self.asked = {}, None, 0
+
+    async def _request(self):
+        await asyncio.sleep(0)
+        if self.error:
+            raise self.error
+
+    async def ping(self):
+        await self._request()
+
+    async def subfolder(self, name):
+        await self._request()
+        return name
+
+    async def list_names(self, parent):
+        await self._request()
+        return set(self.files.get(parent, ()))
+
+    async def find(self, name, parent, folder=False):
+        await self._request()
+
+    async def update(self, file_id, content, mime):
+        await self._request()
+
+    async def upload(self, name, src, mime, parent):
+        self.asked += 1
+        await self._request()
+        held = None
+        if name.endswith(".gz"):
+            with tarfile.open(fileobj=io.BytesIO(src) if isinstance(src, bytes) else None,
+                              name=None if isinstance(src, bytes) else src) as tar:
+                held = sorted(tar.getnames())
+        assert name not in self.files.setdefault(parent, {}), "sent twice"
+        self.files[parent][name] = held
+        return name
+
+    def forget(self, name):
+        pass
+
+
+CUT = ApiError(0, "network: no route", "network")
+INCIDENT = "incident_20261224_200000"
+
+
+@pytest.fixture
+async def drive(house, monkeypatch, tmp_path):
+    """The house with a Drive, no pause between its tries. `picture(n)`: a new file on disk."""
+    from custom_components.vigie_alarm import cloud, resend
+
+    v, *_ = house
+    v.drive = FakeDrive()
+    told = []
+
+    async def notify(title, message, data=None, kind="", fields=None):
+        told.append((kind, message))
+
+    monkeypatch.setattr(v, "_notify", notify)
+    monkeypatch.setattr(cloud, "UPLOAD_PAUSES", (0, 0, 0, 0))
+    monkeypatch.setattr(resend, "resend_pause", lambda *_: 0.02)
+    monkeypatch.setattr(type(v.cfg.storage), "tmp", str(tmp_path / "tmp"), raising=False)
+
+    def picture(n, ext="jpg"):
+        p = tmp_path / f"living_{n:03}.{ext}"
+        p.write_bytes(b"x")
+        return str(p)
+
+    yield v, v.drive, told, picture
+
+
+async def _until(cond):
+    async with asyncio.timeout(5):
+        while not cond():
+            await asyncio.sleep(0.01)
+
+
+def _in_drive(files):
+    """The names a downloaded folder holds once its archives are extracted, each once."""
+    names = [n for name, held in files.items() for n in (held or [name])]
+    assert len(names) == len(set(names)), names
+    return set(names)
+
+
+async def test_what_an_outage_holds_back_is_sent_once_drive_answers(hass, drive):
+    v, d, told, picture = drive
+    v._send_to_incident([picture(0)], INCIDENT)
+    await _until(lambda: d.files.get(INCIDENT))
+    d.error = CUT
+    for n in range(1, 9):
+        v._send_to_incident([picture(n)], INCIDENT, quiet=True)
+    v._send_to_incident([picture(9, "mp4")], INCIDENT)
+    await _until(lambda: len(v._held.get(INCIDENT, ())) == 9)
+    asked = d.asked
+    v._send_to_incident([picture(10)], INCIDENT)  # Drive is known to be out of reach: held without a try
+    await _until(lambda: len(v._held[INCIDENT]) == 10)
+    assert d.asked == asked and v._uplink.down
+    assert [k for k, _ in told] == ["drive_failed"] and v.uploads["failed"] == 0  # told once; nothing is lost
+    d.error = None
+    await _until(lambda: not v._held and v._resending.done())
+    assert _in_drive(d.files[INCIDENT]) == {f"living_{n:03}.jpg" for n in (*range(9), 10)} | {"living_009.mp4"}
+    assert sum(n.startswith("late_") for n in d.files[INCIDENT]) <= 2  # one per 5 min of pictures
+    assert told[1:] == [("drive_back", "10 waiting file(s) sent.")]
+    v._send_to_incident([picture(11)], INCIDENT)  # live again, as it is
+    await _until(lambda: "living_011.jpg" in d.files[INCIDENT])
+
+
+async def test_an_outage_from_the_start_keeps_the_backfill_and_the_report(hass, drive, monkeypatch):
+    v, d, _, picture = drive
+    d.error = CUT
+    now = time.time()
+    past = [picture(n) for n in range(5)]
+    monkeypatch.setattr(v, "_recent_items", lambda _since: [(now, p) for p in reversed(past)])
+    await v.upload_recent(INCIDENT, 1800)
+    assert not await v.incident_report(INCIDENT)
+    v._hold_report(INCIDENT)
+    assert set(v._held[INCIDENT]) == set(past)
+    d.error = None
+    await _until(lambda: v._resending.done())
+    assert _in_drive(d.files[INCIDENT]) == {f"living_{n:03}.jpg" for n in range(5)} | {"incident.html"}
+
+
+async def test_drive_lost_again_while_sending_what_was_held(hass, drive):
+    v, d, _, picture = drive
+    d.error = CUT
+    v._send_to_incident([picture(n) for n in range(4)], INCIDENT)
+    await _until(lambda: len(v._held.get(INCIDENT, ())) == 4)
+    ping, answers = d.ping, []
+
+    async def ping_only():  # it answers the small request, never the archive
+        answers.append(1)
+
+    d.ping = ping_only
+    await _until(lambda: len(answers) > 2)
+    assert len(v._held[INCIDENT]) == 4
+    d.ping, d.error = ping, None
+    await _until(lambda: not v._held and v._resending.done())
+    assert _in_drive(d.files[INCIDENT]) == {f"living_{n:03}.jpg" for n in range(4)}
+
+
+@pytest.fixture
+def frigate(drive, tmp_path, monkeypatch):
+    """The yard recorded by Frigate: `record(t)` a file of it started at `t`."""
+    from custom_components.vigie_alarm import frigate as mod
+    from custom_components.vigie_alarm.core.config import FrigateCam
+
+    v, *_ = drive
+    rec = tmp_path / "recordings"
+    object.__setattr__(v.cfg.cameras["yard"], "frigate", FrigateCam(key="yard", camera="yard", files=str(rec)))
+    object.__setattr__(v.cfg.storage, "root", str(tmp_path / "cameras"))
+    monkeypatch.setattr(v, "frigate_ref", lambda _room: SimpleNamespace(camera="yard"))
+    monkeypatch.setattr(mod, "SEGMENTS_LOOK", 0.02)
+    monkeypatch.setattr(mod, "SEGMENTS_SETTLE", 0.1)
+
+    def record(t):
+        d = datetime.fromtimestamp(t, timezone.utc)
+        p = rec / f"{d:%Y-%m-%d}" / f"{d:%H}" / "yard" / f"{d:%M.%S}.mp4"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"video")
+        os.utime(p, (time.time() - 10,) * 2)
+
+    return record
+
+
+async def test_frigates_files_go_to_drive_during_the_incident_and_before_it(hass, drive, frigate, monkeypatch):
+    v, d, _, picture = drive
+    now, record = time.time(), frigate
+    for ago in (1700, 900, 40):  # filed before the alarm; the last one both ways would send twice (FakeDrive refuses)
+        record(now - ago)
+    inc = {"folder": INCIDENT, "rooms": {"yard"}, "test": False, "started": now}
+    running = [inc]
+    monkeypatch.setattr(v, "incident_capture", lambda: running[0])
+    monkeypatch.setattr(v, "_recent_items", lambda _since: [(now - 5, picture(1))])
+    live = hass.async_create_task(v._footage_live(inc))
+    await v.upload_recent(INCIDENT, 1800)
+    folder = d.files[INCIDENT]
+    assert len([n for n in _in_drive(folder) if n.endswith("_seg.mp4")]) == 3
+    assert any(n.startswith("backfill_footage_") for n in folder)
+    before = len(folder)
+    record(now + 1)
+    await _until(lambda: len(folder) == before + 1)  # as it is, playable in Drive
+    running[0] = None
+    record(now)  # filed after the end
+    await live
+    await _until(lambda: len(folder) == before + 2)
+    assert len(_in_drive(folder)) == 6
+
+
+async def test_frigates_files_of_an_outage_come_in_an_archive(hass, drive, frigate, monkeypatch):
+    v, d, *_ = drive
+    now = time.time()
+    d.error = CUT
+    inc = {"folder": INCIDENT, "rooms": {"yard"}, "test": False, "started": now}
+    monkeypatch.setattr(v, "incident_capture", lambda: None)
+    for ago in range(6):
+        frigate(now - 10 - ago)
+    await v._footage_live(inc)
+    await _until(lambda: len(v._held.get(INCIDENT, ())) == 6)
+    d.error = None
+    await _until(lambda: not v._held and v._resending.done())
+    assert len(_in_drive(d.files[INCIDENT])) == 6 and all(n.startswith("late_") for n in d.files[INCIDENT])
+
+
+async def test_a_refused_picture_is_not_kept(hass, drive):
+    v, d, told, picture = drive
+    d.error = ApiError(403, "storage quota exceeded")
+    v._send_to_incident([picture(n) for n in range(4)], INCIDENT)
+    await _until(lambda: told)
+    assert [k for k, _ in told] == ["drive_failed"] and v.uploads["failed"] == 4
+    assert not v._held and not v._uplink.down and not v._incident_files[INCIDENT] and v._resending is None
+
+
+async def test_a_purged_picture_is_no_longer_waited_for(hass, drive):
+    v, d, _, picture = drive
+    d.error = CUT
+    paths = [picture(n) for n in range(4)]
+    v._send_to_incident(paths, INCIDENT)
+    await _until(lambda: len(v._held.get(INCIDENT, ())) == 4)
+    for p in paths:
+        os.remove(p)
+    d.error = None
+    await _until(lambda: not v._held and v._resending.done())
+    assert INCIDENT not in d.files
+
+
+async def test_the_daily_test_failing_leaves_drive_looked_for(hass, drive):
+    v, d, *_ = drive
+    d.error = CUT
+    assert not await v._upload_one(__file__, "tests")
+    assert v._uplink.down and not v._held
+    d.error = None
+    await _until(lambda: v._resending.done())
+    assert not v._uplink.down
 
 
 async def test_no_logbook_no_phone_and_the_siren_sounds(hass, house):
@@ -398,7 +658,7 @@ class Devices:
                      "siren.turn_off", "media_player.volume_set", "media_player.play_media", "media_player.media_stop",
                      "tts.speak", "notify.mobile_app_phone"):
             hass.services.async_register(*name.split("."), self._run)
-        hass.services.async_register("logbook", "log", lambda call: self.lines.append(call.data["message"]))
+        hass.services.async_register("logbook", "log", callback(lambda call: self.lines.append(call.data["message"])))  # in the loop: written when the call returns
 
     async def _run(self, call):
         name, data = f"{call.domain}.{call.service}", dict(call.data)

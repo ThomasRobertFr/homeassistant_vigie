@@ -102,8 +102,8 @@ SUMMARY_SCHEMA = {
                     "description": "What is happening, in {language}, 2 to 4 short sentences: who is where, "
                                    "what they do, what changed since the previous summary"},
         "burglary_likelihood": {"type": "number", "minimum": 0, "maximum": 1,
-                                "description": "How likely a burglary is in progress, from 0 (certainly not: "
-                                               "nobody, the owner, a pet sitter, a visitor) to 1 (certainly)"},
+                                "description": "How likely a burglary is in progress, from 0 (certainly not) to 1 "
+                                               "(certainly), after the prompt's scale"},
         "humans_seen": {"type": "boolean", "description": "True if a human is visible in any image"},
         "key_image": {"type": "integer", "minimum": 1,
                       "description": "The number of the image that best shows what is happening"},
@@ -115,6 +115,13 @@ SUMMARY_SCHEMA = {
 
 def _hm(t: float) -> str:
     return _time.strftime("%H:%M:%S", _time.localtime(t))
+
+
+def alarm_for(seconds: float) -> str:
+    """The situation while the alarm goes off: for how long (the longer without a disarm, the less likely someone who
+    may be there)."""
+    s = max(0, int(seconds))
+    return f"the alarm has been going off for {f'{s} s' if s < 90 else f'{round(s / 60)} min'} and nobody has disarmed it"
 
 
 def summary_schema(language: str = "English") -> dict:
@@ -139,7 +146,7 @@ def summary_prompt(pictures: list[Picture], situation: str, events: list[str], p
     return template.format(
         situation=situation, household=household_part(household),
         cameras=f"About the cameras:{cams}\n" if cams else "", images=legend, events=ev,
-        previous=f"\nYour previous summary: {previous}\n" if previous else "", language=language)
+        previous=f"\nYour previous summary (it may be wrong: judge again from the images): {previous}\n" if previous else "", language=language)
 
 
 @dataclass(frozen=True)

@@ -63,6 +63,7 @@ from .const import (
     UPLOAD_PARALLEL,
 )
 from .core import (
+    Uplink,
     CamMetrics,
     HealthCache,
     siren_reachable,
@@ -137,6 +138,7 @@ from .privacy import PrivacyMixin
 from .frigate import FrigateHealthMixin, FrigateMixin
 from .purge import PurgeMixin
 from .recordings import RecordingsMixin
+from .resend import ResendMixin
 from .sirens import Sirens
 from .testing import TestingMixin
 from .doors import DoorsMixin
@@ -154,7 +156,7 @@ _LOGGER = logging.getLogger(__package__)
 
 
 class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, PingMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,
-            CloudMixin, IncidentMixin, PrivacyMixin, TtsMixin, TestingMixin, WhatsAppMixin, DrillMixin,
+            CloudMixin, ResendMixin, IncidentMixin, PrivacyMixin, TtsMixin, TestingMixin, WhatsAppMixin, DrillMixin,
             CardMixin, HouseholdMixin, VacationMixin, EventsMixin, FrigateMixin, FrigateHealthMixin):
     """Runtime: feeds the engine and executes its commands."""
 
@@ -221,6 +223,11 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self._footage_failing: dict[str, float] = {}  # room -> since when Frigate hasn't answered for it (frigate.py)
         self.health_late: list[dict] = []  # what was measured after the fact (Frigate's footage), for the next write
         self._incident_files: dict[str, set[str]] = {}  # incident folder -> the file names in its Drive folder
+        self._uplink = Uplink()  # whether Drive answers (core/uplink.py)
+        self._held: dict[str, dict[str, None]] = {}  # incident folder -> the files an outage keeps from Drive, in order (resend.py)
+        self._late_reports: set[str] = set()  # incident folders whose last report waits too
+        self._late_sent: Optional[int] = None  # files sent since the outage the owner was told of (None: not told)
+        self._resending: Optional[asyncio.Task] = None
         self._reports: dict[str, dict] = {}  # incident folder -> its report's Drive id, last content hash, failures
         self._last_frame: dict[str, tuple[str, float]] = {}  # room -> (last check image, time)
         self._trusted_at: dict[str, float] = {}  # room -> last images of a trusted detection
@@ -277,6 +284,9 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         if self._visitor_timer is not None:
             self._visitor_timer()
             self._visitor_timer = None
+        if self._upload_refresh is not None:
+            self._upload_refresh()
+            self._upload_refresh = None
         self._vacation_stop()
         self._capture = None
         for task in list(self._tasks):  # captures, checks, uploads, privacy, LEDs...

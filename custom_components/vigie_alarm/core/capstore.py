@@ -25,9 +25,10 @@ from datetime import datetime, tzinfo
 from typing import Iterable, Optional
 
 __all__ = ["image_name", "image_path", "parse_image_name", "day_folder", "CaptureIndex", "scan_tree",
-           "backfill_chunks", "write_archive", "BACKFILL_CHUNK"]
+           "backfill_chunks", "late_chunks", "is_clip", "write_archive", "BACKFILL_CHUNK", "SEGMENT_SUFFIX"]
 
 BACKFILL_CHUNK = 300  # s of pictures per archive of an incident's backfill
+SEGMENT_SUFFIX = "_seg.mp4"  # a video recorder's file of about 10 s (core/frigate.py): small and many, archived as pictures are
 
 _NAME_RE = re.compile(r"^(?P<room>[a-z0-9_]+?)_(?P<date>\d{8})_(?P<hms>\d{6})_(?P<ms>\d{3})(?P<hd>_hd)?\.jpg$")
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -167,21 +168,36 @@ class CaptureIndex:
 
 
 def backfill_chunks(items: Iterable[tuple[float, str]], tz: tzinfo,
-                    every: int = BACKFILL_CHUNK) -> list[tuple[str, list[str]]]:
-    """An incident's backfill as archives: the pictures [(t, path)] by stretch of `every` s of local time, newest
+                    every: int = BACKFILL_CHUNK, prefix: str = "backfill") -> list[tuple[str, list[str]]]:
+    """An incident's backfill as archives: the pictures (or, with their own `prefix`, a video recorder's files) [(t, path)] by stretch of `every` s of local time, newest
     stretch first: [("backfill_<YYYYMMDD>_<HHMM>.tar.gz", [paths, oldest first])] (the name: the stretch's
-    start). Videos are left out (sent as they are). Drive creates a file in ~2 s whatever its size, and a whole
+    start). Clips are left out (`is_clip`, sent as they are). Drive creates a file in ~2 s whatever its size, and a whole
     folder of pictures uploads in seconds as one file (~1 GB in ~20 s, against ~30 min one file per picture);
     one archive per stretch keeps the minutes just before the alarm safe early."""
-    buckets: dict[int, list[tuple[float, str]]] = {}
+    return [(f"{prefix}_{datetime.fromtimestamp(b * every, tz):%Y%m%d_%H%M}.tar.gz", [p for _, p in pics])
+            for b, pics in _stretches(items, every)]
+
+
+def late_chunks(items: Iterable[tuple[float, str]], tz: tzinfo,
+                every: int = BACKFILL_CHUNK) -> list[tuple[str, list[str]]]:
+    """What an outage held back but the clips, as archives the same way: [("late_<YYYYMMDD>_<HHMMSS>.tar.gz", [paths])], the
+    name being its first picture's time (two outages in the same stretch: two names)."""
+    return [(f"late_{datetime.fromtimestamp(pics[0][0], tz):%Y%m%d_%H%M%S}.tar.gz", [p for _, p in pics])
+            for _, pics in _stretches(items, every)]
+
+
+def is_clip(path: str) -> bool:
+    """A video sent as it is: any but a video recorder's 10-s files."""
+    return path.endswith(".mp4") and not path.endswith(SEGMENT_SUFFIX)
+
+
+def _stretches(items: Iterable[tuple[float, str]], every: int) -> list[tuple[int, list[tuple[float, str]]]]:
+    """The pictures by stretch of `every` s, newest stretch first, each oldest first; no clip."""
+    buckets: dict[int, set[tuple[float, str]]] = {}
     for t, p in items:
-        if not p.endswith(".mp4"):
-            buckets.setdefault(int(t // every), []).append((t, p))
-    out = []
-    for b in sorted(buckets, reverse=True):
-        d = datetime.fromtimestamp(b * every, tz)
-        out.append((f"backfill_{d:%Y%m%d_%H%M}.tar.gz", [p for _, p in sorted(set(buckets[b]))]))
-    return out
+        if not is_clip(p):
+            buckets.setdefault(int(t // every), set()).add((t, p))
+    return [(b, sorted(buckets[b])) for b in sorted(buckets, reverse=True)]
 
 
 def write_archive(path: str, files: Iterable[str]) -> tuple[int, int]:

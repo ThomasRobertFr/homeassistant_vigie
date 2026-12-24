@@ -13,6 +13,11 @@ Assistant integration:
   its start to its end (at most `frigate.max`), in clips of `WINDOW` s, into `<storage.root>/footage/<incident>/`.
   Each clip's file time is set to a moment inside the incident (`file_time`), so the purge keeps it with the
   incident (core/retention.py's spans) and deletes it with it; Frigate's own files are never touched.
+- **An incident's files as they come** (`take_segments`): Frigate writes each camera's footage in files of about 10 s,
+  `<frigate.files>/<YYYY-MM-DD>/<HH>/<camera>/<MM.SS>.mp4` (UTC), filed in batches up to 30 s after the fact. Where Vigie
+  can read them, it takes them during the incident, and those of the backfill before it, without asking Frigate anything:
+  hard-linked (copied on another disk) beside the clips as `<zone>_<date>_<time>_seg.mp4`, their time kept. A file is taken
+  once unchanged for `FILE_DONE` s: Frigate may still be writing it.
 - **Privacy** (`recording_action`): a private camera (its shutter closed, or kept private by Vigie) is not recorded:
   Vigie turns its Frigate recording off while it is private and on again when it isn't (`frigate.pause_in_privacy`).
 - **Frigate's detections** (`frigate.events`, `review_event`): each ended review item of the camera becomes one of its
@@ -28,17 +33,26 @@ Assistant integration:
 from __future__ import annotations
 
 import math
+import os
+import re
+import shutil
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone, tzinfo
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
-__all__ = ["FOOTAGE_CATCH_UP", "FOOTAGE_MARGIN", "FOOTAGE_SETTLE", "PauseLog", "camera_of", "footage_minutes", "footage_window",
+from .capstore import SEGMENT_SUFFIX
+
+__all__ = ["FOOTAGE_CATCH_UP", "SEGMENTS_BEFORE", "SEGMENTS_LOOK", "SEGMENTS_SETTLE", "take_segments", "FOOTAGE_MARGIN", "FOOTAGE_SETTLE", "PauseLog", "camera_of", "footage_minutes", "footage_window",
            "recordings_path", "segments", "FrigateRef", "REVIEW_BACKFILL", "SETTLE", "WINDOW", "new_reviews", "review_event", "thumb_file", "thumb_path", "clip_name", "clip_path", "copy_rooms", "copy_start", "copy_windows",
            "file_time", "footage_dir", "recording_action", "recordings_suffix", "resolve", "still_path", "vod_path"]
 
 SETTLE = 30  # s after the end of a span before Frigate serves all of its footage (10-s segments, closed ones only)
 WINDOW = 300  # s of footage per copied clip (~6.5 MB in SD): a failed one is fetched again alone
+FILE_DONE = 4  # s without a change before one of Frigate's files is taken
+SEGMENTS_LOOK = 5  # s between two looks for new files during an incident
+SEGMENTS_SETTLE = 50  # s after an incident ends before its last files are there
+SEGMENTS_BEFORE = 60  # s before an incident from which its files are taken one by one (filed late, the backfill misses some)
 REVIEW_BACKFILL = 6 * 3600  # s: at startup, the review items this recent become events (older ones: missed)
 FOOTAGE_SETTLE = 40  # s without a newer segment before that time counts as missing: Frigate files its 10-s segments within ~15 s
 FOOTAGE_CATCH_UP = 6 * 3600  # s measured at most after Frigate didn't answer: well under its shortest retention (a day)
@@ -137,6 +151,47 @@ def footage_dir(root: str, incident: str) -> str:
 def clip_name(room: str, start: float, tz: Any = None) -> str:
     """A copied clip's file name: the zone and the local time it starts (sorts in time)."""
     return f"{room}_{time.strftime('%Y%m%d_%H%M%S', _local(start, tz))}.mp4"
+
+
+_SEGMENT_RE = re.compile(r"^(\d{2})\.(\d{2})\.mp4$")
+
+
+def take_segments(files: str, camera: str, room: str, since: float, until: float, out: str, tz: Optional[tzinfo],
+                  now: float, done: set[str]) -> list[tuple[float, str]]:
+    """Executor: Frigate's files of this camera started in [since, until), not in `done` yet and complete, now also in the
+    folder `out`: [(start, path there)], oldest first. A folder or file that isn't there (or no longer) is skipped."""
+    found: list[tuple[float, str]] = []
+    for hour in range(int(since // 3600), int(until // 3600) + 1):
+        d = datetime.fromtimestamp(hour * 3600, timezone.utc)
+        folder = f"{files.rstrip('/')}/{d:%Y-%m-%d}/{d:%H}/{camera}"
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for name in names:
+            m, src = _SEGMENT_RE.match(name), f"{folder}/{name}"
+            start = hour * 3600 + int(m[1]) * 60 + int(m[2]) if m else -1
+            if not since <= start < until or src in done:
+                continue
+            dst = f"{out}/{room}_{time.strftime('%Y%m%d_%H%M%S', _local(start, tz))}{SEGMENT_SUFFIX}"
+            try:
+                st = os.stat(src)
+                if now - st.st_mtime < FILE_DONE or not st.st_size:
+                    continue
+                if not os.path.exists(dst):
+                    os.makedirs(out, exist_ok=True)
+                    try:
+                        os.link(src, dst)
+                    except FileNotFoundError:
+                        raise
+                    except OSError:  # another disk, or one without hard links
+                        shutil.copy2(src, dst + ".part")
+                        os.replace(dst + ".part", dst)
+            except OSError:
+                continue  # Frigate just deleted it, or a full disk: looked at again next time
+            done.add(src)
+            found.append((float(start), dst))
+    return found
 
 
 def file_time(s: float, e: float, incident_start: float, incident_end: float) -> float:

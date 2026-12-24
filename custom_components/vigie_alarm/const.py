@@ -34,7 +34,10 @@ BACKOFF_BASE = 15  # s of the first pause, doubled at each further failure
 BACKOFF_MAX = 60
 QUEUE_WAIT = 10  # s a background request (the panel) waits for its turn at most
 CAPTURE_GAP = 60  # s without an image of a camera that ends a band on its timeline (panel)
-UPLOAD_PARALLEL = 4  # Drive uploads at a time: the live ones (capture, events, report)
+# Drive uploads at a time: the live ones (capture, events, report). Drive takes about 2.2 s per file whatever its size,
+# and 7 cameras make 2 files a second: 4 slots fell a minute behind in a 10-min alarm.
+UPLOAD_PARALLEL = 8
+UPLOAD_PAUSES = (0, 3, 10, 30)  # s before each try of a Drive upload
 BACKFILL_PARALLEL = 6  # and the incident's backfill, apart: neither waits behind the other
 CAPTURE_WINDOW = 900  # s each side of a moment: the capture's images the panel gets to browse at once
 PURGE_EVERY = 3600  # s between two purges (retention.py)

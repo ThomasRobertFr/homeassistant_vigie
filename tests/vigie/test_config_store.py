@@ -25,7 +25,7 @@ _CC = str(_ROOT / "custom_components")
 if _CC not in list(custom_components.__path__):
     custom_components.__path__.append(_CC)
 
-from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.core import HomeAssistant, callback  # noqa: E402
 from pytest_homeassistant_custom_component.common import MockConfigEntry  # noqa: E402
 from vigie_core import document  # noqa: E402 - loaded by conftest.py
 
@@ -526,7 +526,7 @@ async def test_a_secret_typed_as_a_value_is_neither_saved_nor_said(hass: HomeAss
 async def test_a_secret_already_saved_as_a_value_starts_and_never_leaves_the_store(
         hass: HomeAssistant, hass_storage, hass_ws_client, caplog, tmp_path):
     messages = []
-    hass.services.async_register("shell_command", "snapshot", lambda call: messages.append(call.data["message"]))
+    hass.services.async_register("shell_command", "snapshot", callback(lambda call: messages.append(call.data["message"])))
     await _start(hass, hass_storage, VIGIE_YAML.replace("!secret alarm_code", '"864209"')
                  + "openai: {strong: [m], api_key: sk-old-1}\npanel: {on_save: shell_command.snapshot}\n")
     vigie, store = hass.data["vigie_alarm"], hass.data["vigie_alarm_config"]  # started: the alarm runs

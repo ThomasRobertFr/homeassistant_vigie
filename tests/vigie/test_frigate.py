@@ -1,5 +1,6 @@
 """Frigate's continuous footage: the setting, which Frigate camera a zone is, the copy of an incident's footage."""
 
+import os
 from datetime import datetime, timezone
 
 import pytest
@@ -246,3 +247,69 @@ def test_camera_of_a_registry_entry():
     assert F.camera_of("01ABC:camera:living_room") == "living_room"
     assert F.camera_of("01ABC:switch:living_room_recordings") is None
     assert F.camera_of("living_room") is None and F.camera_of("01ABC:camera:") is None
+
+
+# ----------------------------------------------------------------------- Frigate's own files, taken as they come
+
+def _frigate_file(root, camera, t, age=60.0, data=b"x", now=1_800_000_000):
+    d = datetime.fromtimestamp(t, timezone.utc)
+    p = root / f"{d:%Y-%m-%d}" / f"{d:%H}" / camera / f"{d:%M.%S}.mp4"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(data)
+    os.utime(p, (now - age, now - age))
+    return p
+
+
+def test_the_files_of_a_span_are_taken_once_across_the_hour(tmp_path):
+    now = 1_800_000_000  # 2027-01-15 08:00:00 UTC
+    files, out, done = tmp_path / "rec", tmp_path / "out", set()
+    first = _frigate_file(files, "cam", now - 20)
+    _frigate_file(files, "cam", now + 5)
+    _frigate_file(files, "cam", now - 90)  # before the span
+    _frigate_file(files, "other", now - 20)
+    (first.parent / "notes.txt").write_text("x")
+
+    def take(until=now + 60, **kw):
+        return F.take_segments(str(files), "cam", "living", now - 30, until, str(out), timezone.utc, now, done, **kw)
+
+    got = take()
+    assert [(t - now, os.path.basename(p)) for t, p in got] == [
+        (-20, "living_20270115_075940_seg.mp4"), (5, "living_20270115_080005_seg.mp4")]
+    assert os.path.samefile(first, got[0][1])  # a link: no more room on the disk
+    first.unlink()  # Frigate's retention
+    assert os.path.getsize(got[0][1]) == 1
+    assert take() == []
+
+
+def test_a_file_still_being_written_waits(tmp_path):
+    now, done = 1_800_000_000, set()
+    p = _frigate_file(tmp_path / "rec", "cam", now - 20, age=1)
+    _frigate_file(tmp_path / "rec", "cam", now - 10, data=b"")
+
+    def take():
+        return F.take_segments(str(tmp_path / "rec"), "cam", "r", now - 30, now, str(tmp_path / "o"), timezone.utc, now, done)
+
+    assert take() == []
+    os.utime(p, (now - 10, now - 10))
+    assert len(take()) == 1
+
+
+def test_files_on_another_disk_are_copied_and_no_folder_is_nothing(tmp_path, monkeypatch):
+    now = 1_800_000_000
+    p = _frigate_file(tmp_path / "rec", "cam", now - 20, data=b"abc")
+
+    def link(*_):
+        raise OSError(18, "cross-device link")
+
+    monkeypatch.setattr(F.os, "link", link)
+    args = "cam", "r", now - 30, now, str(tmp_path / "o"), timezone.utc, now
+    (_, got), = F.take_segments(str(tmp_path / "rec"), *args, set())
+    assert open(got, "rb").read() == b"abc" and not os.path.samefile(p, got)
+    assert os.path.getmtime(got) == now - 60 and os.listdir(tmp_path / "o") == [os.path.basename(got)]
+    assert F.take_segments("/nowhere", *args, set()) == []
+
+
+def test_frigate_files_are_archived_with_the_pictures_clips_are_not():
+    items = [(10, "/a.jpg"), (11, "/r_seg.mp4"), (12, "/clip.mp4")]
+    assert [p for _, ps in E.late_chunks(items, timezone.utc) for p in ps] == ["/a.jpg", "/r_seg.mp4"]
+    assert E.backfill_chunks(items[1:2], timezone.utc, prefix="backfill_footage")[0][0] == "backfill_footage_19700101_0000.tar.gz"

@@ -2276,6 +2276,16 @@ def test_summary_prompt_and_parse():
     assert E.likelihood_label(0.8) == "cambriolage probable" and E.likelihood_label(0.1) == "cambriolage peu probable"
 
 
+def test_the_summary_prompt_never_takes_a_stranger_for_a_resident():
+    assert E.alarm_for(25.9) == "the alarm has been going off for 25 s and nobody has disarmed it"
+    assert " for 4 min " in E.alarm_for(265) and " for 2 min " in E.alarm_for(90)
+    txt = E.summary_prompt([P("a.jpg", 1, "living")], E.alarm_for(265), [], previous="Un résident dort.")
+    assert "for 4 min and nobody has disarmed it" in txt and "never \"a resident\"" in txt
+    assert "(it may be wrong: judge again from the images): Un résident dort." in txt
+    scale = E.summary_schema("French")["properties"]["burglary_likelihood"]["description"]
+    assert "owner" not in scale and "visitor" not in scale  # 0 no longer means "someone who may be there"
+
+
 def test_recent_incidents_for_the_glow():
     now = 10_000.0
     sess = {"events": [

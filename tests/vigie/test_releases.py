@@ -109,6 +109,13 @@ def test_what_2_1_0_brought_is_accepted_as_it_is():
     assert not cfg.notifying("contacts_lost") and cfg.notifying("home_during_alarm")
 
 
+def test_what_2_2_0_brought_is_accepted_as_it_is():
+    doc, warnings, cfg = release("2.2.0")
+    assert warnings == [] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
+    assert cfg.cameras["living_room"].frigate.files == "/media/nvr/recordings"
+    assert not cfg.notifying("drive_back") and cfg.notifying("drive_failed")
+
+
 # --------------------------------------------------------------------------- checks stricter than 2.0.0's
 
 SIREN_2 = lambda r: r["zones"].update({"hall": {"sirens": ["siren.a", "siren.b"]}, "hall_2": {"sirens": ["siren.c"]}})  # noqa: E731

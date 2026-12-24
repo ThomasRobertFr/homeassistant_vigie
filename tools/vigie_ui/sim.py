@@ -40,7 +40,7 @@ from core.events import EventFeed, event_context  # noqa: E402
 from core.prompts import (ALARM_GOING_OFF, GARDEN_WATCH, RoomCheck, Verdict, frames_phrase,  # noqa: E402
                           household_part, room_check_prompt)
 from core.sessions import SessionManager, classify_camera_event  # noqa: E402
-from core.summary import Picture, summary_prompt  # noqa: E402
+from core.summary import Picture, alarm_for, summary_prompt  # noqa: E402
 from core.whatsapp import summary_text  # noqa: E402
 
 import texts  # noqa: E402
@@ -501,7 +501,7 @@ class Sim:
                 pics.append(Picture(self.cap(room, t, hd=True), t, room, True, human,
                                     "camera check" + (", human" if human else "")))
         pics = sorted(pics, key=lambda p: (not p.human, p.t))[:cfg.summary.max_images]
-        situation = "the alarm is going off"
+        situation = alarm_for(self.t - self.engine.incident_started)
         prompt = summary_prompt(pics, situation, [], self.last_summary["text"] if same else "", {},
                                 template=cfg.prompts.summary, household=cfg.prompts.household,
                                 language=cfg.language_name)

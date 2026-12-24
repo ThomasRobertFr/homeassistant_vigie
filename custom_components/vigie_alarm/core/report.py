@@ -256,7 +256,7 @@ def build_report(*, folder: str, t0: float, session: Optional[dict], events: lis
 <main>
 <h1>Vigie · {_e(folder)}</h1>
 <div class="muted">Incident started {_e(_day(t0))} at {_hm(t0)} · {"<b>still running</b>" if running else "over"} · page updated {_UPDATED}</div>
-<div class="card">{what}<div class="note">Pictures are in this folder (download the whole folder and open this page). The minutes before the incident come as <b>backfill_&lt;time&gt;.tar.gz</b> archives: extract them into this folder for the capture gallery. Low-level log lines: the button at the top right.</div></div>
+<div class="card">{what}<div class="note">Pictures are in this folder (download the whole folder and open this page). The minutes before the incident come as <b>backfill_&lt;time&gt;.tar.gz</b> archives, those an outage held back as <b>late_&lt;time&gt;.tar.gz</b>: extract them into this folder for the capture gallery. Low-level log lines: the button at the top right.</div></div>
 <h2>Events</h2>
 <div class="card"><ul class="ev">{rows or '<li class="muted">No event.</li>'}</ul></div>
 <h2>Capture</h2>

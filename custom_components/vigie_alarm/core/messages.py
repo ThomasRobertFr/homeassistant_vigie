@@ -167,7 +167,8 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
                placeholders=("minutes",)),
     NotifyKind("garden_clear", "Nobody left in the garden: the watch is over."),
     # services
-    NotifyKind("drive_failed", "Pictures failed to upload to Drive.", "important", placeholders=("error",)),
+    NotifyKind("drive_failed", "Drive is out of reach, or refuses pictures.", "important", placeholders=("error",)),
+    NotifyKind("drive_back", "Drive answers again: what an outage held back is sent.", "info", placeholders=("files",)),
     NotifyKind("whatsapp_down", "Vigie's WhatsApp is down.", "important", placeholders=("text",)),
     NotifyKind("whatsapp_up", "Vigie's WhatsApp is back."),
     NotifyKind("whatsapp_keepalive", "The weekly reminder to open WhatsApp Business."),
@@ -197,7 +198,7 @@ NOTIFY_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Arming and disarming", ("armed", "bypassed", "leaving", "disarmed", "code_refused", "muted")),
     ("Visits and the silent alarm", ("visit_started", "visit_person", "visit_ending", "visit_over", "silent_started")),
     ("Garden", ("garden", "garden_still", "garden_clear")),
-    ("Services", ("drive_failed", "whatsapp_down", "whatsapp_up", "whatsapp_keepalive", "whatsapp_disarm_failed",
+    ("Services", ("drive_failed", "drive_back", "whatsapp_down", "whatsapp_up", "whatsapp_keepalive", "whatsapp_disarm_failed",
                   "whatsapp_visit")),
 )
 

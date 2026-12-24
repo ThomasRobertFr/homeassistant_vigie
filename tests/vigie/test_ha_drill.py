@@ -75,7 +75,7 @@ async def house(hass, hass_storage, monkeypatch):
     v.waha = Waha()
     monkeypatch.setattr(v, "_check_room_capped", nobody)  # no camera, no vision model
     monkeypatch.setattr(v, "_door_event", lambda *_: None)  # nor a door's pictures (8 s)
-    hass.bus.async_listen("vigie_alarm_event", lambda e: events.append(e.data))
+    hass.bus.async_listen("vigie_alarm_event", callback(lambda e: events.append(e.data)))
     yield v, calls, posts, events
     if "vigie_alarm" in hass.data:
         hass.data["vigie_alarm"].stop()

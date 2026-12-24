@@ -11,16 +11,16 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Optional, Sequence
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.storage import Store
 
     from .capture import CamState
-    from .core import CamMetrics, HealthCache, CaptureIndex, CodeCheck, LiveHub, Command, GroupGate, Config, Engine, Quiet, RoomCheck, SessionManager, Verdict, VisitorWatch
+    from .core import CamMetrics, HealthCache, CaptureIndex, CodeCheck, LiveHub, Command, GroupGate, Config, Engine, Quiet, RoomCheck, SessionManager, Uplink, Verdict, VisitorWatch
     from .core.cam_ping import PingWatch
-    from .core.clients import Drive, VisionClient
+    from .core.clients import ApiError, Drive, VisionClient
     from .core.frigate import FrigateRef
     from .core.whatsapp import Waha
     from .sirens import Sirens
@@ -63,6 +63,11 @@ class VigieBase:
     health_late: list[dict]
     _footage_failing: dict[str, float]
     _incident_files: dict[str, set[str]]
+    _uplink: Uplink
+    _held: dict[str, dict[str, None]]
+    _late_reports: set[str]
+    _late_sent: Optional[int]
+    _resending: Optional[asyncio.Task]
     _reports: dict[str, dict]
     _last_frame: dict[str, tuple[str, float]]
     _trusted_at: dict[str, float]
@@ -225,7 +230,8 @@ class VigieBase:
         def capture_paths(self, since: float, until: float, rooms: Any=None) -> list[tuple[float, str, str, bool]]:
             ...
 
-        def _send_to_incident(self, files: list[str], folder: str, quiet: bool=False) -> None:
+        def _send_to_incident(self, files: list[str], folder: str, quiet: bool=False,
+                              sem: Optional[asyncio.Semaphore]=None) -> None:
             ...
 
         def _evidence(self, files: list[str], quiet: bool=False) -> None:
@@ -282,10 +288,41 @@ class VigieBase:
                               name: Optional[str]=None) -> bool:
             ...
 
+        async def _try_upload(self, path: str, folder: str, sem: Optional[asyncio.Semaphore]=None,
+                              name: Optional[str]=None) -> str:
+            ...
+
+        async def _send_archive(self, name: str, paths: list[str], folder: str) -> tuple[str, int, int]:
+            ...
+
+        def _hold(self, paths: Iterable[str], folder: str) -> None:
+            ...
+
+        def _hold_report(self, folder: str) -> None:
+            ...
+
+        def _link_failed(self, name: str, err: ApiError) -> None:
+            ...
+
+        def _link_answered(self) -> None:
+            ...
+
+        async def incident_report(self, folder: str, running: bool=False) -> bool:
+            ...
+
         async def _report_loop(self, inc: dict) -> None:
             ...
 
         def footage_after(self, inc: dict) -> None:
+            ...
+
+        async def _footage_live(self, inc: dict) -> None:
+            ...
+
+        async def recent_segments(self, folder: str, seconds: float) -> list[tuple[float, str]]:
+            ...
+
+        async def _incident_folder(self, folder: str) -> str:
             ...
 
         def frigate_ref(self, room: str) -> Optional[FrigateRef]:
