@@ -57,9 +57,11 @@ def ping_all(hosts: list[str]) -> dict[str, Optional[float]]:
     addresses: dict[str, str] = {}
     for h in out:
         try:
-            addresses[h] = str(socket.getaddrinfo(h, None, type=socket.SOCK_DGRAM)[0][4][0])
-        except OSError:
-            continue  # an unknown name: no answer
+            found = socket.getaddrinfo(h, None, type=socket.SOCK_DGRAM)
+        except (OSError, UnicodeError):
+            continue  # an unknown name, or one that can't be a name (cam..local): no answer
+        # IPv4 first: an IPv6 address on a host without IPv6 fails the whole round
+        addresses[h] = str(next((a for a in found if a[0] == socket.AF_INET), found[0])[4][0])
     if not addresses:
         return out
     answers = multiping(list(dict.fromkeys(addresses.values())), count=1, timeout=PING_TIMEOUT, privileged=privileged)
@@ -88,7 +90,7 @@ class PingMixin(VigieBase):
 
     def _find_hosts(self) -> None:
         """At start, before the engine's state is restored: the cameras Vigie can ping are watched."""
-        hosts = {room: self._camera_host(room) for room in self.cfg.cameras}
+        hosts = {room: self._camera_host(room) for room, c in self.cfg.cameras.items() if c.ping is not False}
         self.ping_hosts = {room: h for room, h in hosts.items() if h}
         self.ping_watch = PingWatch(self.ping_hosts)
         self.engine.watched |= set(self.ping_hosts)

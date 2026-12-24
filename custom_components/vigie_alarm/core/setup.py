@@ -115,7 +115,7 @@ def _zone(cfg: Any, key: str, states: Mapping[str, Mapping[str, Any]], asked: di
     privacy = next((p for p in cfg.privacy if p.key == key), None)
     camera = None if cam is None else {
         **(_st(states, cam.image) or {}),
-        "hd": _st(states, cam.hd), "ping": _st(states, cam.ping), "pinged": pings.get(key),
+        "hd": _st(states, cam.hd), "ping": _st(states, cam.ping or None), "pinged": pings.get(key), "ping_off": cam.ping is False,
         "signal": _st(states, cam.signal), "led": _st(states, cam.led),
         "privacy": _st(states, privacy.switch if privacy else cam.privacy_switch),
         "capture": cam.capture, "check": cam.check, "summary": cam.summary,
@@ -178,7 +178,7 @@ def _issues(cfg: Any, zones: list[dict], house: dict, states: Mapping[str, Mappi
             if c.get("state") == "on":
                 add("warn", "open", entity=c["entity"], zone=z["key"], label=c["label"])
         cam = z["camera"]
-        if cam is not None and cam["ping"] is None and cam["pinged"] is None:
+        if cam is not None and cam["ping"] is None and cam["pinged"] is None and not cam["ping_off"]:
             add("info", "no_ping", zone=z["key"])
         if cam is not None and not any(s["check"] for s in z["sensors"]):
             add("info", "no_check", zone=z["key"])

@@ -100,7 +100,7 @@
     const d = new Date();
     note.textContent = `Demo · ${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${at2(d.getHours())}:${at2(d.getMinutes())}`;
     const own = frame.contentDocument?.getElementById("demo-pick");
-    if (own) own.dataset.tip = `${note.textContent}<br>Nothing here reaches a real house`;
+    if (own) own.dataset.tip = `${note.textContent}\nNothing here reaches a real house`;
   };
   // embedded: the moment picker as a pill of the panel's own header, before its help (a phone hides only the word)
   if (q.has("embed")) frame.addEventListener("load", () => {

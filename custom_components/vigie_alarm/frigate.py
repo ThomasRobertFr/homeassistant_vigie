@@ -219,7 +219,12 @@ class FrigateMixin(VigieBase):
                 if not data:
                     failed += 1
                     continue
-                await self.hass.async_add_executor_job(_write, path, data, file_time(s, e, start, end))
+                try:
+                    await self.hass.async_add_executor_job(_write, path, data, file_time(s, e, start, end))
+                except OSError as err:  # a full disk: what is copied already still goes to Drive
+                    _LOGGER.warning("vigie_alarm: footage %s not written: %s", path, err)
+                    failed += 1
+                    continue
                 done.append(path)
                 n, size = n + 1, size + len(data)
             parts.append(f"{room} {n} clip(s), {size / 1e6:.0f} MB")
@@ -237,10 +242,21 @@ class FrigateEventsMixin(VigieBase):
         if not rooms:
             return
         self._frigate_polled: dict[str, float] = {}
+        polling = False
+
+        async def _poll() -> None:
+            nonlocal polling
+            try:
+                await self._poll_reviews(rooms)
+            finally:
+                polling = False
 
         @callback
         def _tick(_now: Any = None) -> None:
-            self._spawn(self._poll_reviews(rooms), "Frigate events")
+            nonlocal polling
+            if not polling:  # the first one, with its hours of thumbnails, may outlast the interval
+                polling = True
+                self._spawn(_poll(), "Frigate events")
 
         self._unsubs.append(async_track_time_interval(self.hass, _tick, timedelta(seconds=FRIGATE_EVENTS_POLL)))
         self._unsubs.append(async_call_later(self.hass, 30, _tick))  # soon after start (Frigate's integration loaded)
@@ -296,9 +312,10 @@ class FrigateEventsMixin(VigieBase):
         priv = {p.key: p.switch for p in self.cfg.privacy}
         rooms = {r: priv[r] for r, c in self.cfg.cameras.items()
                  if c.frigate is not None and c.frigate.pause_in_privacy and r in priv}
+        self._frigate_privacy_rooms = rooms
+        self._frigate_privacy_locks = {r: asyncio.Lock() for r in rooms}
         if not rooms:
             return
-        self._frigate_privacy_rooms = rooms
         self._frigate_privacy_failed: dict[str, str] = {}
         by_switch = {sw: r for r, sw in rooms.items()}
 
@@ -317,17 +334,32 @@ class FrigateEventsMixin(VigieBase):
         self._unsubs.append(async_track_time_interval(self.hass, _check, timedelta(seconds=PRIVACY_CHECK)))
         self._unsubs.append(async_call_later(self.hass, 30, _check))  # Frigate's integration loaded; also a recording left as it was at a restart
 
+    def frigate_privacy_changed(self, room: str) -> None:
+        """A camera Vigie keeps private itself changed: told directly, as its switch may have been renamed."""
+        if room in self._frigate_privacy_rooms:
+            self._spawn(self._frigate_follow_privacy(room), f"Frigate privacy {room}")
+
+    def _frigate_shutter(self, room: str) -> Optional[str]:
+        """The camera's privacy now, "on" or "off": Vigie's own state without a shutter, else its switch's."""
+        if any(p.key == room and p.logical for p in self.cfg.privacy):
+            return "on" if room in self.private_rooms else "off"
+        sw = self.hass.states.get(self._frigate_privacy_rooms[room])
+        return sw.state if sw else None
+
     async def _frigate_follow_privacy(self, room: str) -> None:
+        async with self._frigate_privacy_locks[room]:  # one at a time: the last look has the last word
+            await self._frigate_follow(room)
+
+    async def _frigate_follow(self, room: str) -> None:
         """Make the zone's Frigate recording follow its shutter. Never raises: a failure is logged (the journal, once
         per run of failures) and the next look tries again."""
         try:
-            sw = self.hass.states.get(self._frigate_privacy_rooms[room])
             entity = self._frigate_recordings_entity(room)
             if entity is None:
                 return
             for attempt in range(PRIVACY_TRIES):
                 rec = self.hass.states.get(entity)
-                act = recording_action(sw.state if sw else None, rec.state if rec else None)
+                act = recording_action(self._frigate_shutter(room), rec.state if rec else None)  # read at each try: it may have changed
                 if act is None:
                     self._frigate_privacy_failed.pop(room, None)
                     return
@@ -353,7 +385,6 @@ class FrigateHealthMixin(FrigateEventsMixin):
     """The Frigate cameras' missing footage, for the cameras' health (the module's docstring)."""
 
     def _start_frigate_health(self) -> None:
-        self._footage_failing: dict[str, float] = {}  # room -> since when Frigate hasn't answered for it
         rooms = [r for r, c in self.cfg.cameras.items() if c.frigate is not None]
         if not rooms:
             return

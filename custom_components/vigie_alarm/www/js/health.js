@@ -1,15 +1,17 @@
 // ---- Camera health: each camera's image requests and capture slots over time (vigie_alarm/camera_health: health.py,
 // core/cam_metrics.py, one bucket per camera and minute, binned by the server). Two views:
-// - Vigie tools › Monitoring › Camera health: a strip per camera over 1 h to 30 d (60 to 120 bins), made of
-//   thin lanes, one per thing measured: ping, images, footage (a camera with `frigate`), signal (one with `signal`).
-//   Every lane has the same colours, from fine to worst (hCol; the scales: hSev), so a lane says what, a colour how bad;
-//   grey is private, hatched not measured. Over a strip, the camera in two words (camVerdict, limits: HEALTH_LIMITS); over
-//   the lanes, their names and figures: the median and the share of errors (hFigures).
-//   What the figures are for (hView): the bins selected (HEALTH.sel; a click: one, a drag: several, added up), else the one
+// - Vigie tools › Monitoring › Camera health, "Per camera" (HEALTH.all false): a strip per camera over 1 h to 30 d (60 to 120 bins), made of
+//   thin lanes, one per thing measured (HEALTH_LANES): ping, still images, HD images, footage (a camera with `frigate`),
+//   signal (one with `signal`). Every lane has the same colours, from fine to worst (hCol; the scales: HSEV), so a lane
+//   says what, a colour how bad; grey is private, hatched not measured. Over a strip, the camera in two words (camVerdict,
+//   limits: HEALTH_LIMITS); over the lanes, their names; beside them (over them on a phone, without the p95: panel.css),
+//   in columns, the median, the p95 and the share of errors (hFigures).
+//   What the figures are for (hView): the bins selected (HEALTH.sel; a click: one, a drag: several, added up; a drag from inside them moves them), else the one
 //   pointed at (any position in the strip picks one), else the whole period. A selection also shows while the pointer is
 //   on it. Beside the strips (docked at the bottom of a narrower window, after them on a phone), one camera (HEALTH.cam:
-//   the one pointed at, or selected on) for the same bins (hCamera); "Compare all": the table of every camera. Over the
-//   strips, what is shown, Zoom in and Clear.
+//   the one pointed at, or selected on) for the same bins (hCamera). Over the strips, what is shown, Zoom in and Clear.
+//   "Per type" (HEALTH.all, the default) turns it round: a strip per measure, a lane per camera, and beside them every camera's
+//   distributions as lines on one chart per measure (hCompare), a colour per camera, the one pointed at drawn thicker.
 // - the camera timelines (main page): a thin line under each, only where something went wrong (hState's classes).
 // Frigate's footage is measured by Vigie less than a minute later (frigate.py); the camera timelines draw it from Frigate itself
 // (timeline.js recGaps). Durations, ping times are histograms (the answer's `edges`, `ping_edges`): a percentile reads
@@ -19,7 +21,7 @@
 
 const HEALTH_RANGES = [["1 h", 3600, 60], ["3 h", 3 * 3600, 120], ["6 h", 6 * 3600, 180], ["24 h", 86400, 900], ["7 d", 7 * 86400, 7200], ["30 d", 30 * 86400, 21600]];
 const HEALTH_REFRESH = 60e3, HEALTH_REFRESH_FINE = 20e3;  // ms; fine: bars of 3 min at most, where the last seconds show
-const HEALTH = { range: 2, zoom: null, data: null, key: "", at: 0, busy: false, drawn: "", sel: null, drag: null, hover: null, detHtml: "", cam: null, all: false };  // sel: [first, last] bin selected; drag: {from, room, id, was}; cam: the one detailed; all: the table of every camera instead
+const HEALTH = { range: 2, zoom: null, data: null, key: "", at: 0, busy: false, drawn: "", sel: null, drag: null, hover: null, detHtml: "", cam: null, all: true };  // sel: [first, last] bin selected; drag: {from, strip, room, id, was, move: the range being moved, moved}; cam: the one detailed; all: per type of measure, every camera (else per camera)
 try {  // the span picked last (s)
   const i = HEALTH_RANGES.findIndex(([, span]) => span === +localStorage.getItem("vigie_health_span"));
   if (i >= 0) HEALTH.range = i;
@@ -44,7 +46,7 @@ async function loadHealth(force = false) {
       const by = Math.round((HEALTH.data.since - old.since) / old.step), last = HEALTH.data.run.length - 1;
       const moved = (x) => !x || x[1] - by < 0 || x[0] - by > last ? null : [Math.max(0, x[0] - by), Math.min(last, x[1] - by)];
       HEALTH.sel = moved(HEALTH.sel);
-      if (HEALTH.drag) { HEALTH.drag.from = Math.max(0, HEALTH.drag.from - by); HEALTH.drag.was = moved(HEALTH.drag.was); }
+      if (HEALTH.drag) { HEALTH.drag.from = Math.max(0, HEALTH.drag.from - by); HEALTH.drag.was = moved(HEALTH.drag.was); HEALTH.drag.move = moved(HEALTH.drag.move); }
     } else { HEALTH.sel = null; }
     HEALTH.error = null;
   } catch (e) { HEALTH.error = errText(e); }
@@ -66,31 +68,24 @@ function hPct(hist, q, edges, unit = "s") {  // the q-th percentile of a histogr
   }
   return null;
 }
-function hMid(hist, edges) {  // the median, estimated inside its bucket (the lanes' colour and figure)
+function hMid(hist, edges, q = 0.5) {  // the median, or another quantile, estimated inside its bucket (the lanes' colour and figures)
   const n = hSum(hist);
   if (!n) return null;
   let acc = 0;
   for (let i = 0; i < hist.length; i++) {
-    if (acc + hist[i] >= n / 2) {
+    if (hist[i] && acc + hist[i] >= q * n) {
       const lo = i ? edges[i - 1] : 0, hi = edges[i] ?? edges[edges.length - 1];
-      return lo + (hi - lo) * (n / 2 - acc) / hist[i];
+      return lo + (hi - lo) * (q * n - acc) / hist[i];
     }
     acc += hist[i];
   }
   return null;
 }
-function hDist(hist, edges, unit) {  // a histogram as small bars, its counts in the tooltip
-  const n = hSum(hist);
-  if (!n) return "";
-  const a = hist.findIndex((x) => x), used = hist.slice(a), max = Math.max(...used);
-  const tip = used.map((x, i) => x ? `${a + i < edges.length ? `≤${edges[a + i]}` : `>${edges[edges.length - 1]}`} ${unit}: ${x} (${x / n < 0.001 ? "<0.1" : Math.round(1000 * x / n) / 10} %)` : "").filter(Boolean);
-  return `<span class="h-dist" data-tip="${esc(tip.join("\n"))}">${used.map((x) => `<i style="height:${x ? Math.max(12, Math.round(100 * Math.sqrt(x / max))) : 0}%"></i>`).join("")}</span>`;
-}
-function hSignal(r) {  // {dBm: readings} -> {mid, lo, hi}
+function hSignal(r) {  // {dBm: readings} -> {mid, p95: the level 95 % of them are at or above, lo, hi}
   const v = Object.entries(r || {}).map(([k, n]) => [+k, n]).sort((x, y) => x[0] - y[0]), n = v.reduce((x, y) => x + y[1], 0);
   if (!n) return null;
-  let acc = 0;
-  return { mid: v.find(([, m]) => (acc += m) >= n / 2)[0], lo: v[0][0], hi: v[v.length - 1][0] };
+  const at = (q) => { let acc = 0; return v.find(([, m]) => (acc += m) >= q * n)[0]; };
+  return { mid: at(0.5), p95: at(0.05), lo: v[0][0], hi: v[v.length - 1][0] };
 }
 const dbmText = (v) => `−${Math.abs(v)}`;
 
@@ -103,11 +98,12 @@ const HSEV = {
     const mid = hMid(b.gt, D.ping_edges), slow = mid == null ? 1 : Math.log(Math.max(25, mid) / 25) / Math.log(20);  // 25 ms fine, 500 ms worst
     return Math.max(down, slow, Math.min(1, lost / (got + lost) * 1.5));
   },
-  images(b) {
-    const { ok, ko, slots, priv } = hCounts(b);
+  still(b) {  // with the capture slots skipped or missed: they aren't known by kind
+    const [ok, ko] = b.d || [0, 0], { slots, priv } = hCounts(b);
     if (!(ok + ko + slots)) return priv ? "off" : null;
     return Math.max(ok + ko ? hShare(ko / (ok + ko)) : 0, 0.6 * hShare(slots / (ok + ko + slots)));
   },
+  hd(b) { const [ok, ko] = b.h || [0, 0]; return ok + ko ? hShare(ko / (ok + ko)) : b.p ? "off" : null; },
   footage(b) { return b.f && b.f[0] + b.f[1] ? hShare(hMissing(b)) : null; },
   signal(b) { const s = hSignal(b.r); return s ? Math.max(0, Math.min(1, (-55 - s.mid) / 30)) : null; },  // -55 dBm fine, -85 worst
 };
@@ -115,21 +111,15 @@ function hCol(sev) {  // 0..1 -> a colour between --h0 and --h4 (24 steps: neigh
   const x = Math.round(Math.max(0, Math.min(1, sev)) * 24) / 6, k = Math.min(3, Math.floor(x));
   return `color-mix(in srgb, var(--h${k + 1}) ${Math.round((x - k) * 100)}%, var(--h${k}))`;
 }
-const hLanes = (c) => [(c.pinged || c.ping) && "ping", c.capture && "images", c.recorded && "footage", c.signal && "signal"].filter(Boolean);
-function hFigures(lane, b, D) {  // a lane's [median, share of errors (0..1), or null: it has none], of a bucket
-  const none = ["", null];
-  if (!b) return none;
-  if (lane === "ping") {
-    const m = hMid(b.gt, D.ping_edges), [got, lost] = b.g || [0, 0];
-    return [m == null ? "" : hNum(m, "ms"), got + lost ? lost / (got + lost) : b.x ? Math.min(1, b.x / (b.n || 1)) : null];
-  }
-  if (lane === "images") {  // the time: still images, an HD one takes far longer
-    const { ok, ko } = hCounts(b), m = hMid(b.dt, D.edges) ?? hMid(b.ht, D.edges);
-    return [m == null ? "" : hNum(m, "s"), ok + ko ? ko / (ok + ko) : null];
-  }
-  if (lane === "footage") return ["", b.f && b.f[0] + b.f[1] ? hMissing(b) : null];
-  const s = hSignal(b.r);
-  return [s ? `${dbmText(s.mid)} dBm` : "", null];
+const HEALTH_LANES = { ping: ["ping", "Ping"], still: ["still", "Still images"], hd: ["HD", "HD images"], footage: ["footage", "Footage"], signal: ["signal", "Wi-Fi signal"] };  // [on a lane, in full]
+const hLanes = (c) => [(c.pinged || c.ping) && "ping", c.capture && "still", c.capture && c.hd && "hd", c.recorded && "footage", c.signal && "signal"].filter(Boolean);
+function hFigures(lane, b, D) {  // a lane's [median, p95, share of errors (0..1), or null: it has none], of a bucket
+  if (!b) return ["", "", null];
+  if (lane === "footage") return ["", "", b.f && b.f[0] + b.f[1] ? hMissing(b) : null];
+  if (lane === "signal") { const s = hSignal(b.r); return s ? [`${dbmText(s.mid)} dBm`, `${dbmText(s.p95)} dBm`, null] : ["", "", null]; }
+  const [hist, edges, unit, [ok, ko]] = lane === "ping" ? [b.gt, D.ping_edges, "ms", b.g || [0, 0]] : lane === "still" ? [b.dt, D.edges, "s", b.d || [0, 0]] : [b.ht, D.edges, "s", b.h || [0, 0]];
+  const num = (q) => { const v = hMid(hist, edges, q); return v == null ? "" : hNum(v, unit); };
+  return [num(0.5), num(0.95), ok + ko ? ko / (ok + ko) : lane === "ping" && b.x ? Math.min(1, b.x / (b.n || 1)) : null];
 }
 const hShareText = (f) => hPercent(f).replace("under ", "<");  // for a column, a badge
 const hErrLevel = (share, limit = HEALTH_LIMITS.gaps) => !share ? "" : share >= limit ? "bad" : "warn";  // "": none
@@ -261,30 +251,33 @@ function healthHtml(D, cams, w) {
   const btns = (HEALTH.zoom ? `<button data-hrange="back" aria-pressed="true" data-tip="Back to the ${HEALTH_RANGES[HEALTH.range][0]}">${esc(hWhen(w.since, w.until))} ✕</button>` : "")  // first: in sight on a phone
     + HEALTH_RANGES.map(([label], i) => `<button data-hrange="${i}" aria-pressed="${!HEALTH.zoom && HEALTH.range === i}">${label}</button>`).join("");
   const head = `<div class="h-head tight"><h3>Camera health</h3><span class="seg">${btns}</span>`
-    + `<span class="small muted hint">${hSpan(w.step)} per bar</span><button data-hall aria-pressed="${HEALTH.all}">Compare all</button></div>`;
+    + `<span class="small muted hint">${hSpan(w.step)} per bar</span><span class="seg h-by">${[["type", "Per type", HEALTH.all], ["camera", "Per camera", !HEALTH.all]].map(([v, label, on]) => `<button data-hby="${v}" aria-pressed="${on}">${label}</button>`).join("")}</span></div>`;
   if (!D) return head + `<div class="small muted" style="margin-top:10px">${HEALTH.error ? esc(HEALTH.error) : "loading…"}</div>`;
   const step = D.step, since = D.since, n = D.run.length, until = since + n * step;
   const pct = (t) => (t - since) / (until - since) * 100;
-  const rows = cams.map((c) => {
-    const bins = D.rooms[c.room] || [], total = D.total[c.room];
-    const lanes = hLanes(c).map((lane) => {
-      const look = (i) => {
-        const v = D.run[i] && bins[i] ? HSEV[lane](bins[i], D, c) : null;
-        return v == null ? 'class="h-nd"' : v === "off" ? 'class="h-off"' : `style="background:${hCol(v)}"`;
-      };
-      let segs = "";
-      for (let i = 0, j; i < n; i = j) {
-        const st = look(i);
-        for (j = i + 1; j < n && look(j) === st;) j++;
-        segs += `<i ${st.startsWith("style") ? `${st.slice(0, -1)};flex:${j - i} 1 0"` : `${st} style="flex:${j - i} 1 0"`}></i>`;
-      }
-      return `<div class="h-lane" data-hlane="${lane}">${segs}<span class="l">${lane}</span><span class="v"></span></div>`;
-    }).join("");
-    return `<div class="h-row" data-hrow="${c.room}"><button class="h-verdict" data-hcam="${c.room}"></button>`
-      + `<div class="h-strip" data-hstrip="${c.room}"><div class="h-lanes">${lanes}</div><span class="h-pin" hidden></span><span class="h-cur" hidden></span></div>`
-      + `<div class="h-ruler" style="--n:${n}"></div></div>`;
-  }).join("");
-  return head + `<div class="h-main"><div class="h-left"><div class="h-bar small"><b class="h-moment"></b><span class="muted h-tipdrag">drag to select</span><span class="h-btns" hidden><button data-hzoom>Zoom in</button><button data-hclear>Clear</button></span></div>`
+  const lane = (c, k, label) => {  // a camera's bins for a measure, runs of the same colour merged
+    const bins = D.rooms[c.room] || [], look = (i) => {
+      const v = D.run[i] && bins[i] ? HSEV[k](bins[i], D, c) : null;
+      return v == null ? 'class="h-nd"' : v === "off" ? 'class="h-off"' : `style="background:${hCol(v)}"`;
+    };
+    let segs = "";
+    for (let i = 0, j; i < n; i = j) {
+      const st = look(i);
+      for (j = i + 1; j < n && look(j) === st;) j++;
+      segs += `<i ${st.startsWith("style") ? `${st.slice(0, -1)};flex:${j - i} 1 0"` : `${st} style="flex:${j - i} 1 0"`}></i>`;
+    }
+    return `<div class="h-lane" data-hroom="${c.room}">${segs}<span>${HEALTH.all ? `<b class="h-dot" style="background:${hCamColor(cams.indexOf(c))}"></b>` : ""}${esc(label)}</span></div>`;
+  };
+  const strip = (key, lanes) => `<div class="h-line"><div class="h-strip" data-hstrip="${key}"><div class="h-lanes">${lanes}</div><span class="h-pin" hidden></span><span class="h-cur" hidden></span></div>`
+    + `<div class="h-figs"></div><div class="h-ruler" style="--n:${n}"></div></div>`;
+  const rows = HEALTH.all
+    ? Object.keys(HEALTH_LANES).map((k) => [k, cams.filter((c) => hLanes(c).includes(k))]).filter(([, cs]) => cs.length)
+      .map(([k, cs]) => `<div class="h-row" data-hlane="${k}"><div class="h-measure">${HEALTH_LANES[k][1]}</div>${strip(k, cs.map((c) => lane(c, k, roomName(c.room))).join(""))}</div>`).join("")
+    : cams.map((c) => `<div class="h-row" data-hrow="${c.room}"><button class="h-verdict" data-hcam="${c.room}"></button>${strip(c.room, hLanes(c).map((k) => lane(c, k, HEALTH_LANES[k][0])).join(""))}</div>`).join("");
+  return head + `<div class="h-main"><div class="h-left"><div class="h-bar small"><b class="h-moment"></b><span class="muted h-tipdrag">drag to select</span><span class="h-btns" hidden><button data-hzoom>Zoom in</button><button data-hclear>Clear</button></span>`
+    + `<span class="h-figs muted"><span data-tip="Half of them took less. For the Wi-Fi signal, its median.">median</span>`
+    + `<span data-tip="95 % of them took less. For the Wi-Fi signal, the level it is at or above 95 % of the time.">p95</span>`
+    + `<span data-tip="Pings lost, images failed, Frigate footage missing">errors</span></span></div>`
     + rows + `<div class="h-axis tlaxis">${niceAxis(since, until, pct)}</div></div>`
     + `<div class="h-det small" id="h-det"></div></div>`;
 }
@@ -306,51 +299,32 @@ function healthDetails() {  // the glow, the selection, the lanes' figures and t
     const v = healthCams().map((c) => [c.room, camVerdict(c)?.level]);
     HEALTH.cam = (v.find(([, l]) => l === "bad") || v.find(([, l]) => l === "warn") || v[0] || [])[0];
   }
-  box.querySelector(".h-main").classList.toggle("all", HEALTH.all);  // one camera: beside the strips, or docked under them (panel.css)
+  box.querySelector(".h-main").classList.toggle("all", HEALTH.all);
   const buckets = {}, at = (room) => !view ? D.total[room] : room in buckets ? buckets[room] : (buckets[room] = hBetween(D, room, view));
   const t0 = view && D.since + view[0] * D.step, t1 = view && D.since + (view[1] + 1) * D.step;
   const moment = view ? hWhen(t0, t1) : "Whole period", mo = box.querySelector(".h-moment"), btns = box.querySelector(".h-bar .h-btns");
   if (mo.textContent !== moment) mo.textContent = moment;
   btns.hidden = !sel || !!HEALTH.drag;
+  box.classList.toggle("moving", !!HEALTH.drag?.move);
   box.querySelector(".h-tipdrag").hidden = !!sel;
   btns.querySelector("[data-hzoom]").hidden = !sel || (sel[0] === sel[1] ? D.step <= 60 : sel[1] - sel[0] + 1 === n);  // nothing closer to show
-  box.querySelectorAll("[data-hrow]").forEach((row) => {
-    const c = healthCams().find((x) => x.room === row.dataset.hrow) || { room: "" }, v = camVerdict(c), b = row.querySelector(".h-verdict");
-    row.classList.toggle("on", !HEALTH.all && row.dataset.hrow === HEALTH.cam);
-    const html = `<b>${esc(roomName(c.room))}</b>` + (v ? `<span><span class="dot ${v.level === "off" ? "" : v.level}"></span> ${esc(v.label)}</span><span class="muted small">${esc(v.why)}</span>` : "");
-    if (b.dataset.html !== html) { b.innerHTML = b.dataset.html = html; }
-    row.querySelectorAll("[data-hlane]").forEach((el) => {
-      const lane = el.dataset.hlane, [mid, err] = hFigures(lane, at(c.room), D), level = hErrLevel(err, lane === "ping" ? HEALTH_LIMITS.pings : undefined);
-      const text = [esc(mid), err != null && `<b class="${level}">${hShareText(err)} ${{ ping: "lost", images: "failed", footage: "missing" }[lane]}</b>`].filter(Boolean).join(" · "), f = el.lastElementChild;
-      if (f.dataset.html !== text) { f.innerHTML = f.dataset.html = text; }
-    });
-  });
-  // Always the same frame, whatever the moment: a one-line header, then the same lines
-  // per camera, one per measure. Nothing pointed at or selected: the whole period, each camera with what it is doing now.
-  const cams = healthCams();
-  const times = (hist, edges, unit) => [0.5, 0.95, 1].map((q) => `<td>${esc(hPct(hist, q, edges, unit) || "")}</td>`).join("") + `<td>${hDist(hist || [], edges, unit)}</td>`;
-  const wide = (text) => `<td colspan="5"><div>${text}</div></td>`;
-  const share = (ok, ko) => ok + ko ? `<span${ko ? ' class="bad"' : ""}>${hRate(ok, ko)} %</span> of ${ok + ko}` : "—";
-  const linesOf = (c, b) => {  // [measure, its cells] of a camera's bucket
-    const out = [], lanes = hLanes(c), x = b || {};
-    if (lanes.includes("ping")) {
-      const down = x.x ? `<span class="bad">down ${x.x} min</span>` : "", [got, lost] = x.g || [0, 0];
-      out.push(["ping", got ? `<td>${share(got, lost)}</td>${times(x.gt, D.ping_edges, "ms")}` : wide(down || (lost ? `<span class="bad">no answer</span> to ${lost}` : b && c.ping ? "up" : "—"))]);
-    }
-    if (lanes.includes("images")) {
-      out.push(["image", `<td>${share(...(x.d || [0, 0]))}</td>${times(x.dt, D.edges, "s")}`]);
-      if (c.hd) out.push(["HD", `<td>${share(...(x.h || [0, 0]))}</td>${times(x.ht, D.edges, "s")}`]);
-    }
-    if (lanes.includes("footage")) out.push(["footage", wide(x.f ? `${share(...x.f).replace(/ of .*/, "")}${x.f[1] ? ` · ${dur(x.f[1])} missing` : ""}` : "—")]);
-    if (lanes.includes("signal")) {
-      const g = hSignal(x.r);
-      out.push(["signal", wide(g ? `${dbmText(g.mid)} dBm${g.lo < g.hi ? ` · from ${dbmText(g.lo)} to ${dbmText(g.hi)}` : ""}` : "—")]);
-    }
-    const probs = hProblems({ e: x.e, s: x.s, m: x.m, p: x.p, x: x.g?.[0] ? x.x : 0 });
-    out.push(["", wide(probs ? `<span data-tip="${esc(probs)}">${esc(probs)}</span>` : "")]);
-    return out;
+  const cams = healthCams(), put = (el, html) => { if (el.dataset.html !== html) { el.innerHTML = el.dataset.html = html; } };
+  const figs = (c, k) => {
+    const [mid, p95, err] = hFigures(k, at(c.room), D);
+    return `<span>${esc(mid)}</span><span>${esc(p95)}</span><span class="${hErrLevel(err, k === "ping" ? HEALTH_LIMITS.pings : undefined)}">${err == null ? "" : hShareText(err)}</span>`;
   };
-  let title, note = "", nowOf = healthNow;
+  box.querySelectorAll("[data-hrow]").forEach((row) => {
+    const c = cams.find((x) => x.room === row.dataset.hrow) || { room: "" }, v = camVerdict(c);
+    row.classList.toggle("on", row.dataset.hrow === HEALTH.cam);
+    put(row.querySelector(".h-verdict"), `<b>${esc(roomName(c.room))}</b>` + (v ? `<span><span class="dot ${v.level === "off" ? "" : v.level}"></span> ${esc(v.label)}</span><span class="muted small">${esc(v.why)}</span>` : ""));
+    put(row.querySelector(".h-figs"), hLanes(c).map((k) => figs(c, k)).join(""));
+  });
+  box.querySelectorAll("[data-hlane]").forEach((row) => {  // per type
+    const k = row.dataset.hlane;
+    put(row.querySelector(".h-figs"), cams.filter((c) => hLanes(c).includes(k)).map((c) => figs(c, k)).join(""));
+    row.querySelectorAll("[data-hroom]").forEach((el) => el.classList.toggle("on", el.dataset.hroom === HEALTH.cam));
+  });
+  let title, note = "";
   if (!view) {
     const until = D.since + D.run.length * D.step;
     title = `<b>Whole period</b>`;
@@ -359,22 +333,10 @@ function healthDetails() {  // the glow, the selection, the lanes' figures and t
     const mins = Math.max(1, Math.floor((Math.min(t1, Date.now() / 1000) - t0) / 60)), ran = hSum(D.run.slice(view[0], view[1] + 1));  // the minutes over
     title = `<b>${esc(moment)}</b>`;
     note = ran >= mins ? "" : ran ? `Vigie ran ${ran.toLocaleString()} of ${mins.toLocaleString()} min` : "no data";
-    nowOf = () => "";
   }
   const cam = cams.find((c) => c.room === HEALTH.cam);
-  const head = `<div class="h-dhead">${HEALTH.all || !cam ? "" : `<b class="h-name">${esc(roomName(cam.room))}</b>`}${title}${note ? `<span class="muted">${esc(note)}</span>` : ""}</div>`;
-  if (!HEALTH.all && cam) {
-    const one = head + hCamera(cam, at(cam.room), D, !view);
-    if (one !== HEALTH.detHtml) { det.innerHTML = HEALTH.detHtml = one; keepTip(); }
-    return;
-  }
-  const html = head
-    + `<table><colgroup><col style="width:16%"><col style="width:11.5%"><col style="width:21.5%"><col style="width:12.5%"><col style="width:12.5%"><col style="width:12.5%"><col></colgroup>`
-    + `<tr><th></th><th></th><th>ok</th><th>median</th><th>p95</th><th>longest</th><th></th></tr>`
-    + cams.map((c) => {
-      const rows = linesOf(c, at(c.room)), now = nowOf(c);
-      return `<tbody>${rows.map(([name, cells], k) => `<tr>${k ? "" : `<td class="nm" rowspan="${rows.length}">${esc(roomName(c.room))}${now ? `<br>${now}` : ""}</td>`}<td>${name}</td>${cells}</tr>`).join("")}</tbody>`;
-    }).join("") + `</table>`;
+  const html = `<div class="h-dhead">${HEALTH.all ? `<b class="h-name">All cameras</b>` : cam ? `<b class="h-name">${esc(roomName(cam.room))}</b>` : ""}${title}${note ? `<span class="muted">${esc(note)}</span>` : ""}</div>`
+    + (HEALTH.all ? hCompare(cams, at, D) : cam ? hCamera(cam, at(cam.room), D, !view) : "");
   if (html !== HEALTH.detHtml) { det.innerHTML = HEALTH.detHtml = html; keepTip(); }
 }
 
@@ -383,42 +345,90 @@ function healthDetails() {  // the glow, the selection, the lanes' figures and t
 const hNum = (v, unit) => unit === "ms" ? `${v < 10 ? v.toFixed(1) : Math.round(v)} ms` : v < 0.01 ? "<0.01 s" : `${v < 1 ? v.toFixed(2) : v.toFixed(1)} s`;
 // The distributions' bars: between these limits, whatever the camera, the period or the moment, so that two charts
 // compare; one more bar for what took longer. Each limit is an edge of core/cam_metrics.py's (PING_EDGES, DUR_EDGES).
-const HEALTH_BARS = { ping: [5, 10, 25, 50, 100, 250, 500, 1000], still: [0.1, 0.15, 0.2, 0.3, 0.5, 1, 2, 5], hd: [2, 2.25, 2.5, 2.75, 3, 4, 6, 10] };
+// The images' have two sets: `old` for a period with measurements of the first, wider steps (DUR_EDGES_1; a bucket's `o`),
+// which have no count between two of them: a bar there would look empty. The whole period decides, not the moment shown.
+const HEALTH_BARS = { ping: [5, 10, 25, 50, 100, 250, 500, 1000], still: [0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 1, 2], hd: [2, 2.25, 2.5, 2.75, 3, 4, 6, 10],
+  old: { still: [0.05, 0.15, 0.25, 0.4, 0.6, 1, 2, 4], hd: [2, 2.25, 2.5, 3, 4, 6, 10, 15] } };
+// The per type view's lines: closer limits, as many cameras are alike. signal: -dBm, the weaker to the right, as the slower.
+const HEALTH_LINES = { ping: [3, 5, 7, 10, 15, 20, 30, 50, 80, 125, 250, 500, 1000], still: [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.8, 1, 1.5, 2, 3, 5],
+  hd: [1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4, 5, 6, 8, 10, 15], signal: [35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85],
+  old: { still: [0.05, 0.15, 0.25, 0.4, 0.6, 1, 1.5, 2, 3, 6], hd: [1.5, 2, 2.25, 2.5, 3, 4, 6, 10, 15] } };
+const hOld = (D) => Object.values(D.total).some((b) => b.o);
+const hLimits = (set, k, D) => (hOld(D) && set.old[k]) || set[k];
+const hOldNote = (D) => hOld(D) ? `<div class="muted small h-old">Images in wider steps: this period has older, less detailed measurements.</div>` : "";
+const hCamColor = (i) => `var(--cam${i < 8 ? i : ""})`;  // a camera's, by its place in healthCams(): the same on its lanes, in the legend and the charts
 function hRebin(hist, edges, limits) {  // a histogram's counts between coarser limits, the last: over them all
   const out = new Array(limits.length + 1).fill(0);
   (hist || []).forEach((v, i) => { const k = i < edges.length ? limits.findIndex((l) => edges[i] <= l) : -1; out[k < 0 ? limits.length : k] += v; });
   return out;
 }
-function hChart(hist, edges, limits, unit) {  // the share of each bar over it, each limit under the line between two bars
+const hBarName = (k, limits, unit, sign = "") => !k ? `up to ${sign}${limits[0]} ${unit}` : k === limits.length ? `over ${sign}${limits[k - 1]} ${unit}` : `${sign}${limits[k - 1]} to ${sign}${limits[k]} ${unit}`;
+const hAxis = (limits, unit, from = "0", sign = "") => `<div class="h-ends muted"><span style="left:0">${from}</span>${limits.map((l, k) => limits.length > 9 && k % 2 ? "" : `<span style="left:${(100 * (k + 1) / (limits.length + 1)).toFixed(2)}%">${sign}${l}</span>`).join("")}<span style="left:100%">${unit}</span></div>`;  // each limit (one in two when there are many) under the line, between two bars
+function hChart(hist, edges, limits, unit) {  // the share of each bar over it
   const v = hRebin(hist, edges, limits), n = hSum(v), max = Math.max(1, ...v);
-  const what = (k) => !k ? `up to ${limits[0]} ${unit}` : k === limits.length ? `over ${limits[k - 1]} ${unit}` : `${limits[k - 1]} to ${limits[k]} ${unit}`;
-  return `<div class="h-big">${v.map((x, k) => `<div data-tipid="hb-${unit}${limits[0]}-${k}" data-tip="${esc(`${what(k)}: ${x.toLocaleString()}${x ? ` (${hPercent(x / n)})` : ""}`)}">`
-    + (x ? `<u>${x / n < 0.01 ? "<1" : Math.round(100 * x / n)}%</u><i style="height:${Math.max(2, Math.round(34 * x / max))}px"></i>` : "") + `</div>`).join("")}</div>`
-    + `<div class="h-ends muted"><span style="left:0">0</span>${limits.map((l, k) => `<span style="left:${(100 * (k + 1) / v.length).toFixed(2)}%">${l}</span>`).join("")}<span style="left:100%">${unit}</span></div>`;
+  return `<div class="h-big">${v.map((x, k) => `<div data-tipid="hb-${unit}${limits[0]}-${k}" data-tip="${esc(`${hBarName(k, limits, unit)}: ${x.toLocaleString()}${x ? ` (${hPercent(x / n)})` : ""}`)}">`
+    + (x ? `<u>${x / n < 0.01 ? "<1" : Math.round(100 * x / n)}%</u><i style="height:${Math.max(2, Math.round(34 * x / max))}px"></i>` : "") + `</div>`).join("")}</div>` + hAxis(limits, unit);
+}
+// Every camera's distribution of a measure as a line, on one chart: at each step between two limits, the share of its
+// measures there. The one pointed at (on a lane, in the legend, or the line nearest to the pointer: hNearest) is drawn over
+// the others, thicker. HEALTH.plots keeps the shares, {measure: {top, steps: [[room, share]…] per step}}.
+function hCompare(cams, at, D) {
+  const of = {
+    ping: (b) => hRebin(b?.gt, D.ping_edges, HEALTH_LINES.ping), still: (b) => hRebin(b?.dt, D.edges, hLimits(HEALTH_LINES, "still", D)), hd: (b) => hRebin(b?.ht, D.edges, hLimits(HEALTH_LINES, "hd", D)),
+    signal(b) {
+      const out = new Array(HEALTH_LINES.signal.length + 1).fill(0);
+      for (const [dbm, m] of Object.entries(b?.r || {})) { const k = HEALTH_LINES.signal.findIndex((l) => -dbm <= l); out[k < 0 ? out.length - 1 : k] += m; }
+      return out;
+    },
+  };
+  HEALTH.plots = {};
+  const legend = `<div class="h-legend">${cams.map((c, i) => `<span data-hroom="${c.room}"${c.room === HEALTH.cam ? ' class="on"' : ""}><i style="background:${hCamColor(i)}"></i>${esc(roomName(c.room))}</span>`).join("")}</div>`;
+  return legend + `<div class="h-blocks">${Object.entries(of).map(([k, bins]) => {
+    const all = cams.map((c, i) => ({ c, i })).filter(({ c }) => hLanes(c).includes(k)), limits = hLimits(HEALTH_LINES, k, D), n = limits.length + 1;
+    if (!all.length) return "";
+    const list = all.map((x) => { const v = bins(at(x.c.room)), sum = hSum(v); return { ...x, share: sum ? v.map((m) => m / sum) : null }; }).filter((x) => x.share);
+    const max = Math.max(0, ...list.flatMap((x) => x.share)), top = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1].find((t) => max <= t) || 1;
+    const line = ({ c, i, share }) => {  // from the step before its first value to the one after its last
+      const a = Math.max(0, share.findIndex((f) => f) - 1), z = Math.min(n - 1, share.findLastIndex((f) => f) + 1);
+      return `<polyline${c.room === HEALTH.cam ? ' class="on"' : ""} style="stroke:${hCamColor(i)}" points="${share.slice(a, z + 1).map((f, j) => `${10 * (a + j) + 5},${(100 - 100 * f / top).toFixed(1)}`).join(" ")}"/>`;
+    };
+    const [unit, sign] = k === "signal" ? ["dBm", "−"] : [k === "ping" ? "ms" : "s", ""];
+    const name = (j) => k === "signal" && !j ? `−${limits[0]} dBm or better` : k === "signal" && j === n - 1 ? `under −${limits[j - 1]} dBm` : hBarName(j, limits, unit, sign);
+    const steps = Array.from({ length: n }, (_, j) => list.map((x) => [x.c.room, x.share[j]]).sort((x, y) => y[1] - x[1]));
+    HEALTH.plots[k] = { top, steps };
+    return `<div class="h-block"><div class="h-bt"><b>${HEALTH_LANES[k][1]}</b><span class="muted">${list.length ? k === "signal" ? "dBm" : "" : "not measured"}</span></div>`
+      + `<div class="h-plot"><span class="muted">${Math.round(100 * top)} %</span><svg viewBox="0 0 ${10 * n} 100" preserveAspectRatio="none" aria-hidden="true">${[...list].sort((x, y) => (x.c.room === HEALTH.cam) - (y.c.room === HEALTH.cam)).map(line).join("")}</svg>`
+      + steps.map((st, j) => `<div data-hstep="${k}|${j}" data-tipid="hc-${k}-${j}" data-tip="${esc([name(j), ...st.map(([room, f]) => `${roomName(room)}: ${f ? hPercent(f) : "none"}`)].join("\n"))}"></div>`).join("") + `</div>`
+      + (k === "signal" ? hAxis(limits, "", "", sign) : hAxis(limits, unit)) + `</div>`;
+  }).join("")}</div>` + hOldNote(D);
+}
+function hNearest(el, y) {  // the camera whose line passes nearest to the pointer, at that step of a chart
+  const [k, j] = el.dataset.hstep.split("|"), P = HEALTH.plots?.[k], box = el.getBoundingClientRect(), f = P && P.top * (1 - (y - box.top) / (box.height || 1));
+  return P?.steps[+j].reduce((a, x) => !a || Math.abs(x[1] - f) < Math.abs(a[1] - f) ? x : a, null)?.[0];
 }
 const hErr = (ko, n, verb, limit) => `<span class="h-err ${hErrLevel(ko / (n || 1), limit)}"><b>${n ? hShareText(ko / n) : "—"}</b> ${verb}</span>`;
 function hCamera(c, b, D, whole) {
   const x = b || {}, lanes = hLanes(c), sig = hSignal(x.r);
   const block = (name, [ok, ko], hist, limits, edges, unit, verb, limit, more = "") => {
-    const n = hSum(hist), q = (p) => { const t = hPct(hist, p, edges, unit); return t[0] === ">" ? `over ${t.slice(1)}` : t.slice(1); };
+    const n = hSum(hist), longest = () => { const t = hPct(hist, 1, edges, unit); return t[0] === ">" ? `over ${t.slice(1)}` : `up to ${t.slice(1)}`; };
     return `<div class="h-block"><div class="h-bt"><b>${name}</b><span class="muted">${ok + ko ? ko ? `${ko.toLocaleString()} of ${(ok + ko).toLocaleString()} ${verb}` : `all ${ok.toLocaleString()} worked` : ""}</span></div>`
       + `<div class="h-two"><span class="h-usual"><b>${n ? hNum(hMid(hist, edges), unit) : "—"}</b> <span class="muted">${n ? "median" : ko ? "no answer" : "not measured"}</span></span>${hErr(ko, ok + ko, verb, limit)}</div>`
-      + hChart(hist, edges, limits, unit) + `<div class="muted small h-more">${n ? `95 % within ${q(0.95)}, longest ${q(1)}` : "&nbsp;"}</div>${more}</div>`;
+      + hChart(hist, edges, limits, unit) + `<div class="muted small h-more">${n ? `p95 ${hNum(hMid(hist, edges, 0.95), unit)}, longest ${longest()}` : "&nbsp;"}</div>${more}</div>`;
   };
   const signal = !lanes.includes("signal") ? "" : `<div class="h-sig"><span><b>${sig ? `${dbmText(sig.mid)} dBm` : "—"}</b> <span class="muted">signal${sig ? "" : " not measured"}</span></span>`
     + (sig ? `<span class="${sig.mid < HEALTH_LIMITS.weak ? "bad" : "muted"}">${sig.mid >= -60 ? "good" : sig.mid >= HEALTH_LIMITS.weak ? "fair" : "weak"}${sig.lo < sig.hi ? `, ${dbmText(sig.lo)} to ${dbmText(sig.hi)}` : ""}</span>` : "") + `</div>`;
   const ping = lanes.includes("ping");
   const blocks = [ping && block(signal ? "Ping and signal" : "Ping", x.g || [0, 0], x.gt, HEALTH_BARS.ping, D.ping_edges, "ms", "lost", HEALTH_LIMITS.pings, signal),
     !ping && signal && `<div class="h-block">${signal}</div>`,
-    lanes.includes("images") && block("Still images", x.d || [0, 0], x.dt, HEALTH_BARS.still, D.edges, "s", "failed"),
-    lanes.includes("images") && c.hd && block("HD images", x.h || [0, 0], x.ht, HEALTH_BARS.hd, D.edges, "s", "failed")].filter(Boolean).join("");
+    lanes.includes("still") && block("Still images", x.d || [0, 0], x.dt, hLimits(HEALTH_BARS, "still", D), D.edges, "s", "failed"),
+    lanes.includes("hd") && block("HD images", x.h || [0, 0], x.ht, hLimits(HEALTH_BARS, "hd", D), D.edges, "s", "failed")].filter(Boolean).join("");
   const facts = [], errs = hProblems({ e: x.e, s: x.s, m: x.m, p: x.p });
   if (lanes.includes("footage")) facts.push(["Footage", !x.f ? "not measured" : x.f[1] ? `${hErr(x.f[1], hSum(x.f), "missing")} ${hShort(x.f[1])}` : "complete"]);
   if (x.x) facts.push(["Offline", `<span class="bad">${hShort(60 * x.x)}</span>`]);
   if (errs) facts.push(["Image problems", esc(errs)]);
   const now = whole ? healthNow(c) : "";
   if (now) facts.push(["Now", now]);
-  return `<div class="h-blocks">${blocks}</div><div class="h-facts">${facts.map(([k, v]) => `<div><span class="muted">${k}</span><span>${v}</span></div>`).join("")}</div>`;
+  return `<div class="h-blocks">${blocks}</div><div class="h-facts">${facts.map(([k, v]) => `<div><span class="muted">${k}</span><span>${v}</span></div>`).join("")}</div>${hOldNote(D)}`;
 }
 
 function healthZoom(since, until) {
@@ -430,18 +440,27 @@ function healthZoom(since, until) {
 }
 // The bin under the pointer: the same [i/n, (i+1)/n] split the segments are laid out on (no gap, border or padding).
 const hBinAt = (strip, x) => { const r = strip.getBoundingClientRect(), n = HEALTH.data?.run.length || 1; return Math.max(0, Math.min(n - 1, Math.floor((x - r.left) / (r.width || 1) * n))); };
+const hRoomAt = (ev, strip) => HEALTH.all ? ev.target.closest?.("[data-hroom]")?.dataset.hroom || HEALTH.cam : strip.dataset.hstrip;  // the camera of a strip, or of the lane pointed at
 document.addEventListener("mousemove", (ev) => {
   if (HEALTH.drag) return;
-  const s = ev.target.closest?.("#cam-health [data-hstrip]"), i = s ? hBinAt(s, ev.clientX) : null;
-  if (s && !HEALTH.sel && s.dataset.hstrip !== HEALTH.cam) { HEALTH.cam = s.dataset.hstrip; HEALTH.hover = null; }  // a selection: its camera stays
-  if (i !== HEALTH.hover && (s || HEALTH.hover != null)) { HEALTH.hover = i; healthDetails(); }
+  const s = ev.target.closest?.("#cam-health [data-hstrip]"), i = s ? hBinAt(s, ev.clientX) : null, step = ev.target.closest?.("#h-det [data-hstep]"),
+    room = s && (HEALTH.all || !HEALTH.sel) ? hRoomAt(ev, s) : ev.target.closest?.("#h-det [data-hroom]")?.dataset.hroom || (step && hNearest(step, ev.clientY)) || HEALTH.cam;  // one camera's details stay with a selection
+  if (s) s.classList.toggle("grab", hGrabs(i));
+  if (i === HEALTH.hover && room === HEALTH.cam) return;
+  HEALTH.hover = i; HEALTH.cam = room;
+  healthDetails();
 });
 // Selecting: from where the pointer goes down to where it goes up, on that strip or beyond it; not moved: one bin. A finger
 // too: only its sideways moves come here (.h-strip's touch-action), the others scroll the page (pointercancel).
+// From inside a selected range: moves it, as long as it is (hGrabs; not moved: one bin, as anywhere).
+const hGrabs = (i) => HEALTH.sel?.[1] > HEALTH.sel?.[0] && hIn(HEALTH.sel, i);
 const hDragTo = (ev) => {
-  const strip = [...document.querySelectorAll("#cam-health [data-hstrip]")].find((x) => x.dataset.hstrip === HEALTH.drag.room);  // the strips may have been drawn again
+  const strip = [...document.querySelectorAll("#cam-health [data-hstrip]")].find((x) => x.dataset.hstrip === HEALTH.drag.strip);  // the strips may have been drawn again
   if (!strip) return;
-  const a = HEALTH.drag.from, b = hBinAt(strip, ev.clientX), sel = [Math.min(a, b), Math.max(a, b)];
+  const { from: a, move } = HEALTH.drag, b = hBinAt(strip, ev.clientX);
+  if (move && a !== b) HEALTH.drag.moved = true;
+  const by = move && Math.max(-move[0], Math.min(HEALTH.data.run.length - 1 - move[1], b - a));  // stops at the ends
+  const sel = move ? [move[0] + by, move[1] + by] : [Math.min(a, b), Math.max(a, b)];
   if (HEALTH.sel && HEALTH.sel[0] === sel[0] && HEALTH.sel[1] === sel[1]) return;
   HEALTH.sel = sel;
   healthDetails();
@@ -455,14 +474,15 @@ document.addEventListener("pointerdown", (ev) => {
   const s = ev.target.closest?.("#cam-health [data-hstrip]");
   if (!s || HEALTH.drag || !HEALTH.data || ev.button || !ev.isPrimary) return;
   const from = hBinAt(s, ev.clientX);
-  HEALTH.drag = { from, room: s.dataset.hstrip, id: ev.pointerId, was: HEALTH.sel };
-  if (ev.pointerType === "mouse") { HEALTH.sel = [from, from]; HEALTH.cam = s.dataset.hstrip; healthDetails(); }  // a finger may be about to scroll
+  HEALTH.drag = { from, strip: s.dataset.hstrip, room: hRoomAt(ev, s), id: ev.pointerId, was: HEALTH.sel, move: hGrabs(from) ? HEALTH.sel : null, moved: false };
+  if (ev.pointerType === "mouse") { if (!HEALTH.drag.move) HEALTH.sel = [from, from]; HEALTH.cam = HEALTH.drag.room; healthDetails(); }  // a finger may be about to scroll
 });
 document.addEventListener("pointermove", (ev) => { if (HEALTH.drag?.id === ev.pointerId) hDragTo(ev); });
 document.addEventListener("pointerup", (ev) => {
   if (HEALTH.drag?.id !== ev.pointerId) return;
   HEALTH.cam = HEALTH.drag.room;
   hDragTo(ev);
+  if (HEALTH.drag.move && !HEALTH.drag.moved) HEALTH.sel = [HEALTH.drag.from, HEALTH.drag.from];
   hDragEnd(true);
 });
 document.addEventListener("pointercancel", (ev) => { if (HEALTH.drag?.id === ev.pointerId) hDragEnd(false); });
@@ -483,7 +503,8 @@ document.addEventListener("click", (ev) => {
     if (!cam.closest("#cam-health")) $("c-health").scrollIntoView({ behavior: "smooth", block: "start" });
     return;
   }
-  if (ev.target.closest?.("[data-hall]")) { HEALTH.all = !HEALTH.all; HEALTH.drawn = ""; renderCamStats(); return; }
+  const by = ev.target.closest?.("[data-hby]");
+  if (by) { HEALTH.all = by.dataset.hby === "type"; HEALTH.drawn = ""; renderCamStats(); return; }
   if (ev.target.closest?.("[data-hclear]")) { HEALTH.sel = null; healthDetails(); return; }
   if (ev.target.closest?.("[data-hzoom]") && HEALTH.data && HEALTH.sel) {  // the selection; a single bin, with as much again on each side
     const D = HEALTH.data, [i, j] = HEALTH.sel, pad = i === j ? 1 : 0;

@@ -201,8 +201,8 @@ function renderCams() {
         <span class="ttop"><span class="tag">${ev || v.cap ? tag : `${liveMarker(c, priv)} ${tag}`}${gap ? ` · <span class="nofoot-t">${ic("alert-outline")} no footage</span>` : ""}</span>${v.cap ? "" : ev ? evStatusPill(ev) : livePills(det)}</span>
         ${(() => { const b = v.cap ? "" : ev ? evMediaPill(ev) : (stale ? `<span class="evpill warn">not answering</span>` : "") + lvPill(c.room); return b ? `<span class="evpills">${b}</span>` : ""; })()}
         ${playControls(c, v, ev)}
-        ${v.cap ? `<button class="step prev" data-nav="${c.room}" data-dir="1" ${!capL || !capL.length ? "disabled" : ""}>${ic("chevron-left")}</button>
-        <button class="step next" data-nav="${c.room}" data-dir="-1" ${!capL || !capL.length ? "disabled" : ""}>${ic("chevron-right")}</button>`
+        ${v.cap ? `<button class="step prev" data-nav="${c.room}" data-dir="1" ${(STEP_ALL ? capL?.length : hist.length) ? "" : "disabled"}>${ic("chevron-left")}</button>
+        <button class="step next" data-nav="${c.room}" data-dir="-1" ${(STEP_ALL ? capL?.length : hist.length) ? "" : "disabled"}>${ic("chevron-right")}</button>`
         : `<button class="step prev" data-nav="${c.room}" data-dir="1" ${idx >= hist.length && !(STEP_ALL && c.capture) ? "disabled" : ""}>${ic("chevron-left")}</button>
         <button class="step next" data-nav="${c.room}" data-dir="-1" ${idx === 0 ? "disabled" : ""}>${ic("chevron-right")}</button>`}
         ${idx || v.cap ? `<button class="tolive" data-nav="${c.room}" data-dir="live" aria-label="back to live">${ic("broadcast")}</button>` : ""}</div>

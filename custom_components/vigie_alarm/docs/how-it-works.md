@@ -232,7 +232,7 @@ Every notification goes to each `notify.targets` entry, at the level shown ([lev
 
 ## Tampering
 
-- **Cameras:** Vigie pings them every 5 s; a camera is down after 3 pings lost in a row, up at the first answer (or as its `camera.ping` entity says, if it has one). Those that answer at arming are watched; the others get one alert and are watched once they answer. No answer for `tamper.lost_after` (60 s): "📵 Camera unreachable", then "back" when it answers.
+- **Cameras:** Vigie pings them every 5 s; a camera is down after 3 pings lost in a row, up at the first answer (or as its `camera.ping` entity says, if it has one). With `ping: false`, a camera is not pinged and never counts as lost. Those that answer at arming are watched; the others get one alert and are watched once they answer. No answer for `tamper.lost_after` (60 s): "📵 Camera unreachable", then "back" when it answers.
 - **Sirens:** watched through their availability in HA. For a Zigbee2MQTT siren, turn on Z2M's per-device availability so a dead one shows within a minute or two. Only `unavailable` counts: `unknown` (available, no state sent yet) is reachable, so the short gap while HA restarts is no alert. Unavailable for `tamper.lost_after`: "🔕 Siren unreachable", then "back". Unreachable at arming: "🔕 Sirens unreachable at arming".
 - **Contacts:** one that is `unavailable` in HA can't set the alarm off. Unavailable for `tamper.lost_after` while armed (also after a restart), or at arming: "🚪 Contacts unreachable", one notification naming all of them, then "back" once they all are.
 - **Internet** (`tamper.internet_ping`, for example a ping of 1.1.1.1): lost for `internet_lost_after` (60 s) while armed: "🌐 Internet down".
@@ -256,7 +256,7 @@ Every notification goes to each `notify.targets` entry, at the level shown ([lev
 
 ## Camera privacy
 
-Privacy keeps the cameras from seeing you at home. **House privacy is on by default** (`switch.vigie_privacy`, or Vigie tools › Settings): each camera then watches only in the situations of its `watch_during` and is private the rest of the time. By default a camera is private while the alarm is disarmed, and also at night in a zone set to `night: off` (someone sleeps there). Turn house privacy off and every camera watches all the time, so they keep capturing while you're home.
+Privacy keeps the cameras from seeing you at home. **House privacy is on by default** (`switch.vigie_privacy`, or Vigie tools › Settings): each camera then watches only in the situations of its `watch_during` and is private the rest of the time. By default a camera is private while the alarm is disarmed, and also at night in a zone set to `night: off` (someone sleeps there). Turn house privacy off and every camera watches all the time, so they keep capturing while you're home, except one you close by hand while disarmed: it stays closed until the next arming.
 
 Each camera's privacy is set in `zones.<zone>.camera.privacy` ([Camera privacy](configuration.md#camera-privacy)): `watch_during`, `auto`, and its shutter's switch if it has one (without one, Vigie keeps the camera private itself: no image, and Frigate doesn't record it).
 
@@ -276,8 +276,8 @@ The alarm going off wins over a visit, and a visit over the mode. The default is
 |---|---|
 | The situation changes (arming, a disarm, an alarm, a visit starting or ending) | each camera Vigie drives watches or goes private after its `watch_during`. One starting to watch opens, then goes to its `normal_preset`: at once if it was already open, else once its shutter has opened. One going private goes to its `private_preset`, then private. A camera already as wanted is left alone, except that at an arming one watching goes back to its normal preset. The capture goes on meanwhile |
 | House privacy switched | every camera watches (off), or each follows its `watch_during` again (on), at once |
-| The panel's button on one camera | that camera, until the situation next changes or Home Assistant restarts |
-| Home Assistant restarts | a minute in, each camera Vigie drives is set as its `watch_during` wants (one whose switch doesn't answer yet is left as it is) |
+| The panel's button on one camera | that camera, until the situation next changes or Home Assistant restarts. With house privacy off, one closed by hand stays closed at a disarm and at a restart while disarmed: the next arming opens it |
+| Home Assistant restarts | a minute in, each camera Vigie drives is set as its `watch_during` wants (one whose switch doesn't answer yet is left as it is). House privacy off and disarmed: nothing changes |
 | `auto: false` | Vigie never changes it on its own; only the panel's button, its switch or your automations do |
 
 A private camera is never captured or photographed, nor while it turns to its private preset; the panel shows no image of it.

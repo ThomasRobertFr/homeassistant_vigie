@@ -320,6 +320,7 @@ async def test_vigie_pings_the_cameras_itself(hass: HomeAssistant, hass_storage,
 
     [own] = camera("tapo", {"ip_address": "10.0.0.4"}, 1)
     recorder = camera("nvr", {"host": "10.0.0.9"}, 2)
+    [asleep] = camera("battery", {"host": "10.0.0.7"}, 1)
     answers: dict = {"10.0.0.4": 12.0}
     asked = []
 
@@ -333,7 +334,8 @@ async def test_vigie_pings_the_cameras_itself(hass: HomeAssistant, hass_storage,
     hass.states.async_set("sensor.rssi", "-61")
     text = VIGIE_YAML.replace("    night: false\n", f"    night: false\n    camera: {{image: {recorder[0]}, hd: {own}, "
                               "signal: sensor.rssi, capture: false}\n")
-    text = text.replace("summary:", f"  yard:\n    camera: {{image: {recorder[1]}, capture: false}}\nsummary:")
+    text = text.replace("summary:", f"  yard:\n    camera: {{image: {recorder[1]}, capture: false}}\n"
+                        f"  shed:\n    camera: {{image: {asleep}, capture: false, ping: false}}\nsummary:")
     entry = await _start(hass, hass_storage, text)
     await hass.async_block_till_done(wait_background_tasks=True)
     vigie = hass.data["vigie_alarm"]
@@ -344,7 +346,7 @@ async def test_vigie_pings_the_cameras_itself(hass: HomeAssistant, hass_storage,
     client = await hass_ws_client(hass)
     setup = (await _ws(client, type="vigie_alarm/setup"))["result"]
     notes = {(i["code"], i.get("zone")) for i in setup["issues"]}
-    assert ("no_ping", "yard") in notes and ("no_ping", "living") not in notes
+    assert ("no_ping", "yard") in notes and not {("no_ping", "living"), ("no_ping", "shed")} & notes
 
     answers.clear()  # it stops answering
     for _ in range(3):

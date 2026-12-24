@@ -179,6 +179,9 @@ def test_lines_of_the_first_edges(tmp_path):
         res = E.read_health(root, TZ, at(14, 9), at(14, 10), step, at(16, 12), [], cache)
         hist = res["total"]["living"]["ht"]
         assert {res["edges"][i]: n for i, n in enumerate(hist) if n} == {4: 1, 5: 1, 6: 2, 30: 3}
+        assert res["total"]["living"]["o"] == 1  # the first minute only: its durations have the first edges
+        res = E.read_health(root, TZ, at(14, 9), at(14, 10), 60, at(16, 12), [])
+        assert ["o" in b for b in res["rooms"]["living"] if b] == [True, False]
     assert set(E.DUR_EDGES_1) <= set(E.DUR_EDGES) and list(E.DUR_EDGES) == sorted(set(E.DUR_EDGES))
 
 

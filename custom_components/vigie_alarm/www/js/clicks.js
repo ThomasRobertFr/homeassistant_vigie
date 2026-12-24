@@ -21,10 +21,7 @@ document.addEventListener("click", (ev) => {
     const room = t.closest(".cam").dataset.room, v = view[room];
     const ev = v.t ? S.cameras.find((c) => c.room === room)?.history.find((h) => h.t === v.t) : null;
     if (ev) openEvent(room, ev);
-    else if (v.cap) {  // the capture image shown: the viewer on it, with the camera's timeline and ← →
-      const at = v.cap.at;
-      loadCapImages(room, at, "z:" + room).then((W) => { if (W.L.length) openCapture(room, { at, i: capNearest(W.L, at) }); });
-    }
+    else if (v.cap) openMoment(room, v.cap.at).catch(() => {});  // the capture's or Frigate's image shown: the viewer on it, with the timeline and ← →
     else { openViewer([{ src: t.getAttribute("src"), kind: "img" }], 0, { room, live: true }); liveViewerOpened(room); }
     return;
   }

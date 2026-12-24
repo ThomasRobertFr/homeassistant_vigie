@@ -95,6 +95,20 @@ def test_a_release_s_settings_mean_what_they_did():
     assert cfg.vision.provider == "openai" and "night" in {p.key: p for p in cfg.privacy}["bedroom"].watch_during
 
 
+def test_what_2_1_0_brought_is_accepted_as_it_is():
+    doc, warnings, cfg = release("2.1.0")
+    assert warnings == [] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
+    cam, [priv] = cfg.cameras["living_room"], cfg.privacy
+    assert (cfg.alarm.entry_night, cfg.alarm.entry_no_door) == (45, 30)
+    assert (cam.host, cam.signal, cam.separate_queues, cam.live) == ("10.0.0.2", "sensor.living_room_signal", True, "hd")
+    assert cfg.capture_pace("living_room") == (5, 20)
+    assert (priv.watch_during, priv.auto) == (("away", "vacation", "triggered"), False)
+    f = cam.frigate
+    assert (f.camera, f.copy, f.before, f.max, f.pause_in_privacy, f.events) == ("living", False, 30, 600, False, True)
+    assert cfg.message("no_door", seconds_left=30) == "Leave. 30 seconds."
+    assert not cfg.notifying("contacts_lost") and cfg.notifying("home_during_alarm")
+
+
 # --------------------------------------------------------------------------- checks stricter than 2.0.0's
 
 SIREN_2 = lambda r: r["zones"].update({"hall": {"sirens": ["siren.a", "siren.b"]}, "hall_2": {"sirens": ["siren.c"]}})  # noqa: E731

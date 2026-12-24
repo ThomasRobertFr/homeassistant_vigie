@@ -1,0 +1,26 @@
+# The settings 2.1.0 brought, each with a value of its own.
+alarm:
+  codes: [{name: Me, code: !secret alarm_code}]
+  entry_night: 45
+  entry_no_door: 30
+language: en
+notify: {targets: [notify.mobile_app_phone]}
+tts: {entity: tts.test}
+entry: {zone: living_room}
+messages: {no_door: "Leave. {seconds_left} seconds."}
+notifications: {contacts_lost: {enabled: false}, contacts_back: {enabled: false}, home_during_alarm: {title: "At home"}}
+zones:
+  living_room:
+    contacts: [{entity: binary_sensor.front_door, name: Front door, main: true}]
+    speakers: [media_player.living_room]
+    camera:
+      image: camera.living_room
+      hd: camera.living_room_hd
+      host: 10.0.0.2
+      signal: sensor.living_room_signal
+      every: 5
+      hd_every: 20
+      separate_queues: true
+      live: hd
+      privacy: {switch: switch.living_room_privacy, watch_during: [away, vacation, triggered], auto: false}
+      frigate: {camera: living, copy: false, before: 30, max: 600, pause_in_privacy: false, events: true}

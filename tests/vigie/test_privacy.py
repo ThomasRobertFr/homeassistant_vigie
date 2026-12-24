@@ -238,8 +238,14 @@ def test_privacy_plan():
     # disarm: private but the garden
     assert E.privacy_plan([("living", armed, False), ("garden", ("disarmed", *armed), False)], "away", "disarmed",
                           True) == (["living"], [])
-    # house privacy off: every camera watches
-    assert E.privacy_plan([("bedroom", away_only, True)], "away", "disarmed", False) == ([], ["bedroom"])
+    # house privacy off: every camera watches...
+    shut = [("bedroom", away_only, True), ("garden", ("disarmed", *armed), True)]
+    assert E.privacy_plan(shut, "disarmed", "night", False) == ([], ["bedroom", "garden"])
+    assert E.privacy_plan(shut, "disarmed", "disarmed", False, switched=True) == ([], ["bedroom", "garden"])
+    # ...but those closed by hand stay closed at a disarm, and at a restart while disarmed; armed, a restart opens them
+    assert E.privacy_plan(shut, "away", "disarmed", False) == ([], [])
+    assert E.privacy_plan(shut, "disarmed", "disarmed", False, unknown=False) == ([], [])
+    assert E.privacy_plan(shut, "away", "away", False, unknown=False) == ([], ["bedroom", "garden"])
     # a state not known: set as wanted, or left alone at a restart
     assert E.privacy_plan([("living", armed, None)], "away", "disarmed", True) == (["living"], [])
     assert E.privacy_plan([("living", armed, None)], "disarmed", "disarmed", True, unknown=False) == ([], [])

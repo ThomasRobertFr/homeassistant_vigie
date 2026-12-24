@@ -96,7 +96,7 @@ function cfgEntityGroups(n, area) {
 // Enter on a typed entity id keeps it as typed. A value not found (a removed entity) stays, marked.
 const cfgEntity = {
   html: (n, v, id) => {
-    const spec = { domain: n.info?.domain || [], suggest: n.info?.suggest || null };
+    const spec = { domain: n.info?.domain || [], suggest: n.info?.suggest || null, off: n.info?.off || null };
     return `<input type="text" id="${id}" class="cf-entity" autocomplete="off" spellcheck="false" value="${esc(cfgShownOf(v))}"`
       + ` data-value="${esc(v || "")}" data-spec="${esc(JSON.stringify(spec))}"${v ? ` data-tip="${esc(v)}"` : ""}`
       + ` placeholder="${esc(n.default ? `(default: ${n.default}) type to search` : "(none) type to search")}">`;
@@ -104,7 +104,7 @@ const cfgEntity = {
   read: (el) => el.dataset.value || null,
 };
 // What an entity field shows: the entity as HA names it (its id on hover); a value not found, its id.
-const cfgShownOf = (v) => !v ? "" : cfgStates()[v] ? cfgEntityLabel(v, true, false) : `${v} (not found)`;
+const cfgShownOf = (v) => !v ? "" : v === "false" ? "Off" : cfgStates()[v] ? cfgEntityLabel(v, true, false) : `${v} (not found)`;
 let cfgPopFor = null;  // the entity field whose list is open
 function cfgPopShow(input) {
   const spec = JSON.parse(input.dataset.spec || "{}"), n = { info: spec };
@@ -115,6 +115,7 @@ function cfgPopShow(input) {
   if (!pop) { pop = document.createElement("div"); pop.id = "cf-pop"; document.body.append(pop); }
   const cur = input.dataset.value;
   pop.innerHTML = (cur ? `<div class="cf-opt cf-clear" data-v="">(none)</div>` : "")
+    + (spec.off && !words.length ? `<div class="cf-opt${cur === "false" ? " cur" : ""}" data-v="false">${esc(spec.off)}</div>` : "")
     + groups.map((g) => (g.title ? `<div class="cf-grp">${esc(g.title)}</div>` : "")
       + g.ids.slice(0, 400).map((e) => `<div class="cf-opt${e === cur ? " cur" : ""}" data-v="${esc(e)}">`
         + `<div>${esc(cfgEntityLabel(e, g.withArea === true, false))}</div><div class="cf-oid">${esc(e)}</div></div>`).join("")).join("")

@@ -214,6 +214,7 @@ class VigieKeypad extends HTMLElement {
   disconnectedCallback() {
     clearInterval(this._tick);
     this._code = "";
+    this._updateDots();
   }
 
   getCardSize() {

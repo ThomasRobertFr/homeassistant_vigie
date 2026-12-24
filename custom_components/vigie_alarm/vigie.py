@@ -218,6 +218,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self.health = CamMetrics(time.time())  # the cameras' health, the minute in progress (health.py)
         self._health_cache = HealthCache()  # finished days, by the hour
         self._health_failing = False  # the last write failed (logged once)
+        self._footage_failing: dict[str, float] = {}  # room -> since when Frigate hasn't answered for it (frigate.py)
         self.health_late: list[dict] = []  # what was measured after the fact (Frigate's footage), for the next write
         self._incident_files: dict[str, set[str]] = {}  # incident folder -> the file names in its Drive folder
         self._reports: dict[str, dict] = {}  # incident folder -> its report's Drive id, last content hash, failures

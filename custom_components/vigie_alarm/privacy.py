@@ -1,7 +1,8 @@
 """Vigie runtime: camera privacy (shutters, presets, and the cameras Vigie keeps private itself).
 
 Each camera Vigie drives (`privacy.auto`) watches in the situations of its `watch_during` and is private in the
-others, while house privacy is on (the default); house privacy off, every camera watches. The engine asks for a
+others, while house privacy is on (the default); house privacy off, every camera watches, but one closed by hand
+while disarmed, which stays so until the next arming. The engine asks for a
 new look (commands.Privacy) whenever the alarm's situation changes (core/privacy.py's watch_situation); the house
 privacy switch too. A camera starting to watch opens, then goes to its `normal_preset`: at once if its shutter was
 already open, else 5 s later (a Tapo's preset select reads `unavailable` while private, but the move is sent
@@ -50,10 +51,10 @@ class PrivacyMixin(VigieBase):
         self._save(1)
         self._spawn(self._log(("🙈 house privacy on" if on else "👁️ house privacy off") + (f" ({source})" if source else "")),
                     "privacy log")
-        self.apply_privacy()
+        self.apply_privacy(switched=True)
         self.refresh()
 
-    def apply_privacy(self, situation: Optional[str] = None, unknown: bool = True) -> None:
+    def apply_privacy(self, situation: Optional[str] = None, unknown: bool = True, switched: bool = False) -> None:
         """Each camera Vigie drives watches or goes private after its `watch_during` and the alarm's situation
         (the engine's now, when not given): core/privacy.py's privacy_plan."""
         prev = self._privacy_situation
@@ -61,7 +62,7 @@ class PrivacyMixin(VigieBase):
         self._privacy_situation = sit
         auto = {c.key: c for c in self.cfg.privacy if c.auto}
         close, open_ = privacy_plan([(k, c.watch_during, self._privacy_now(c)) for k, c in auto.items()], prev, sit,
-                                    self.house_privacy, unknown)
+                                    self.house_privacy, unknown, switched)
         self._request_privacy([auto[k] for k in close], True, sit)
         self._request_privacy([auto[k] for k in open_], False, sit)
 
@@ -157,6 +158,7 @@ class PrivacyMixin(VigieBase):
             self.forget_images(room)
         else:
             self.private_rooms.discard(room)
+        self.frigate_privacy_changed(room)
         self._save(1)
         self.refresh()
 

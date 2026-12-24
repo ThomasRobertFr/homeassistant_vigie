@@ -8,6 +8,7 @@ What to do after an update, and what changes in your configuration.
   - [Old forms, still accepted](#old-forms-still-accepted)
   - [Stricter checks](#stricter-checks)
   - [Different defaults](#different-defaults)
+  - [Different behaviour](#different-behaviour)
 - [How long old forms are accepted](#how-long-old-forms-are-accepted)
 
 ## In short
@@ -118,6 +119,17 @@ A save also refuses a new code or API key written as a value: write `!secret <ke
 
 - **House privacy is on by default,** and covers every camera, with or without a shutter: private while the alarm is off, and at night too in a `night: "off"` zone (Vigie takes and shows no image of it). After an update, the house privacy switch stays as it was. For a camera that must always watch, set its `watch_during` to every situation, as above.
 - **An on/off setting left empty** (`capture:`) takes its default; it meant `false`.
+- **`normal_when: away` at night:** the camera stays private when armed at night, until the alarm goes off. 2.0.0 opened its shutter and only left out the move to its normal preset. To have it watch at night, add `night` to its `watch_during`.
+
+### Different behaviour
+
+- **With house privacy off, a camera you closed by hand stays closed until the next arming,** as in 2.0.0. It also opens when you turn house privacy off, or when Home Assistant restarts while armed.
+- **A resident coming home no longer stops an alarm that is going off:** someone may be inside. They get a notification with the alarm's buttons, and Vigie disarms once the alarm is over. From armed, or during a countdown, coming home disarms as before.
+- **Someone confirmed indoors though no main door opened** gets a countdown of 20 s, not the full `alarm.entry`. Set `alarm.entry_no_door` to the value of `alarm.entry` to keep the full delay.
+- **Vigie pings every camera whose integration gives its address,** and tells you when one stops answering while armed. 2.0.0 only watched the cameras with a `ping` entity. A watched camera lost during an alarm is a strong sign, which can start the sirens again. For a camera that sleeps (on battery) or never answers pings, write `ping: false`.
+- **During a countdown or an alarm, a camera's person detection with `check: true` is checked by the vision model** before it counts. It was trusted at once. It still is when the model or the camera's image can't be reached. With `check: trust` it needs no check, but it then also sets the alarm off by itself while armed away.
+- **A detection that stays on is no longer reset:** `stuck_reload` does nothing any more. While its sensor stays on, a new person isn't noticed. If your camera has this problem, reload its integration with an automation.
+- **The `vigie_alarm.privacy` action:** `away` does nothing any more. Without `rooms` or `all`, `on: true` makes every camera Vigie drives private, with house privacy off too.
 
 ## How long old forms are accepted
 

@@ -166,7 +166,7 @@ class Engine:
         self.garden_spots = False  # garden.spots turned on by the garden watch (turned off when it ends)
         # tampering
         self.cam_up: dict[str, bool] = {}  # last known ping state per room
-        self.watched = {r for r, c in cfg.cameras.items() if c.ping or c.host}  # pinged; ping.py adds those it finds
+        self.watched = {r for r, c in cfg.cameras.items() if c.ping or (c.host and c.ping is not False)}  # pinged; ping.py adds those it finds
         self.monitored: set[str] = set()  # cameras seen alive since arming
         self.lost: set[str] = set()
         self.siren_up: dict[str, bool] = {}  # Zigbee siren key -> available in HA (Zigbee2MQTT availability)

@@ -46,10 +46,10 @@ const states = (s) => ({{ states: {{ "alarm_control_panel.vigie": {{ state: s, a
 c._layout = c._sig = "x"; c._buttons = [];
 c.hass = states("pending"); c.hass = states("triggered"); out.countdown = c._code;
 c.hass = states("disarmed"); out.disarmed = c._code;
-type("12"); c.disconnectedCallback(); out.gone = c._code;
+type("12"); let dots = null; c._updateDots = () => {{ dots = c._code.length; }}; c.disconnectedCallback(); out.gone = c._code; out.dots = dots;
 console.log(JSON.stringify(out));
 """)
-    assert out == {"soon": "99", "typing": "991", "left": "", "asleep": "1234", "countdown": "1234", "disarmed": "", "gone": ""}
+    assert out == {"soon": "99", "typing": "991", "left": "", "asleep": "1234", "countdown": "1234", "disarmed": "", "gone": "", "dots": 0}
 
 
 def test_the_panel_reads_bypassed_contacts_and_visits():
@@ -287,6 +287,30 @@ const at = now / 1000 - 3600, seen = () => [V("hasFootage")("a", at), V("footMay
 """)
     assert out[0] == "ab" and out[1] == [False, True, True]  # not read, so not said missing; the other camera's read
     assert out[2].count("a") == 1 and out[3].count("a") == 2 and out[4] == [True, True, True]
+
+
+def test_a_footage_player_stopped_while_the_token_refreshes_is_not_made():
+    out = page("""
+js("core", "timeline", "footage");
+let made = 0, refreshed; class Hls { constructor() { made++; } on() {} loadSource() {} attachMedia() {} destroy() {}
+  static isSupported() { return true; } } Hls.Events = { ERROR: "e" };
+ctx.Hls = Hls;
+const video = () => ({ addEventListener() {}, remove() {} });
+Object.assign(ctx, { S: { cameras: [] }, tlRange: () => [now / 1000 - 3600, now / 1000], nowS: () => now / 1000,
+  PLAY: { speed: 1 }, loadHls: async () => Hls, ws: async () => ({ url: "/x" }),
+  haAuth: async () => ({ expired: true, accessToken: "t", refreshAccessToken: () => new Promise((ok) => { refreshed = ok; }) }) });
+ctx.document.createElement = video; ctx.document.querySelector = () => null;
+(async () => {
+  const out = [];
+  for (const stop of [true, false]) {
+    const p = V("vidLoad")("a", now / 1000 - 600); await settle(); await settle();
+    if (stop) V("vidDrop")("a");
+    refreshed(); await p; out.push(made);
+  }
+  console.log(JSON.stringify(out));
+})();
+""")
+    assert out == [0, 1]
 
 
 def test_the_latest_footage_is_read_once_a_minute():

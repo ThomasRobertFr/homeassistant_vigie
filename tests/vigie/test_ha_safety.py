@@ -112,6 +112,127 @@ async def test_the_alarm_sounds_without_its_settings_a_chime_does_not(hass, hous
     assert "switch.turn_on" in calls
 
 
+async def test_the_privacy_action_still_takes_what_2_0_0_did(hass, house):
+    v, *_ = house
+    await hass.services.async_call("vigie_alarm", "privacy", {"on": True, "away": True, "rooms": ["yard"]}, blocking=True)
+    await hass.async_block_till_done()
+    assert v.private_rooms == {"yard"}
+
+
+async def test_house_privacy_off_a_camera_closed_by_hand_stays_so_until_the_arming(hass, house):
+    v, *_ = house
+    v.set_house_privacy(False)
+    await hass.async_block_till_done()
+    assert not v.private_rooms  # turned off: every camera opens
+    v.set_logical_privacy("yard", True)
+    await v.alarm_request("arm", "armed_away", by="Alice")
+    await hass.async_block_till_done()
+    assert not v.private_rooms
+    v.set_logical_privacy("yard", True)
+    await v.alarm_request("disarm", by="Alice")
+    await hass.async_block_till_done()
+    assert v.private_rooms == {"yard"}
+    v.apply_privacy(unknown=False)  # as a minute after a restart
+    await hass.async_block_till_done()
+    assert v.private_rooms == {"yard"}
+
+
+async def test_an_image_asked_before_privacy_is_not_kept(hass, house, monkeypatch):
+    v, *_ = house
+    v.set_logical_privacy("yard", False)
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    async def image():
+        asked.set()
+        await answer.wait()
+        return b"frame"
+
+    monkeypatch.setattr(v, "_camera_entity", lambda entity: SimpleNamespace(async_camera_image=image))
+    fetch = asyncio.create_task(v._fetch("yard", "direct"))
+    await asked.wait()
+    v.set_logical_privacy("yard", True)
+    answer.set()
+    assert await fetch is None
+    assert not v._cam("yard").mem and not v._cam("yard").fails["direct"]
+
+
+async def test_frigate_follows_the_privacy_of_the_moment(hass, house, monkeypatch):
+    """A try that fails, the camera opened meanwhile: the next try goes by its privacy then. Without a shutter, it is
+    Vigie's own state, whatever its switch is called."""
+    from custom_components.vigie_alarm import frigate
+
+    v, *_ = house
+    monkeypatch.setattr(frigate, "PRIVACY_RETRY", 0)
+    monkeypatch.setattr(v, "_frigate_recordings_entity", lambda room: "switch.yard_recordings")
+    v._frigate_privacy_rooms, v._frigate_privacy_failed = {"yard": "switch.renamed"}, {}
+    v._frigate_privacy_locks = {"yard": asyncio.Lock()}
+    hass.states.async_set("switch.yard_recordings", "on")
+    acts, broken = [], [True]
+
+    async def record(call):
+        acts.append(call.service)
+        if broken.pop() if broken else False:
+            v.private_rooms.discard("yard")
+            raise HomeAssistantError("Frigate is away")
+        hass.states.async_set("switch.yard_recordings", call.service.removeprefix("turn_"))
+
+    for name in ("turn_on", "turn_off"):
+        hass.services.async_register("switch", name, record)
+    v.set_logical_privacy("yard", False)
+    await hass.async_block_till_done()
+    acts.clear()
+    v.set_logical_privacy("yard", True)
+    await hass.async_block_till_done()
+    assert acts == ["turn_off"] and hass.states.get("switch.yard_recordings").state == "on"
+    v.set_logical_privacy("yard", True)
+    await hass.async_block_till_done()
+    assert acts == ["turn_off", "turn_off"] and hass.states.get("switch.yard_recordings").state == "off"
+
+
+async def test_footage_that_cannot_be_written_does_not_lose_the_rest(hass, house, monkeypatch):
+    from custom_components.vigie_alarm import frigate
+
+    v, *_ = house
+    sent, tries = [], []
+
+    def write(path, data, t):
+        tries.append(path)
+        if len(tries) == 1:
+            raise OSError("disk full")
+
+    async def clip(*a, **k):
+        return b"clip"
+
+    async def ensure(paths, folder):
+        sent.extend(paths)
+
+    cam = SimpleNamespace(frigate=SimpleNamespace(before=0, max=1800))
+    monkeypatch.setattr(v, "cfg", SimpleNamespace(cameras={"yard": cam, "living": cam}, storage=SimpleNamespace(root="/nowhere")))
+    monkeypatch.setattr(frigate, "SETTLE", 0)
+    monkeypatch.setattr(frigate, "_write", write)
+    monkeypatch.setattr(v, "frigate_ref", lambda room: SimpleNamespace(camera=room))
+    monkeypatch.setattr(v, "frigate_get", clip)
+    monkeypatch.setattr(v, "_ensure_in_folder", ensure)
+    monkeypatch.setattr(v, "drive", object())
+    now = time.time()
+    await v.copy_footage("incident_20261224_120000", now - 60, now, ["yard", "living"])
+    assert len(tries) == 2 and sent == [tries[1]]
+
+
+def test_one_bad_address_does_not_stop_the_pings(monkeypatch):
+    import icmplib
+    from custom_components.vigie_alarm import ping
+
+    asked = []
+    monkeypatch.setattr(ping, "_socket_mode", lambda: False)
+    monkeypatch.setattr(ping.socket, "getaddrinfo", lambda h, *a, **k: "cam..local".encode("idna") if ".." in h else [
+        (ping.socket.AF_INET6, 0, 0, "", ("fe80::1", 0)), (ping.socket.AF_INET, 0, 0, "", ("10.0.0.2", 0))])
+    monkeypatch.setattr(icmplib, "multiping", lambda addresses, **k: asked.extend(addresses) or [
+        SimpleNamespace(address=x, avg_rtt=3.0, is_alive=True) for x in addresses])
+    assert ping.ping_all(["cam..local", "cam.local"]) == {"cam..local": None, "cam.local": 3.0}
+    assert asked == ["10.0.0.2"]
+
+
 async def test_leaving_then_a_restart_still_arms(hass, house):
     v, *_ = house
     hass.states.async_set("person.a", "not_home")

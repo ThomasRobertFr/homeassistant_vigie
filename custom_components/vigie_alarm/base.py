@@ -61,6 +61,7 @@ class VigieBase:
     _health_cache: HealthCache
     _health_failing: bool
     health_late: list[dict]
+    _footage_failing: dict[str, float]
     _incident_files: dict[str, set[str]]
     _reports: dict[str, dict]
     _last_frame: dict[str, tuple[str, float]]
@@ -209,6 +210,9 @@ class VigieBase:
         def forget_images(self, room: str) -> None:
             ...
 
+        def frigate_privacy_changed(self, room: str) -> None:
+            ...
+
         def set_logical_privacy(self, room: str, on: bool) -> None:
             ...
 
@@ -308,5 +312,5 @@ class VigieBase:
         def request_privacy(self, on: bool, rooms: Optional[list]=None) -> None:
             ...
 
-        def apply_privacy(self, situation: Optional[str]=None, unknown: bool=True) -> None:
+        def apply_privacy(self, situation: Optional[str]=None, unknown: bool=True, switched: bool=False) -> None:
             ...

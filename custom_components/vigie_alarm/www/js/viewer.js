@@ -122,10 +122,13 @@ function zoomPickMoment(at) {  // the viewer's bar elsewhere: the capture's imag
   tip.hidden = true; tipEl = null;
   if (Z.follow && playing(room)) { capGoto(room, Math.min(at, nowS())); return Promise.resolve(); }  // playing: it goes on from there
   if (!room || !(capRooms().includes(room) || c?.frigate)) return Promise.resolve();
-  at = Math.min(at, nowS());
+  return openMoment(room, Math.min(at, nowS()), () => room === Z.room);
+}
+function openMoment(room, at, wanted = () => true) {  // the viewer on a camera's moment, as zoomPickMoment says; `wanted`: still, once the images are listed
+  const c = cardOf(room);
   if (!capRooms().includes(room)) return openFootage(room, at);
   return loadCapImages(room, at, "z:" + room).then((W) => {
-    if (room !== Z.room) return;
+    if (!wanted()) return;
     const i = W.L.length ? capNearest(W.L, at) : -1;
     const far = i < 0 || Math.abs(W.L[i].t - at) > (c.timing?.every || 10) / 2 + 0.5;
     if (c?.frigate && far && (i < 0 || footMaybe(room, at))) return openFootage(room, at, i >= 0 ? () => openCapture(room, { at, i }) : null);

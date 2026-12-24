@@ -170,18 +170,24 @@ From the answer to the details:
 
 ##### Camera health
 
-One strip per camera, over 1 h, 3 h, 6 h, 24 h, 7 d or 30 d. Each strip has 60 to 120 bars, of 1 min to 6 h each, and a thin lane per thing measured. Over each lane, its name, its median (the images': the still ones) and its errors: the share of pings lost, images failed or footage missing. They are the whole period's, or those of the moment pointed at or of the range selected:
+Over 1 h, 3 h, 6 h, 24 h, 7 d or 30 d, in one of two views (the switch at the top right):
 
-| Lane | Measures | Green | Darkest red |
+- **Per type** (the default): a strip per thing measured, with a lane per camera, so a trouble they all had at once lines up.
+- **Per camera:** a strip per camera, with a lane per thing measured. Clicking a camera to watch, in the summary above, opens it.
+
+Each strip has 60 to 120 bars, of 1 min to 6 h each. Beside each lane (over its end on a phone), its median, its p95 (95 % took less; not on a phone) and its errors: the share of pings lost, images failed or footage missing. For the signal, the p95 is the level it is at or above 95 % of the time. They are the whole period's, or those of the moment pointed at or of the range selected:
+
+| Measure | What | Green | Darkest red |
 |---|---|---|---|
 | ping | The answer time of Vigie's pings (median), the pings lost | up to 25 ms, none lost | 500 ms, or no answer |
-| images | The image requests failed, the capture slots skipped or missed | none | 30 % failed |
+| still | The still image requests failed, the capture slots skipped or missed | none | 30 % failed |
+| HD | The HD image requests failed (cameras with HD images) | none | 30 % failed |
 | footage | What is missing in Frigate (cameras recorded by it) | none | 30 % missing |
 | signal | The Wi-Fi signal (cameras with a `signal` sensor) | -55 dBm or better | -85 dBm |
 
 The colour goes from green to dark red through amber, the same in every lane. A single failed image already shows. Grey: private. Hatched: not measured (Vigie wasn't running, or the measure didn't exist yet).
 
-**Over each strip,** the camera in two words. The first of these that applies:
+**Per camera, over each strip,** the camera in two words. The first of these that applies:
 
 | It says | When |
 |---|---|
@@ -197,11 +203,15 @@ The colour goes from green to dark red through amber, the same in every lane. A 
 
 Beside it, why; for a good camera, its few problems counted over the period ("3 images failed"): a longer period counts more of them.
 
-**Beside the strips** (at the bottom of a narrower window, after them on a phone), the camera pointed at or clicked. For its pings, still images and HD images: the median, the share of errors (on yellow, then on red from the limits of "Some gaps"), how long 95 % of them stay within, the longest, and the distribution. A chart's scale never changes, so two cameras or two moments compare. Its signal is with its pings; its footage and problems follow. **Compare all** shows every camera in one table, under the strips.
+**Per camera, beside the strips** (at the bottom of a narrower window, after them on a phone), the camera pointed at or clicked. For its pings, still images and HD images: the median, the share of errors (on yellow, then on red from the limits of "Some gaps"), the p95, the longest, and the distribution. A chart's scale stays the same whatever the camera or the moment, so they compare (a period with measurements of an older version, less detailed, has wider steps for the images, and says so). Its signal is with its pings; its footage and problems follow.
 
-- **By default,** for the whole period. For the camera shown, what is wrong with it now, if anything (lost, paused, failing); hover it for the last error.
+**Per type, beside the strips** (after them on a narrower window), one chart per measure (footage has none) with every camera's distribution as a line, a colour per camera: the share of its measures at each step. Point at a camera's lane, its name, or near its line to bring it out; hover a chart for every camera's share at that step.
+
+**In both views,** the figures and the charts are:
+
+- **By default,** for the whole period. Per camera, also what is wrong with the one shown now, if anything (lost, paused, failing); hover it for the last error.
 - **Point at a bar** for that moment, on every camera.
-- **Click a bar, or drag over several** (a finger works too), to select them: the figures and the charts are then those of the whole selection, and stay while you move to the charts. **Zoom in** shows the selection closer (its button in the periods' row goes back), **Clear** drops it.
+- **Click a bar, or drag over several** (a finger works too), to select them: the figures and the charts are then those of the whole selection, and stay while you move to the charts. Drag a selected range to slide it along, the same length. **Zoom in** shows the selection closer (its button in the periods' row goes back), **Clear** drops it.
 
 **How Frigate's footage is measured:**
 

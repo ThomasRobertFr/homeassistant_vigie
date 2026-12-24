@@ -107,7 +107,9 @@ async def async_register_services(hass: HomeAssistant, vigie: Vigie) -> None:
         ("mark_closed", vol.Schema({vol.Required("entity"): vol.In([*cfg.main_doors, *cfg.other_contacts])}),
          lambda d: vigie.mark_closed(d["entity"])),
         ("garden_check", none, lambda d: vigie._check_garden(why="manual")),
+        # `away`: 2.0.0's, does nothing any more; still taken, so an automation that sends it doesn't fail
         ("privacy", vol.Schema({vol.Required("on"): cv.boolean, vol.Optional("all", default=False): cv.boolean,
+                                vol.Optional("away"): cv.boolean,
                                 vol.Optional("rooms"): vol.All(cv.ensure_list, [vol.In([c.key for c in cfg.privacy])])}),
          privacy),
         ("capture_test", vol.Schema({vol.Optional("rooms"): rooms,

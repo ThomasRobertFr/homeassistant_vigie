@@ -22,7 +22,9 @@ A bucket (only its non-zero keys):
 - `x`: minutes the camera's ping said it was down (at any moment of the minute);
 - `e`: failures by class (`error_class`): timeout, empty, hd_busy, else the exception's type;
 - `f`: s of Frigate footage [recorded, missing] (cameras with `frigate`; none where it wasn't measured);
-- `n` (in bins only): minutes with any of the above but `f`.
+- `n` (in bins only): minutes with any of the above but `f`;
+- `o` (in bins only): minutes whose durations come from DUR_EDGES_1: no count between two of its edges, so a chart of
+  them needs those edges.
 
 `read_health` bins the files between two times: per bin the minutes Vigie ran (`run`) and each camera's bucket,
 plus each camera's total. A finished day is binned by the hour once and kept in memory (`HealthCache`): the long
@@ -102,7 +104,7 @@ _FROM_1 = [*(DUR_EDGES.index(e) for e in DUR_EDGES_1), len(DUR_EDGES) - 1]  # ov
 
 
 def _upgrade(b: Bucket) -> Bucket:
-    """A bucket of a line without `v`: its durations over DUR_EDGES."""
+    """A bucket of a line without `v`: its durations over DUR_EDGES, marked `o`."""
     out = dict(b)
     for k in ("dt", "ht"):
         if k in b:
@@ -111,6 +113,7 @@ def _upgrade(b: Bucket) -> Bucket:
                 if n:
                     _add_list(hist, [0] * _FROM_1[min(i, len(_FROM_1) - 1)] + [n])
             out[k] = hist
+            out["o"] = 1
     return out
 
 

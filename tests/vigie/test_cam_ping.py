@@ -54,6 +54,22 @@ def test_config():
         E.parse_config(_raw(host="http://192.168.1.40"))
 
 
+def test_never_pinged():
+    from vigie_core import document as D
+    from vigie_core.schema import node_at
+
+    cam = E.parse_config(_raw(host="192.168.1.40", ping=False)).cameras["living"]
+    assert cam.ping is False and "living" not in E.Engine(E.parse_config(_raw(host="192.168.1.40", ping=False))).watched
+    for bad in (True, "false", "sensor.x"):
+        with pytest.raises(E.ConfigError, match="ping"):
+            E.parse_config(_raw(ping=bad))
+    node = node_at("zones.living.camera.ping")  # the form: a choice beside the entities
+    assert D.form_value(node, False) == "false" and D.from_form(node, "false") is False
+    assert D.from_form(node, "binary_sensor.x") == "binary_sensor.x" and D.from_form(node, "") is None
+    doc = D.with_changes({"zones": {"living": {"camera": {"image": "camera.x"}}}}, {"zones.living.camera.ping": False})
+    assert doc["zones"]["living"]["camera"]["ping"] is False and D.load(D.render(doc)) == doc
+
+
 def test_watched_without_a_ping_entity():
     """The engine watches the cameras Vigie pings, as those with a `ping` entity."""
     assert "living" in E.Engine(E.parse_config(_raw(host="192.168.1.40"))).watched

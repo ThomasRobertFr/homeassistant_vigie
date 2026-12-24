@@ -26,7 +26,7 @@ function monProblems(e) {  // [level, text], the worst first
 const gb = (b) => b >= 1e9 ? `${b >= 1e10 ? Math.round(b / 1e9) : (b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
 
 function renderMonitor() {  // at every vigie_alarm/state, while the tab shows
-  if (VIEW !== "tools" || $("c-now").closest("[data-pane]").hidden) return;
+  if (VIEW !== "tools" || $("c-now").closest("[data-pane]").hidden || stopped) return;  // stopped: setStopped wrote the verdict (boot.js)
   const e = S.engine, probs = monProblems(e), bad = probs.filter(([l]) => l === "bad").length;
   const watch = healthCams().map((c) => [c, camVerdict(c)]).filter(([, v]) => v && (v.level === "warn" || v.level === "bad") && !v.now);
   const alarm = e.level === 3;
@@ -54,7 +54,7 @@ function renderFacts(e) {
   const html = [
     cams.length ? tile("", "cctv", "Cameras", `${up} of ${cams.length} online`, up < cams.length ? "bad" : "") : "",
     tile("engine", "shield-check-outline", "Alarm engine", level[0].toUpperCase() + level.slice(1), e.level === 3 ? "bad" : e.level ? "warn" : ""),
-    S.config?.vision === false ? "" : tile("cloud", "robot-outline", "AI checks today", sum("calls") ? `${sum("calls")}${sum("errors") ? `, ${sum("errors")} failed` : ", none failed"}` : "None", sum("errors") ? "warn" : ""),
+    S.config?.llm === false ? "" : tile("cloud", "robot-outline", "AI checks today", sum("calls") ? `${sum("calls")}${sum("errors") ? `, ${sum("errors")} failed` : ", none failed"}` : "None", sum("errors") ? "warn" : ""),
     S.drive ? tile("cloud", "cloud-upload-outline", "Drive", U.last_ok ? `Sent ${ago(U.last_ok)}` : "Nothing sent yet") : "",
     W ? tile("whatsapp", "account-voice", "WhatsApp", W.ok === true ? "Connected" : W.ok === false ? "Down" : "Not checked yet", W.ok === false ? "bad" : "") : "",
     disk ? tile("storage", "image-multiple-outline", "Disk", `${gb(disk[1])} used, ${gb(disk[2])} free`, disk[2] / disk[0] < 0.1 ? "warn" : "") : "",

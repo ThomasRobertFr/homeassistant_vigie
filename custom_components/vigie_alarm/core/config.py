@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field, fields, replace
-from typing import Any, Callable, Optional, TypeVar, cast
+from typing import Any, Callable, Literal, Optional, TypeVar, Union, cast
 
 from .clients import OPENAI_URL
 from .const import ARMED_AWAY, ARMED_NIGHT, ARMED_VACATION, FULL_NIGHT, GARDEN_SPEAKER, NIGHT_MODES
@@ -361,9 +361,11 @@ class Camera:
                                help="The camera's address (IP or name): Vigie pings it, for the tampering alerts and "
                                     "the camera's health. Empty: the address its integration uses, when it has one "
                                     "for this camera alone.")
-    ping: Optional[str] = _opt(None, _ent("binary_sensor"),
-                               help="A binary_sensor saying whether the camera answers, used for the tampering alerts "
-                                    "instead of Vigie's own ping.")
+    ping: Union[str, Literal[False], None] = _opt(
+        None, _Read(lambda v, where: False if v is False else _entity(v, "binary_sensor", where), "entity",
+                    domain="binary_sensor", show={"false": "false"}, keep={"false": False}, off="Off: never pinged"),
+        help="A binary_sensor saying whether the camera answers, used for the tampering alerts instead of Vigie's own "
+             "ping. false: Vigie doesn't ping the camera, nor tells when it stops answering (one on battery, that sleeps).")
     signal: Optional[str] = _opt(None, _ent("sensor"),
                                  help="A sensor of the camera's Wi-Fi signal, in dBm: shown in its health.")
     hd: Optional[str] = _opt(None, _ent("camera"),

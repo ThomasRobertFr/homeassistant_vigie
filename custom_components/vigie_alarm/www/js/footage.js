@@ -170,6 +170,7 @@ async function vidLoad(room, at) {  // its footage from `at` (a new playlist)
     if (F.tok !== tok) return;
     if (!r?.url || !Hls.isSupported()) return fail();
     if (auth?.expired) await auth.refreshAccessToken();
+    if (F.tok !== tok) return;  // stopped, or moved elsewhere, meanwhile
     clearInterval(F.refresh);
     F.refresh = setInterval(() => { if (auth?.expired) auth.refreshAccessToken().catch(() => {}); }, 60e3);
     F.hls = new Hls({ maxBufferLength: 30 * Math.max(1, PLAY.speed), backBufferLength: 30,

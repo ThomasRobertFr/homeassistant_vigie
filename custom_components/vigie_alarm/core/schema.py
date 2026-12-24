@@ -21,7 +21,7 @@ in info.keys: groups, kinds) over the same values. A record's info may carry:
   choice's value is written back (llm as true);
 - secret: a save takes the value as a `!secret` reference only (core/document.py's new_literal), and the journal never says it;
 - suggest: for an entity, what fits the role, first in the panel's lists ("binary_sensor[door,window]": that
-  device class; "switch.*_alarm": that suffix; "siren": the domain)."""
+  device class; "switch.*_alarm": that suffix; "siren": the domain); off: the words of its `false` choice, when it has one."""
 
 from __future__ import annotations
 

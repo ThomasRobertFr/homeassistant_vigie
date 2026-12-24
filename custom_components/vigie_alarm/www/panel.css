@@ -21,6 +21,8 @@
     --tint: color-mix(in srgb, var(--accent) 16%, var(--panel));
     /* camera health, fine to worst: darker as it gets worse (told apart without the hue) */
     --h0: color-mix(in srgb, var(--ok) 72%, var(--panel)); --h1: #c9b83a; --h2: #ee9a2e; --h3: #dc4a3c; --h4: #7d1219;
+    /* the cameras compared (health.js), in this order; from the ninth on, --cam */
+    --cam0: #338ced; --cam1: #e76624; --cam2: #00a888; --cam3: #d28e05; --cam4: #e24d8b; --cam5: #0aac23; --cam6: #9887ef; --cam7: #eb6263; --cam: var(--muted);
   }
   * { box-sizing: border-box; }
   .mdi { width: 1.2em; height: 1.2em; fill: currentColor; vertical-align: -.25em; flex: none; display: inline-block; }
@@ -205,17 +207,17 @@
   .st-table { border-collapse: collapse; margin: 6px 0; } .st-table td { border: 0; padding: 2px 16px 2px 0; }
   /* one camera's details stay in sight however many cameras there are: beside the strips, scrolling on their own where
      the window is short; docked at the bottom of a narrower window while the card shows. On a phone, where it would hide
-     the strips, it follows them, as every camera's table (.all). */
+     the strips, it follows them, as every camera's distributions (.all), too tall to dock. */
   @media (min-width: 701px) and (max-width: 859px) {
     .h-main:not(.all) .h-det { position: sticky; bottom: 0; z-index: 4; margin: 10px -16px 0; padding: 8px 16px 10px; background: var(--panel); box-shadow: 0 -10px 24px rgba(0, 0, 0, .22); }
     .h-main:not(.all) .h-facts { display: flex; flex-wrap: wrap; gap: 2px 20px; min-height: 0; margin-top: 8px; }
     .h-main:not(.all) .h-facts > div { display: flex; gap: 8px; }
   }
   @media (min-width: 860px) {
-    .h-main:not(.all) { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 31%, 390px); gap: 18px; align-items: start; }
-    .h-main:not(.all) .h-det { position: sticky; top: calc(var(--hdr-h, 64px) + 10px); max-height: calc(100vh - var(--hdr-h, 64px) - 20px); overflow-y: auto; margin: 0; padding: 0 0 0 18px; border-top: 0; border-left: 1px solid var(--line); }
-    .h-main:not(.all) .h-blocks { grid-template-columns: minmax(0, 1fr); gap: 8px; } .h-main:not(.all) .h-dhead { height: auto; flex-wrap: wrap; white-space: normal; }
-    .h-main:not(.all) .h-facts > div { grid-template-columns: 100px minmax(0, 1fr); }
+    .h-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 31%, 390px); gap: 18px; align-items: start; }
+    .h-main .h-det { position: sticky; top: calc(var(--hdr-h, 64px) + 10px); max-height: calc(100vh - var(--hdr-h, 64px) - 20px); overflow-y: auto; margin: 0; padding: 0 0 0 18px; border-top: 0; border-left: 1px solid var(--line); }
+    .h-main .h-blocks { grid-template-columns: minmax(0, 1fr); gap: 8px; } .h-main .h-dhead { height: auto; flex-wrap: wrap; white-space: normal; }
+    .h-main .h-facts > div { grid-template-columns: 100px minmax(0, 1fr); }
   }
   /* the events for automations (activity.js) */
   .ev-code { font: 12px/18px ui-monospace, Menlo, monospace; background: var(--soft); border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
@@ -239,6 +241,7 @@
     .tight h3 { flex: 1; } .tight > :not(h3, .seg) { order: 1; } .tight .hint { margin-left: 0; }
     .tight .seg { order: 2; flex: 0 0 100%; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); padding-right: 28px; }
     .tight .seg button { flex: none; padding: 5px 12px; }
+    .tight .h-by { order: 1; flex: none; mask-image: none; padding-right: 3px; }  /* a switch: its own width, before the periods */
   }
   @media (max-width: 700px) {
     .st-table td:nth-child(3) { display: none; } .st-table td { padding-right: 10px; } .st-table td:last-child { white-space: nowrap; padding-right: 0; }
@@ -252,11 +255,26 @@
   /* a row: the camera in a line, then its strip. Over them all, what the figures are for and the selection's buttons (a
      fixed height: nothing moves when they show). */
   .h-bar { display: flex; align-items: center; gap: 8px; height: 26px; margin-top: 6px; white-space: nowrap; } .h-bar b { font-weight: 600; }
+  .h-bar > .h-figs { margin-left: auto; } .h-bar > .h-btns:not([hidden]) + .h-figs { margin-left: 2px; }
   .h-bar .h-btns { margin-left: auto; display: flex; gap: 6px; } .h-bar button { padding: 2px 12px; }
   .h-row { margin: 1px -8px 0; padding: 3px 8px 2px; border-radius: 12px; }
   .h-row.on { background: var(--soft); }
   .h-verdict { width: 100%; background: none; border-radius: 8px; padding: 0; margin-bottom: 2px; text-align: left; line-height: 18px; display: flex; gap: 10px; align-items: baseline; min-width: 0; white-space: nowrap; }
   .h-verdict b { font-weight: 600; } .h-verdict .small { overflow: hidden; text-overflow: ellipsis; }
+  .h-measure { font-weight: 600; line-height: 18px; margin-bottom: 2px; }
+  .h-lane.on > span { font-weight: 700; }
+  /* every camera's distributions: a line each on one chart, the camera pointed at thicker and over the others; a column per
+     step takes the pointer */
+  .h-old { margin-top: 8px; }
+  .h-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; box-shadow: 0 0 0 1.5px var(--panel); }
+  .h-legend { display: flex; flex-wrap: wrap; gap: 2px 4px; margin: 2px 0 0 -6px; } .h-legend > span { padding: 1px 6px; border-radius: 8px; line-height: 18px; cursor: default; } .h-legend > .on { background: var(--soft2); font-weight: 600; }
+  .h-legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: 3px; }
+  .h-plot { position: relative; display: flex; height: 112px; margin-top: 6px; border-bottom: 1px solid var(--line);
+    background: linear-gradient(var(--line), var(--line)) 0 0 / 100% 1px no-repeat, linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat; }
+  .h-plot > span { position: absolute; top: 1px; right: 0; font-size: 10px; line-height: 13px; }
+  .h-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+  .h-plot polyline { fill: none; stroke-width: 1.5px; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; opacity: .7; } .h-plot .on { stroke-width: 3.5px; opacity: 1; }
+  .h-plot > div { flex: 1 1 0; } .h-plot > div:hover { background: color-mix(in srgb, var(--text) 9%, transparent); }
   /* one camera's details: a block per time measured (its median and its errors, as large; its distribution), then a line per other fact */
   .h-name { font-size: 16px; }
   .h-blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 6px; }
@@ -276,13 +294,27 @@
   .h-facts { display: grid; gap: 3px; margin-top: 12px; min-height: 84px; align-content: start; }
   .h-facts > div { display: grid; grid-template-columns: 130px minmax(0, 1fr); }
   /* a strip: a thin lane per measure (ping, images, footage, signal), each bar coloured by how bad it was (--h0 fine …
-     --h4 worst), their names and figures over them (the pointer passes through) */
+     --h4 worst), their names over them (the pointer passes through) */
   .h-strip { position: relative; cursor: crosshair; user-select: none; -webkit-user-select: none; touch-action: pan-y; }
+  .h-strip.grab { cursor: grab; } #cam-health.moving, #cam-health.moving * { cursor: grabbing; }
   .h-lanes { border-radius: 4px; overflow: hidden; display: grid; gap: 1px; }
   .h-lane { position: relative; display: flex; height: 12px; background: var(--soft2); }
   .h-lane > span { position: absolute; top: 0; z-index: 1; font-size: 10px; line-height: 12px; color: var(--text); white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums;
     text-shadow: 0 0 2px var(--panel), 0 0 2px var(--panel), 0 0 3px var(--panel), 0 0 4px var(--panel); }
-  .h-lane > .l { left: 6px; } .h-lane > .v { right: 6px; } .h-lane b { font-weight: 400; } .h-lane b.warn, .h-lane b.bad { font-weight: 700; }
+  .h-lane > span { left: 6px; }
+  /* the figures, two columns, a line per lane: beside the strip; on a phone, over its end */
+  .h-line { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; } .h-ruler { grid-column: 1; }
+  .h-figs { display: grid; grid-template-columns: 50px 50px 40px; grid-auto-rows: 12px; gap: 1px 8px; text-align: right; font-size: 11px; line-height: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .h-figs .warn { font-weight: 600; } .h-figs .bad { font-weight: 700; color: var(--bad); }
+  .h-left > .h-axis { margin-right: 166px; }
+  @media (max-width: 700px) {
+    .h-line { grid-template-columns: minmax(0, 1fr); } .h-left > .h-axis { margin-right: 0; }
+    .h-figs > :nth-child(3n + 2) { display: none; }  /* the p95: in the charts */
+    .h-figs { grid-template-columns: 46px 38px; column-gap: 6px; margin-right: 6px; font-size: 10px; }
+    .h-line > .h-figs { position: absolute; z-index: 1; top: 0; right: 0; pointer-events: none; text-shadow: 0 0 2px var(--panel), 0 0 2px var(--panel), 0 0 3px var(--panel), 0 0 4px var(--panel); }
+    .h-line > .h-figs .bad { color: inherit; }
+    .h-bar > .h-figs { margin-left: auto; } .h-bar > .h-btns:not([hidden]) + .h-figs { display: none; }
+  }
   .h-lane > i { height: 100%; }
   .h-ruler { height: 4px; margin-top: 2px;
     background: repeating-linear-gradient(to right, color-mix(in srgb, var(--text) 35%, transparent) 0 1px, transparent 1px calc(100% / var(--n))); }
@@ -299,19 +331,8 @@
   .h-ping { background: var(--ping); }
   .h-nd { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 30%, transparent) 0 2px, transparent 2px 7px); }
   .h-idle { background: var(--soft2); }
-  /* the details: per camera, always the same one-line rows (one per measure), the header one line high with its
-     buttons kept in place (hidden, not removed): its height never changes as the pointer moves */
+  /* the details: the header, its moment and what was measured of it, then the blocks */
   .h-det { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
-  .h-det table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
-  .h-det th { padding: 0 4px 2px; text-align: left; font-weight: 400; color: var(--muted); }
-  .h-det td { padding: 0 4px; border: 0; height: 18px; line-height: 18px; color: var(--muted); white-space: nowrap; overflow: hidden; }
-  .h-det td > div { overflow: hidden; text-overflow: ellipsis; }
-  .h-det tbody tr:first-child td { padding-top: 5px; height: 23px; border-top: 1px solid var(--line); }
-  .h-det td.nm { color: var(--text); vertical-align: top; white-space: normal; }
-  /* a distribution: a bar per bucket, from the first to the last used (square root of the counts: the tail shows) */
-  .h-dist { display: flex; align-items: flex-end; justify-content: flex-end; height: 15px; gap: 1px; }
-  .h-dist i { flex: 0 1 4px; background: var(--accent); min-height: 1px; }
-  @media (max-width: 800px) { .h-det { overflow-x: auto; } .h-det table { min-width: 480px; } }
   .h-det .bad { color: var(--bad); }
   .h-det .pill.sm { display: inline-block; height: 18px; box-sizing: border-box; font-size: 11px; line-height: 16px;
     padding: 1px 8px; vertical-align: middle; }  /* fits its 20 px line, whatever the font */

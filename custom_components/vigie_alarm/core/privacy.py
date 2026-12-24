@@ -44,12 +44,16 @@ def watches(watch_during: Iterable[str], situation: str, house_privacy: bool) ->
 
 
 def privacy_plan(cams: Iterable[tuple[str, Iterable[str], Optional[bool]]], prev: Optional[str], situation: str,
-                 house_privacy: bool, unknown: bool = True) -> tuple[list[str], list[str]]:
+                 house_privacy: bool, unknown: bool = True, switched: bool = False) -> tuple[list[str], list[str]]:
     """The cameras Vigie drives to make private and to open: (close, open), their keys. `cams`: (key,
     watch_during, private now: True, False or None when not known). A camera already as wanted is left alone,
     except that at an arming (`prev` disarmed) one watching goes back to its normal preset. A camera whose
     privacy isn't known is set as wanted, or left alone with `unknown` False (a restart: its switch may not be
-    there yet)."""
+    there yet). House privacy off, a disarm or a restart while disarmed changes nothing: a camera closed by hand
+    stays closed while someone is home, until the next arming. `switched`: house privacy was just turned on or off,
+    and turning it off does open them."""
+    if not house_privacy and situation == "disarmed" and not switched:
+        return [], []
     arming = prev == "disarmed" and situation != "disarmed"
     close, open_ = [], []
     for key, watch_during, now in cams:

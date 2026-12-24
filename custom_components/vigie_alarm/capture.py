@@ -199,6 +199,8 @@ class CaptureMixin(VigieBase):
             try:
                 async with st.queue(kind, self.cfg.cameras[room].separate_queues).turn(req, QUEUE_WAIT):
                     sent = time.monotonic()  # the stats time the camera, not the wait
+                    if room in self.private_rooms:  # made private while this waited
+                        return None
                     if kind == "hd":
                         img = await self._hd_image(st, entity, room)
                     else:
@@ -214,6 +216,8 @@ class CaptureMixin(VigieBase):
         finally:
             if st.inflight.get(kind) is req:
                 del st.inflight[kind]
+        if room in self.private_rooms:  # made private meanwhile: not kept, nor a failure
+            return None
         if err is None and img:
             st.mem[kind] = (img, time.time())
             self.live.notify(room, kind, st.mem[kind][1])  # the panels show it at once

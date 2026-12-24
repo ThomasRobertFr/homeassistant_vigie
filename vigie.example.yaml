@@ -37,11 +37,12 @@ zones:
       - {entity: binary_sensor.bedroom_window, name: Bedroom window}
     speakers: [{entity: media_player.bedroom, volume: 0.4}]
 
-entry:
-  zone: living_room
-  warnings:
-    - {before: 60, message: "The alarm is on. One minute before the siren."}
-    - {before: 30, message: "Thirty seconds before the siren. You are being filmed."}
+entry: {zone: living_room}
+messages:
+  entry_warning:
+    before:
+      - {before: 60, text: "The alarm is on. One minute before the siren."}
+      - {before: 30, text: "Thirty seconds before the siren. You are being filmed."}
 
 night: {zone: bedroom, at: "22:00", wake_at: "07:00"}
 arming: {residents: [person.me, person.partner]}
