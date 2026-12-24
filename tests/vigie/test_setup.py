@@ -149,8 +149,9 @@ def _engine():
 
 
 def _arm(eng, mode):
-    eng.alarm_changed(E.DISARMED, E.ARMING, {"arm_mode": mode})
-    eng.alarm_changed(E.ARMING, mode, {"arm_mode": mode})
+    eng.arm(mode)
+    eng.timer_fired(E.T_EXIT)
+    assert eng.state == mode
 
 
 def test_engine_agrees_night_window_counts_down():

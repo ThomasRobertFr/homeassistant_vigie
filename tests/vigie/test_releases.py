@@ -1,0 +1,190 @@
+"""An update never stops an alarm that was running: what a public release accepted still starts, with a warning.
+
+What a save now refuses and 2.0.0 accepted is in TOLERATED: each is refused in a save, and at a start only named, the
+alarm running as it did (core/tolerance.py). A setting renamed or checked more strictly since the last release needs its
+line here and in docs/upgrading.md."""
+
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+import vigie_core as E  # noqa: E402 - loaded by conftest.py
+from test_engine import RAW, WINDOW
+from vigie_core import document as D
+from vigie_core.messages import deprecated
+from vigie_core.tolerance import stricter
+
+RELEASES = Path(__file__).parent / "releases"  # each file was accepted by the release it is named after
+
+
+def raw_with(change=None, **top):
+    raw = {**copy.deepcopy(RAW), **top}
+    if change:
+        change(raw)
+    return raw
+
+
+def start(raw):
+    """(Config, warnings) as a start reads the configuration."""
+    warnings = []
+    return E.parse_config(raw, warnings), warnings
+
+
+def zone(key, **z):
+    return lambda r: r["zones"].update({key: z})
+
+
+# --------------------------------------------------------------------------- a whole configuration of each release
+
+SECRETS = {"unquoted_code": 5349, "alarm_code": "1234", "alarm_code_partner": "5678", "alarm_code_cleaner": "2468", "gemini_api_key": "k"}
+EXPECTED = {  # the settings a start names, in order: the old forms, then what a save refuses
+    "1.0.0": ["messages.last60", "messages.last30", "sounds.alarm.speaker.loud", "person_check.stuck_reset_after",
+              "zones.living_room.sensors[0].stuck_reload", "zones.living_room.camera.privacy.normal_when", "zones.hall_2.camera.privacy.drive",
+              "zones.entrée.camera.privacy",
+              "alarm.codes[0].code", "zones.living_room.contacts[0].main", "zones.living_room.camera.capture", "zones.hall_2.sirens",
+              "zones.entrée", "garden", "messages.welcome.text", "messages.night_door.text", "messages.test", "gemini and openai", "lights.exclude", "lights.ignore_automations", "whatsapp"],
+    "2.0.0": ["entry.warnings", "zones.2.sensors[0].stuck_reload",
+              "alarm.codes[0].code", "zones.2", "garden", "messages.welcome.text", "notifications.triggered.message", "notify.critical", "gemini",
+              "lights.exclude", "whatsapp", "night.sirens_for"],
+    "2.0.0-cameras": ["messages.last60", "sounds.alarm.speaker.quiet", "person_check.stuck_reset_after", "zones.living_room.camera.privacy.normal_when",
+                      "zones.bedroom.camera.privacy.normal_when", "zones.hall_2.camera.privacy.drive", "zones.entrée.camera.privacy",
+                      "alarm.codes[0].code", "zones.living_room.camera.capture", "zones.hall_2.sirens", "zones.entrée",
+                      "messages.entry_warning.text", "gemini and openai", "lights.exclude", "lights.ignore_automations"],
+    "example": ["entry.warnings"],
+}
+
+
+def release(name):
+    """(its document, converted; its warnings; its Config), as a start reads its Store."""
+    saved = D.load((RELEASES / f"{name}.yaml").read_text())
+    doc, warnings = D.current(saved), deprecated(saved)
+    return doc, warnings, E.parse_config(D.resolve(doc, SECRETS.__getitem__), warnings)
+
+
+@pytest.mark.parametrize("name", EXPECTED)
+def test_a_configuration_of_each_release_starts_with_its_warnings(name):
+    doc, warnings, cfg = release(name)
+    assert [w.split(":")[0] for w in warnings] == EXPECTED[name]
+    assert "5349" not in str(warnings)
+    assert E.CodeCheck(cfg.alarm.codes).check("1234" if name == "example" else "5349").name == "Me"
+    eng = E.Engine(cfg)
+    assert eng.arm(E.ARMED_AWAY)
+    if name == "example":  # old forms only: a save writes the new ones
+        E.parse_config(D.resolve(doc, SECRETS.__getitem__))
+        assert deprecated(doc) == []
+    else:
+        with pytest.raises(E.ConfigError, match=r"alarm\.codes\[0\]\.code: put the code in quotes"):
+            E.parse_config(D.resolve(doc, SECRETS.__getitem__))
+
+
+def test_a_release_s_settings_mean_what_they_did():
+    _, _, cfg = release("1.0.0")
+    assert [cfg.timing_message("entry_warning", t, t.before) for t in cfg.spoken("entry_warning").before] == ["One minute.", "Thirty seconds."]
+    priv = {p.key: p for p in cfg.privacy}
+    assert priv["living_room"].auto and "night" not in priv["living_room"].watch_during
+    assert not priv["hall_2"].auto and "disarmed" in priv["entrée"].watch_during
+    assert {s.entity for s in cfg.sirens.values()} == {"siren.hall", "siren.stairs", "siren.landing"}
+    assert cfg.main_doors and cfg.capture.rooms == ("living_room", "hall_2", "entrée") and not cfg.llm
+    assert (cfg.sounds.alarm.speaker or {})["loud"] == E.SOUNDS_URL + "/alarm_loud.wav"
+    assert cfg.message("test") == "1" and cfg.message("night_door", label="Window") == "Window open."
+    # {label} was accepted in every message and failed when said: the countdown now has its words
+    assert cfg.message("welcome", seconds_left=60) == E.DEFAULT_MESSAGES["en"]["welcome"].format(seconds_left=60)
+    _, _, cfg = release("2.0.0-cameras")
+    assert cfg.vision.provider == "openai" and "night" in {p.key: p for p in cfg.privacy}["bedroom"].watch_during
+
+
+# --------------------------------------------------------------------------- checks stricter than 2.0.0's
+
+SIREN_2 = lambda r: r["zones"].update({"hall": {"sirens": ["siren.a", "siren.b"]}, "hall_2": {"sirens": ["siren.c"]}})  # noqa: E731
+CAMERA = {"image": "camera.living"}
+MODELS = {"api_key": "k", "strong": ["m"], "fast": ["m"]}
+TOLERATED = {  # what: (the configuration, what the warning says, what the running Config has)
+    "code": (raw_with(alarm={"codes": [{"name": "A", "code": 5349}]}), "alarm.codes[0].code: the code is not in quotes",
+             lambda c: c.alarm.codes[0].code == "5349"),
+    "flag": (raw_with(visitors={"card": "false"}), "visitors.card: a text or a number, so it counts as true", lambda c: c.visitors.card is True),
+    "flag 0": (raw_with(zone("yard", camera={**CAMERA, "capture": 0})), "zones.yard.camera.capture: a text or a number, so it counts as false",
+               lambda c: c.capture.rooms == ()),
+    "main": (raw_with(lambda r: r["zones"]["kitchen"]["contacts"][0].update(main="yes")), "zones.kitchen.contacts[0].main: a text",
+             lambda c: WINDOW in c.main_doors),
+    "garden": (raw_with(garden={}), "garden: there but empty, so it is off", lambda c: c.garden == E.Garden()),
+    "garden []": (raw_with(garden=[]), "garden: there but empty", lambda c: c.garden == E.Garden()),
+    "whatsapp": (raw_with(whatsapp={}), "whatsapp: there but empty, so it is off", lambda c: not c.whatsapp.enabled),
+    "gemini": (raw_with(gemini={}), "gemini: no api_key, so no vision model", lambda c: not c.llm),
+    "gemini without a key": (raw_with(gemini={"strong": ["m"]}), "gemini: no api_key", lambda c: not c.llm),
+    "openai": (raw_with(openai={}), "openai: there but empty, so it is off", lambda c: not c.llm),
+    "gemini, openai empty": (raw_with(gemini=MODELS, openai={}), "gemini and openai: only one", lambda c: c.vision.provider == "gemini"),
+    "openai, gemini empty": (raw_with(gemini={}, openai=MODELS), "gemini and openai: only one", lambda c: c.vision.provider == "openai"),
+    "lights": (raw_with(lights={"exclude": ["light.a", "porch", 5, ["light.b"]]}), "lights.exclude: something in it is not an entity or *suffix, so it has no effect",
+               lambda c: not E.light_watched(c, "light.a") and E.light_watched(c, "light.b")),
+    "every light": (raw_with(lights={"exclude": ["*"]}), 'lights.exclude: something in it is not an entity or *suffix: "*" leaves out every light',
+                    lambda c: not E.light_watched(c, "light.a")),
+    "lights, a mapping": (raw_with(lights={"exclude": {"light.a": None}}), "lights.exclude", lambda c: c.lights.exclude == ("light.a",)),
+    "automations": (raw_with(lights={"ignore_automations": ["*_lights"]}), "lights.ignore_automations: something in it is not an entity", lambda c: True),
+    "accented zone": (raw_with(zone("entrée", camera=CAMERA)), "zones.entrée: a zone key takes lowercase letters without accents", lambda c: "entrée" in c.cameras),
+    "zone of digits": (raw_with(zone(2)), "zones.2: a zone key", lambda c: "2" in c.zones),
+    "siren key": (raw_with(SIREN_2), "zones.hall_2.sirens: two sirens would be named hall_2",
+                  lambda c: {c.sirens[k].entity for k in c.sirens_for(E.FULL_AWAY)[0]} >= {"siren.a", "siren.b", "siren.c"}),
+    "night sirens": (raw_with(sounds={"alarm": {"zigbee": {"duration": 120}}}, night={"zone": "bedroom", "sirens_for": 180}, triggered={"siren_refresh": 60}),
+                     "night.sirens_for: longer than sounds.alarm.zigbee.duration", lambda c: c.night.sirens_for == 180),
+    "spoken": (raw_with(messages={"welcome": "In {seconds_left:03d} s"}), "messages.welcome.text: a placeholder is its name alone, like {seconds_left}",
+               lambda c: c.message("welcome", seconds_left=60) == "In 060 s"),
+    "spoken before": (raw_with(messages={"entry_warning": {"before": [{"before": 60, "text": "{seconds_left!s}"}]}}),
+                      "messages.entry_warning.before[0].text: a placeholder", lambda c: c.fixed_messages()["entry_warning.60"] == "60"),
+    "notification": (raw_with(notifications={"triggered": {"message": "{reason[0]}"}}), "notifications.triggered.message: a placeholder", lambda c: True),
+}
+
+
+@pytest.mark.parametrize("raw, warning, runs", TOLERATED.values(), ids=TOLERATED)
+def test_what_2_0_0_accepted_still_starts_and_a_save_refuses_it(raw, warning, runs):
+    with pytest.raises(E.ConfigError):
+        E.parse_config(raw)
+    cfg, warnings = start(raw)
+    assert len(warnings) == 1 and warnings[0].startswith(warning), warnings
+    assert runs(cfg)
+    E.Engine(cfg)
+    with pytest.raises(E.ConfigError):  # the tolerance ends with the start
+        stricter(E.ConfigError("refused"), "")
+
+
+@pytest.mark.parametrize("raw, match", [
+    (raw_with(alarm={"codes": [{"name": "A", "code": 12}]}), "4 to 8 digits"),
+    (raw_with(alarm={"codes": [{"name": "A", "code": True}]}), "4 to 8 digits"),
+    (raw_with(gemini=MODELS, openai=MODELS), "one vision model provider, not both"),
+    (raw_with(gemini=[]), "gemini: expected a mapping"),
+    (raw_with(openai={"url": "http://x"}), "openai.strong: at least one model"),
+    (raw_with(lights={"exclude": 5}), "lights.exclude"),
+    (raw_with(zone("Hall")), "a zone key"),
+    (raw_with(zone("a-b")), "a zone key"),
+    (raw_with(messages={"welcome": "{who!r}"}), "unknown placeholder"),
+    (raw_with(notifications={"triggered": {"message": "{label}"}}), "unknown placeholder"),
+    (raw_with(messages={"night_door": "{label.x}"}), "bad value"),
+    (raw_with(zone("yard", camera=CAMERA), night={"zone": "bedroom", "sirens_for": 900}), "night.sirens_for must be"),  # with a camera, 2.0.0 checked it
+])
+def test_what_2_0_0_refused_is_still_refused_at_a_start(raw, match):
+    with pytest.raises(E.ConfigError, match=match):
+        E.parse_config(raw, [])
+
+
+def test_every_siren_sounds_whatever_the_order_of_the_zones():
+    raw = raw_with(lambda r: r["zones"].update({"hall_2": {"sirens": ["siren.c"]}, "hall": {"sirens": ["siren.a", "siren.b"]}}))
+    cfg, _ = start(raw)
+    assert {s.entity for s in cfg.sirens.values()} >= {"siren.a", "siren.b", "siren.c"}
+    assert all(k == s.key for k, s in cfg.sirens.items())
+    assert len(cfg.sirens_for(E.FULL_AWAY)[0]) == len(cfg.sirens)
+
+
+def test_a_text_that_fails_when_it_is_said_leaves_vigie_s_own():
+    cfg, _ = start(raw_with(messages={"disarmed": "Bye {who[0]}"}))
+    assert cfg.message("disarmed", who="Alex") == "Bye A"
+    assert cfg.message("disarmed", who="") == E.DEFAULT_MESSAGES["en"]["disarmed"].format(who="")
+
+
+def test_a_warning_never_shows_a_value():
+    """A value may come from secrets.yaml, and a warning goes to the log, a notification and the panel."""
+    secret = "s3cr3t"
+    raw = raw_with(alarm={"codes": [{"name": "A", "code": 87654321, "google": 0}]}, visitors={"card": secret}, lights={"exclude": [secret]},
+                   gemini={}, messages={"welcome": secret + " {seconds_left!s}"})
+    _, warnings = start(raw)
+    assert len(warnings) == 6 and secret not in json.dumps(warnings) and "87654321" not in json.dumps(warnings)

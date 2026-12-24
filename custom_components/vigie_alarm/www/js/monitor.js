@@ -1,8 +1,8 @@
 // ---- Monitoring (Vigie tools), top to bottom: what an owner asks first, the numbers behind it one click away.
 // - The verdict: is everything working? The problems (monProblems: bad, warn), then the cameras to watch (health.js
 //   camVerdict). Under it the key facts, one tile each; a tile opens its details (metrics.js: the engine's stages,
-//   the cloud, WhatsApp).
-// - Camera health (health.js), the activity feed (activity.js), the storage.
+//   the cloud, WhatsApp, the storage).
+// - Camera health (health.js), the activity feed (activity.js).
 const MON = { open: null, factsHtml: "", verdictHtml: "" };
 const RECENT_ERROR = 3600;  // s: an error of the vision model or Drive this recent is a problem, older ones only count
 
@@ -57,7 +57,7 @@ function renderFacts(e) {
     S.config?.vision === false ? "" : tile("cloud", "robot-outline", "AI checks today", sum("calls") ? `${sum("calls")}${sum("errors") ? `, ${sum("errors")} failed` : ", none failed"}` : "None", sum("errors") ? "warn" : ""),
     S.drive ? tile("cloud", "cloud-upload-outline", "Drive", U.last_ok ? `Sent ${ago(U.last_ok)}` : "Nothing sent yet") : "",
     W ? tile("whatsapp", "account-voice", "WhatsApp", W.ok === true ? "Connected" : W.ok === false ? "Down" : "Not checked yet", W.ok === false ? "bad" : "") : "",
-    disk ? tile("", "image-multiple-outline", "Disk", `${gb(disk[2])} free`, disk[2] / disk[0] < 0.1 ? "warn" : "") : "",
+    disk ? tile("storage", "image-multiple-outline", "Disk", `${gb(disk[1])} used, ${gb(disk[2])} free`, disk[2] / disk[0] < 0.1 ? "warn" : "") : "",
   ].join("");
   if (html !== MON.factsHtml) $("s-facts").innerHTML = MON.factsHtml = html;
 }

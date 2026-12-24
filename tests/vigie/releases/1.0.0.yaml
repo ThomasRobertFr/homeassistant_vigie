@@ -1,0 +1,40 @@
+# Every form 1.0.0 accepted that has changed since: the older words of the countdown's warnings, then what a later save refuses.
+alarm:
+  codes:
+    - {name: Me, code: !secret unquoted_code}
+    - {name: Google, google: true}
+google_assistant:
+language: en
+notify: [notify.mobile_app_phone]
+tts: {entity: tts.test}
+entry: {zone: living_room}
+night: {zone: living_room, sirens_for: 180}
+messages:
+  last60: "One minute."
+  last30: "Thirty seconds."
+  night_door: "{label!s} open."
+  test: 1
+  welcome: "{label}, the alarm is on."
+zones:
+  living_room:
+    contacts: [{entity: binary_sensor.front_door, name: Front door, main: "yes"}]
+    speakers: [media_player.living_room]
+    camera:
+      image: camera.living_room
+      capture: "true"
+      privacy: {switch: switch.living_room_privacy, normal_when: away}
+    sensors: [{entity: binary_sensor.pir, stuck_reload: true}]
+  hall:
+    sirens: [siren.hall, siren.stairs]
+  hall_2:
+    sirens: [siren.landing]
+    camera: {image: camera.landing, privacy: {switch: switch.landing_privacy, drive: false}}
+  entrée:
+    camera: {image: camera.porch, privacy: null}
+person_check: {stuck_reset_after: 60}
+sounds: {alarm: {speaker: {loud: /vigie_static/sounds/alarm_loud.wav}}}
+lights: {exclude: ["*"], ignore_automations: [sunset]}
+garden: {}
+whatsapp: {}
+gemini: {}
+openai: {}

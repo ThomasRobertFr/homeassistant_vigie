@@ -1,4 +1,4 @@
-"""How long camera pictures and journal entries are kept (the configuration's `retention:`).
+"""How long camera pictures and journal entries are kept (the configuration's `retention:`, core/config.py's Retention).
 
 Capture images (core/capstore.py), by age:
 - up to `full` (1 h): all of them;
@@ -33,32 +33,19 @@ import os
 import re
 import shutil
 import time
-from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import Any, Iterable, Optional, Sequence
 
 from .cam_metrics import METRICS_RE
 from .capstore import _DAY_RE, parse_image_name
+from .config import Retention
 
 _LOGGER = logging.getLogger(__package__)
 
-__all__ = ["Retention", "capture_deletions", "file_deletion", "in_spans", "media_paths", "drive_folder_expired",
+__all__ = ["capture_deletions", "file_deletion", "in_spans", "media_paths", "drive_folder_expired",
            "metrics_expired", "purge_files", "storage_usage", "STORAGE_CATEGORIES"]
 
 DAY = 86400
-
-
-@dataclass(frozen=True)
-class Retention:
-    # The capture's defaults are short, for small disks: at the default capture rate a camera writes ~50 MB an
-    # hour; these keep ~60 MB per camera. An event's or an incident's pictures are kept to `keep`.
-    full: int = 3600
-    thin_every: int = 1800
-    thin_until: int = DAY
-    keep: int = 45 * DAY
-    recordings: int = 7 * DAY  # a camera's own recordings (camera.recordings) and their events
-    visit: int = 15 * DAY  # a visit's record (its capture, from the backfill before it), and its Drive folder
-    metrics: int = 30 * DAY  # the cameras' health, a file per day (core/cam_metrics.py)
 
 
 Span = tuple  # (t0, t1): an incident's, kept to retention.keep; (t0, t1, max_age): a visit's, retention.visit

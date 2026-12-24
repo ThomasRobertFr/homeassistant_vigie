@@ -46,6 +46,7 @@ const TEXT = {
     internet_down: "Internet coupé", muted: "Sons coupés (sirènes muettes)", no_zones: "Aucune ouverture (redémarrez Vigie)",
     err_wrong: "Code incorrect", err_locked: "Trop d'essais, réessayez plus tard",
     err_visitor: "Ce code de visiteur ne peut pas faire ça", err_off: "L'alarme est déjà désactivée",
+    err_lost: "Connexion perdue : vérifiez l'état de l'alarme", err_failed: "Échec : vérifiez l'état de l'alarme",
   },
   en: {
     disarmed: "Disarmed", arming: "Arming", armed_night: "Night", armed_away: "Away",
@@ -67,6 +68,7 @@ const TEXT = {
     internet_down: "Internet down", muted: "Sounds off (sirens muted)", no_zones: "No contacts (restart Vigie)",
     err_wrong: "Wrong code", err_locked: "Too many tries, try again later",
     err_visitor: "A visitor's code can't do that", err_off: "The alarm is already off",
+    err_lost: "Connection lost: check the alarm's state", err_failed: "It failed: check the alarm's state",
   },
 };
 
@@ -124,6 +126,23 @@ const useBubble = (config) => config?.bubble !== false && !!customElements.get("
 const fire = (node, type, detail) =>
   node.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
 
+// Why an action failed, in words, never empty: Vigie's refusals by their translation key (alarm_control_panel.py's
+// REFUSALS), or by their exact text where Home Assistant sends no key; else what the error says. Home Assistant
+// rejects with {code, message, translation_domain, translation_key}, that inside {error}, or a number (3: connection lost).
+const REFUSED = {
+  code_wrong: ["err_wrong", "Wrong code"], code_locked: ["err_locked", "Code locked, try again later"],
+  code_visitor: ["err_visitor", "A visitor's code can't do that"], not_armed: ["err_off", "The alarm is off: no visit needed"],
+};
+const failure = (hass, err) => {
+  const t = lang(hass);
+  const e = err?.error && typeof err.error === "object" ? err.error : err;
+  if (e === 3 || e?.code === 3) return t.err_lost;
+  const text = (typeof e === "string" ? e : typeof e?.message === "string" ? e.message : "").replace(/^Validation error: /, "").trim();
+  const known = e?.translation_key ? e.translation_domain === "vigie_alarm" && REFUSED[e.translation_key]
+    : Object.values(REFUSED).find(([, said]) => said === text);
+  return known ? t[known[0]] : text || t.err_failed;
+};
+
 const BASE_CSS = `
   :host { display: block; }
   ha-card { padding: 16px; box-sizing: border-box; overflow: hidden; }
@@ -160,23 +179,15 @@ const bubbleButton = (name, icon, color, onClick, opts = {}) => {
   return el;
 };
 
-// The digits typed on a keypad and left there: gone CODE_IDLE ms after the last key, and once disarmed. Else a stray
-// digit would spoil the next code (in a countdown), and a code typed without OK would disarm for whoever comes next.
-const CODE_IDLE = 15000;
-function clearCode(card) {
-  if (!card._code) return;
-  card._code = "";
-  card._updateDots();
-}
-function expireCode(card) {
-  if (card._code && Date.now() - card._typedAt >= CODE_IDLE) clearCode(card);
-}
+// The keys of a keypad but OK, whose look is each design's.
+const KEYS = `${["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => `<button class="key" data-key="${d}">${d}</button>`).join("")}
+  <button class="key fn" data-key="back" aria-label="⌫"><ha-icon icon="mdi:backspace-outline"></ha-icon></button>
+  <button class="key" data-key="0">0</button>`;
 
-// The keypad, built from Bubble Card pieces when it is installed (otherwise VigiePlainKeypad): the header is a vigie-alarm-row-card (a
-// bubble-card: the state, its tint, the delays' fill, the detail line), the mode and action buttons are
-// Bubble buttons; the countdown and the keys, which Bubble has no card for, take its look (the theme's
-// secondary background, 28 px radius, round keys on the card colour).
-class VigieKeypadCard extends HTMLElement {
+// What the two keypads share: the code typed, the calls and their refusals, the clock. Each draws the rest its own way
+// (`set hass`), and what a call changes when it starts and when it ends (`_drawCall`: _busy, _error).
+const CODE_IDLE = 15000;
+class VigieKeypad extends HTMLElement {
   static getStubConfig() {
     return {};
   }
@@ -189,10 +200,136 @@ class VigieKeypadCard extends HTMLElement {
     this._config = { entity: ALARM, ...config, modes };
     this._code = "";
     this._error = "";
-    this._layout = "";
     this._busy = false;
-    this._cancelling = false;
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+  }
+
+  connectedCallback() {
+    this._tick = setInterval(() => {
+      this._expireCode();
+      this._updateClock();
+    }, 500);
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._tick);
+    this._code = "";
+  }
+
+  getCardSize() {
+    return 6;
+  }
+
+  getGridOptions() {
+    return { columns: 12, min_columns: 6, rows: "auto" };
+  }
+
+  _state() {
+    const st = this._hass?.states[this._config.entity];
+    const s = !st || st.state === "unavailable" || st.state === "unknown" ? "unavailable" : st.state;
+    return { s, a: st?.attributes || {} };
+  }
+
+  // The digits typed and left there: gone CODE_IDLE ms after the last key, and once disarmed. Else a stray digit would
+  // spoil the next code (in a countdown), and a code typed without OK would disarm for whoever comes next.
+  _clearCode() {
+    if (!this._code) return;
+    this._code = "";
+    this._updateDots();
+  }
+
+  _expireCode() {
+    if (this._code && Date.now() - this._typedAt >= CODE_IDLE) this._clearCode();
+  }
+
+  _updateClock() {
+    const el = this.shadowRoot?.getElementById("time");
+    if (!el || !this._hass) return;
+    const { s, a } = this._state();
+    const c = clockOf(lang(this._hass), s, a);
+    el.textContent = c.end ? mmss(c.end - Date.now()) : "";
+    const set = (id, v) => {
+      const n = this.shadowRoot.getElementById(id);
+      if (n && n.textContent !== v) n.textContent = v;
+    };
+    set("clabel", c.label);
+    set("cbelow", c.below);
+  }
+
+  _updateDots() {
+    const el = this.shadowRoot?.getElementById("dots");
+    if (!el) return;
+    const n = Math.max(4, this._code.length);
+    el.innerHTML = Array.from({ length: n }, (_, i) => `<span class="${i < this._code.length ? "on" : ""}"></span>`).join("");
+  }
+
+  _showError() {
+    const e = this.shadowRoot?.querySelector(".error");
+    if (e) e.textContent = this._error;
+    const pad = this.shadowRoot?.querySelector(".pad");
+    if (pad) {
+      pad.classList.remove("shake");
+      if (this._error) {
+        void pad.offsetWidth;  // restart the animation
+        pad.classList.add("shake");
+      }
+    }
+  }
+
+  _key(k) {
+    fire(this, "haptic", "light");
+    this._expireCode();  // the tick may have slept (a tablet's screen off)
+    this._typedAt = Date.now();
+    if (k === "back") this._code = this._code.slice(0, -1);
+    else if (k === "ok") return this._disarm();
+    else if (this._code.length < 8) this._code += k;
+    if (this._error) {
+      this._error = "";
+      this._showError();
+    }
+    this._updateDots();
+  }
+
+  async _call(service, data) {
+    this._busy = true;
+    this._error = "";
+    this._drawCall();
+    try {
+      await this._hass.callService("alarm_control_panel", service, data, { entity_id: this._config.entity });
+      fire(this, "haptic", "success");
+      return true;
+    } catch (err) {
+      this._error = failure(this._hass, err);
+      fire(this, "haptic", "failure");
+      return false;
+    } finally {
+      this._busy = false;
+      this._drawCall();
+    }
+  }
+
+  _arm(mode) {
+    if (ARM_SERVICE[mode]) this._call(ARM_SERVICE[mode], {});
+  }
+
+  async _disarm() {
+    if (!this._code) return;
+    const code = this._code;
+    this._code = "";
+    this._updateDots();
+    if (await this._call("alarm_disarm", { code })) this._cancelling = false;
+  }
+}
+
+// The keypad, built from Bubble Card pieces when it is installed (otherwise VigiePlainKeypad): the header is a vigie-alarm-row-card (a
+// bubble-card: the state, its tint, the delays' fill, the detail line), the mode and action buttons are
+// Bubble buttons; the countdown and the keys, which Bubble has no card for, take its look (the theme's
+// secondary background, 28 px radius, round keys on the card colour).
+class VigieKeypadCard extends VigieKeypad {
+  setConfig(config) {
+    super.setConfig(config);
+    this._layout = "";
+    this._cancelling = false;
     this._plain?.setConfig(this._config);
     if (!customElements.get("bubble-card")) {
       customElements.whenDefined("bubble-card").then(() => {  // loaded after us: rebuild with it
@@ -223,7 +360,7 @@ class VigieKeypadCard extends HTMLElement {
     }
     const { s, a } = this._state();
     if (s !== "arming") this._cancelling = false;
-    if (s === "disarmed") clearCode(this);
+    if (s === "disarmed") this._clearCode();
     // The layout (which pieces show) changes with the state; the rest updates in place.
     const layout = JSON.stringify([s, a.arm_mode, this._cancelling, lang(hass) === TEXT.fr, useBubble(this._config)]);
     if (layout !== this._layout) {
@@ -235,38 +372,12 @@ class VigieKeypadCard extends HTMLElement {
     this._updateClock();
   }
 
-  connectedCallback() {
-    this._tick = setInterval(() => {
-      expireCode(this);
-      this._updateClock();
-    }, 500);
-  }
-
-  disconnectedCallback() {
-    clearInterval(this._tick);
-    this._code = "";
-  }
-
-  getCardSize() {
-    return 6;
-  }
-
-  getGridOptions() {
-    return { columns: 12, min_columns: 6, rows: "auto" };
-  }
-
-  _state() {
-    const st = this._hass?.states[this._config.entity];
-    const s = !st || st.state === "unavailable" || st.state === "unknown" ? "unavailable" : st.state;
-    return { s, a: st?.attributes || {} };
-  }
-
   _build() {
     const t = lang(this._hass);
     const { s, a } = this._state();
     const mode = a.arm_mode && ARM_SERVICE[a.arm_mode] ? a.arm_mode : null;
     const color = (s === "arming" && mode ? COLOR[mode] : COLOR[s]) || COLOR.unavailable;
-    const pad = ["pending", "triggered", "armed_night", "armed_away", "armed_vacation", "armed_home"].includes(s)
+    const pad = ["pending", "triggered", "armed_night", "armed_away", "armed_vacation"].includes(s)
       || (s === "arming" && this._cancelling);
     const clock = s === "arming" || s === "pending" || s === "armed_custom_bypass";
 
@@ -278,13 +389,11 @@ class VigieKeypadCard extends HTMLElement {
         ${clock ? `<div class="panel clock"><div class="crow"><span class="clabel" id="clabel"></span><span class="time" id="time"></span></div>
           <div class="cbelow" id="cbelow"></div></div>` : ""}
         <div class="grid" id="actions"></div>
-        ${pad ? `<div class="panel pad" id="pad">
+        ${pad ? `<div class="panel pad">
           <div class="dots" id="dots" aria-label="${esc(t.code)}"></div>
-          <div class="error" id="error" role="alert"></div>
+          <div class="error" role="alert"></div>
           <div class="keys">
-            ${["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => `<button class="key" data-key="${d}">${d}</button>`).join("")}
-            <button class="key fn" data-key="back" aria-label="⌫"><ha-icon icon="mdi:backspace-outline"></ha-icon></button>
-            <button class="key" data-key="0">0</button>
+            ${KEYS}
             <button class="key ok" data-key="ok" aria-label="${esc(t.disarm)}"><ha-icon icon="mdi:lock-open-variant"></ha-icon></button>
           </div></div>` : ""}
       </div>`;
@@ -319,7 +428,7 @@ class VigieKeypadCard extends HTMLElement {
     for (const b of this._buttons) if (b.tagName === "BUBBLE-CARD") b.hass = this._hass;
 
     root.querySelectorAll("[data-key]").forEach((b) => b.addEventListener("click", () => this._key(b.dataset.key)));
-    this._showError();
+    this._drawCall();
     this._updateDots();
     this._updateClock();
   }
@@ -331,86 +440,9 @@ class VigieKeypadCard extends HTMLElement {
     this.hass = this._hass;
   }
 
-  _updateClock() {
-    const el = this.shadowRoot?.getElementById("time");
-    if (!el || !this._hass) return;
-    const { s, a } = this._state();
-    const c = clockOf(lang(this._hass), s, a);
-    el.textContent = c.end ? mmss(c.end - Date.now()) : "";
-    const set = (id, v) => {
-      const n = this.shadowRoot.getElementById(id);
-      if (n && n.textContent !== v) n.textContent = v;
-    };
-    set("clabel", c.label);
-    set("cbelow", c.below);
-  }
-
-  _updateDots() {
-    const el = this.shadowRoot?.getElementById("dots");
-    if (!el) return;
-    const n = Math.max(4, this._code.length);
-    el.innerHTML = Array.from({ length: n }, (_, i) => `<span class="${i < this._code.length ? "on" : ""}"></span>`).join("");
-  }
-
-  _showError() {
-    const e = this.shadowRoot?.getElementById("error");
-    if (e) e.textContent = this._error;
-    const pad = this.shadowRoot?.getElementById("pad");
-    if (pad) {
-      pad.classList.remove("shake");
-      if (this._error) {
-        void pad.offsetWidth;  // restart the animation
-        pad.classList.add("shake");
-      }
-    }
-    this.shadowRoot?.querySelector(".wrap")?.classList.toggle("busy", this._busy);
-  }
-
-  _key(k) {
-    fire(this, "haptic", "light");
-    expireCode(this);  // the tick may have slept (a tablet's screen off)
-    this._typedAt = Date.now();
-    if (k === "back") this._code = this._code.slice(0, -1);
-    else if (k === "ok") return this._disarm();
-    else if (this._code.length < 8) this._code += k;
-    if (this._error) {
-      this._error = "";
-      this._showError();
-    }
-    this._updateDots();
-  }
-
-  async _call(service, data) {
-    this._busy = true;
-    this._error = "";
+  _drawCall() {
     this._showError();
-    try {
-      await this._hass.callService("alarm_control_panel", service, data, { entity_id: this._config.entity });
-      fire(this, "haptic", "success");
-      return true;
-    } catch (err) {
-      const t = lang(this._hass);
-      const m = String(err?.message || err || "");
-      this._error = /locked/i.test(m) ? t.err_locked : /visitor/i.test(m) ? t.err_visitor
-        : /no visit needed/i.test(m) ? t.err_off : /wrong code/i.test(m) ? t.err_wrong : m;
-      fire(this, "haptic", "failure");
-      return false;
-    } finally {
-      this._busy = false;
-      this._showError();
-    }
-  }
-
-  _arm(mode) {
-    if (ARM_SERVICE[mode]) this._call(ARM_SERVICE[mode], {});
-  }
-
-  async _disarm() {
-    if (!this._code) return;
-    const code = this._code;
-    this._code = "";
-    this._updateDots();
-    if (await this._call("alarm_disarm", { code })) this._cancelling = false;
+    this.shadowRoot?.querySelector(".wrap")?.classList.toggle("busy", this._busy);
   }
 }
 
@@ -449,28 +481,16 @@ const KEYPAD_CSS = `
 
 // The keypad without Bubble Card (or with bubble: false): its own design, a classic card (the state's
 // badge and title, the big mode buttons, pills, the keys). vigie-alarm-keypad-card draws one inside itself.
-class VigiePlainKeypad extends HTMLElement {
-  static getStubConfig() {
-    return {};
-  }
-
+class VigiePlainKeypad extends VigieKeypad {
   setConfig(config) {
-    const modes = config.modes || MODES;
-    if (!Array.isArray(modes) || modes.some((m) => !ARM_SERVICE[m])) {
-      throw new Error(`vigie-alarm-keypad-card: modes must be among ${MODES.join(", ")}`);
-    }
-    this._config = { entity: ALARM, ...config, modes };
-    this._code = "";
-    this._error = "";
+    super.setConfig(config);
     this._sig = "";
-    this._busy = false;
-    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
   }
 
   set hass(hass) {
     this._hass = hass;
     const st = hass.states[this._config.entity];
-    if (st?.state === "disarmed") clearCode(this);
+    if (st?.state === "disarmed") this._clearCode();
     const silent = hass.states[SILENT];
     const open = hass.states[CONTACTS]?.attributes?.labels || [];
     const sig = JSON.stringify([st?.state, st?.attributes, silent?.state, open, this._error, this._busy, lang(hass) === TEXT.fr]);
@@ -480,39 +500,13 @@ class VigiePlainKeypad extends HTMLElement {
     }
   }
 
-  connectedCallback() {
-    this._tick = setInterval(() => {
-      expireCode(this);
-      this._updateClock();
-    }, 500);
-  }
-
-  disconnectedCallback() {
-    clearInterval(this._tick);
-    this._code = "";
-  }
-
-  getCardSize() {
-    return 6;
-  }
-
-  getGridOptions() {
-    return { columns: 12, min_columns: 6, rows: "auto" };
-  }
-
-  _state() {
-    const st = this._hass?.states[this._config.entity];
-    const s = !st || st.state === "unavailable" || st.state === "unknown" ? "unavailable" : st.state;
-    return { st, s, a: st?.attributes || {} };
-  }
-
   _render() {
     const t = lang(this._hass);
-    const { st, s, a } = this._state();
+    const { s, a } = this._state();
     const color = COLOR[s] || COLOR.unavailable;
     const mode = a.arm_mode && ARM_SERVICE[a.arm_mode] ? a.arm_mode : null;
     const silent = this._hass.states[SILENT];
-    const keypad = ["arming", "pending", "triggered", "armed_night", "armed_away", "armed_vacation", "armed_home"].includes(s);
+    const keypad = ["arming", "pending", "triggered", "armed_night", "armed_away", "armed_vacation"].includes(s);
     const showPad = keypad && (s !== "arming" || this._cancelling);
 
     let title = t[s] || s;
@@ -524,7 +518,7 @@ class VigiePlainKeypad extends HTMLElement {
     const sub = "";
 
     const open = this._hass.states[CONTACTS]?.attributes?.labels || [];
-    const bypassed = (a.bypassed_sensors || []).map((e) => this._label(e));
+    const bypassed = (a.bypassed_sensors || []).map((e) => contactName(this._hass, e));
     let note = "";
     if (s === "disarmed" && open.length) {
       note = `<div class="note warn"><ha-icon icon="mdi:door-open"></ha-icon><span>${esc(t.open_warn(open.length))} ${esc(open.join(", "))}</span></div>`;
@@ -535,7 +529,7 @@ class VigiePlainKeypad extends HTMLElement {
       note += `<div class="note warn"><ha-icon icon="mdi:incognito"></ha-icon><span>${esc(t.silent)}</span></div>`;
     }
 
-    // the clock: the exit delay, the entry countdown, a visit's end (_clock)
+    // the clock: the exit delay, the entry countdown, a visit's end (clockOf)
     const clock = s === "arming" || s === "pending" || s === "armed_custom_bypass"
       ? `<div class="clock"><span class="muted" id="clabel"></span><span class="time" id="time"></span></div>
          <div class="muted cbelow" id="cbelow"></div>`
@@ -562,9 +556,7 @@ class VigiePlainKeypad extends HTMLElement {
         <div class="dots" id="dots" aria-label="${esc(t.code)}"></div>
         <div class="error" role="alert">${esc(this._error)}</div>
         <div class="keys">
-          ${["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => `<button class="key" data-key="${d}">${d}</button>`).join("")}
-          <button class="key fn" data-key="back" aria-label="⌫"><ha-icon icon="mdi:backspace-outline"></ha-icon></button>
-          <button class="key" data-key="0">0</button>
+          ${KEYS}
           <button class="key fn ok" data-key="ok" aria-label="${esc(t.disarm)}" ${this._busy ? "disabled" : ""}><ha-icon icon="mdi:lock-open-variant"></ha-icon></button>
         </div>
         ${s === "arming" ? `<button class="pill back" data-act="back"><ha-icon icon="mdi:arrow-left"></ha-icon>${esc(t.back)}</button>` : ""}
@@ -600,89 +592,9 @@ class VigiePlainKeypad extends HTMLElement {
     this._updateClock();
   }
 
-  _label(entity) {
-    for (const z of this._hass.states[CONTACTS]?.attributes?.zones || []) {
-      for (const c of z.contacts) if (c.entity === entity) return c.name;
-    }
-    return this._hass.states[entity]?.attributes?.friendly_name || entity;
-  }
-
-  // What the clock shows: {label, end (ms), below}. A visit ends at the later of the end asked for
-  // (visit_until) and its last activity + idle, at the latest at its ceiling (visit_limit): before the end
-  // asked for, its delay and the ceiling below; after it (or none), the delay to the ceiling.
-  _clock() {
-    const { s, a } = this._state();
-    return clockOf(lang(this._hass), s, a);
-  }
-
-  _updateClock() {
-    const el = this.shadowRoot?.getElementById("time");
-    if (!el) return;
-    const c = this._clock();
-    el.textContent = c.end ? mmss(c.end - Date.now()) : "";
-    const set = (id, v) => {
-      const n = this.shadowRoot.getElementById(id);
-      if (n && n.textContent !== v) n.textContent = v;
-    };
-    set("clabel", c.label);
-    set("cbelow", c.below);
-  }
-
-  _updateDots() {
-    const el = this.shadowRoot?.getElementById("dots");
-    if (!el) return;
-    const n = Math.max(4, this._code.length);
-    el.innerHTML = Array.from({ length: n }, (_, i) => `<span class="${i < this._code.length ? "on" : ""}"></span>`).join("");
-  }
-
-  _key(k) {
-    fire(this, "haptic", "light");
-    expireCode(this);  // the tick may have slept (a tablet's screen off)
-    this._typedAt = Date.now();
-    if (k === "back") this._code = this._code.slice(0, -1);
-    else if (k === "ok") return this._disarm();
-    else if (this._code.length < 8) this._code += k;
-    if (this._error) {
-      this._error = "";
-      this.shadowRoot.querySelector(".pad")?.classList.remove("shake");
-      const e = this.shadowRoot.querySelector(".error");
-      if (e) e.textContent = "";
-    }
-    this._updateDots();
-  }
-
-  async _call(service, data) {
-    this._busy = true;
-    this._error = "";
+  _drawCall() {
     this._sig = "";
     this._render();
-    try {
-      await this._hass.callService("alarm_control_panel", service, data, { entity_id: this._config.entity });
-      fire(this, "haptic", "success");
-      return true;
-    } catch (err) {
-      const t = lang(this._hass);
-      const m = String(err?.message || err || "");
-      this._error = /locked/i.test(m) ? t.err_locked : /visitor/i.test(m) ? t.err_visitor
-        : /no visit needed/i.test(m) ? t.err_off : /wrong code/i.test(m) ? t.err_wrong : m;
-      fire(this, "haptic", "failure");
-      return false;
-    } finally {
-      this._busy = false;
-      this._sig = "";
-      this._render();
-    }
-  }
-
-  _arm(mode) {
-    if (ARM_SERVICE[mode]) this._call(ARM_SERVICE[mode], {});
-  }
-
-  async _disarm() {
-    if (!this._code) return;
-    const code = this._code;
-    this._code = "";
-    if (await this._call("alarm_disarm", { code })) this._cancelling = false;
   }
 }
 
@@ -1229,7 +1141,7 @@ class VigieRowCard extends HTMLElement {
     try {
       await this._hass.callService(domain, service, data, { entity_id: entity });
     } catch (err) {
-      fire(this, "hass-notification", { message: String(err?.message || err) });
+      fire(this, "hass-notification", { message: failure(this._hass, err) });
     }
   }
 

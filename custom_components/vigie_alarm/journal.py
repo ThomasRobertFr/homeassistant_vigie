@@ -94,9 +94,11 @@ class JournalMixin(VigieBase):
         for key in ("llm_stats", "uploads"):
             if isinstance(data.get(key), dict):
                 getattr(self, key).update(data[key])
-        for key in ("sounds_on", "camera_loud", "house_privacy"):
+        for key in ("sounds_on", "house_privacy"):
             if isinstance(data.get(key), bool):
                 setattr(self, key, data[key])
+        if isinstance(data.get("camera_loud"), bool):
+            self.sirens.loud = data["camera_loud"]
         logical = {c.key for c in self.cfg.privacy if c.logical}
         if isinstance(data.get("private_rooms"), list):
             self.private_rooms = {r for r in data["private_rooms"] if r in logical}
@@ -234,7 +236,7 @@ class JournalMixin(VigieBase):
             "llm_calls": calls,
             "prompts": dict(self.prompts),
             "sounds_on": self.sounds_on,
-            "camera_loud": self.camera_loud,
+            "camera_loud": self.sirens.loud,
             "house_privacy": self.house_privacy,
             "private_rooms": sorted(self.private_rooms),
             "quiet": self.quiet.dump(),
@@ -270,11 +272,6 @@ class JournalMixin(VigieBase):
                         + (f" ({source})" if source else ""), detail=False)
         self.refresh()
 
-    def set_camera_loud(self, loud: bool) -> None:
-        """The camera speakers' alarm sound: loud or quiet, from the next play (a refresh, the next alarm)."""
-        self.camera_loud = loud
-        self._save(1)
-
     async def set_quiet(self, mode: str, until: Optional[float] = None, chat: str = "", *,
                         source: str = "", by_wifi: bool = False, exit_delay: bool = False) -> bool:
         """Off, the silent alarm or a visit (`mode`, core.visit.QUIET_*; a visit: core.Engine's visits).
@@ -289,11 +286,13 @@ class JournalMixin(VigieBase):
         (their code, Google, WhatsApp 'fin'): the exit delay runs again before the house is armed.
 
         A visit only starts while the alarm is on (arming, armed, counting down or going off: core.visit_can_start):
-        False when refused, else True."""
+        False when refused, else True. Asked for during a rehearsal, it ends it first: the house is disarmed."""
         if mode not in QUIET_MODES:
             raise ValueError(f"unknown quiet mode {mode!r}")
         on, visitor = mode != QUIET_OFF, mode == QUIET_VISIT
         now = time.time()
+        if visitor and self.drill is not None:  # a visit to the rehearsal's alarm would leave the house armed after both
+            self._drill_abort(f"visit requested{f' ({source})' if source else ''}")
         if visitor and not self.quiet.visit and not visit_can_start(self.engine.state):
             await self._log(f"🤫 visit refused{f' ({source})' if source else ''}: the alarm is "
                             f"{self.engine.state or 'unknown'}, there is nothing to keep quiet", detail=False)

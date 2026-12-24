@@ -18,5 +18,19 @@
     "abort": {
       "single_instance_allowed": "Vigie est déjà ajoutée."
     }
+  },
+  "exceptions": {
+    "code_wrong": {
+      "message": "Code incorrect"
+    },
+    "code_locked": {
+      "message": "Trop d'essais : réessayez plus tard"
+    },
+    "code_visitor": {
+      "message": "Ce code de visiteur ne peut pas faire ça"
+    },
+    "not_armed": {
+      "message": "L'alarme est désactivée : pas besoin de visite"
+    }
   }
 }

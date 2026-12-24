@@ -1,5 +1,8 @@
 """The panel page assembled from www/panel.html, www/panel.css and www/js/*.js (core/page.py)."""
 
+import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -41,3 +44,24 @@ def test_every_script_is_included_once():
     scripts = sorted(f"js/{p.name}" for p in (WWW / "js").glob("*.js"))
     assert sorted(i for i in included if i.startswith("js/")) == scripts
     assert included[-1] == "js/boot.js"  # the start runs once everything is defined
+
+
+def _syntax_error(www, tmp_path):
+    """node's complaint about the assembled page's script, "" when it has none."""
+    found = re.search(r"<script>\n(.*)</script>", page.assemble_page(www), re.DOTALL)
+    assert found
+    script = tmp_path / "page.js"
+    script.write_text(found.group(1), "utf-8")
+    return subprocess.run(["node", "--check", str(script)], capture_output=True, text=True, timeout=20).stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_the_assembled_script_is_valid(tmp_path):
+    """The files share one scope: a name declared in two of them passes file by file, and blanks the panel."""
+    assert _syntax_error(WWW, tmp_path) == ""
+    www = tmp_path / "www"
+    shutil.copytree(WWW, www)
+    for f in ("core.js", "boot.js"):
+        with (www / "js" / f).open("a", encoding="utf-8") as js:
+            js.write("\nconst declaredTwice = 1;\n")
+    assert "declaredTwice" in _syntax_error(www, tmp_path)

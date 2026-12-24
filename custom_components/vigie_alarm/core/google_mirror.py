@@ -45,8 +45,16 @@ def pin_matches(code: str | None, pin: str | None) -> bool:
 PIN_RE = re.compile(r"\d{4,8}")
 
 
-def check_pin(pin: str, keypad_code: str | Iterable[str] = "") -> str:
-    """The new Google PIN, or ValueError: 4 to 8 digits, never a keypad code (alarm.codes)."""
+def pin_warning(pin: object, secret: str) -> str:
+    """What to say of a PIN written without quotes (`secret`: its secrets.yaml key), "" when it is a text."""
+    if isinstance(pin, str):
+        return ""
+    return (f"{secret} (Google Home's PIN, in secrets.yaml): not in quotes, so YAML reads it as a number. If it starts with 0, that "
+            "is another number, and the PIN you say is refused. Put it in quotes, then restart")
+
+
+def check_pin(pin: object, keypad_code: str | Iterable[str] = "") -> str:
+    """The Google PIN as a text, or ValueError: 4 to 8 digits, never a keypad code (alarm.codes)."""
     pin = str(pin).strip()
     if not PIN_RE.fullmatch(pin):
         raise ValueError("the PIN must be 4 to 8 digits")

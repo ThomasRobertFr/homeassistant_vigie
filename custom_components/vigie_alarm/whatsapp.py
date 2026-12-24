@@ -66,7 +66,7 @@ from .core.whatsapp import (
     waha_health,
 )
 from .core import visit_end
-from .core.messages import Timing, timings_due
+from .core.messages import Timing, render, timings_due
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -557,8 +557,8 @@ class WhatsAppMixin(VigieBase):
             await self._say_to_visitor(cfg.say("visit_ending", [cfg.entry.zone], text=text))
             return
         fields = {"seconds_left": int(left), "minutes_left": minutes, "until": _hhmm(until)}
-        message = (timing.text.format(**fields) if timing.text
-                   else cfg.t("journal.visit_ending", minutes_left=minutes))
+        own = cfg.t("journal.visit_ending", minutes_left=minutes)
+        message = render(timing.text, fields, own) if timing.text else own
         await self._notify(cfg.t("journal.visit_ending_title", until=_hhmm(until)), message,
                            {"tag": "vigie_visit_ending"}, "visit_ending", fields)
 

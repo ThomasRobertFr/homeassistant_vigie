@@ -15,6 +15,12 @@ Vigie adds two pages to the sidebar, for admins only:
 - **Vigie**, to watch the house: cameras, timelines, the journal.
 - **Vigie tools**, to check the setup, change the settings and test the alarm.
 
+The live images and Frigate's frames they show are refused to other users too.
+
+**An action that fails** says why at the bottom right, and stays there until you close it. When the connection to Home Assistant is lost, it may or may not have been done: check.
+
+**When Vigie isn't running,** the page says so and dims what it showed: the alarm is off. If its configuration was refused, **Vigie tools › Settings** says why and still works, to fix it.
+
 ### Vigie: watching the house
 
 ![The Vigie panel on the demo house: the top bar, the period bar, the cameras with their timelines, the journal](images/panel.png)
@@ -32,6 +38,8 @@ Vigie adds two pages to the sidebar, for admins only:
   - live, "Checking…" while a person check runs, then its verdict for a minute. Nothing while disarmed, when no check runs;
   - on a past event, that event's status.
 - **Bottom right:** the event's LLM check, images and clip, or "not answering".
+
+When every camera Vigie captures falls silent (Vigie or Home Assistant restarted), the page asks for the live images again, every 15 s at most.
 
 An event without a picture of its own (a camera back online) shows the nearest capture image.
 
@@ -65,6 +73,7 @@ With `camera.frigate` set ([Vigie with Frigate](frigate.md)), Frigate's footage 
 - **A click** shows the capture image of that moment. If there is none near, it shows Frigate's frame of that second; without footage either, the nearest capture image.
 - **Gaps in the footage** are marked in amber, however short. Time spent private isn't a gap: Frigate doesn't record then (`frigate.pause_in_privacy`).
 - **The newest 10 minutes** are read again every minute, so recent footage takes a moment to show.
+- **When Frigate doesn't answer,** the footage not read yet isn't marked as missing. The panel asks again after a minute.
 - **Opening an alarm** in the journal puts these cameras on its start.
 - **Frigate's detections** are on the timeline too with `frigate.events` ("Frigate · person").
 
@@ -140,6 +149,7 @@ Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name o
 
 - **At the top, the switches:** sounds, the loud camera alarm sound, house privacy (on by default; while it is off, an open-eye pill in the header says the cameras keep capturing), the silent alarm, visitor mode. Hover a title for what it does. [Modes](modes.md)
 - **Below, the configuration editor**, as a form or as YAML. [Editing the configuration](configuration.md#editing-the-configuration)
+  - **To change in the configuration:** after an update, a card at the top lists the old forms and the values to fix. [Upgrading](upgrading.md)
   - **Search:** keeps the settings whose name or help match the words typed; `required` keeps those that must be set.
   - **Changed:** shows only what you changed and haven't saved. A dot marks each card holding such a change.
   - **Lists** (codes, phones, chats…) are edited item by item.
@@ -151,17 +161,16 @@ Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name o
 
 From the answer to the details:
 
-- **Is everything working?** What is wrong now, if anything, and the cameras to watch over the period shown. Under it, the key facts: cameras online, the alarm engine, the vision model's checks, Drive, WhatsApp, the disk. Click one for its details (the engine's stages, the models' calls and tokens, WhatsApp's chats).
+- **Is everything working?** What is wrong now, if anything, and the cameras to watch over the period shown. Under it, the key facts: cameras online, the alarm engine, the vision model's checks, Drive, WhatsApp, the disk (used and free). Click one for its details: the engine's stages, the models' calls and tokens, WhatsApp's chats, what Vigie keeps on the disk, by category, and for how long.
 - **Camera health:** [below](#camera-health).
-- **Activity:** what happened, in plain words, newest first, each row with the type of its [events](automations.md#events). Open a row for its picture, what the vision model saw, and each event as automations get it: its fields, the context, and a trigger to copy.
+- **Activity:** what happened, in plain words, newest first, each row with the type of its [events](automations.md#events) (on a narrow screen, once the row is open). Open a row for its picture, what the vision model saw, and each event as automations get it: its fields, the context, and a trigger to copy.
   - **AI requests:** the last 60 calls to the vision model. Open one for its pictures, prompt and answer.
   - **By type:** the same rows, of one event type.
   - **Event types:** every type Vigie fires, when, and the last one as an example. The place to start an automation from.
-- **Storage:** what Vigie keeps on the disk, by category, and for how long.
 
 ##### Camera health
 
-One strip per camera, over 1 h, 3 h, 6 h, 24 h, 7 d or 30 d. Each strip has 60 to 120 bars, of 1 min to 6 h each, and a thin lane per thing measured, with the period's figure at its end:
+One strip per camera, over 1 h, 3 h, 6 h, 24 h, 7 d or 30 d. Each strip has 60 to 120 bars, of 1 min to 6 h each, and a thin lane per thing measured. Over each lane, its name, its median (the images': the still ones) and its errors: the share of pings lost, images failed or footage missing. They are the whole period's, or those of the moment pointed at or of the range selected:
 
 | Lane | Measures | Green | Darkest red |
 |---|---|---|---|
@@ -172,13 +181,27 @@ One strip per camera, over 1 h, 3 h, 6 h, 24 h, 7 d or 30 d. Each strip has 60 t
 
 The colour goes from green to dark red through amber, the same in every lane. A single failed image already shows. Grey: private. Hatched: not measured (Vigie wasn't running, or the measure didn't exist yet).
 
-**At the end of each strip,** the camera in two words, over the period: Good, Some gaps (1 % of the images failed or of the footage missing, or 3 % of the pings lost), Unreliable (10 %), Weak signal (under -75 dBm), Slow (a usual ping over 100 ms); or, right now, Offline, Private, No images.
+**Over each strip,** the camera in two words. The first of these that applies:
 
-**Beside the strips** (at the bottom of a narrower window), the camera pointed at or clicked: how long its pings, still images and HD images usually take, how long 95 % of them stay within, the longest, and the distribution; then its footage, signal and problems. **Compare all** shows every camera in one table, under the strips.
+| It says | When |
+|---|---|
+| Offline | Its ping is down now, or it was lost while armed |
+| Private | Its privacy is on now |
+| No images | It answers, but Vigie has paused its image requests after repeated failures |
+| No data | Nothing was measured in the period |
+| Unreliable | 10 % or more of the images failed, or of the footage missing, over the period |
+| Some gaps | 1 % or more of the images failed or of the footage missing, or 3 % of the pings lost |
+| Weak signal | The median Wi-Fi signal is under -75 dBm |
+| Slow | The median ping is over 100 ms |
+| Good | None of these |
 
-- **By default,** for the whole period. Under a camera's name, what is wrong with it now, if anything (lost, paused, failing); hover it for the last error.
-- **Point at a bar** for that moment, on every camera. A click pins it (then hover its distributions), and **Zoom in** looks closer.
-- **What went wrong** lists the period's three worst stretches: a camera failing or losing its pings, a tenth or more of its footage missing, or Vigie not running. A click zooms in on one.
+Beside it, why; for a good camera, its few problems counted over the period ("3 images failed"): a longer period counts more of them.
+
+**Beside the strips** (at the bottom of a narrower window, after them on a phone), the camera pointed at or clicked. For its pings, still images and HD images: the median, the share of errors (on yellow, then on red from the limits of "Some gaps"), how long 95 % of them stay within, the longest, and the distribution. A chart's scale never changes, so two cameras or two moments compare. Its signal is with its pings; its footage and problems follow. **Compare all** shows every camera in one table, under the strips.
+
+- **By default,** for the whole period. For the camera shown, what is wrong with it now, if anything (lost, paused, failing); hover it for the last error.
+- **Point at a bar** for that moment, on every camera.
+- **Click a bar, or drag over several** (a finger works too), to select them: the figures and the charts are then those of the whole selection, and stay while you move to the charts. **Zoom in** shows the selection closer (its button in the periods' row goes back), **Clear** drops it.
 
 **How Frigate's footage is measured:**
 
@@ -222,7 +245,7 @@ What to check before relying on the alarm, by question:
 | Visit | **Arm again** (through the exit delay, as the visitor leaves), and when the visit ends |
 | Countdown, alarm | Red, the countdown, the keypad |
 
-A wrong code, a locked code, or a visitor's code used for something it can't do shows under the dots, with a shake.
+Any request that fails shows why under the dots, with a shake: a wrong code, a locked code, a visitor's code used for something it can't do, a lost connection.
 
 | Option | Default |
 |---|---|

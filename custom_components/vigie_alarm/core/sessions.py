@@ -35,7 +35,7 @@ CAMERA_STATUSES = (
 )
 
 IN_SESSION_STATES = (ARMING, *ARMED_STATES, PENDING, TRIGGERED)
-ALARM_ALERT_MILESTONES = ("pending", "bypass_countdown", "triggered")
+ALARM_ALERT_MILESTONES = ("pending", "triggered")
 
 CLOSE_GRACE = 30.0  # s: events right after a disarm (siren-off, cleanup logs) still belong to the closed session
 
@@ -478,8 +478,6 @@ class SessionManager:
             if event.get("kind") == "garden":
                 lvl = int(event.get("level") or 2)
                 target["peak_level"] = max(target.get("peak_level", 0), 2 if lvl >= 1 else 0)
-            elif event.get("kind") == "alarm" and event.get("milestone") == "bypass_countdown":
-                target["peak_level"] = max(target.get("peak_level", 0), 1)
             self._append_session_event(target, event)
         else:
             event["session_id"] = None

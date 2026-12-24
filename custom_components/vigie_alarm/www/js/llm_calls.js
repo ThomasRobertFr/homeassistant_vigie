@@ -28,7 +28,7 @@ async function callImages(d) {
   try {
     const urls = await Promise.all(JSON.parse(d.dataset.imgs || "[]").map(mediaUrl));
     box.innerHTML = urls.map((u, i) => `<img src="${esc(u)}" alt="image ${i + 1}" data-cap="Image ${i + 1}" onerror="this.alt='image ${i + 1}: deleted'">`).join("");
-  } catch (e) { delete d.dataset.loaded; box.innerHTML = `<span class="err">${esc(e.message || e)}</span>`; }
+  } catch (e) { delete d.dataset.loaded; box.innerHTML = `<span class="err">${esc(errText(e))}</span>`; }
 }
 // toggle doesn't bubble: listen in the capture phase, once per container.
 for (const id of ["vevents", "calls-dlg-body"]) $(id).addEventListener("toggle", (ev) => { if (ev.target.matches?.("details.call")) callImages(ev.target); }, true);
@@ -39,7 +39,7 @@ async function showCalls(ids) {
   try {
     $("calls-dlg-body").innerHTML = callsHtml(await ws({ type: "vigie_alarm/llm_calls", ids }));
     $("calls-dlg-body").querySelectorAll("details").forEach((d) => { d.open = true; callImages(d); });
-  } catch (e) { $("calls-dlg-body").innerHTML = `<span class="err">${esc(e.message || e)}</span>`; }
+  } catch (e) { $("calls-dlg-body").innerHTML = `<span class="err">${esc(errText(e))}</span>`; }
 }
 
 $("calls-dlg-close").onclick = () => $("calls-dlg").close();

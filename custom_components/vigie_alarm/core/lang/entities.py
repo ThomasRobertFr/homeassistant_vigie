@@ -23,6 +23,10 @@ FR: dict[str, str] = {
     "entities.lockdown": "Vigie maison verrouillée",
     "entities.likelihood": "Vigie probabilité de cambriolage",
     "entities.problem": "Vigie problème",
+    # how a contact's name says what it is, without accents, | between them (core/doors.py's contact_kind)
+    "entities.contact_window": "fenetre|velux",
+    "entities.contact_sliding": "baie|coulissant",
+    "entities.contact_garage": "garage",
 }
 
 EN: dict[str, str] = {
@@ -47,4 +51,7 @@ EN: dict[str, str] = {
     "entities.lockdown": "Vigie lockdown",
     "entities.likelihood": "Vigie burglary likelihood",
     "entities.problem": "Vigie problem",
+    "entities.contact_window": "window|velux",
+    "entities.contact_sliding": "slid",
+    "entities.contact_garage": "garage",
 }

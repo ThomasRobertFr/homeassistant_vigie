@@ -3,11 +3,13 @@
 // is missing although captured), read by the page from Frigate's integration (frigate/recordings/get) for the
 // timelines' window, on demand: Vigie keeps nothing. Each camera's 10-s segments are merged into spans; what was read is kept (`got`), except the
 // newest FOOT_RECENT s, read again every minute (Frigate files its segments late). At most FOOT_MAX s of a window are read (the latest), by requests of FOOT_CHUNK s, one camera at a time.
+// A read that fails leaves that part unread, and is made again FOOT_RETRY ms later (ensureFootage runs at each draw).
 // Stills: a moment picked on a timeline shows Vigie's capture image of it (within capture.every / 2) or, when there
 // is none, Frigate's frame at that second (vigie_alarm/frigate_still: a signed URL, fetched from Frigate by Vigie).
 // One request in flight per camera; a newer moment replaces the one waiting, never a burst (Frigate decodes each).
-const FOOT_MAX = 48 * 3600, FOOT_CHUNK = 6 * 3600, FOOT_LIVE = 60e3, FOOT_RECENT = 600, FOOT_JOIN = 3;
-const FOOT = { busy: false, by: {} };  // by: room -> {key, spans: [[a, b]], got: [[a, b]] read for good, seen: read at least once, at: ms of the last recent read}
+const FOOT_MAX = 48 * 3600, FOOT_CHUNK = 6 * 3600, FOOT_LIVE = 60e3, FOOT_RECENT = 600, FOOT_JOIN = 3, FOOT_RETRY = 60e3;
+const FOOT = { busy: false, by: {} };  // by: room -> {key, spans: [[a, b]], got: [[a, b]] read for good, seen: read at least once, at: ms of the last recent read, edge: where it began (s),
+                                     // failed: ms of the last read that failed: this camera isn't asked for FOOT_RETRY ms}
 const frigateCams = () => (S?.cameras || []).filter((c) => c.frigate);
 
 function spanMerge(L, gap = FOOT_JOIN) {  // [[a, b]] sorted and joined where they touch (within `gap` s)
@@ -34,7 +36,7 @@ function spanMissing(got, t0, t1) {  // the parts of [t0, t1] not in `got`
 function footState(c) {
   const key = `${c.frigate.instance}/${c.frigate.camera}`;
   let F = FOOT.by[c.room];
-  if (!F || F.key !== key) F = FOOT.by[c.room] = { key, spans: [], got: [], seen: [], at: 0 };
+  if (!F || F.key !== key) F = FOOT.by[c.room] = { key, spans: [], got: [], seen: [], at: 0, edge: 0, failed: 0 };
   return F;
 }
 async function footRead(c, a, b) {  // Frigate's segments of [a, b] -> spans
@@ -48,15 +50,18 @@ function ensureFootage() {
   if (!cams.length || FOOT.busy) return;
   const [w0, w1] = tlRange(), now = nowS(), t1 = Math.min(w1, now), t0 = Math.max(w0, t1 - FOOT_MAX);
   // The newest FOOT_RECENT s are never kept as read: Frigate files its segments late, so they are read again once a
-  // minute (`at`), and only then; else the moving end would always be missing and the first camera read again and again.
+  // minute (`at`), and only then: between two reads, what must be read stops where that part began (`edge`), or the few
+  // seconds the clock moved would be missing at every poll.
   const edge = Math.max(t0, Math.min(t1, now - FOOT_RECENT));
   for (const c of cams) {
     const F = footState(c);
-    let todo = spanMissing(F.got, t0, edge), recent = null;
-    if (t1 > edge && Date.now() - F.at > FOOT_LIVE) {
+    if (Date.now() - F.failed < FOOT_RETRY) continue;
+    const live = t1 > edge, due = live && Date.now() - F.at > FOOT_LIVE;
+    let todo = spanMissing(F.got, t0, live && !due ? Math.min(edge, F.edge) : edge), recent = null;
+    if (due) {
       recent = [edge, t1];
       todo = spanMerge([...todo, recent], 0);
-      F.at = Date.now();
+      F.at = Date.now(); F.edge = edge;
     }
     if (!todo.length) continue;
     const [a, b] = todo[todo.length - 1], s = Math.max(a, b - FOOT_CHUNK);  // the latest part first
@@ -70,7 +75,7 @@ function ensureFootage() {
         F.seen = spanMerge([...F.seen, [s, b]], 0);
         renderCams();
       })
-      .catch(() => { if (keep > s) F.got = spanMerge([...F.got, [s, keep]], 0); F.seen = spanMerge([...F.seen, [s, b]], 0); })  // not answering: not asked again for this part
+      .catch(() => { F.failed = Date.now(); if (recent) F.at = 0; })  // stays unread, neither footage nor a gap: asked again later
       .finally(() => { FOOT.busy = false; setTimeout(ensureFootage, 50); });
     return;  // one request at a time, the others follow
   }

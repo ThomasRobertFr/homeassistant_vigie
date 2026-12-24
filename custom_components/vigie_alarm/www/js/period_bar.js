@@ -133,7 +133,7 @@ function drawBar() {
     if (b < 0 || a > 100) continue;
     const L = segLook(x, g), w = cl(b) - cl(a), id = `${esc(x.id)}-${Math.round(g.t0)}`;
     h += `<div class="sb${g.span ? " sp" : ""}" style="left:${f(cl(a))}%;width:${f(w)}%;--c:${L.c}" data-psess="${esc(x.id)}"`
-      + (g.span ? ` data-pspan="${g.span.t0}"` : "") + ` data-tipid="pb-${id}" data-tip="${esc(segTip(x, g))}">`
+      + (g.span ? ` data-pspan="${g.span.t0}"` : "") + ` data-tipid="pb-${id}" data-tip-html="${esc(segTip(x, g))}">`
       + `<span class="nm">${w > 1.5 ? L.icon : ""} ${w > 9 ? esc(L.name) : ""}</span></div>`;
   }
   for (let m = dayStart(PV.a) + 86400; m < PV.b; m = dayStart(m + 90000)) h += `<div class="mid" style="left:${f(pct(m))}%"></div>`;
@@ -148,7 +148,7 @@ function drawBar() {
       + [...(zc.history || [])].filter((ev) => { const x = pct(ev.t); return x >= -1 && x <= 101; }).sort((p, q) => tlRank(p) - tlRank(q)).map((ev) => {
       const st = evSt(ev), minor = st === "trace" || st === "false_positive" || st === "area";
       return `<span class="zm${minor ? " minor" : ""}${ev.pending ? " pending" : ""}${ev.t === sel ? " sel" : ""}" style="left:${f(pct(ev.t))}%;--c:var(--st-${st})"`
-        + ` data-zt="${ev.t}" data-tipid="pz-${ev.t}" data-tip="${esc(tlTip(ev))}"></span>`;
+        + ` data-zt="${ev.t}" data-tipid="pz-${ev.t}" data-tip-html="${esc(tlTip(ev))}"></span>`;
     }).join("");
   } else for (const c of [...S.cameras, ...(S.zones || [])]) for (const ev of c.history || []) {  // every zone's events
     const x = pct(ev.t);

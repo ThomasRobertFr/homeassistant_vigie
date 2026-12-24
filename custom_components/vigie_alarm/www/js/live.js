@@ -11,7 +11,8 @@
 // while it is opened in the viewer hdLive asks for them one after the other. A camera without HD frames keeps
 // all its images. The next picture is preloaded and swapped in when it is there, so nothing blinks.
 const liveImg = {};  // room -> {src, at, kind, key: shown; loading: the key being preloaded; busy, tick, none, hdAsked;
-                     //          pushAt, hdPushAt: the last push, HD push received (ms, the browser's clock); hd: the last HD frame pushed}
+                     //          pushAt, hdPushAt: the last push, HD push received (ms, the browser's clock); pushT: {kind: the last one's time};
+                     //          hd: the last HD frame pushed}
 const camOf = (room) => S?.cameras?.find((c) => c.room === room);
 // From each camera's `timing` in vigie_alarm/state (capture.every, capture.hd_every, its timeouts, separate_queues),
 // so they follow the settings. Without separate queues a still image can wait behind an HD frame.
@@ -26,7 +27,7 @@ const hdFreshMs = (room) => (timing(room).hd_every + 5) * 1000;  // the last HD 
 const isPrivate = (c) => !!c?.privacy && c.privacy.state !== "off";  // as the capture sees it: unavailable is private too
 const pulled = (room) => { const c = camOf(room); return !!c && !c.images?.captured && !isPrivate(c); };
 const hdOnlyCam = (room) => HD_ONLY && !!camOf(room)?.hd;
-let liveSince = Date.now();  // the subscription (re)made: a captured camera's silence counts from then at most
+let liveSince = Date.now();  // the page shown (its subscription made): a captured camera's silence counts from then at most
 function liveStale(room) {  // a captured camera's pushes stopped (with the HD button on: its HD frames)
   const L = liveImg[room] || {}, now = Date.now();
   return now - Math.max(L.pushAt || 0, liveSince) > liveStaleMs(room)
@@ -34,9 +35,13 @@ function liveStale(room) {  // a captured camera's pushes stopped (with the HD b
 }
 function onLive(r) {  // a pushed image
   const L = liveImg[r.room] || (liveImg[r.room] = {});
-  if (camOf(r.room)?.images?.captured && liveStale(r.room)) scheduleCams();  // it was dimmed: drawn again
-  L.pushAt = Date.now();  // every push counts, the SD ones skipped below too
-  if (r.kind === "hd") { L.hd = r; L.hdPushAt = L.pushAt; }
+  const seen = L.pushT || (L.pushT = {});  // the last push of each kind: a new subscription sends the latest ones again
+  if (r.t > (seen[r.kind] || 0)) {
+    seen[r.kind] = r.t;
+    if (camOf(r.room)?.images?.captured && liveStale(r.room)) scheduleCams();  // it was dimmed: drawn again
+    L.pushAt = Date.now();  // every new push counts, the SD ones skipped below too
+    if (r.kind === "hd") { L.hd = r; L.hdPushAt = L.pushAt; }
+  }
   if (L.at && r.t * 1000 < L.at) return;  // older than the picture shown
   if (hdOnlyCam(r.room) && r.kind !== "hd") return;
   showLive(r.room, r);
@@ -47,19 +52,38 @@ function hdOnlySwitched() {  // the HD button toggled: each card shows its last 
     if (hdOnlyCam(room) && L.hd && L.kind !== "hd" && Date.now() - L.hd.t * 1000 < hdFreshMs(room)) showLive(room, L.hd);
   }
 }
-let liveUnsub = null;  // the subscription's unsubscribe, "pending" while it is being made
-async function liveSubscribe(on) {  // only while the page is visible: a hidden tab gets nothing
-  if (on && !liveUnsub) {
-    liveUnsub = "pending"; liveSince = Date.now();
-    try {
-      const u = await (await hassConn()).subscribeMessage(onLive, { type: "vigie_alarm/live/subscribe" });
-      if (liveUnsub === "pending") { liveUnsub = u; liveSince = Date.now(); }
-      else Promise.resolve().then(u).catch(() => {});  // hidden meanwhile
-    } catch (_) { if (liveUnsub === "pending") liveUnsub = null; }  // refused: the captured cameras end up "not answering"
-  } else if (!on && liveUnsub) {
-    const u = liveUnsub; liveUnsub = null;
-    if (typeof u === "function") Promise.resolve().then(u).catch(() => {});
-  }
+let liveUnsub = null;  // the subscription's unsubscribe; while it is being made, its own {} (a later one's differs)
+let liveWanted = false, liveTried = 0;  // the page is visible; the last subscription asked for (ms)
+const LIVE_RETRY = 15000;
+function liveDrop() {
+  const u = liveUnsub; liveUnsub = null;
+  if (typeof u === "function") Promise.resolve().then(u).catch(() => {});
+}
+async function liveMake(first = false) {
+  const mine = liveUnsub = {};
+  liveTried = Date.now();
+  try {
+    const u = await (await hassConn()).subscribeMessage(onLive, { type: "vigie_alarm/live/subscribe" });
+    if (liveUnsub === mine) { liveUnsub = u; if (first) liveSince = Date.now(); }
+    else Promise.resolve().then(u).catch(() => {});  // hidden meanwhile
+  } catch (_) { if (liveUnsub === mine) liveUnsub = null; }  // refused: liveRetry
+}
+function liveSubscribe(on) {  // only while the page is visible: a hidden tab gets nothing
+  liveWanted = on;
+  if (!on) liveDrop();
+  else if (!liveUnsub) { liveSince = Date.now(); return liveMake(true); }
+}
+// At each poll: the subscription refused (Home Assistant restarting), or gone quiet (Vigie reloaded: every camera the
+// capture takes is silent), is made again, at most every LIVE_RETRY ms, the old one dropped first. `liveSince` stays: a
+// camera really down stays "not answering" through the retries. Private cameras aren't captured: their silence is no sign.
+function liveRetry() {
+  if (!liveWanted || document.hidden || stopped || Date.now() - liveTried < LIVE_RETRY) return;
+  if (liveUnsub && typeof liveUnsub !== "function") return;  // being made
+  const cams = (S?.cameras || []).filter((c) => c.images?.captured && !isPrivate(c));
+  const quiet = (c) => Date.now() - Math.max(liveImg[c.room]?.pushAt || 0, liveSince) > liveStaleMs(c.room);
+  if (liveUnsub && !(cams.length && cams.every(quiet))) return;
+  liveDrop();
+  return liveMake();
 }
 function liveViewerOpened(room) {  // a live camera opened in the viewer: its live video, else with the HD button on, its HD frames
   if (lvUp(room)) { followZoom(); return; }  // its card's video, moved there (stream.js)

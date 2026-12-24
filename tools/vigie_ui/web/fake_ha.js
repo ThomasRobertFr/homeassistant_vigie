@@ -88,7 +88,10 @@
 
   function configSave(msg) {
     const changed = msg.changes ? Object.keys(msg.changes) : ["(yaml)"];
-    config = { ...config, values: { ...config.values, ...(msg.changes || {}) }, ...(msg.yaml ? { yaml: msg.yaml } : {}),
+    const here = Object.entries(msg.changes || {}), section = (p) => !config.schema.some((n) => n.path === p && n.kind !== "section");
+    const on = here.filter(([p, v]) => v && typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length && section(p)).map(([p]) => p);
+    const present = [...new Set([...(config.present || []).filter((p) => msg.changes?.[p] !== null), ...on])];
+    config = { ...config, present, values: { ...config.values, ...(msg.changes || {}) }, ...(msg.yaml ? { yaml: msg.yaml } : {}),
       status: { ...config.status, revision: (config.status?.revision || 0) + 1 } };
     toast("Demo: settings kept in this page only");
     return { ...config, changed, applied: changed, restart: [] };

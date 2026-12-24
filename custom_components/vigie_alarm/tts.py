@@ -2,7 +2,8 @@
 
 One engine (`tts.entity`, with `tts.options`), no fallback. A message not said within `tts.timeout`
 (10 s) is given up and logged. The fixed messages, and the night message for every contact, are
-generated at startup, so they play without internet. Messages run in the background, one at a time per
+generated at startup, and again when a live setting changes their words (alarm.entry), so they play without
+internet. Messages run in the background, one at a time per
 speaker. While a speaker plays the alarm sound, a message to it is skipped and journalled (sirens.py).
 """
 
@@ -17,8 +18,10 @@ from homeassistant.components.tts import async_get_media_source_audio
 from homeassistant.components.tts.media_source import generate_media_source_id
 
 from .base import VigieBase
+from .core.config import Config
 
 _LOGGER = logging.getLogger(__package__)
+PREPARE_CAP = 60  # s: one message generated in advance; an engine that hangs doesn't hold the next ones
 
 
 class TtsMixin(VigieBase):
@@ -33,8 +36,8 @@ class TtsMixin(VigieBase):
     async def _say_one(self, speaker_key: str, spk, text: str, volume: Optional[float]) -> None:
         if volume is not None:
             spk = dataclasses.replace(spk, volume=volume)
-        if spk.entity in self._sounding:  # a camera speaker playing the alarm sound: a message would cut it
-            await self._log(f"🔇 not said on {speaker_key} (it plays the alarm sound): \"{text}\"")
+        if self.sirens.is_sounding(spk.entity):  # a camera speaker playing the alarm sound: a message would cut it
+            await self._log(f"🔇 not said on {self.cfg.speaker_name(speaker_key)} (it plays the alarm sound): \"{text}\"")
             return
         await self._say_on(spk, text)  # a camera's own speaker too: its capture goes on
 
@@ -60,21 +63,31 @@ class TtsMixin(VigieBase):
         for cmd in cmds:
             await self._safe(self._execute, cmd)
 
-    async def _precache_tts(self) -> None:
-        """Generate the fixed messages once, so they play without internet."""
-        fixed = self.cfg.fixed_messages()  # turned off ones left out
+    @staticmethod
+    def _known_texts(cfg: Config) -> list[str]:
+        """What Vigie says with words known in advance."""
+        fixed = cfg.fixed_messages()  # turned off ones left out
         fixed.pop("test", None)
-        if not self.cfg.garden.speakers:
+        if not cfg.garden.speakers:
             fixed.pop("garden_warning", None)
-        texts = list(fixed.values())
         # "<contact> ouverte, alarme de nuit.": one per contact, so a night opening plays offline too
-        texts += sorted({self.cfg.message("night_door", label=label)
-                         for label in [*self.cfg.main_doors.values(), *self.cfg.other_contacts.values()]})
+        return [*fixed.values(), *sorted({cfg.message("night_door", label=label)
+                                          for label in [*cfg.main_doors.values(), *cfg.other_contacts.values()]})]
+
+    async def _precache_tts(self, before: Optional[Config] = None) -> None:
+        """Generate the fixed messages once, so they play without internet. `before`: the Config a save just
+        replaced, only the texts it didn't have."""
+        cfg = self.cfg
+        had = set(self._known_texts(before)) if before is not None else set()
+        texts = [t for t in self._known_texts(cfg) if t not in had]
+        done = 0
         for text in texts:
             try:
-                msid = generate_media_source_id(self.hass, text, engine=self.cfg.tts.entity,
-                                                options=self.cfg.tts.options, cache=True)
-                await async_get_media_source_audio(self.hass, msid)
+                msid = generate_media_source_id(self.hass, text, engine=cfg.tts.entity, options=cfg.tts.options, cache=True)
+                async with asyncio.timeout(PREPARE_CAP):
+                    await async_get_media_source_audio(self.hass, msid)
+                done += 1
             except Exception as err:  # noqa: BLE001
-                _LOGGER.warning("vigie_alarm: pre-generating '%s' failed: %s", text, err)
-        _LOGGER.info("vigie_alarm: %d messages pre-generated", len(texts))
+                _LOGGER.warning("vigie_alarm: pre-generating '%s' failed: %s", text, err or type(err).__name__)
+        if texts:
+            _LOGGER.info("vigie_alarm: %d of %d messages pre-generated", done, len(texts))

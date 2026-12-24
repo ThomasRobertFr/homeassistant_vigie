@@ -37,11 +37,26 @@ async function loadOnce() {
     const res = await ws({ type: "vigie_alarm/state", ...params });
     if (loadAgain && paramsKey(stateParams()) !== paramsKey(params)) return;  // asked for something else meanwhile
     S = res;
+    setStopped("");
     showFeatures(S.config || {});
     $("error").textContent = "";
     fillSelects();
     render();
-  } catch (e) { $("error").textContent = "Error: " + (e.message || e); }
+  } catch (e) {
+    // unknown_command: Home Assistant doesn't have Vigie's commands (it is starting, or Vigie isn't set up)
+    const off = { not_running: errText(e), unknown_command: "Vigie isn't loaded: the alarm is off. Home Assistant may still be starting" }[errCode(e)];
+    if (off) setStopped(off);
+    $("error").textContent = off ? stopped : "Error: " + errText(e);
+  }
+}
+function setStopped(why) {  // Vigie isn't running: the alarm is off, whatever the page showed last (dimmed)
+  stopped = why;
+  document.body.classList.toggle("stopped", !!why);
+  if (!why) return;
+  $("h-alarm").className = "pill bad"; $("h-alarm").innerHTML = `${ic("shield-off-outline")} Alarm off`;
+  $("h-alarm").dataset.tip = why;
+  $("h-extra").innerHTML = "";
+  $("s-verdict").innerHTML = MON.verdictHtml = `<div class="mon-title bad">${ic("shield-off-outline")}<b>Vigie isn't running: the alarm is off</b></div>`;  // Monitoring's
 }
 
 let eventLoadTimer = null;
@@ -60,7 +75,7 @@ let eventLoadTimer = null;
   liveSubscribe(!document.hidden);
   addEventListener("pagehide", () => liveSubscribe(false), { once: true });
   document.addEventListener("visibilitychange", () => liveSubscribe(!document.hidden));
-  setInterval(() => { if (!document.hidden) load(); }, 3000);
+  setInterval(() => { if (!document.hidden) { load(); liveRetry(); } }, 3000);
   setInterval(() => { if (!document.hidden) tickAgo();
     document.querySelectorAll("[data-left]").forEach((el) => { const x = +el.dataset.left - Date.now() / 1000; el.textContent = el.dataset.fmt === "clock" ? clock(x) : dur(x); }); }, 1000);
 })();

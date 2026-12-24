@@ -25,7 +25,7 @@ from __future__ import annotations
 from typing import Any, Mapping, Optional
 
 from .commands import PersonCheck
-from .const import ARMED_AWAY, ARMED_NIGHT, ARMING, DISARMED, FULL_NIGHT, PENDING, TRIGGERED
+from .const import ARMED_AWAY, ARMED_NIGHT, FULL_NIGHT, PENDING, PRESENCE_PREFIX, T_EXIT, TRIGGERED
 from .engine import Engine
 
 __all__ = ["setup_view", "entities", "ISSUE_LEVELS", "MODES", "EFFECTS", "ISSUES"]
@@ -71,10 +71,10 @@ def _engine_in(cfg: Any, mode: str) -> Engine:
     """A throwaway Engine armed away (and in its entry countdown for "countdown") or armed night."""
     eng = Engine(cfg, clock=lambda: 1e9)
     arm = ARMED_NIGHT if mode == "night" else ARMED_AWAY
-    eng.alarm_changed(DISARMED, ARMING, {"arm_mode": arm})
-    eng.alarm_changed(ARMING, arm, {"arm_mode": arm})
+    eng.arm(arm)
+    eng.timer_fired(T_EXIT)
     if mode == "countdown":
-        eng.alarm_changed(arm, PENDING, {"arm_mode": arm, "delay": cfg.alarm.entry, "open_sensors": {}})
+        eng._tripped(PRESENCE_PREFIX + cfg.entry.zone)  # someone inside: every house has this way in
     return eng
 
 

@@ -1,7 +1,12 @@
-// ---- Tooltips: an element's data-tip (HTML) in a popup under it; data-tipid finds it again after a redraw.
-const tip = $("tip"); let tipEl = null;
+// ---- Tooltips: an element's data-tip (plain text, a line per \n) in a popup under it; data-tipid finds it again after a
+// redraw. data-tip-html instead, for the few with a layout (an event's, a session's, an entity's): HTML whose every
+// value its builder escapes.
+const tip = $("tip"), TIPS = "[data-tip], [data-tip-html]"; let tipEl = null;
 function showTip(el) {
-  tipEl = el; tip.innerHTML = el.dataset.tip; tip.hidden = false;
+  const html = el.dataset.tipHtml;
+  tipEl = el; tip.hidden = false;
+  tip.classList.toggle("text", html === undefined);
+  if (html === undefined) tip.textContent = el.dataset.tip; else tip.innerHTML = html;
   const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
   tip.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2)) + "px";
   tip.style.top = (r.bottom + h + 10 < innerHeight ? r.bottom + 8 : Math.max(6, r.top - h - 8)) + "px";
@@ -13,7 +18,7 @@ let touchAt = 0, tipTimer = 0;
 document.addEventListener("pointerdown", (ev) => { touchAt = ev.pointerType === "touch" ? Date.now() : 0; }, true);
 function hideTip() { clearTimeout(tipTimer); tip.hidden = true; tipEl = null; }
 document.addEventListener("mouseover", (ev) => {
-  const el = ev.target.closest?.("[data-tip]");
+  const el = ev.target.closest?.(TIPS);
   if (el) {
     showTip(el);
     clearTimeout(tipTimer);
@@ -25,7 +30,7 @@ document.addEventListener("mouseover", (ev) => {
     if (e) { const { files, def } = evFiles(e); signedNow(files[def], false); }
   }
 });
-document.addEventListener("mouseout", (ev) => { if (ev.target.closest?.("[data-tip]")) hideTip(); });
+document.addEventListener("mouseout", (ev) => { if (ev.target.closest?.(TIPS)) hideTip(); });
 function keepTip() {  // the cards are redrawn every 3 s: re-attach (and refresh) the popup to the new element
   if (!tipEl || tipEl.isConnected) return;  // not redrawn (the settings, a card that kept its element): it stays
   const el = [...document.querySelectorAll("[data-tipid]")].find((x) => x.dataset.tipid === tipEl.dataset.tipid);

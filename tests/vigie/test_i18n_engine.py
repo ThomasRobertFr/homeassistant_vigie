@@ -7,13 +7,14 @@ import vigie_core as E  # noqa: E402 - loaded by conftest.py
 from vigie_core import samples as S
 
 from test_alert_outputs import MAIN, RAW, WINDOW, Clock
+from test_engine import arm, disarm, pending
 
 
 def engine(lang: str = "en") -> E.Engine:
     raw = copy.deepcopy(RAW)
     raw["language"] = lang
     e = E.Engine(E.parse_config(raw), clock=Clock())
-    e.alarm_changed(None, E.DISARMED, {})
+    e.restore_alarm(None)
     return e
 
 
@@ -23,20 +24,19 @@ def notifies(cmds):
 
 def test_countdown_and_disarm_in_english():
     e = engine()
-    e.alarm_changed(E.DISARMED, E.ARMED_NIGHT, {"arm_mode": E.ARMED_NIGHT})
-    out = e.alarm_changed(E.ARMED_NIGHT, E.PENDING, {"arm_mode": E.ARMED_NIGHT, "open_sensors": {MAIN: "on"},
-                                                    "delay": 30})
+    arm(e, E.ARMED_NIGHT)
+    out = pending(e, MAIN, delay=30)
     (n,) = notifies(out)
     assert n.title == "🚨 Alarm – countdown"
     assert n.message == "Front door open. Siren in 30 s unless disarmed."  # the label is the configured one
     assert [a["title"] for a in n.data["actions"]] == ["Disarm", "I'm leaving (away)", "Alarm now"]
-    (d,) = notifies(e.alarm_changed(E.PENDING, E.DISARMED, {}))
+    (d,) = notifies(disarm(e))
     assert (d.title, d.message) == ("Alarm", "Alarm disarmed.")
 
 
 def test_window_open_while_away_triggers_with_an_english_reason():
     e = engine()
-    e.alarm_changed(E.DISARMED, "armed_away", {"arm_mode": "armed_away"})
+    arm(e)
     out = e.contact_changed(WINDOW, "off", "on")
     (trig,) = [c for c in out if isinstance(c, E.AlarmChanged)]
     assert trig.reason == "Kitchen window opened (armed away)"

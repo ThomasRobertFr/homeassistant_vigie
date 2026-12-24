@@ -109,12 +109,12 @@
       <div class="fact-panel" data-mon-panel="engine" hidden><div id="s-engine"></div></div>
       <div class="fact-panel" data-mon-panel="cloud" hidden><div id="s-cloud"></div></div>
       <div class="fact-panel" data-mon-panel="whatsapp" hidden><div id="c-wa" hidden><div class="small"><b>WhatsApp</b></div><div id="s-wa"></div></div></div>
+      <div class="fact-panel" data-mon-panel="storage" hidden><div id="s-storage"></div></div>
     </div>
     <div class="card" id="c-health"><div id="cam-health"><div class="h-head"><h3>Camera health</h3></div></div></div>
-    <div class="card" id="c-activity"><div class="h-head"><h3>Activity</h3><span class="seg" id="act-filters"></span>
-      <button id="act-load" class="hint" title="Reload the list"><span data-ic="refresh"></span></button></div>
+    <div class="card" id="c-activity"><div class="h-head tight"><h3>Activity</h3><span class="seg" id="act-filters"></span>
+      <button id="act-load" class="hint" title="Reload the list" aria-label="Reload the list"><span data-ic="refresh"></span></button></div>
       <div id="act-types" class="dev-types"></div><div class="calls mon-scroll" id="vevents"><span class="muted small">loading…</span></div></div>
-    <div class="card" id="c-storage"><h3>Storage</h3><div id="s-storage"></div></div>
   </div>
   </section>
 
@@ -195,7 +195,7 @@
 
   </div>
 </main>
-<div id="toast" class="toast" hidden></div>
+<div class="toasts"><div id="fails" role="alert"></div><div id="toast" class="toast" hidden></div></div>
 <div id="tip" hidden></div>
 <dialog id="calls-dlg"><div class="dlg-head"><span class="ico"><span data-ic="robot-outline"></span></span><div class="t"><b id="calls-dlg-title">LLM</b></div>
   <button class="dlg-close" id="calls-dlg-close"><span data-ic="close"></span></button></div><div class="dlg-body"><div class="card calls" id="calls-dlg-body"></div></div></dialog>

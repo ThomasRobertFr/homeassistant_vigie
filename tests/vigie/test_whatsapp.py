@@ -10,7 +10,7 @@ import yaml
 import vigie_core as E  # noqa: E402 - loaded by conftest.py
 from vigie_core import whatsapp as W
 
-from test_engine import MAIN, RAW2, arm, pending
+from test_engine import MAIN, RAW2, arm, disarm, pending, restart, trigger, trigger_over
 
 GROUP = "120363000000000001@g.us"
 GROUP2 = "120363000000000003@g.us"
@@ -47,12 +47,6 @@ def eng(clk):
 
 def posts(cmds):
     return [c for c in cmds if isinstance(c, E.GroupPost)]
-
-
-def trigger(eng, mode=E.ARMED_AWAY):
-    arm(eng, mode)
-    pending(eng, [MAIN], mode=mode)
-    return eng.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": mode})
 
 
 # ----------------------------------------------------------------------- config
@@ -268,7 +262,7 @@ def test_away_alarm_told_after_30s_then_disarm(eng, clk):
     assert told[0].incident == eng.incident and eng.group_started
     assert not posts(eng.timer_fired(E.T_GROUP_START))  # once
     inc = eng.incident
-    end = posts(eng.alarm_changed(E.TRIGGERED, E.DISARMED, {}))
+    end = posts(disarm(eng))
     assert end == [E.GroupPost("✅ Alarm disarmed.", kind="disarmed", incident=inc)]
     assert not eng.group_incident and not eng.group_started
 
@@ -276,7 +270,7 @@ def test_away_alarm_told_after_30s_then_disarm(eng, clk):
 def test_disarmed_within_30s_nothing(eng, clk):
     trigger(eng)
     clk.t += 20
-    out = eng.alarm_changed(E.TRIGGERED, E.DISARMED, {})
+    out = disarm(eng)
     assert not posts(out) and E.CancelTimer(E.T_GROUP_START) in out
     assert not posts(eng.timer_fired(E.T_GROUP_START))  # a late timer does nothing
 
@@ -291,7 +285,7 @@ def test_no_pictures_or_sirens_posts(eng, clk):
 
 def test_trigger_time_over_tells_nothing(eng, clk):
     start(eng, clk)
-    assert not posts(eng.alarm_changed(E.TRIGGERED, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY}))
+    assert not posts(trigger_over(eng))
     assert not eng.group_incident
 
 
@@ -300,7 +294,7 @@ def test_night_alarm_never_posts(eng, clk):
     assert not posts(out) and E.StartTimer(E.T_GROUP_START, 30) not in out
     clk.t += 30
     assert not posts(eng.timer_fired(E.T_GROUP_START))
-    assert not posts(eng.alarm_changed(E.TRIGGERED, E.DISARMED, {}))
+    assert not posts(disarm(eng))
 
 
 def test_vacation_posts(eng, clk):
@@ -311,8 +305,8 @@ def test_vacation_posts(eng, clk):
 
 def test_countdown_disarmed_posts_nothing(eng):
     arm(eng)
-    assert not posts(pending(eng, [MAIN]))
-    assert not posts(eng.alarm_changed(E.PENDING, E.DISARMED, {}))
+    assert not posts(pending(eng, MAIN))
+    assert not posts(disarm(eng))
 
 
 def test_without_whatsapp_nothing(clk):
@@ -326,9 +320,9 @@ def test_restart_keeps_told_state(eng, clk):
     saved = eng.incident_state()
     assert saved["group_started"]
     eng2 = E.Engine(cfg_with(), clock=clk)
-    out = eng2.resume(E.TRIGGERED, {"arm_mode": E.ARMED_AWAY}, saved)
+    out = restart(eng2, E.TRIGGERED, saved)
     assert not posts(out) and eng2.group_started and E.StartTimer(E.T_GROUP_START, 30) not in out
-    assert posts(eng2.alarm_changed(E.TRIGGERED, E.DISARMED, {}))  # the end is still told
+    assert posts(disarm(eng2))  # the end is still told
 
 
 def test_restart_before_told(eng, clk):
@@ -336,7 +330,7 @@ def test_restart_before_told(eng, clk):
     clk.t += 10
     saved = eng.incident_state()
     eng2 = E.Engine(cfg_with(), clock=clk)
-    out = eng2.resume(E.TRIGGERED, {"arm_mode": E.ARMED_AWAY}, saved)
+    out = restart(eng2, E.TRIGGERED, saved)
     timer = next(c for c in out if isinstance(c, E.StartTimer) and c.name == E.T_GROUP_START)
     assert timer.seconds == 20 and not eng2.group_started
 

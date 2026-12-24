@@ -1,0 +1,28 @@
+# The forms of 2.0.0 that 2.0.0.yaml can't hold beside its own (a house with cameras, both models, two sirens in a zone).
+alarm:
+  codes: [{name: Me, code: !secret unquoted_code}]
+language: en
+notify: {targets: [notify.mobile_app_phone]}
+tts: {entity: tts.test}
+entry: {zone: living_room}
+messages: {last60: "One minute.", entry_warning: {volume: 0.4, text: "{minutes_left!s} minutes."}}
+zones:
+  living_room:
+    contacts: [{entity: binary_sensor.front_door, name: Front door, main: true}]
+    speakers: [media_player.living_room]
+    camera: {image: camera.living_room, capture: "true", privacy: {switch: switch.living_room_privacy, normal_when: away}}
+  bedroom:
+    night: "off"
+    camera: {image: camera.bedroom, privacy: {switch: switch.bedroom_privacy, normal_when: armed}}
+  hall:
+    sirens: [siren.hall, siren.stairs]
+  hall_2:
+    sirens: [siren.landing]
+    camera: {image: camera.landing, privacy: {switch: switch.landing_privacy, drive: false}}
+  entrée:
+    camera: {image: camera.porch, privacy: null}
+sounds: {alarm: {speaker: {quiet: /vigie_static/sounds/alarm_quiet.wav}}}
+person_check: {stuck_reset_after: 60}
+lights: {exclude: ["*"], ignore_automations: [sunset]}
+gemini: {}
+openai: {strong: [a-model], fast: [a-model]}

@@ -1,30 +1,36 @@
 """The configuration as a document: the data the settings editor saves (Vigie's Store) and its YAML text.
 
 The document is the configuration's raw mapping, in the layout of core/schema.py, with each
-`!secret <key>` kept as a reference ({"!secret": key}): the store and the panel never hold a secret's value.
+`!secret <key>` kept as a reference ({"!secret": key}): a save never puts a new secret's value in the store.
 `resolve()` puts the values in just before parse_config(). Pure Python and PyYAML, no Home Assistant.
 
 - load(text): YAML -> document (the whole configuration edited as text, one value).
 - render(document): the whole configuration as YAML, every key with its help as a comment; a commented-out key
   shows its default, a commented-out section is off. load(render(d)) == d.
+- current(document): an older document in the current shape, short forms written out: every document from outside (the
+  Store, its history, a pasted YAML) goes through it once, before it is shown, saved or parsed.
+- expand(document): the short forms written out (notify: [...], frigate: true…), so the form and the YAML show them.
 - dump(value): one value as YAML (a value edited in a YAML box).
+- new_literal(old, new): where a new document writes a secret's value instead of a reference (a save refuses it).
 - with_changes(document, {path: value}): a new document, a None value removing the key, OFF setting it to null
   (a nullable section: off)."""
 
 from __future__ import annotations
 
 import copy
+import json
 import re
 import textwrap
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 
 import yaml
 
 from .config import ConfigError
+from .messages import MessageError, migrate
 from .schema import SCHEMA, Node, entry_of, node_at
 
-__all__ = ["SECRET", "OFF", "secret", "secret_key", "load", "resolve", "dump", "render", "get", "with_changes",
-           "changed_paths", "same", "secret_keys", "form_value", "from_form"]
+__all__ = ["SECRET", "OFF", "secret", "secret_key", "load", "current", "expand", "resolve", "dump", "render", "get", "with_changes",
+           "changed_paths", "same", "secret_keys", "new_literal", "form_value", "from_form"]
 
 SECRET = "!secret"
 
@@ -43,17 +49,41 @@ def secret_key(v: Any) -> Optional[str]:
 # --------------------------------------------------------------------------- YAML
 
 class _Loader(yaml.SafeLoader):
-    pass
+    def compose_mapping_node(self, anchor: Any) -> yaml.MappingNode:
+        """A key written twice in a mapping is refused: the last one would win, silently. Checked on the text as
+        written, before `<<` merges are applied (a merged key may be written again: that overrides it)."""
+        node = super().compose_mapping_node(anchor)
+        lines: dict[str, int] = {}
+        for k, _ in node.value:
+            if not isinstance(k, yaml.ScalarNode) or k.tag == "tag:yaml.org,2002:merge":
+                continue
+            line = k.start_mark.line + 1
+            if k.value in lines:  # the lines, not their text: it may hold a code
+                raise ConfigError(f"{k.value.split(':')[0]}: written twice in the same section (lines {lines[k.value]} and {line})")
+            lines[k.value] = line
+        return node
 
 
 def _secret_node(loader: yaml.SafeLoader, node: yaml.Node) -> dict:
     key = loader.construct_scalar(node)  # type: ignore[arg-type]
     if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_]+", key):
-        raise ConfigError(f"!secret {key}: a secrets.yaml key (letters, digits, _)")
+        # not what was written: the secret itself, maybe
+        raise yaml.constructor.ConstructorError(None, None, "!secret takes a secrets.yaml key (letters, digits, _)",
+                                                node.start_mark)
     return secret(key)
 
 
 _Loader.add_constructor(SECRET, _secret_node)
+
+
+def _yaml_error(err: yaml.YAMLError) -> str:
+    """What is wrong and where, without the text around it, which PyYAML quotes: it may hold a secret."""
+    if not isinstance(err, yaml.MarkedYAMLError):
+        return str(err)
+    mark = err.problem_mark or err.context_mark
+    what = ", ".join(re.sub(r"\b(alias|anchor|tag|handle) .*", r"\1", x)  # it names the one written
+                     for x in (err.context, err.problem) if x)
+    return what + (f", line {mark.line + 1}, column {mark.column + 1}" if mark else "")
 
 
 def load(text: str, where: str = "the YAML") -> Any:
@@ -61,7 +91,7 @@ def load(text: str, where: str = "the YAML") -> Any:
     try:
         return yaml.load(text, Loader=_Loader)  # noqa: S506 - a SafeLoader with !secret only
     except yaml.YAMLError as err:
-        raise ConfigError(f"{where}: not valid YAML ({err})") from None
+        raise ConfigError(f"{where}: not valid YAML ({_yaml_error(err)})") from None
 
 
 class _Dumper(yaml.SafeDumper):
@@ -109,6 +139,66 @@ def resolve(doc: Any, lookup: Callable[[str], Any]) -> Any:
     return doc
 
 
+def current(doc: Any) -> Any:
+    """A copy of the document in the shape parse_config takes: an older one converted (core/messages.py's migrate), then
+    its short forms written out (expand). Raises ConfigError when an old key can't be converted."""
+    try:
+        return expand(migrate(doc)[0])
+    except MessageError as err:
+        raise ConfigError(str(err)) from None
+    except (TypeError, ValueError, AttributeError, IndexError, KeyError) as err:  # as parse_config: still a clear refusal
+        raise ConfigError(f"the configuration: bad value ({type(err).__name__})") from None
+
+
+def expand(doc: Any) -> Any:
+    """A copy of the document with the short forms parse_config takes written out, the meaning unchanged: the editor has
+    one shape to show, field by field. For a document already in the current shape (`current` does both).
+
+    - notify: a list -> {targets: it}; google_assistant: null -> {} (it is on);
+    - any other section set to null -> removed (off, or its defaults), but a nullable one's (off, unlike absent);
+    - in a zone: camera null, and contacts, sensors, sirens or speakers empty -> removed; in its camera: frigate true
+      -> {}, null or false -> removed (none), privacy true and timeouts null -> removed (the defaults).
+
+    What parse_config refuses is left as written, for its error to name it; so is a privacy set to null (never
+    private, in an older document: core/messages.py's migrate converts it, which is why it goes first) or false."""
+    if not isinstance(doc, dict):
+        return doc
+    out = copy.deepcopy(doc)
+    if isinstance(out.get("notify"), list):
+        out["notify"] = {"targets": out["notify"]}
+    if "google_assistant" in out and out["google_assistant"] is None:
+        out["google_assistant"] = {}
+
+    def nulls(nodes: tuple, d: dict) -> None:
+        for n in nodes:
+            if n.kind != "section" or n.key not in d:
+                continue
+            if d[n.key] is None and not n.nullable and not n.required:
+                del d[n.key]
+            elif isinstance(d[n.key], dict):
+                nulls(n.children, d[n.key])
+
+    nulls(SCHEMA, out)
+    zones = out.get("zones")
+    for z in zones.values() if isinstance(zones, dict) else ():
+        if not isinstance(z, dict):
+            continue
+        for key in ("contacts", "sensors", "sirens", "speakers"):
+            if key in z and not z[key] and not isinstance(z[key], list):
+                del z[key]
+        cam = z.get("camera")
+        if cam is None:
+            z.pop("camera", None)
+        if not isinstance(cam, dict):
+            continue
+        if cam.get("frigate") is True:
+            cam["frigate"] = {}
+        for key, unset in (("frigate", (None, False)), ("privacy", (True,)), ("timeouts", (None,))):
+            if key in cam and any(cam[key] is v for v in unset):
+                del cam[key]
+    return out
+
+
 def secret_keys(doc: Any) -> set[str]:
     if isinstance(doc, dict):
         key = secret_key(doc)
@@ -116,6 +206,35 @@ def secret_keys(doc: Any) -> set[str]:
     if isinstance(doc, list):
         return set().union(*(secret_keys(v) for v in doc))
     return set()
+
+
+def _literals(n: Node, v: Any, where: str) -> Iterator[tuple[str, str, Any]]:
+    """The secret settings of `v` written as a value: (the setting's path, where it is, the value). `v` isn't checked
+    yet: a shape the layout doesn't have is left to parse_config."""
+    if n.info.get("secret"):
+        if v is not None and v != "" and secret_key(v) is None:
+            yield n.path, where, v
+    elif isinstance(v, dict) and secret_key(v) is None:
+        if n.item is not None:
+            for k, x in v.items():
+                yield from _literals(n.item, x, f"{where}.{k}")
+        for c in n.children:
+            yield from _literals(c, v.get(c.key), f"{where}.{c.key}")
+    elif isinstance(v, list) and n.item is not None:
+        for i, x in enumerate(v):
+            yield from _literals(n.item, x, f"{where}[{i}]")
+
+
+def new_literal(old: Any, new: Any) -> Optional[str]:
+    """Where `new` writes a secret's value instead of a reference (alarm.codes[1].code), None if nowhere. One `old`
+    already has in that setting is allowed, wherever its list has it now: a configuration saved with a value can
+    still be edited."""
+    def every(doc: Any) -> list[tuple[str, str, Any]]:
+        return [x for n in SCHEMA for x in _literals(n, get(doc, n.key), n.key)]
+
+    kept = every(old)
+    return next((where for path, where, v in every(new)
+                 if not any(path == p and same(v, x) for p, _, x in kept)), None)
 
 
 # --------------------------------------------------------------------------- paths
@@ -237,6 +356,20 @@ class _Unfit(Exception):
     """A value the item's fields can't show: its node stays a YAML box."""
 
 
+def _one_line(v: Any) -> Any:
+    """A scalar as its one-line YAML box shows it, read back (from_form) with its type: a text YAML would read as
+    something else is quoted ("1.10", "true", ""), a decimal is a text (1.0 is 1 in the browser)."""
+    if isinstance(v, float):
+        return dump(v)
+    if not isinstance(v, str):
+        return v
+    try:
+        plain = load(v) == v
+    except ConfigError:
+        plain = False
+    return v if plain and "\n" not in v else json.dumps(v, ensure_ascii=False)
+
+
 def _bool_key(v: Any) -> str:
     return ("true" if v else "false") if isinstance(v, bool) else str(v)
 
@@ -265,8 +398,8 @@ def _form(n: Node, v: Any) -> Any:
     key = secret_key(v)
     if key is not None:
         return f"{SECRET} {key}"
-    if n.kind == "yaml" and not (n.widget == "scalar" and _scalar(v)):
-        return dump(v)
+    if n.kind == "yaml":
+        return _one_line(v) if n.widget == "scalar" and _scalar(v) else dump(v)
     if not _scalar(v):
         raise _Unfit
     show = n.info.get("show") or {}
@@ -336,8 +469,9 @@ _HEADER = """\
 # Vigie's configuration (Vigie tools › Settings › YAML). Every key, with its help; a commented-out key shows its
 # default, a commented-out section takes its defaults or, marked "off", is off (uncomment it, then fill its
 # keys). Durations are in seconds.
-# Secrets: !secret <key> (secrets.yaml). Saving checks the whole configuration: nothing is saved if Vigie
-# refuses it. "Applies at once": without a restart; every other change applies at the next restart."""
+# Secrets (codes, API keys): !secret <key>, the value in secrets.yaml. Saving checks the whole configuration:
+# nothing is saved if Vigie refuses it. "Applies at once": without a restart; every other change
+# applies at the next restart."""
 
 
 def _note(n: Node) -> str:
@@ -382,14 +516,17 @@ def _render(nodes: tuple, doc: Any, indent: str, commented: bool) -> list[str]:
     for n in nodes:
         here = get(doc, n.path, _MISSING)
         out += _comment(n.help + _note(n), indent)
-        if n.kind == "section" and not commented and n.nullable and here is None:  # set to null: off
-            out.append(f"{indent}{n.key}: null   # off")
+        if n.kind == "section" and not commented and here is None:  # set to null
+            out.append(f"{indent}{n.key}: null" + ("   # off" if n.nullable else ""))
             out += _render(n.children, doc, indent + "#   ", True)
+        elif n.kind == "section" and not commented and here is not _MISSING and (
+                not isinstance(here, dict) or secret_key(here) is not None):  # a shape its keys can't show: as it is
+            out += _kv(n.key, here, indent)
         elif n.kind == "section" and not commented and here == {}:  # present, every key its default
             out.append(f"{indent}{n.key}: {{}}   # every key its default (replace {{}} to set some)")
             out += _render(n.children, doc, indent + "#   ", True)
         elif n.kind == "section":
-            off = commented or here is _MISSING or here is None
+            off = commented or here is _MISSING
             out.append(f"{indent}{'# ' if off and not commented else ''}{n.key}:"
                        + ("   # off" if off and not commented and n.optional else ""))
             out += _render(n.children, doc, (indent + "#   ") if off and not commented else indent + "  ", off)

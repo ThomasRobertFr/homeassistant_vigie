@@ -1,4 +1,4 @@
-// ---- The details behind Monitoring's key facts (monitor.js): the engine, cloud today, WhatsApp; and the storage card.
+// ---- The details behind Monitoring's key facts (monitor.js): the engine, cloud today, WhatsApp, the storage.
 // ---- engine (Vigie tools): its level, then one line per stage, always there. A running stage shows what the
 // engine's snapshot says, as it says it (no engine rule is worked out here); an idle one says what the line will
 // show and the settings it goes by (config.engine: values only), so a quiet card still tells what to expect.
@@ -86,13 +86,12 @@ function renderStorage() {
   const [total, used, free] = T.disk || [], by = (k) => (T.by[k] || [0, 0])[1];
   const parts = [["Images", by("capture_full") + by("capture_thinned") + by("capture_old"), "--accent"], ["Camera recordings", by("recordings"), "--ok"],
     ["Other", by("metrics") + by("other") + by("temporary"), "--warn"]].filter(([, b]) => b);
-  const open = el.querySelector("details")?.open;  // drawn again at each state: stays as it was
-  el.innerHTML = `<div class="st-line"><b>${size(T.bytes)}</b> used by Vigie${total ? ` · ${size(free)} free of ${size(total)}` : ""}</div>`
+  el.innerHTML = `<div class="st-line"><b>${size(T.bytes)}</b> used by Vigie${total ? ` · ${size(used)} used in all, ${size(free)} free of ${size(total)}` : ""}</div>`
     + `<div class="st-bar">${parts.map(([, b, c]) => `<i style="flex:${b};background:var(${c})"></i>`).join("")}</div>`
     + `<div class="st-key">${parts.map(([name, b, c]) => `<span><i style="background:var(${c})"></i>${name} <b>${size(b)}</b></span>`).join("")}</div>`
-    + `<details class="small"${open ? " open" : ""}><summary class="muted">What is kept, and for how long</summary><table class="st-table">`
+    + `<div class="small"><table class="st-table">`
     + Object.entries(LABELS).map(([k, [name, rule]]) => `<tr><td>${esc(name)}</td><td class="muted">${esc(rule)}</td><td class="muted">${(T.by[k] || [0])[0].toLocaleString()} files</td><td><b>${size(by(k))}</b></td></tr>`).join("")
-    + `</table><div class="muted">measured ${ago(T.at)} (${T.took} s)${T.journal != null ? ` · journal ${size(T.journal)}` : ""}${total ? ` · disk ${size(used)} used` : ""}</div></details>`;
+    + `</table><div class="muted">measured ${ago(T.at)} (${T.took} s)${T.journal != null ? ` · journal ${size(T.journal)}` : ""}</div></div>`;
 }
 
 // A configured chat's name, as WhatsApp gave it, else what it is ("Alert group …2198")

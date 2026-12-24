@@ -53,7 +53,7 @@ def fake_secret(key: str) -> Any:
 
 def load_house() -> tuple[dict, Any, dict]:
     """(the configuration document, the parsed configuration, entities.yaml)."""
-    doc = document.load((HOUSE / "vigie.yaml").read_text())
+    doc = document.current(document.load((HOUSE / "vigie.yaml").read_text()))  # as the Store loads it
     cfg = parse_config(document.resolve(doc, fake_secret))  # Vigie's own check: a refused configuration stops here
     return doc, cfg, yaml.safe_load((HOUSE / "entities.yaml").read_text())
 

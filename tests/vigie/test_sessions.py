@@ -246,7 +246,7 @@ def test_incident_span_running_and_disarmed_after_trigger():
     sm = E.SessionManager(clock=clk)
     sm.on_alarm_state(E.DISARMED, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
     clk.t = 1500
-    sm.record_event({"kind": "alarm", "milestone": "bypass_countdown", "state": E.ARMED_AWAY, "delay": 30})
+    sm.record_event({"kind": "alarm", "milestone": "pending", "state": E.PENDING, "delay": 30})
     assert spans(sm) == [{"t0": 1500, "t1": None, "kind": "alarm", "level": 1}]
     clk.t = 1530
     sm.on_alarm_state(E.ARMED_AWAY, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})

@@ -38,7 +38,7 @@ class CardMixin(VigieBase):
         self._card_at = now
         user = await self.hass.auth.async_get_user(user_id) if user_id else None
         name = user.name if user is not None and user.name else ""
-        await self.start_visit("💳 NFC card tapped on the wall iPhone" + (f" ({name})" if name else ""),
+        await self.start_visit("💳 NFC card tapped" + (f" ({name})" if name else ""),
                                self.cfg.t("journal.source_card_named", name=name) if name
                                else self.cfg.t("journal.source_card"))
 

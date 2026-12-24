@@ -1,5 +1,9 @@
-"""Vigie runtime: the zones' sirens, by kind: Zigbee2MQTT ones (NEO), HA's siren domain, and speakers playing
-the alarm sound (the cameras'). How each kind makes the alarm and the chime: `sounds` in the configuration.
+"""The zones' sirens (`Sirens`, `Vigie.sirens`), by kind: Zigbee2MQTT ones (NEO), HA's siren domain, and speakers
+playing the alarm sound (the cameras'). How each kind makes the alarm and the chime: `sounds` in the configuration.
+
+`Sirens` knows nothing of Vigie: it gets Home Assistant, the configuration, the journal (`log`) and the background
+tasks (`spawn`). It takes its lock itself: callers just ask. It keeps the Config it was made with: nothing it reads is a
+live setting (core/settings.py).
 
 HA siren-domain sirens (`siren.*`): `siren.turn_on` with the sound's data (tone, volume_level, duration),
 `siren.turn_off`. Their liveness is their availability in HA, like the NEOs'.
@@ -13,14 +17,14 @@ volume, ~0.5 s later the alarm switch on. Never the switch first, so a chime can
 (loud) settings; the alarm alone sounds even when a setting fails (SETTING_CAP s each). The duration is always set on the device, so a siren stops by itself if HA disappears.
 The alarm switch's on/off state is not trusted (a siren that stopped by itself can read "on" for hours).
 
-Each target (siren, speaker) runs on its own with a 15 s cap (`_each`, for everything done under the lock: a hung
+Each target (siren, speaker) runs on its own with a 15 s cap (`run_each`, for everything done under the lock: a hung
 speaker must not keep the sirens waiting): one failing never stops the others. One lock
 serialises sirens on, off, the chime, the garden's alarm sound and its timed stop, so a quick disarm can't
 be overtaken by a pending "on".
 
 Cameras' built-in sirens are not used (a Tapo plays its manual alarm only ~1-2 s per trigger, whatever its
 siren duration: tapo_control issues #850, #920). Instead each camera's speaker plays an alarm
-sound file (`sounds.alarm.speaker`, loud or quiet as chosen on the panel: `camera_loud`, in Vigie's
+sound file (`sounds.alarm.speaker`, loud or quiet as chosen on the panel: `loud`, `camera_loud` in Vigie's
 Store), 5 min long, played again at each siren refresh and stopped at "off". tapo_control streams it with
 HA's ffmpeg into the camera's talk session (PCMA 8 kHz, after 1 s of silence); `media_stop` ends it at
 once, and the sound ends with HA too. Playing audio doesn't slow the camera's image requests, so it
@@ -29,7 +33,7 @@ doesn't mark the camera `urgent`.
 `_sounding`: speaker -> the token of the alarm sound it plays now. Only these are stopped at "off"; a
 spoken message to one of them is skipped (`tts.py`) rather than cut it; the garden escalation's timer
 stops its own sound only (same token); a speaker that falls idle while it should sound (the Tapo app's
-two-way audio, a dropped session) plays again (`_on_speaker`, at most every SOUND_RETRY s).
+two-way audio, a dropped session) plays again (`on_speaker`, at most every SOUND_RETRY s).
 """
 
 from __future__ import annotations
@@ -39,10 +43,10 @@ import logging
 import time
 from typing import Any, Callable, Optional
 
-from homeassistant.core import Event, EventStateChangedData, callback
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
 
-from .base import VigieBase
+from .core import Config, siren_rooms
 
 _LOGGER = logging.getLogger(__package__)
 
@@ -51,9 +55,74 @@ SETTING_CAP = 3  # s: a Zigbee siren's setting before the alarm; past it, the al
 SOUND_RETRY = 10  # s: a speaker that stopped by itself plays again at most this often
 
 
-class SirensMixin(VigieBase):
-    """NEO sirens (their Zigbee2MQTT entities) and the camera speakers' alarm sound. Mixed into Vigie (vigie.py)."""
+async def run_each(log: Callable[..., Any], what: str, jobs: dict[str, Any]) -> None:
+    """Run independent targets together; one failing (or hanging past 15 s) never stops the others."""
+    async def one(coro: Any) -> None:
+        async with asyncio.timeout(TARGET_CAP):
+            await coro
 
+    names = list(jobs)
+    results = await asyncio.gather(*(one(jobs[n]) for n in names), return_exceptions=True)
+    for name, res in zip(names, results):
+        if isinstance(res, BaseException):
+            _LOGGER.error("vigie_alarm: %s %s failed: %r", what, name, res)
+            await log(f"⚠️ {what} {name} failed: {type(res).__name__} {res}".strip())
+
+
+class Sirens:
+    """`log`: Vigie's journal (JournalMixin._log); `spawn`: its background tasks (Vigie._spawn)."""
+
+    def __init__(self, hass: HomeAssistant, cfg: Config, log: Callable[..., Any], spawn: Callable[..., Any]) -> None:
+        self.hass, self.cfg, self._log, self._spawn = hass, cfg, log, spawn
+        self.loud = True  # the speakers' alarm sound: loud, else quiet (Settings); in Vigie's Store
+        self._lock = asyncio.Lock()  # on, off, chime never interleave (a disarm during a trigger)
+        self._sounding: dict[str, object] = {}  # speaker -> its alarm sound's token
+        self._timers: dict[str, Callable[[], None]] = {}  # speaker -> the end of a timed alarm sound
+        self._played: dict[str, float] = {}  # speaker -> monotonic of its last play (watchdog)
+
+    @callback
+    def stop(self) -> None:
+        """Vigie stops: nothing ends or plays again later. The sound itself ends with HA (it streams it)."""
+        for unsub in self._timers.values():
+            unsub()
+        self._timers.clear()
+        self._sounding.clear()
+
+    def is_sounding(self, speaker: str) -> bool:
+        return speaker in self._sounding
+
+    # ------------------------------------------------------------------ on / off
+    async def on(self, group: str, wanted: Callable[[], bool]) -> None:
+        """Every siren of the group (Config.sirens_for). `wanted`, asked once its turn comes: the engine is the truth, a
+        disarm handled while this waited (its `off` already done) must not be followed by sirens set to ring for minutes."""
+        async with self._lock:
+            if not wanted():
+                await self._log(f"🚨 sirens ({group}) not started: no longer wanted", detail=False)
+                return
+            await self._log(f"🚨 sirens ({group})", detail=False, rooms=siren_rooms(self.cfg, group))
+            keys, speakers = self.cfg.sirens_for(group)
+            await self._each("siren on", {**{k: self._siren_sound(k, "alarm") for k in keys},
+                                          **{ent: self._sound_on(ent) for ent in speakers}})
+
+    async def off(self) -> None:
+        async with self._lock:
+            await self._each("siren off", {**{k: self._siren_stop(k) for k in self.cfg.sirens},
+                                           **{ent: self._sound_off(ent) for ent in list(self._sounding)}})
+
+    async def chime(self, key: str) -> None:
+        async with self._lock:
+            await self._each("chime", {key: self._siren_sound(key, "chime")})
+
+    async def sound(self, what: str, zone: Optional[str], seconds: int) -> None:
+        """The alarm sound on the zone's speaker sirens, for `seconds` (the garden escalation, a test)."""
+        z = self.cfg.zones.get(zone or "")
+        async with self._lock:
+            await self._each(what, {ent: self._sound_on(ent, seconds) for ent in (z.sound_speakers if z else ())})
+
+    async def _each(self, what: str, jobs: dict[str, Any]) -> None:
+        await run_each(self._log, what, jobs)
+
+    # ------------------------------------------------------------------ one siren
     async def _siren_set(self, key: str, what: str, value: Any) -> None:
         """One setting of a NEO (duration, melody, volume, alarm) through its HA entity. HA skips it silently
         when it has the entity unavailable: journalled for "alarm" (once per command)."""
@@ -112,43 +181,9 @@ class SirensMixin(VigieBase):
         await asyncio.sleep(0.5)
         await self._siren_set(key, "alarm", True)
 
-    async def _each(self, what: str, jobs: dict[str, Any]) -> None:
-        """Run independent targets together; one failing (or hanging past 15 s) never stops the others."""
-        async def one(coro: Any) -> None:
-            async with asyncio.timeout(TARGET_CAP):
-                await coro
-
-        names = list(jobs)
-        results = await asyncio.gather(*(one(jobs[n]) for n in names), return_exceptions=True)
-        for name, res in zip(names, results):
-            if isinstance(res, BaseException):
-                _LOGGER.error("vigie_alarm: %s %s failed: %r", what, name, res)
-                await self._log(f"⚠️ {what} {name} failed: {type(res).__name__} {res}".strip())
-
-    # ------------------------------------------------------------------ on / off (under _siren_lock)
-    async def _sirens_on(self, group: str) -> None:
-        cfg = self.cfg
-        neos, speakers = cfg.sirens_for(group)
-        jobs: dict[str, Any] = {k: self._siren_sound(k, "alarm") for k in neos}
-        for ent in speakers:
-            jobs[ent] = self._sound_on(ent)
-        await self._each("siren on", jobs)
-
-    async def _sirens_off(self) -> None:
-        jobs: dict[str, Any] = {k: self._siren_stop(k) for k in self.cfg.sirens}
-        for ent in list(self._sounding):
-            jobs[ent] = self._sound_off(ent)
-        await self._each("siren off", jobs)
-
-    async def _garden_siren(self, seconds: int) -> None:
-        """The alarm sound on the garden zone's speaker sirens, for `seconds`."""
-        zone = self.cfg.zones.get(self.cfg.garden.zone)
-        await self._each("garden alarm sound", {ent: self._sound_on(ent, seconds)
-                                                for ent in (zone.sound_speakers if zone else ())})
-
     # ------------------------------------------------------------------ one speaker
     def sound_url(self) -> str:
-        return (self.cfg.sounds.alarm.speaker or {})["loud" if self.camera_loud else "quiet"]
+        return (self.cfg.sounds.alarm.speaker or {})["loud" if self.loud else "quiet"]
 
     async def _sound_on(self, entity: str, seconds: Optional[float] = None) -> None:
         """The alarm sound on this speaker, from the start of the file: until `_sound_off`, or for
@@ -161,10 +196,10 @@ class SirensMixin(VigieBase):
             await self._play_sound(entity)
         finally:  # given up on (`_each`) or failed: it may play all the same, so it is stopped too
             if seconds and self._sounding.get(entity) is token:  # counted from when it plays, not from the request
-                self._sound_timers[entity] = async_call_later(self.hass, seconds, self._sound_timer_cb(entity, token))
+                self._timers[entity] = async_call_later(self.hass, seconds, self._sound_timer_cb(entity, token))
 
     async def _play_sound(self, entity: str) -> None:
-        self._sound_played[entity] = time.monotonic()
+        self._played[entity] = time.monotonic()
         try:  # the speaker's volume follows the player's: someone may have lowered it (the panel, a test)
             await self.hass.services.async_call("media_player", "volume_set", {"volume_level": 1.0},
                                                 target={"entity_id": entity}, blocking=True)
@@ -181,25 +216,25 @@ class SirensMixin(VigieBase):
                                             blocking=True)
 
     def _cancel_sound_timer(self, entity: str) -> None:
-        unsub = self._sound_timers.pop(entity, None)
+        unsub = self._timers.pop(entity, None)
         if unsub:
             unsub()
 
     def _sound_timer_cb(self, entity: str, token: object) -> Callable[[Any], None]:
         @callback
         def fire(_now: Any) -> None:
-            self._sound_timers.pop(entity, None)
+            self._timers.pop(entity, None)
             self._spawn(self._sound_timeout(entity, token), "alarm sound end")
         return fire
 
     async def _sound_timeout(self, entity: str, token: object) -> None:
-        async with self._siren_lock:
+        async with self._lock:
             if self._sounding.get(entity) is token:  # else the full alarm took the speaker over: it goes on
                 await self._each("alarm sound end", {entity: self._sound_off(entity)})
 
     # ------------------------------------------------------------------ watchdog
     @callback
-    def _on_speaker(self, event: Event[EventStateChangedData]) -> None:
+    def on_speaker(self, event: Event[EventStateChangedData]) -> None:
         """A speaker that should play the alarm sound fell idle (the Tapo app's two-way audio, a dropped
         session): it plays again, at most every SOUND_RETRY s."""
         entity = event.data["entity_id"]
@@ -207,12 +242,12 @@ class SirensMixin(VigieBase):
         if (entity not in self._sounding or new is None or new.state == "playing"
                 or old is None or old.state != "playing"):
             return
-        if time.monotonic() - self._sound_played.get(entity, 0) < SOUND_RETRY:
+        if time.monotonic() - self._played.get(entity, 0) < SOUND_RETRY:
             return
         self._spawn(self._sound_again(entity, self._sounding[entity]), "alarm sound again")
 
     async def _sound_again(self, entity: str, token: object) -> None:
-        async with self._siren_lock:
+        async with self._lock:
             if self._sounding.get(entity) is not token:
                 return
             await self._log(f"🔁 alarm sound stopped by itself on {entity}: played again",

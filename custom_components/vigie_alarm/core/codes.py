@@ -1,6 +1,6 @@
 """The alarm codes (the configuration's `alarm.codes`, the values in secrets.yaml) and the wrong-code lockout.
 
-A keypad code works at the panel (the dashboards, the wall iPhone): a resident's disarms, a visitor's (`visitor`)
+A keypad code works at the panel (the dashboards): a resident's disarms, a visitor's (`visitor`)
 starts a visit instead (it never disarms). The `google` one only through the Google entity, which never disarms
 either (a visit): it is said aloud to a speaker. Its value is Google Assistant's PIN, read
 from secrets.yaml at startup (alarm_control_panel.py), so it is passed in at each check rather than read from the config.

@@ -119,13 +119,13 @@ The PIN lives only in `secrets.yaml` (`google_assistant.pin_secret`, default `go
 
 ## Rehearsal
 
-**Vigie tools › Tests › Rehearse a break-in** (3 min from the panel, 2 to 10 with the `vigie_alarm.drill` service), only while disarmed. A whole away alarm runs through the real engine, at the real pace, while the real alarm stays disarmed: camera checks, capture, summaries, and the alert groups' messages (to your test chat).
+**Vigie tools › Tests › Rehearse a break-in** (3 min from the panel, 2 to 10 with the `vigie_alarm.drill` service), only while disarmed, and not when everyone just left (`arming.leave_after`: the house is about to arm). A whole away alarm runs through the real engine, at the real pace, while the real alarm stays disarmed: camera checks, capture, summaries, and the alert groups' messages (to your test chat).
 
 - **Held back:** sirens, speech, chimes, lights, LEDs, and anything that would arm, disarm or trigger. Each is journalled ("🧪 drill, held back: …").
 - **The blinds open** so the cameras see something, and close again at the end.
 - **Every phone notification is marked 🧪**, with no buttons, and never replaces a real one.
 - **Its own folder:** `drill_<date>_<time>`, locally and on Drive.
-- **It ends** after its duration, with **Stop**, "stop" in the test chat, or at once on anything real: an arm or disarm request, a resident leaving or coming home, night mode.
+- **It ends** after its duration, with **Stop**, "stop" in the test chat, or at once on anything real: an arm or disarm request, a visit asked for (refused, as whenever the alarm is off), a resident leaving or coming home, night mode.
 - **Cost:** the vision model at the alarm's rate, about $0.08 a minute for six cameras with Gemini. The **cheap** box uses the fast model instead.
 
 ## Presence simulation

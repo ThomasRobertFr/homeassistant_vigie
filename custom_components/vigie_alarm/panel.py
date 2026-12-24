@@ -10,7 +10,8 @@ commands (the live video of a camera with `camera.live`, stream.js) and services
 subscribes to `vigie_alarm/live/subscribe` (each new live image, pushed) and listens to `vigie_alarm_event` bus events. The page is served with `no-store`: editing it only
 needs a page reload.
 
-Websocket commands (all admin-only):
+Websocket commands (all admin-only; answered `not_running` while Vigie isn't, but `vigie_alarm/setup` when it can read
+the saved configuration):
 - `vigie_alarm/state`: everything the page shows. `hours` widens the camera histories to the timeline's
   window; `since` / `until`, a chosen period instead. Its sessions carry their incident spans
   (`core.incident_spans`: alarms, the garden watch, visits).
@@ -45,6 +46,7 @@ from aiohttp import web
 from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.http.auth import async_sign_path
+from homeassistant.components.http.decorators import require_admin
 from homeassistant.core import HomeAssistant, callback
 
 from .const import DATA_CONFIG, DOMAIN, HLS_URL, PAGE_URL, PANEL_URL, TOOLS_PANEL_URL
@@ -75,12 +77,14 @@ class PanelPage(HomeAssistantView):
 
 class LiveImage(HomeAssistantView):
     """A camera's latest image in Vigie's memory (`vigie_alarm/image` signs its URL). `stamp` only makes
-    each image's URL unique (browser caching); the image served is that kind's latest."""
+    each image's URL unique (browser caching); the image served is that kind's latest. Admins only, as the command: a
+    signed URL is its signer's request, so the panel's `<img>` pass without a token."""
 
     url = "/api/vigie_alarm/image/{room}/{kind}/{stamp}"
     name = "api:vigie:image"
     requires_auth = True
 
+    @require_admin
     async def get(self, request: web.Request, room: str, kind: str, stamp: str) -> web.Response:
         vigie = request.app["hass"].data.get(DOMAIN)
         img = vigie.panel_image_bytes(room, kind) if vigie is not None and kind in ("direct", "hd") else None
@@ -93,13 +97,14 @@ class LiveImage(HomeAssistantView):
 class FrigateStill(HomeAssistantView):
     """The frame a camera's Frigate footage has at second `t`: `<t>.jpg`, or `<t>-<height>.jpg` scaled down by Frigate
     (`vigie_alarm/frigate_still` signs its URL; in the path, since a signed URL keeps no query). Frigate's integration
-    doesn't proxy this endpoint: Vigie fetches it (frigate.py)."""
+    doesn't proxy this endpoint: Vigie fetches it (frigate.py). Admins only, as LiveImage."""
 
     url = r"/api/vigie_alarm/frigate/{room}/{t:\d+}-{h:\d+}.jpg"
     extra_urls = [r"/api/vigie_alarm/frigate/{room}/{t:\d+}.jpg"]
     name = "api:vigie:frigate_still"
     requires_auth = True
 
+    @require_admin
     async def get(self, request: web.Request, room: str, t: str, h: str = "") -> web.Response:
         vigie = request.app["hass"].data.get(DOMAIN)
         ref = vigie.frigate_ref(room) if vigie is not None else None
@@ -163,6 +168,18 @@ def async_setup_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_setup)
 
 
+NOT_RUNNING = "Vigie isn't running: the alarm is off. Vigie tools › Settings says why if its configuration was refused"
+
+
+def _running(hass: HomeAssistant, connection, msg: dict[str, Any]) -> Any:
+    """Vigie, or None when it isn't running (a refused configuration, a restart going on): the command is then answered
+    `not_running`, which the page shows as the alarm being off."""
+    vigie = hass.data.get(DOMAIN)
+    if vigie is None:
+        connection.send_error(msg["id"], "not_running", NOT_RUNNING)
+    return vigie
+
+
 def _state(hass: HomeAssistant, entity: str | None) -> dict | None:
     if not entity:
         return None
@@ -185,13 +202,14 @@ def _state(hass: HomeAssistant, entity: str | None) -> dict | None:
                                   vol.Optional("session_id"): vol.Any(None, str)})
 @callback
 def ws_state(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
-    vigie = hass.data[DOMAIN]
+    if (vigie := _running(hass, connection, msg)) is None:
+        return
     cfg = vigie.cfg
     alarm = hass.states.get(VIGIE_ALARM)
     run = {
         "engine": vigie.engine.snapshot(),
         "sounds_on": vigie.sounds_on,
-        "camera_loud": vigie.camera_loud,
+        "camera_loud": vigie.sirens.loud,
         "house_privacy": vigie.house_privacy,
         "private_rooms": set(vigie.private_rooms),
         "quiet": {"mode": vigie.quiet.mode, "until": vigie.quiet.until},
@@ -232,7 +250,8 @@ def ws_state(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
 def ws_llm_calls(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     """The Gemini call log (newest last): all, or the calls of one timeline event (`ids`), with
     their prompts. Separate from vigie_alarm/state, which the panel polls every 3 s."""
-    vigie = hass.data[DOMAIN]
+    if (vigie := _running(hass, connection, msg)) is None:
+        return
     calls = list(vigie.llm_calls)
     if "ids" in msg:
         wanted = set(msg["ids"])
@@ -248,7 +267,9 @@ def ws_llm_calls(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
 @callback
 def ws_events(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     """The last public events (bus.py, core/events.py), newest last, each stamped `t`."""
-    recent = list(hass.data[DOMAIN].events_feed.recent)
+    if (vigie := _running(hass, connection, msg)) is None:
+        return
+    recent = list(vigie.events_feed.recent)
     connection.send_result(msg["id"], {"events": recent[-msg["limit"]:]})
 
 
@@ -260,7 +281,8 @@ def ws_events(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
 def ws_capture_images(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     """One camera's capture images around a moment (from the in-memory index, no disk access), by time:
     the panel browses them from a band on that camera's timeline, and asks again past either end."""
-    vigie = hass.data[DOMAIN]
+    if (vigie := _running(hass, connection, msg)) is None:
+        return
     if msg["room"] not in vigie.cfg.cameras:
         connection.send_error(msg["id"], "unknown_camera", msg["room"])
         return
@@ -276,8 +298,10 @@ def ws_capture_images(hass: HomeAssistant, connection, msg: dict[str, Any]) -> N
 async def ws_camera_health(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     """The cameras' health over [since, until) in bins of `step` s (a multiple of 60, at most MAX_BINS bins):
     core.cam_metrics.read_health's answer."""
+    if (vigie := _running(hass, connection, msg)) is None:
+        return
     try:
-        res = await hass.data[DOMAIN].camera_health(msg["since"], msg["until"], msg["step"])
+        res = await vigie.camera_health(msg["since"], msg["until"], msg["step"])
     except ValueError as err:
         connection.send_error(msg["id"], "invalid_format", str(err))
         return
@@ -293,7 +317,8 @@ async def ws_image(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None
     url} (a signed URL of `LiveImage`), or None when there is none. Asked only for a camera the capture
     doesn't take and that isn't private (the others' images are pushed, or there are none). "sd": a card;
     "hd": the camera opened in the viewer (an HD frame, asked again as soon as the previous one is shown)."""
-    vigie = hass.data[DOMAIN]
+    if (vigie := _running(hass, connection, msg)) is None:
+        return
     room = msg["room"]
     if room not in vigie.cfg.cameras:
         connection.send_error(msg["id"], "unknown_camera", f"no camera {room}")
@@ -313,7 +338,8 @@ async def ws_image(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None
 def ws_frigate_still(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     """The URL of a camera's Frigate frame at second `t` (`FrigateStill`, signed for 10 min), or None when the
     camera has no Frigate footage."""
-    vigie = hass.data[DOMAIN]
+    if (vigie := _running(hass, connection, msg)) is None:
+        return
     room = msg["room"]
     if vigie.frigate_ref(room) is None:
         connection.send_result(msg["id"], None)
@@ -330,7 +356,9 @@ def ws_frigate_still(hass: HomeAssistant, connection, msg: dict[str, Any]) -> No
 def ws_frigate_vod(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     """The HLS playlist of a camera's Frigate footage from `start` to `end` (s): {url}, Frigate's integration's
     proxy (the page sends its own token with each request), or None when the camera has no Frigate footage."""
-    ref = hass.data[DOMAIN].frigate_ref(msg["room"])
+    if (vigie := _running(hass, connection, msg)) is None:
+        return
+    ref = vigie.frigate_ref(msg["room"])
     if ref is None or msg["end"] <= msg["start"]:
         connection.send_result(msg["id"], None)
         return
@@ -350,7 +378,8 @@ def ws_live_subscribe(hass: HomeAssistant, connection, msg: dict[str, Any]) -> N
     """Every new live image, pushed as it is kept (`Vigie.live`, from `_fetch_now`): {room, kind, t, url}.
     First, each camera's images in memory up to LIVE_MAX_AGE old. A camera the capture takes (vigie_alarm/state's
     `images.captured`) gets nothing else: the panel never asks for it, and dims it when its pushes stop."""
-    vigie = hass.data[DOMAIN]
+    if (vigie := _running(hass, connection, msg)) is None:
+        return
     msg_id = msg["id"]
 
     @callback
@@ -366,7 +395,7 @@ def ws_live_subscribe(hass: HomeAssistant, connection, msg: dict[str, Any]) -> N
 
 
 def _settings_result(vigie) -> dict:
-    return {"sounds_on": vigie.sounds_on, "camera_loud": vigie.camera_loud,
+    return {"sounds_on": vigie.sounds_on, "camera_loud": vigie.sirens.loud,
             "quiet": {"mode": vigie.quiet.mode, "until": vigie.quiet.until}}
 
 
@@ -378,13 +407,15 @@ def _settings_result(vigie) -> dict:
 async def ws_set_flag(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     """Sounds (the sirens really sound) and the camera alarm sound (loud or quiet): Vigie's own settings, kept in
     its Store."""
-    vigie = hass.data[DOMAIN]
+    if (vigie := _running(hass, connection, msg)) is None:
+        return
     if msg["flag"] == "sounds":
         await vigie.switch_sounds(msg["on"])
     elif msg["flag"] == "camera_loud":
-        if vigie.camera_loud != msg["on"]:
-            vigie.set_camera_loud(msg["on"])
-            await vigie._log(f"🔊 camera alarm sound: {'loud' if msg['on'] else 'quiet'} ({vigie.sound_url()})",
+        if vigie.sirens.loud != msg["on"]:
+            vigie.sirens.loud = msg["on"]  # from the next play (a refresh, the next alarm)
+            vigie._save(1)
+            await vigie._log(f"🔊 camera alarm sound: {'loud' if msg['on'] else 'quiet'} ({vigie.sirens.sound_url()})",
                              detail=False)
             vigie.refresh()
     connection.send_result(msg["id"], _settings_result(vigie))
@@ -396,7 +427,8 @@ async def ws_set_flag(hass: HomeAssistant, connection, msg: dict[str, Any]) -> N
 @websocket_api.async_response
 async def ws_set_quiet(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     """Off, the silent alarm or a visit; `minutes`: it ends by itself then (the panel's 1 / 2 / 3 h)."""
-    vigie = hass.data[DOMAIN]
+    if (vigie := _running(hass, connection, msg)) is None:
+        return
     on = msg["mode"] != QUIET_OFF
     until = time.time() + msg["minutes"] * 60 if on and msg.get("minutes") else None
     if not await vigie.set_quiet(msg["mode"], until=until, source=vigie.cfg.t("journal.source_panel")):
@@ -419,8 +451,8 @@ async def ws_setup(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None
         if parsed is not None:
             cfg, saved = parsed, store.revision
     if cfg is None:
-        connection.send_error(msg["id"], "not_running", "Vigie isn't running and refuses its saved configuration: "
-                                                        "fix it in Settings")
+        connection.send_error(msg["id"], "not_running", "Vigie isn't running: the alarm is off. It refuses its saved "
+                                                        "configuration: fix it in Settings")
         return
     states = {}
     for e in setup_entities(cfg):

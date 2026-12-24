@@ -1,7 +1,7 @@
 """Vigie runtime: the class that feeds the engine and executes its commands.
 
-Each topic is a mixin in its own module (listeners, journal, sirens, cameras, cloud,
-privacy, tts, testing); this module keeps setup, start/stop, handle() and _execute().
+Each topic is a mixin in its own module (listeners, journal, cameras, cloud, privacy, tts,
+testing…), or an object that gets what it needs (`Sirens`); this module keeps setup, start/stop, handle() and _execute().
 
 `handle()` passes the engine's commands through the filters, in this order: the rehearsal (drill.py), the
 silent alarm and visits (core.split_silent), the alert groups' gate (core.GroupGate), sounds off
@@ -81,7 +81,6 @@ from .core import (
     CARD_EVENT,
     CaptureIndex,
     LiveHub,
-    siren_rooms,
     COUNTDOWN_TAG,
     FULL_NIGHT,
     AllLightsOff,
@@ -138,7 +137,7 @@ from .privacy import PrivacyMixin
 from .frigate import FrigateHealthMixin, FrigateMixin
 from .purge import PurgeMixin
 from .recordings import RecordingsMixin
-from .sirens import SirensMixin
+from .sirens import Sirens
 from .testing import TestingMixin
 from .doors import DoorsMixin
 from .health import HealthMixin
@@ -154,7 +153,7 @@ from .vacation import VacationMixin
 _LOGGER = logging.getLogger(__package__)
 
 
-class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, HealthMixin, PingMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,
+class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, PingMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,
             CloudMixin, IncidentMixin, PrivacyMixin, TtsMixin, TestingMixin, WhatsAppMixin, DrillMixin,
             CardMixin, HouseholdMixin, VacationMixin, EventsMixin, FrigateMixin, FrigateHealthMixin):
     """Runtime: feeds the engine and executes its commands."""
@@ -168,7 +167,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
         self._saved_alarm: Optional[dict] = None  # the alarm's state in the Store, for start()
         self.google_pin = ""  # Google Home's PIN (secrets.yaml google_assistant.pin_secret; alarm_control_panel.py)
         self.sounds_on = False  # the sirens really sound (Vigie tools › Settings); kept in Vigie's Store
-        self.camera_loud = True  # the camera speakers' alarm sound: loud, else quiet (Settings); in the Store
+        self.sirens = Sirens(hass, cfg, self._log, self._spawn)
         self.house_privacy = True  # each camera private outside its watch_during (the default); off: every camera
         # watches, they keep capturing while someone is home (switch.vigie_privacy); in the Store
         self.private_rooms: set[str] = set()  # cameras Vigie keeps private itself (no shutter): those private now; in the Store
@@ -230,10 +229,6 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
         self._upload_sem = asyncio.Semaphore(UPLOAD_PARALLEL)  # live uploads
         self._backfill_sem = asyncio.Semaphore(BACKFILL_PARALLEL)  # the incident's backfill and report
         self._upload_refresh: Optional[Callable[[], None]] = None  # a panel refresh due (throttled)
-        self._siren_lock = asyncio.Lock()  # sirens on/off/chime never interleave (disarm during a trigger)
-        self._sounding: dict[str, object] = {}  # camera speaker -> its alarm sound's token (sirens.py)
-        self._sound_timers: dict[str, Callable[[], None]] = {}  # speaker -> the end of a timed alarm sound
-        self._sound_played: dict[str, float] = {}  # speaker -> monotonic of its last play (watchdog)
         self._speaker_locks: dict[str, asyncio.Lock] = {}  # one message at a time per speaker
         # Today's Gemini use and Drive uploads (panel); reset at the first call of a new day.
         self.llm_stats: dict = {"day": "", "models": {}, "last_error": None}
@@ -275,10 +270,9 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
         if self._stop_listener is not None:
             self._stop_listener()
             self._stop_listener = None
-        for unsub in [*self._unsubs, *self._timers.values(), *self._sound_timers.values()]:
+        for unsub in [*self._unsubs, *self._timers.values()]:
             unsub()
-        self._sound_timers.clear()
-        self._sounding.clear()  # the sound itself ends with HA (it streams it)
+        self.sirens.stop()
         if self._visitor_timer is not None:
             self._visitor_timer()
             self._visitor_timer = None
@@ -304,7 +298,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
 
     def start(self) -> None:
         hass, cfg = self.hass, self.cfg
-        # pings first: resume() monitors the cameras that answer
+        # pings first: restore_alarm() monitors the cameras that answer
         self._find_hosts()
         self._ping_rooms = {c.ping: room for room, c in cfg.cameras.items() if c.ping}
         for ent, room in self._ping_rooms.items():
@@ -356,7 +350,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
         # the camera speakers' alarm sound: played again if it stops by itself (sirens.py)
         speakers = sorted(set(cfg.sound_speakers()))
         if speakers:
-            self._unsubs.append(async_track_state_change_event(hass, speakers, self._on_speaker))
+            self._unsubs.append(async_track_state_change_event(hass, speakers, self.sirens.on_speaker))
         if cfg.tamper.internet_ping:
             st = hass.states.get(cfg.tamper.internet_ping)
             if st is not None and st.state in ("on", "off"):
@@ -452,7 +446,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
                 # Blinds and lights: a slow cover or light group never delays the checks behind them.
                 self._spawn(self._safe(self._execute, cmd), type(cmd).__name__)
             elif isinstance(cmd, (SirensOn, SirensOff, Chime, GardenSiren)):
-                await self._safe(self._execute, cmd)  # bounded per target (sirens._each); never cut short
+                await self._safe(self._execute, cmd)  # bounded per target (sirens.run_each); never cut short
             elif not isinstance(cmd, (StartTimer, CancelTimer)):
                 await self._safe(self._execute, cmd, timeout=COMMAND_TIMEOUT)
         if self.engine.incident != self._incident_saved:
@@ -574,26 +568,17 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
         elif isinstance(cmd, CancelTimer):
             self._cancel(cmd.name)
         elif isinstance(cmd, Say):
-            await self._log(f"🔊 {cmd.speaker}: \"{cmd.text}\"")  # every 15-30 s: not on the timelines
+            await self._log(f"🔊 {self.cfg.speaker_name(cmd.speaker)}: \"{cmd.text}\"")  # every 15-30 s: not on the timelines
             async with self._speaker_locks.setdefault(cmd.speaker, asyncio.Lock()):
                 await self._say(cmd.speaker, cmd.text, cmd.volume)
         elif isinstance(cmd, Chime):
             await self._log(f"🔔 chime {cmd.siren}",
                             rooms=[s.zone if (s := self.cfg.sirens.get(cmd.siren)) else None])
-            async with self._siren_lock:
-                await self._each("chime", {cmd.siren: self._siren_sound(cmd.siren, "chime")})
+            await self.sirens.chime(cmd.siren)
         elif isinstance(cmd, SirensOff):
-            async with self._siren_lock:
-                await self._sirens_off()
+            await self.sirens.off()
         elif isinstance(cmd, SirensOn):
-            async with self._siren_lock:
-                # The engine is the truth: a disarm handled while this batch waited (its SirensOff already
-                # sent) must not be followed by sirens set to ring for minutes.
-                if not self.engine.sirens_on:
-                    await self._log(f"🚨 sirens ({cmd.group}) not started: no longer wanted", detail=False)
-                    return
-                await self._log(f"🚨 sirens ({cmd.group})", detail=False, rooms=siren_rooms(self.cfg, cmd.group))
-                await self._sirens_on(cmd.group)
+            await self.sirens.on(cmd.group, wanted=lambda: self.engine.sirens_on)
         elif isinstance(cmd, CloseBlinds):
             await self._log("🪟 closing all blinds")
             await self.hass.services.async_call("cover", "close_cover",
@@ -610,8 +595,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
                 self.request_leds(cmd.on)
         elif isinstance(cmd, GardenSiren):
             await self._log(f"🌳 garden alarm sound ({cmd.seconds} s)", detail=False, rooms=[self.cfg.garden.zone])
-            async with self._siren_lock:
-                await self._garden_siren(cmd.seconds)
+            await self.sirens.sound("garden alarm sound", self.cfg.garden.zone, cmd.seconds)
         elif isinstance(cmd, LightOn):
             await self._log(f"💡 turning on {cmd.entity}", rooms=[self._contact_room(cmd.entity)])
             await self.hass.services.async_call("light", "turn_on", target={"entity_id": cmd.entity},
@@ -719,7 +703,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
 
     async def _log_muted(self, cmd: Command) -> None:
         if isinstance(cmd, Say):
-            what = f"\"{cmd.text}\" on {cmd.speaker}"
+            what = f"\"{cmd.text}\" on {self.cfg.speaker_name(cmd.speaker)}"
         elif isinstance(cmd, SirensOn):
             night = ", ".join(z.name for z in self.cfg.zones.values() if z.night == "full")
             what = "the sirens " + (f"for the night ({night})" if cmd.group == FULL_NIGHT else "(all)")

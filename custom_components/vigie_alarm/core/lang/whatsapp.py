@@ -28,7 +28,6 @@ FR: dict[str, str] = {
     "whatsapp.state_arming": "en cours d'armement",
     "whatsapp.state_armed_away": "armée (absence)",
     "whatsapp.state_armed_night": "armée (nuit)",
-    "whatsapp.state_armed_home": "armée (nuit)",  # legacy state name, kept for sessions recorded under it
     "whatsapp.state_armed_vacation": "armée (vacances)",
     "whatsapp.state_pending": "compte à rebours en cours",
     "whatsapp.state_triggered": "DÉCLENCHÉE",
@@ -116,7 +115,6 @@ EN: dict[str, str] = {
     "whatsapp.state_arming": "arming",
     "whatsapp.state_armed_away": "armed (away)",
     "whatsapp.state_armed_night": "armed (night)",
-    "whatsapp.state_armed_home": "armed (night)",  # legacy state name, kept for sessions recorded under it
     "whatsapp.state_armed_vacation": "armed (vacation)",
     "whatsapp.state_pending": "countdown running",
     "whatsapp.state_triggered": "GOING OFF",

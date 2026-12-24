@@ -2,8 +2,7 @@
 
 Vigie keeps a fixed catalogue: every spoken message kind (SPOKEN) and every phone notification kind (NOTIFY).
 A house turns a kind on or off (`enabled`), rewords it, routes it, and sets its level or volume; it never adds
-one (that is an automation on Vigie's events). Every kind can be turned off: a kind marked `locked` would refuse
-`enabled: false`, and none is.
+one (that is an automation on Vigie's events). Every kind can be turned off.
 
 `messages:` {kind: text, or {enabled, text, speakers, volume, before}}: `speakers` are zone keys (or "garden")
 whose speakers say it instead of the default ones; `before` (timed kinds only: something with an end) is when
@@ -14,19 +13,22 @@ default texts (str.format templates, with the kind's placeholders); `targets` re
 kind; `level` replaces the level Vigie gives it.
 
 A text's placeholders are the kind's, checked at parsing (an unknown one is refused). `migrate` turns an older
-configuration into this shape (a plain string stays the text; entry.warnings becomes messages.entry_warning)."""
+document into this shape (a plain string stays the text; entry.warnings becomes messages.entry_warning): parse_config
+takes the current shape only, so a document goes through core/document.py's `current` first."""
 
 from __future__ import annotations
 
 import copy
+import re
 import string
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from .lang import DEFAULT_MESSAGES
+from .tolerance import stricter
 
 __all__ = ["SPOKEN", "NOTIFY", "LEVELS", "SPEAKERS_DEFAULT", "SPOKEN_GROUPS", "NOTIFY_GROUPS", "Spoken", "Timing", "NotifySetting", "NotifyOut", "MessageError",
-           "parse_messages", "parse_notifications", "migrate", "timing_text", "timings_due", "apply_notify", "all_targets",
+           "parse_messages", "parse_notifications", "migrate", "deprecated", "superseded", "timing_text", "timings_due", "apply_notify", "all_targets",
            "SPEAKER_GARDEN"]
 
 LEVELS = ("alarm", "important", "info", "low")
@@ -47,7 +49,6 @@ class SpokenKind:
     where: str  # where it is said by default, in words (the docs)
     help: str
     to: str = "entry"  # the same for the panel: one of SPEAKERS_DEFAULT
-    locked: bool = False  # can't be turned off (none is)
     enabled: bool = True
     placeholders: tuple = ()
     timed: bool = False  # takes `before`
@@ -59,7 +60,6 @@ class NotifyKind:
     key: str
     help: str
     level: str = "info"  # the level it is sent at, unless its notification says one (VARYING: here, the highest)
-    locked: bool = False  # can't be turned off (none is)
     enabled: bool = True
     placeholders: tuple = ()
     timed: bool = False
@@ -201,8 +201,9 @@ NOTIFY_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
                   "whatsapp_visit")),
 )
 
-# A value for each placeholder, to check a text when parsing (numbers where a text may format them as numbers).
-_SAMPLE: dict[str, Any] = {
+# A value for each placeholder, to check a text when parsing and for the samples (Config.sample_messages): numbers where
+# Vigie gives numbers.
+SAMPLE: dict[str, Any] = {
     "label": "Door", "labels": "Door, Window", "zone": "Living room", "zones": "Living room", "who": "Alex",
     "how": "code", "name": "Camera", "seconds": 60, "seconds_left": 30, "minutes_left": 2, "minutes": 5,
     "reason": "Door opened", "description": "a person", "state": "armed_away", "why": "sounds off",
@@ -251,23 +252,38 @@ class NotifyOut:
     targets: tuple = ()
 
 
-def _placeholders(text: str, where: str) -> set[str]:
+def _placeholders(text: str, where: str, formats: bool) -> set[str]:
+    out = set()
     try:
-        return {f.split(".")[0].split("[")[0].split("!")[0].split(":")[0]
-                for _, f, _, _ in string.Formatter().parse(text) if f}
+        for _, name, spec, conversion in string.Formatter().parse(text):
+            if name and ("." in name or "[" in name or (not formats and (spec or conversion))):
+                name = re.split(r"[.[]", name)[0]
+                stricter(MessageError(f"{where}: a placeholder is its name alone, like {{{name}}}"),
+                         f"{where}: a placeholder is its name alone, like {{{name}}}: with more, Vigie's own text is used if it fails")
+            if name:
+                out.add(name)
+    except MessageError:
+        raise
     except ValueError as err:
         raise MessageError(f"{where}: bad braces ({err}; a literal brace is doubled)") from None
+    return out
 
 
-def _check_text(text: str, allowed: tuple, where: str) -> str:
-    """The text, its placeholders among `allowed` (a literal brace is doubled)."""
-    unknown = sorted(_placeholders(text, where) - set(allowed))
-    if unknown:
+def _check_text(text: str, allowed: tuple, where: str, formats: bool = False) -> str:
+    """The text, its placeholders among `allowed` (a literal brace is doubled). `formats`: a notification's title
+    or message may have one ({likelihood:.0%}): one that fails when it is sent leaves Vigie's own text (render); a
+    spoken message, or a `before` text, has nothing to fall back on."""
+    unknown = sorted(_placeholders(text, where, formats) - set(allowed))
+    if unknown == ["label"] and not formats:  # 1.0.0 took {label} in every message, then failed to say it
+        stricter(MessageError(f"{where}: {{label}} isn't available here"),
+                 f"{where}: {{label}} isn't available here, so Vigie says its own text: write it without {{label}}")
+        allowed = (*allowed, "label")
+    elif unknown:
         avail = ", ".join("{" + p + "}" for p in allowed) or "none"
         raise MessageError(f"{where}: unknown placeholder(s) {', '.join('{' + p + '}' for p in unknown)} "
                            f"(available: {avail})")
     try:
-        text.format(**{p: _SAMPLE.get(p, "x") for p in allowed})
+        text.format(**{p: SAMPLE.get(p, "x") for p in allowed})
     except (KeyError, IndexError, ValueError) as err:
         raise MessageError(f"{where}: bad placeholder ({err!r})") from None
     return text
@@ -339,13 +355,15 @@ def parse_messages(raw: Any, lang: str, speakers: set[str]) -> dict[str, Spoken]
     for key, kind in SPOKEN.items():
         where = f"messages.{key}"
         v = raw.get(key)
+        if v is not None and not isinstance(v, (str, dict)):  # 1.0.0 took a number
+            stricter(MessageError(f"{where}: a text, or a mapping of its settings"),
+                     f"{where}: not a text, said as it is written: put it in quotes")
+            v = str(v)
         if isinstance(v, str):
             v = {"text": v}
         v = dict(_mapping(v, where, ("enabled", "text", "speakers", "volume", "before") if kind.timed
                           else ("enabled", "text", "speakers", "volume"))) if v is not None else {}
         enabled = _flag(v["enabled"], f"{where}.enabled") if v.get("enabled") is not None else kind.enabled
-        if not enabled and kind.locked:
-            raise MessageError(f"{where}.enabled: this message can't be turned off")
         text = str(v.get("text") or "").strip() or defaults[key]
         _check_text(text, kind.placeholders, f"{where}.text")
         spk = v.get("speakers")
@@ -366,8 +384,9 @@ def parse_messages(raw: Any, lang: str, speakers: set[str]) -> dict[str, Spoken]
             vol = float(vol)
         before = (_timings(v["before"], f"{where}.before", kind.placeholders) if v.get("before") is not None
                   else tuple(Timing(b) for b in kind.before))
-        for t in before:  # the language's default texts too (entry_warning.60)
-            _check_text(timing_text(lang, key, t, text), kind.placeholders, f"{where}.before")
+        for t in before:  # the language's default texts too (entry_warning.60); the others are checked above
+            if (said := timing_text(lang, key, t, text)) not in (t.text, text):
+                _check_text(said, kind.placeholders, f"{where}.before")
         out[key] = Spoken(key, enabled, text, spk, vol, before)
     return out
 
@@ -387,13 +406,11 @@ def parse_notifications(raw: Any, check_targets: Any) -> dict[str, NotifySetting
         keys = ("enabled", "title", "message", "targets", "level") + (("before",) if kind.timed else ())
         v = dict(_mapping(raw[key], where, keys)) if raw.get(key) is not None else {}
         enabled = _flag(v["enabled"], f"{where}.enabled") if v.get("enabled") is not None else kind.enabled
-        if not enabled and kind.locked:
-            raise MessageError(f"{where}.enabled: this notification can't be turned off")
         title = str(v.get("title") or "").strip()
         message = str(v.get("message") or "").strip()
         for name, text in (("title", title), ("message", message)):
             if text:
-                _check_text(text, kind.placeholders, f"{where}.{name}")
+                _check_text(text, kind.placeholders, f"{where}.{name}", formats=True)
         targets = check_targets(v["targets"], f"{where}.targets") if v.get("targets") is not None else None
         if targets is not None and not targets:
             raise MessageError(f"{where}.targets: at least one (remove the key for notify.targets)")
@@ -413,7 +430,8 @@ class _Fields(dict):
         return "{" + key + "}"
 
 
-def _render(template: str, fields: dict, fallback: str) -> str:
+def render(template: str, fields: dict, fallback: str) -> str:
+    """A text with its values, `fallback` when that fails."""
     try:
         return string.Formatter().vformat(template, (), _Fields(fields))
     except (IndexError, ValueError, TypeError, AttributeError):
@@ -432,8 +450,8 @@ def apply_notify(settings: dict[str, NotifySetting], default_targets: tuple, kin
     out_data = {"level": NOTIFY[kind].level, **data}
     if s.level:
         out_data["level"] = s.level
-    return NotifyOut(_render(s.title, fields, title) if s.title else title,
-                     _render(s.message, fields, message) if s.message else message,
+    return NotifyOut(render(s.title, fields, title) if s.title else title,
+                     render(s.message, fields, message) if s.message else message,
                      out_data, s.targets or default_targets)
 
 
@@ -451,14 +469,16 @@ _OLD_ENTRY_WARNING = {"last60": 60, "last30": 30}
 
 
 def migrate(raw: Any) -> tuple[Any, bool]:
-    """An older configuration in the current shape: (configuration, changed). Its keys' meaning is kept (what
-    changed in the defaults is not: a camera without `privacy` is now private while disarmed, and a camera in a
-    `night: off` zone at night):
+    """An older document in the current shape, its `!secret` references kept: (document, changed). Its keys' meaning is
+    kept (what changed in the defaults is not: a camera without `privacy` is now private while disarmed, and a camera
+    in a `night: off` zone at night). An old key beside the new one only fills in what the new one doesn't say:
     - entry.warnings [{before, message}] -> messages.entry_warning.before [{before, text}] ([] stays none);
     - messages.last60 / last30 (the default warnings' texts) -> messages.entry_warning.before;
+      with a text of its own there, they give their times only;
+    - sounds.alarm.speaker's files at the address of the first releases -> the current one (_migrate_sounds);
     - a camera's privacy: `drive: false` -> `auto: false`; `normal_when: away` -> `watch_during` without night;
       `normal_when` otherwise dropped (in a `night: off` zone, night written in, as it watched then); `privacy:
-      null` or `false` (never private) -> `watch_during` with every situation (_migrate_privacy);
+      null` (never private) -> `watch_during` with every situation (_migrate_privacy);
     - person_check.stuck_reset_after and the zone sensors' stuck_reload: dropped (_drop_stuck)."""
     if not isinstance(raw, dict):
         return raw, False
@@ -466,9 +486,10 @@ def migrate(raw: Any) -> tuple[Any, bool]:
     changed = False
     msgs = out.get("messages")
     entry = out.get("entry")
-    old_texts = {b: str(msgs[k]["text"] if isinstance(msgs[k], dict) else msgs[k]).strip()
-                 for k, b in _OLD_ENTRY_WARNING.items()
-                 if isinstance(msgs, dict) and msgs.get(k) and (not isinstance(msgs[k], dict) or msgs[k].get("text"))}
+    old_texts = {b: text for k, b in _OLD_ENTRY_WARNING.items()
+                 if isinstance(msgs, dict) and msgs.get(k)
+                 and (text := _old_text(msgs[k].get("text") if isinstance(msgs[k], dict) and "!secret" not in msgs[k]
+                                        else msgs[k]))}
     if isinstance(msgs, dict) and any(k in msgs for k in _OLD_ENTRY_WARNING):
         for k in _OLD_ENTRY_WARNING:
             msgs.pop(k, None)
@@ -477,28 +498,123 @@ def migrate(raw: Any) -> tuple[Any, bool]:
         warnings = entry.pop("warnings")
         changed = True
         if warnings is not None:
-            if not isinstance(out.get("messages"), dict):
-                out["messages"] = {}
-            msgs = out["messages"]
             if not isinstance(warnings, list):
                 raise MessageError("entry.warnings: a list of {before: seconds, message: text} ([] for none)")
             before = []
             for i, w in enumerate(warnings):
-                if not isinstance(w, dict) or not str(w.get("message") or "").strip():
+                text = _old_text(w.get("message")) if isinstance(w, dict) else ""
+                if not text:
                     raise MessageError(f"entry.warnings[{i}].message: the text to say")
-                before.append({"before": w.get("before"), "text": str(w["message"]).strip()})
-            # none at all: turned off (the settings editor reads an empty list back as unset)
-            msgs.setdefault("entry_warning", {}).update({"before": before} if before else {"enabled": False})
+                at = w.get("before")
+                before.append({"before": int(at) if isinstance(at, str) and at.strip().isdecimal() else at, "text": text})
+            _fill_entry_warning(out, before)
     elif old_texts:
-        msgs = out.setdefault("messages", {})
-        msgs.setdefault("entry_warning", {})["before"] = [
-            {"before": b, "text": old_texts[b]} if b in old_texts else b for b in (60, 30)]
+        _fill_entry_warning(out, [{"before": b, "text": old_texts[b]} if b in old_texts else b for b in (60, 30)])
         changed = True
     if out.get("messages") == {}:
         out.pop("messages")
+    changed = _migrate_sounds(out) or changed
     changed = _migrate_privacy(out) or changed
     changed = _drop_stuck(out) or changed
     return out, changed
+
+
+_OLD_SOUNDS, _SOUNDS = "/vigie_static/sounds/", "/vigie_alarm_static/sounds/"  # config.py's SOUNDS_URL
+
+
+def _migrate_sounds(raw: dict) -> bool:
+    """The alarm sound files named at their address under the first domain, `vigie`: nothing is served there. In place."""
+    files = _sub(_sub(_sub(raw, "sounds"), "alarm"), "speaker")
+    old = [k for k in ("loud", "quiet") if str(_sub(files, k)).startswith(_OLD_SOUNDS)]
+    for k in old:
+        files[k] = _SOUNDS + files[k].removeprefix(_OLD_SOUNDS)
+    return bool(old)
+
+
+def _sub(d: Any, key: str) -> Any:
+    return d.get(key) if isinstance(d, dict) else None
+
+
+def deprecated(raw: Any) -> list[str]:
+    """A warning for each old key or form of a document that migrate converts: its path, what replaces it, never a value.
+    docs/upgrading.md says how long each is accepted."""
+    out: list[str] = []
+    unused = superseded(raw)
+
+    def old(path: str, new: str) -> None:
+        if path in unused:
+            out.append(f"{path}: an old setting, not used, as {new} beside it says otherwise. The next save in Settings removes it")
+        else:
+            out.append(f"{path}: an old form, replaced by {new}. The next save in Settings writes the new one; a later major "
+                       "version of Vigie will refuse the old one")
+
+    if "warnings" in (_sub(raw, "entry") or {}):
+        old("entry.warnings", "messages.entry_warning")
+    for k in _OLD_ENTRY_WARNING:
+        if k in (_sub(raw, "messages") or {}):
+            old(f"messages.{k}", "messages.entry_warning")
+    files = _sub(_sub(_sub(raw, "sounds"), "alarm"), "speaker")
+    for k in ("loud", "quiet"):
+        if str(_sub(files, k)).startswith(_OLD_SOUNDS):
+            old(f"sounds.alarm.speaker.{k}", f"{_SOUNDS}…")
+    if "stuck_reset_after" in (_sub(raw, "person_check") or {}):
+        out.append("person_check.stuck_reset_after: does nothing any more. The next save in Settings removes it")
+    zones = _sub(raw, "zones")
+    for key, z in (zones.items() if isinstance(zones, dict) else ()):
+        sensors = _sub(z, "sensors")
+        for i, s in enumerate(sensors if isinstance(sensors, list) else ()):
+            if isinstance(s, dict) and "stuck_reload" in s:
+                out.append(f"zones.{key}.sensors[{i}].stuck_reload: does nothing any more. The next save in Settings removes it")
+        cam, where = _sub(z, "camera"), f"zones.{key}.camera.privacy"
+        if not isinstance(cam, dict) or "privacy" not in cam:
+            continue
+        if cam["privacy"] is None:
+            old(where, f"{where}.watch_during with every situation (the camera is never private)")
+        elif isinstance(cam["privacy"], dict):
+            for k, new in (("drive", "auto"), ("normal_when", "watch_during")):
+                if k in cam["privacy"]:
+                    old(f"{where}.{k}", f"{where}.{new}")
+    return out
+
+
+def superseded(raw: Any) -> list[str]:
+    """The paths of the old keys whose value migrate leaves out, all or part of it, as the new key says otherwise."""
+    out = []
+    msgs = _sub(raw, "messages")
+    new = _sub(msgs, "entry_warning")
+    if new and (not isinstance(new, dict) or any(new.get(k) is not None for k in ("text", "before", "!secret"))):
+        out += ["entry.warnings"] if _sub(_sub(raw, "entry"), "warnings") is not None else []
+        out += [f"messages.{k}" for k in _OLD_ENTRY_WARNING if _sub(msgs, k)]
+    zones = _sub(raw, "zones")
+    for key, z in (zones.items() if isinstance(zones, dict) else ()):
+        priv = _sub(_sub(z, "camera"), "privacy")
+        out += [f"zones.{key}.camera.privacy.{old}" for old, k in (("drive", "auto"), ("normal_when", "watch_during"))
+                if _sub(priv, old) is not None and _sub(priv, k) is not None]
+    return out
+
+
+def _old_text(v: Any) -> Any:
+    """A text as it was read ("": none), a `!secret` reference as it is: its value is only known at parsing."""
+    return v if isinstance(v, dict) else str(v or "").strip()
+
+
+def _fill_entry_warning(raw: dict, before: list) -> None:
+    """messages.entry_warning, given the old warnings where it says nothing itself, in place."""
+    msgs = raw.get("messages")
+    if not isinstance(msgs, dict):
+        msgs = raw["messages"] = {}
+    new: Any = msgs.get("entry_warning") or {}
+    if isinstance(new, str) or (isinstance(new, dict) and "!secret" in new):
+        new = dict[str, Any](text=new)
+    if not isinstance(new, dict):
+        raise MessageError("messages.entry_warning: a text, or a mapping of its settings")
+    if new.get("before") is None:
+        if not before:  # none at all: turned off (the settings editor reads an empty list back as unset)
+            if new.get("enabled") is None:
+                new["enabled"] = False
+        else:  # a text of its own is said at every time: the old ones would be said instead
+            new["before"] = [b["before"] if isinstance(b, dict) else b for b in before] if new.get("text") else before
+    msgs["entry_warning"] = new
 
 
 def _drop_stuck(raw: dict) -> bool:
@@ -533,17 +649,17 @@ def _migrate_privacy(raw: dict) -> bool:
         if not isinstance(cam, dict) or "privacy" not in cam:
             continue
         priv = cam["privacy"]
-        if priv is None or priv is False:
+        if priv is None:
             cam["privacy"] = {"watch_during": list(_WATCH_ALL)}
             changed = True
             continue
         if not isinstance(priv, dict) or not ({"drive", "normal_when"} & set(priv)):
             continue
         changed = True
-        if priv.pop("drive", True) is False:
+        if not priv.pop("drive", True) and priv.get("auto") is None:  # empty too: it meant false
             priv["auto"] = False
         when = priv.pop("normal_when", "armed")
-        if "watch_during" not in priv:
+        if priv.get("watch_during") is None:
             if when == "away":
                 priv["watch_during"] = [s for s in _WATCH_ARMED if s != "night"]
             elif z.get("night") in ("off", False):  # it watched at night: kept so (the default leaves night out there)

@@ -110,7 +110,7 @@ async function lvOpen(room, entity) {
     if (types.includes("web_rtc") && window.RTCPeerConnection && !lvFail[room]?.hls) await lvWebrtc(room, L);
     else if (L.hlsOk) await lvHls(room, L);
     else throw new Error("this camera has no live video in Home Assistant");
-  } catch (e) { lvDown(room, L, e?.message || String(e)); }
+  } catch (e) { lvDown(room, L, errText(e)); }
 }
 async function lvWebrtc(room, L) {
   const mine = () => LV[room] === L;

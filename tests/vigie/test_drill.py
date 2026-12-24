@@ -2,16 +2,21 @@
 
 import vigie_core as E  # noqa: E402 - loaded by conftest.py
 
-from test_engine import Clock, RAW2
+from test_engine import WINDOW, Clock, RAW2
 from test_whatsapp import WA, cfg_with
 
 
 def drill(eng):
     eng.id_prefix = "drill_"
     cmds = []
-    for old, new in ((E.DISARMED, E.ARMING), (E.ARMING, E.ARMED_AWAY), (E.ARMED_AWAY, E.TRIGGERED)):
-        cmds += eng.alarm_changed(old, new, {"arm_mode": E.ARMED_AWAY})
+    eng.arm_mode = E.ARMED_AWAY
+    for state in (E.ARMING, E.ARMED_AWAY, E.TRIGGERED):
+        cmds += eng.enter(state)
     return cmds
+
+
+def drill_end(eng):
+    return eng.enter(E.DISARMED)
 
 
 def test_split_drill_is_an_allow_list():
@@ -44,11 +49,34 @@ def test_drill_runs_a_real_away_incident_with_its_own_id():
     run, posts, _ = E.split_drill(eng.timer_fired(E.T_GROUP_START))
     assert posts and posts[0].kind == "start" and posts[0].incident.startswith("drill_")
     # the end: disarmed as after a real alarm, the shutters close again
-    run, posts, held = E.split_drill(eng.alarm_changed(E.TRIGGERED, E.DISARMED, {}))
+    run, posts, held = E.split_drill(drill_end(eng))
     assert eng.state == E.DISARMED and eng.incident is None
     assert posts[0].kind == "disarmed" and not any(isinstance(c, E.Say) for c in run)
     eng.id_prefix = "incident_"
     assert eng._new_id(clk.t).startswith("incident_")
+
+
+def test_drill_runs_no_delay_and_leaves_the_real_alarm_alone():
+    """After a night armed for real, a window open: the rehearsal is an away alarm with nothing bypassed, announces no
+    state of the real alarm and starts none of its delays (the end of one would end the rehearsal)."""
+    clk = Clock()
+    eng = E.Engine(cfg_with(WA, RAW2), clock=clk)
+    eng.arm(E.ARMED_NIGHT, "Alice")
+    eng.disarm("Bob")
+    eng.contact_changed(WINDOW, "off", "on")
+    eng.drain_events()
+    cmds = drill(eng)
+    delays = {E.T_EXIT, E.T_ENTRY, E.T_TRIGGER_END}
+    assert not any(isinstance(c, E.AlarmChanged) or getattr(c, "name", None) in delays for c in cmds)
+    assert eng.arm_mode == E.ARMED_AWAY and eng.bypassed == [] and eng.deadline is None
+    assert eng.drain_events() == [
+        ("arming", {"mode": E.ARMED_AWAY, "by": "Bob", "delay": None, "open": ["Kitchen window"]}),
+        ("armed", {"mode": E.ARMED_AWAY, "by": "Bob", "bypassed": []}),
+        ("triggered", {"reason": None, "zone": None})]
+    cmds = drill_end(eng)
+    assert E.SirensOff() in cmds and not any(isinstance(c, E.AlarmChanged) for c in cmds)
+    assert eng.drain_events() == [("disarmed", {"by": "Bob", "from": E.TRIGGERED})]
+    assert eng.alarm_state()["state"] == E.DISARMED and eng.changed_by == "Bob"
 
 
 def test_drill_notifications_are_marked_when_filtered():

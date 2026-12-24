@@ -1,6 +1,6 @@
 """Typing only: what Vigie's mixins use from each other, declared once for pyright.
 
-The mixins (listeners, journal, sirens, cameras, cloud, privacy, tts, testing) are only ever
+The mixins (listeners, journal, cameras, cloud, privacy, tts, testing) are only ever
 combined in `vigie.Vigie`; this base declares the attributes set in `Vigie.__init__` that a mixin
 uses, and the methods one mixin calls on another. Nothing here exists at runtime. A method only its
 own mixin (or `vigie.py`) calls needs no line here: declaring it would only add a copy of its
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from .core.clients import Drive, VisionClient
     from .core.frigate import FrigateRef
     from .core.whatsapp import Waha
+    from .sirens import Sirens
 
 
 class VigieBase:
@@ -30,7 +31,6 @@ class VigieBase:
     cfg: Config
     engine: Engine
     sounds_on: bool
-    camera_loud: bool
     house_privacy: bool
     private_rooms: set[str]
     _timers: dict[str, Callable[[], None]]
@@ -72,10 +72,7 @@ class VigieBase:
     _upload_sem: asyncio.Semaphore
     _backfill_sem: asyncio.Semaphore
     _upload_refresh: Optional[Callable[[], None]]
-    _siren_lock: asyncio.Lock
-    _sounding: dict[str, object]
-    _sound_timers: dict[str, Callable[[], None]]
-    _sound_played: dict[str, float]
+    sirens: Sirens
     llm_stats: dict
     uploads: dict
     _ping_rooms: dict[str, str]
@@ -116,9 +113,6 @@ class VigieBase:
 
     if TYPE_CHECKING:
         def _cancel(self, name: str) -> None:
-            ...
-
-        async def _alarm(self, service: str) -> None:
             ...
 
         async def alarm_request(self, action: str, mode: Optional[str]=None, by: Optional[str]=None,
@@ -165,13 +159,7 @@ class VigieBase:
         async def summarize(self, incident: str, test: bool=False) -> None:
             ...
 
-        async def _sound_on(self, entity: str, seconds: Optional[float]=None) -> None:
-            ...
-
         def strong_models(self) -> tuple:
-            ...
-
-        def sound_url(self) -> str:
             ...
 
         async def _room_check(self, room: str, paths: list[str], gap: Optional[float], before_alarm: bool,
@@ -210,9 +198,6 @@ class VigieBase:
             ...
 
         def vacation_is_own(self, context: Any) -> bool:
-            ...
-
-        async def _each(self, what: str, jobs: dict[str, Any]) -> None:
             ...
 
         def is_capturing(self, room: str) -> bool:
@@ -280,9 +265,6 @@ class VigieBase:
             ...
 
         async def _execute(self, cmd: Command) -> None:
-            ...
-
-        async def _siren_sound(self, key: str, purpose: str) -> None:
             ...
 
         def _spawn(self, coro: Any, what: str, on_error: Optional[Callable[[], Any]]=None) -> asyncio.Task:

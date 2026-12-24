@@ -18,14 +18,7 @@ const WHY_TEXT = {
   sensor_garden_watch: "LLM skipped: garden watch",
   sensor_alarm_active: "trusted: alarm active",
   sensor_visitor: "visitor mode: recorded, no LLM",
-  // legacy names, still found in older stored events
-  camera_person: "Camera person detection",
-  camera_detect: "Camera detection (trusted: no LLM)",
-  camera_record: "Camera detection (recorded, no LLM)",
-  lock: "Camera detection (LLM skipped: cooldown)",
-  garden_active: "Camera detection (LLM skipped: garden watch)",
-  alarm_trusted: "Camera detection (trusted: alarm active)",
-  visitor: "Camera detection (visitor mode: recorded, no LLM)",
+  // started by Vigie, a door, the camera's own upload or a test
   alarm_check: "Periodic alarm check",
   recording: "Camera's own recording",
   contact: "Door or window (pictures: SD + HD, 2 s apart)",
@@ -74,16 +67,20 @@ function camStatusMeta(ev) {
   return CAM_STATUS[ev.status] || { label: ev.status || "Trace", icon: ic("camera-outline"), cls: "" };
 }
 
+const CONTACT_ICONS = {  // closed, open; by the contact's kind (core/doors.py's contact_kind), as on the dashboard card
+  window: [ic("window-closed-variant"), ic("window-open-variant")], sliding: [ic("door-sliding"), ic("door-sliding-open")],
+  garage: [ic("garage-variant"), ic("garage-open-variant")], door: [ic("door-closed"), ic("door-open")],
+};
 // A door or window event: "Front door opened"; "… & closed" when it closed again within the event (DOOR_MERGE),
 // "+1 other" when other contacts joined it (counted once each, whatever their changes).
 function contactMeta(ev) {
   const cs = ev.contacts || [], c = cs[0] || {};
-  const win = /^fen/i.test(c.label || "");
+  const icons = CONTACT_ICONS[S.contacts.find((x) => x.entity === c.entity)?.kind] || CONTACT_ICONS.door;
   const others = new Set(cs.map((x) => x.entity).filter((e) => e !== c.entity)).size;
   const back = cs.some((x) => x.entity === c.entity && x.state !== c.state);  // the same contact changed back
   const label = `${c.label || "Contact"} ${c.state === "off" ? "closed" : "opened"}${back ? (c.state === "off" ? " & opened" : " & closed") : ""}`
     + (others ? ` +${others} other${others > 1 ? "s" : ""}` : "");
-  return { label, icon: ic(c.state === "off" ? (win ? "window-closed-variant" : "door-closed") : (win ? "window-open-variant" : "door-open")), cls: "info" };
+  return { label, icon: icons[c.state === "off" ? 0 : 1], cls: "info" };
 }
 
 function camStatusPill(ev, small = false) {
@@ -140,7 +137,7 @@ function tlTip(ev) {
   const desc = v?.description ? `<div class="muted">${esc(String(v.description).slice(0, 140))}</div>` : "";
   const chg = v?.changes ? `<div>Changes: ${esc(String(v.changes).slice(0, 120))}</div>` : "";
   const info = camExtraInfo(ev);
-  return `<b><span style="color:var(--st-${evSt(ev)})">▮</span> ${m.icon} ${esc(m.label)}${conf}${ev.burglary ? " · " + ic("magnify") + " burglary signs" : ""}</b>`
+  return `<b><span style="color:var(--st-${esc(evSt(ev))})">▮</span> ${m.icon} ${esc(m.label)}${conf}${ev.burglary ? " · " + ic("magnify") + " burglary signs" : ""}</b>`
     + `<div>${esc(when(ev.t))}</div>`
     + (info ? `<div class="muted">${esc(info)}</div>` : "") + chg + desc;
 }

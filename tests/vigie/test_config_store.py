@@ -49,7 +49,7 @@ summary: {every: 120}
 @pytest.fixture(autouse=True)
 def _custom(enable_custom_integrations, hass: HomeAssistant, tmp_path):
     hass.config.config_dir = str(tmp_path)
-    (tmp_path / "secrets.yaml").write_text('alarm_code: "4321"\n')
+    (tmp_path / "secrets.yaml").write_text('alarm_code: "4321"\nguest_code: "5678"\n')
     yield
 
 
@@ -138,14 +138,20 @@ async def test_edit_live_and_restart(hass: HomeAssistant, hass_storage, hass_ws_
     r = await _ws(client, type="vigie_alarm/config_save", revision=7, changes={"google_assistant": None})
     assert r["success"] and "google_assistant" not in store.doc
 
+    # one that needs a setting: refused without it, saved with it
+    c = await _ws(client, type="vigie_alarm/config_check", changes={"garden": {}})
+    assert not c["success"] and c["error"]["message"] == "garden.zone: missing"
+    c = await _ws(client, type="vigie_alarm/config_check", changes={"garden": {}, "garden.zone": "living"})
+    assert c["success"] and "garden.zone" in c["result"]["changed"], c
+
     # a list of records, as the form sends it: the secret stays a reference, empty keys are left out
     assert r["result"]["values"]["alarm.codes"] == [{"name": "Alice", "code": "!secret alarm_code"}]
     codes = [{"name": "Alice", "code": "!secret alarm_code", "google": None, "visitor": None},
-             {"name": "Guest", "code": "5678", "google": None, "visitor": "true"}]
+             {"name": "Guest", "code": "!secret guest_code", "google": None, "visitor": "true"}]
     r = await _ws(client, type="vigie_alarm/config_save", revision=8, changes={"alarm.codes": codes})
     assert r["success"], r
     assert store.doc["alarm"]["codes"] == [{"name": "Alice", "code": {"!secret": "alarm_code"}},
-                                           {"name": "Guest", "code": "5678", "visitor": True}]
+                                           {"name": "Guest", "code": {"!secret": "guest_code"}, "visitor": True}]
     r = await _ws(client, type="vigie_alarm/config_save", revision=9, changes={"alarm.codes": codes[1:]})
     assert not r["success"] and "resident" in r["error"]["message"]  # no resident's code left: refused
 
@@ -190,6 +196,31 @@ async def test_a_refused_configuration_keeps_the_editor(hass: HomeAssistant, has
     assert store.doc["entry"]["zone"] == "living"
     r = await _ws(client, type="vigie_alarm/setup")  # the Setup tab shows what it will start with
     assert r["success"] and r["result"]["saved"] == 2 and r["result"]["zones"][0]["key"] == "living"
+
+
+async def test_without_vigie_each_command_says_the_alarm_is_off(hass: HomeAssistant, hass_storage, hass_ws_client):
+    """Vigie not running: `not_running` with its words, never Home Assistant's "Unknown error"; the settings still work."""
+    await _start(hass, hass_storage, VIGIE_YAML.replace("main: true", "main: false"))
+    assert "vigie_alarm" not in hass.data
+    client = await hass_ws_client(hass)
+    from custom_components.vigie_alarm import panel
+    settings = {"config", "config_check", "config_save", "setup"}
+    fields = {"capture_images": {"room": "living", "at": 1}, "camera_health": {"since": 0, "until": 60, "step": 60},
+              "image": {"room": "living"}, "frigate_still": {"room": "living", "t": 1},
+              "frigate_vod": {"room": "living", "start": 1, "end": 2}, "set_flag": {"flag": "sounds", "on": True},
+              "set_quiet": {"mode": "silent"}}
+    commands = {c.removeprefix("vigie_alarm/") for c in hass.data["websocket_api"] if c.startswith("vigie_alarm/")}
+    assert len(commands - settings) == 11
+    for c in commands - settings:
+        r = await _ws(client, type=f"vigie_alarm/{c}", **fields.get(c, {}))
+        assert not r["success"] and r["error"] == {"code": "not_running", "message": panel.NOT_RUNNING}, c
+    assert "the alarm is off" in panel.NOT_RUNNING
+    r = await _ws(client, type="vigie_alarm/config")
+    assert r["success"] and not r["result"]["running"]
+    r = await _ws(client, type="vigie_alarm/config_check", yaml=VIGIE_YAML)
+    assert r["success"]
+    r = await _ws(client, type="vigie_alarm/config_save", revision=1, yaml=VIGIE_YAML)
+    assert r["success"]
 
 
 async def test_a_first_start_takes_its_configuration_from_the_editor(hass: HomeAssistant, hass_storage, hass_ws_client):
@@ -344,6 +375,315 @@ async def test_a_save_never_reports_what_it_did_not_write(hass: HomeAssistant, h
     res = await save(VIGIE_YAML.replace("every: 120", "every: 120, evry: 90"))
     assert not res["success"] and "evry" in res["error"]["message"] and store.revision == 1
     res = await save(VIGIE_YAML.replace("{targets: [notify.mobile_app_phone]}", "[notify.other]"))
-    assert res["success"] and store.revision == 2 and store.doc["notify"] == ["notify.other"]
+    assert res["success"] and store.revision == 2 and store.doc["notify"] == {"targets": ["notify.other"]}
     res = await save(VIGIE_YAML.replace("{targets: [notify.mobile_app_phone]}", "[notify.other]"))
     assert res["success"] and res["result"]["changed"] == [] and store.revision == 2  # really nothing to save
+
+
+async def test_a_stored_short_form_is_shown_as_fields(hass: HomeAssistant, hass_storage, hass_ws_client):
+    await _start(hass, hass_storage, VIGIE_YAML.replace("{targets: [notify.mobile_app_phone]}", "[notify.mobile_app_phone]")
+                 .replace("    night: false\n", "    night: false\n    camera: {image: camera.a, capture: false, frigate: true}\n"))
+    assert "vigie_alarm" in hass.data
+    res = (await _ws(await hass_ws_client(hass), type="vigie_alarm/config"))["result"]
+    assert res["values"]["notify.targets"] == ["notify.mobile_app_phone"]
+    assert res["values"]["zones"]["living"]["camera"]["frigate"] == {}  # the zones' form, not a YAML box
+    assert "    - notify.mobile_app_phone\n" in res["yaml"] and res["status"]["pending_restart"] == []
+
+
+# The same house, in an older shape and in the current one.
+OLD_YAML = VIGIE_YAML.replace("entry: {zone: living}", """entry:
+  zone: living
+  warnings: [{before: 50, message: Old words.}]""").replace("    night: false\n", "    night: false\n    camera: "
+    "{image: camera.a, capture: false, privacy: {switch: switch.a_privacy, drive: false, normal_when: away}}\n").replace(
+    "summary:", "  yard:\n    camera: {image: camera.b, capture: false, privacy: null}\nperson_check: {stuck_reset_after: 60}\nsummary:")
+CURRENT_YAML = VIGIE_YAML.replace("    night: false\n", "    night: false\n    camera: {image: camera.a, capture: false, "
+    "privacy: {switch: switch.a_privacy, auto: false, watch_during: [away, vacation, visit, triggered]}}\n").replace(
+    "summary:", "  yard:\n    camera: {image: camera.b, capture: false, privacy: {watch_during: "
+    "[disarmed, night, away, vacation, visit, triggered]}}\n"
+    "messages: {entry_warning: {before: [{before: 50, text: Old words.}]}}\nsummary:")
+
+
+async def test_a_store_in_an_older_shape_starts_and_is_saved_in_the_current_one(hass: HomeAssistant, hass_storage, hass_ws_client):
+    await _start(hass, hass_storage, OLD_YAML)
+    vigie, store = hass.data["vigie_alarm"], hass.data["vigie_alarm_config"]
+    assert vigie.cfg == await store.async_parse(document.load(CURRENT_YAML))
+    assert store.doc == document.load(CURRENT_YAML)
+    client = await hass_ws_client(hass)
+    res = (await _ws(client, type="vigie_alarm/config"))["result"]
+    assert res["status"]["pending_restart"] == [] and res["values"]["messages"]["entry_warning"]["before"]
+    # nothing else to change: a save writes the current shape all the same, once
+    assert res["status"]["outdated"] and len(res["status"]["warnings"]) == 5
+    r = await _ws(client, type="vigie_alarm/config_save", revision=1, changes={})
+    assert r["success"] and r["result"]["changed"] == [] and store.revision == 2, r
+    assert not r["result"]["status"]["outdated"] and r["result"]["status"]["warnings"] == []
+    assert hass_storage["vigie_alarm.config"]["data"]["doc"] == document.load(CURRENT_YAML)
+    assert "old forms replaced" in str(vigie.sessions.system_events)
+    # an older export pasted in the YAML tab: the same configuration, nothing to save
+    r = await _ws(client, type="vigie_alarm/config_save", revision=2, yaml=OLD_YAML)
+    assert r["success"] and r["result"]["changed"] == [] and store.revision == 2, r
+    # with a change: checked and saved in the current shape
+    text = OLD_YAML.replace("every: 120", "every: 90")
+    r = await _ws(client, type="vigie_alarm/config_check", yaml=text)
+    assert r["success"] and r["result"]["changed"] == ["summary.every"], r
+    r = await _ws(client, type="vigie_alarm/config_save", revision=2, yaml=text)
+    assert r["success"] and r["result"]["changed"] == ["summary.every"], r
+    saved = hass_storage["vigie_alarm.config"]["data"]
+    assert saved["doc"] == document.load(CURRENT_YAML.replace("every: 120", "every: 90"))
+    assert saved["history"][0]["doc"] == document.load(CURRENT_YAML)
+
+
+async def test_an_old_key_a_new_one_replaces_is_logged_without_its_value(hass: HomeAssistant, hass_storage, caplog):
+    await _start(hass, hass_storage, OLD_YAML + "messages: {entry_warning: New words.}\n")
+    assert hass.data["vigie_alarm"].cfg.messages["entry_warning"].text == "New words."
+    log = _logged(caplog)
+    assert "configuration: entry.warnings: an old setting, not used, as messages.entry_warning beside it says otherwise" in log
+    assert "configuration: zones.yard.camera.privacy: an old form" in log and "Old words" not in log
+
+
+async def test_a_failure_to_list_the_old_forms_never_stops_the_start(hass: HomeAssistant, hass_storage, monkeypatch, caplog):
+    from custom_components.vigie_alarm import config_store
+
+    monkeypatch.setattr(config_store, "deprecated", lambda doc: 1 / 0)
+    await _start(hass, hass_storage, OLD_YAML)
+    assert await _disarms_with(hass, "4321") and "couldn't be listed" in _logged(caplog)
+
+
+async def test_going_back_to_a_version_in_an_older_shape(hass: HomeAssistant, hass_storage, hass_ws_client):
+    bad = document.load(VIGIE_YAML.replace("entry: {zone: living}", "entry: {zone: living, warnings: 3}"))
+    hass_storage["vigie_alarm.config"] = {"version": 1, "minor_version": 1, "key": "vigie_alarm.config", "data": {
+        "doc": document.load(VIGIE_YAML), "revision": 3, "saved_at": 3.0, "source": "panel", "history": [
+            {"revision": 2, "saved_at": 2.0, "source": "panel", "doc": document.load(OLD_YAML)},
+            {"revision": 1, "saved_at": 1.0, "source": "panel", "doc": bad}]}}
+    await _start(hass, hass_storage, None)
+    assert "vigie_alarm" in hass.data  # whatever an old version holds
+    store = hass.data["vigie_alarm_config"]
+    assert store.version(2) == document.load(CURRENT_YAML) and store.version(1) == bad
+    client = await hass_ws_client(hass)
+    r = await _ws(client, type="vigie_alarm/config_save", revision=3, restore=1)
+    assert not r["success"] and r["error"]["code"] == "invalid" and "entry.warnings: a list" in r["error"]["message"]
+    r = await _ws(client, type="vigie_alarm/config_save", revision=3, restore=2)
+    assert r["success"] and store.revision == 4, r
+    assert hass_storage["vigie_alarm.config"]["data"]["doc"] == document.load(CURRENT_YAML)
+
+
+async def test_an_older_shape_that_cant_be_converted_is_refused_and_editable(hass: HomeAssistant, hass_storage, hass_ws_client):
+    for key, extra, why in (("warnings: [{before: 30}]", "", "entry.warnings[0].message: the text to say"),
+                            ("warnings: [{before: 30, message: a}]", "messages: {entry_warning: 3}\n",
+                             "messages.entry_warning: a text")):
+        text = VIGIE_YAML.replace("entry: {zone: living}", f"entry: {{zone: living, {key}}}") + extra
+        hass_storage["vigie_alarm.config"] = {"version": 1, "minor_version": 1, "key": "vigie_alarm.config", "data": {
+            "doc": document.load(text), "revision": 7, "saved_at": 1.0, "source": "panel",
+            "history": [{"revision": 6, "saved_at": 0.5, "source": "panel", "doc": document.load(VIGIE_YAML)}]}}
+        entry = await _start(hass, hass_storage, None)
+        assert "vigie_alarm" not in hass.data
+        store = hass.data["vigie_alarm_config"]
+        assert why in store.startup_error
+        client = await hass_ws_client(hass)
+        r = await _ws(client, type="vigie_alarm/config")
+        assert r["success"] and why in r["result"]["status"]["startup_error"]
+        assert document.load(r["result"]["yaml"]) == document.load(text)  # as saved, to fix
+        assert r["result"]["status"]["revision"] == 7 and len(r["result"]["status"]["history"]) == 1
+        r = await _ws(client, type="vigie_alarm/config_save", revision=7, changes={"summary.every": 90})
+        assert not r["success"] and why in r["error"]["message"]
+        r = await _ws(client, type="vigie_alarm/config_save", revision=7, yaml=VIGIE_YAML)
+        assert r["success"] and [h["revision"] for h in r["result"]["status"]["history"]] == [7, 6], r
+        await hass.config_entries.async_remove(entry.entry_id)
+
+
+def _logged(caplog) -> str:
+    """The log, without Home Assistant's own debug lines (they hold every websocket message received)."""
+    return "\n".join(r.getMessage() for r in caplog.records if r.levelno > 10 or "vigie" in r.name)
+
+
+async def test_a_secret_typed_as_a_value_is_neither_saved_nor_said(hass: HomeAssistant, hass_storage, hass_ws_client,
+                                                                   caplog):
+    await _start(hass, hass_storage)
+    client = await hass_ws_client(hass)
+    store = hass.data["vigie_alarm_config"]
+    openai = "openai: {strong: [m], api_key: sk-typed-1}\n"
+    alice = {"name": "Alice", "code": "!secret alarm_code"}
+    for edit, where in (
+            ({"changes": {"openai": {}, "openai.strong": ["m"], "openai.api_key": "sk-typed-1"}}, "openai.api_key"),
+            ({"changes": {"alarm.codes": [alice, {"name": "Bob", "code": "864209"}]}}, "alarm.codes[1].code"),
+            ({"yaml": VIGIE_YAML + openai}, "openai.api_key"),
+            ({"yaml": VIGIE_YAML.replace("!secret alarm_code", '"864209"')}, "alarm.codes[0].code"),
+            ({"yaml": VIGIE_YAML + openai.replace(": sk", ":sk")}, "openai: unknown key(s) api_key:…"),  # one long key
+            ({"yaml": VIGIE_YAML.replace(": !secret alarm_code", ':"864209"')}, "alarm.codes[0]: unknown key(s) code:…"),
+            ({"yaml": VIGIE_YAML + openai.replace("1}", "1")}, ""),  # bad YAML: the line isn't quoted
+            ({"yaml": VIGIE_YAML + openai.replace("sk", "!secret sk")}, "")):
+        check = await _ws(client, type="vigie_alarm/config_check", **edit)
+        save = await _ws(client, type="vigie_alarm/config_save", revision=1, **edit)
+        assert not check["success"] and not save["success"] and check["error"] == save["error"], edit
+        msg = save["error"]["message"]
+        assert msg.startswith(where if " " in where else f"{where}: a secret" if where else "the YAML: not valid YAML"), msg
+        assert "sk-typed-1" not in msg and "864209" not in msg
+    log = _logged(caplog)
+    assert store.revision == 1 and "sk-typed-1" not in log and "864209" not in log
+
+
+async def test_a_secret_already_saved_as_a_value_starts_and_never_leaves_the_store(
+        hass: HomeAssistant, hass_storage, hass_ws_client, caplog, tmp_path):
+    messages = []
+    hass.services.async_register("shell_command", "snapshot", lambda call: messages.append(call.data["message"]))
+    await _start(hass, hass_storage, VIGIE_YAML.replace("!secret alarm_code", '"864209"')
+                 + "openai: {strong: [m], api_key: sk-old-1}\npanel: {on_save: shell_command.snapshot}\n")
+    vigie, store = hass.data["vigie_alarm"], hass.data["vigie_alarm_config"]  # started: the alarm runs
+    assert vigie.cfg.alarm.codes[0].code == "864209"
+    client = await hass_ws_client(hass)
+
+    async def save(**edit):
+        r = await _ws(client, type="vigie_alarm/config_save", revision=store.revision, **edit)
+        await hass.async_block_till_done()
+        return r
+
+    # another setting, from the form or the YAML; the codes in another order
+    assert (await save(changes={"summary.every": 90}))["success"]
+    text = (await _ws(client, type="vigie_alarm/config"))["result"]["yaml"]
+    assert (await save(yaml=text.replace("every: 90", "every: 60")))["success"]
+    bob = {"name": "Bob", "code": "!secret guest_code"}
+    assert (await save(changes={"alarm.codes": [bob, {"name": "Alice", "code": "864209"}]}))["success"]
+    assert (await _ws(client, type="vigie_alarm/config_check", changes={"openai.api_key": "sk-new-1"}))["success"] is False
+
+    # removed with its section, back, then replaced by a reference
+    assert (await save(changes={"openai": None}))["success"]
+    r = await save(restore=store.revision - 1)  # it would be written again
+    assert not r["success"] and r["error"]["message"].startswith("openai.api_key: a secret")
+    with (tmp_path / "secrets.yaml").open("a") as f:
+        f.write("openai_key: sk-old-1\n")  # read at the save, without a restart
+    assert (await save(changes={"openai": {}, "openai.strong": ["m"], "openai.api_key": "!secret openai_key"}))["success"]
+    assert (await save(changes={"alarm.codes": [bob, {"name": "Alice", "code": "!secret alarm_code"}]}))["success"]
+    assert not document.new_literal({}, store.doc)
+
+    assert len(messages) == 6 and "summary.every 120 → 90" in messages[0] and "openai.api_key" in messages[3]
+    said = str(messages) + str(vigie.sessions.system_events) + _logged(caplog)
+    assert "summary.every 120 → 90" in str(vigie.sessions.system_events)
+    assert "sk-old-1" not in said and "864209" not in said
+
+
+# --------------------------------------------------------------------------- a configuration of an older release
+
+# As 2.0.0 took it: a code without quotes in secrets.yaml (4321 typed, 4321 read), a garden turned on without its zone.
+LAX_YAML = VIGIE_YAML + "garden: {}\n"
+
+
+async def _disarms_with(hass, code) -> bool:
+    from homeassistant.exceptions import HomeAssistantError
+    await hass.services.async_call("alarm_control_panel", "alarm_arm_away", {"entity_id": "alarm_control_panel.vigie"}, blocking=True)
+    assert hass.states.get("alarm_control_panel.vigie").state in ("arming", "armed_away")
+    try:
+        await hass.services.async_call("alarm_control_panel", "alarm_disarm", {"entity_id": "alarm_control_panel.vigie", "code": code}, blocking=True)
+    except HomeAssistantError:
+        return False
+    return hass.states.get("alarm_control_panel.vigie").state == "disarmed"
+
+
+def _note(hass) -> str:
+    """The notification that lists the warnings ("": none)."""
+    from homeassistant.components import persistent_notification
+    note = hass.data.get(persistent_notification.DOMAIN, {}).get("vigie_alarm_config_warnings")
+    return note["message"] if note else ""
+
+
+async def test_the_warnings_notification_shows_then_goes_once_fixed(hass: HomeAssistant, hass_storage, hass_ws_client, tmp_path):
+    (tmp_path / "secrets.yaml").write_text('alarm_code: "4321"\ngoogle_alarm_pin: 8642\n')
+    google = "google_assistant: {}\n"
+    await _start(hass, hass_storage, LAX_YAML + google + "person_check: {stuck_reset_after: 60}\n")
+    lines = [ln[2:].split(":")[0].split(" ")[0] for ln in _note(hass).splitlines() if ln.startswith("- ")]
+    assert lines == ["person_check.stuck_reset_after", "garden", "google_alarm_pin"] and "8642" not in _note(hass)
+    client = await hass_ws_client(hass)
+    r = await _ws(client, type="vigie_alarm/config_save", revision=1, changes={})  # the old forms alone: garden stays wrong
+    assert not r["success"] and r["error"]["message"] == "garden.zone: missing" and "garden" in _note(hass)
+    r = await _ws(client, type="vigie_alarm/config_save", revision=1, changes={"garden": None})
+    assert r["success"] and "garden" not in _note(hass) and "google_alarm_pin" in _note(hass)  # the PIN: read at the start
+
+
+async def test_a_start_without_warnings_removes_the_notification(hass: HomeAssistant, hass_storage, tmp_path):
+    (tmp_path / "secrets.yaml").write_text('alarm_code: "4321"\ngoogle_alarm_pin: 8642\n')
+    entry = await _start(hass, hass_storage, VIGIE_YAML + "google_assistant: {}\n")
+    assert "google_alarm_pin" in _note(hass)
+    (tmp_path / "secrets.yaml").write_text('alarm_code: "4321"\ngoogle_alarm_pin: "8642"\n')
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert "vigie_alarm" in hass.data and _note(hass) == "" and hass.data["vigie_alarm_config"].status()["warnings"] == []
+
+
+async def test_a_notification_that_fails_never_stops_the_start(hass: HomeAssistant, hass_storage, monkeypatch, caplog):
+    from custom_components.vigie_alarm import config_store
+
+    monkeypatch.setattr(config_store.persistent_notification, "async_create", lambda *a, **k: 1 / 0)
+    await _start(hass, hass_storage, LAX_YAML)
+    assert await _disarms_with(hass, "4321") and "couldn't be shown" in _logged(caplog)
+
+
+async def test_what_2_0_0_accepted_starts_and_only_a_save_refuses_it(hass: HomeAssistant, hass_storage, hass_ws_client, tmp_path, caplog):
+    (tmp_path / "secrets.yaml").write_text("alarm_code: 4321\n")
+    await _start(hass, hass_storage, LAX_YAML)
+    assert await _disarms_with(hass, "4321")
+    log = _logged(caplog)
+    assert log.count("vigie_alarm: configuration: alarm.codes[0].code: the code is not in quotes") == 1 and "4321" not in log
+    assert "vigie_alarm: configuration: garden: there but empty" in log
+    client = await hass_ws_client(hass)
+    res = (await _ws(client, type="vigie_alarm/config"))["result"]
+    assert [w.split(":")[0] for w in res["status"]["warnings"]] == ["alarm.codes[0].code", "garden"] and "4321" not in str(res)
+    assert await hass.data["vigie_alarm_config"].async_saved_config()  # the Overview tab shows it too
+
+    async def save(**edit):
+        return await _ws(client, type="vigie_alarm/config_save", revision=1, **edit)
+
+    # an unrelated change: refused, with the setting and what to do, each in turn
+    r = await save(changes={"summary.every": 90})
+    assert not r["success"] and r["error"]["message"].startswith("alarm.codes[0].code: put the code in quotes")
+    (tmp_path / "secrets.yaml").write_text('alarm_code: "8642"\n')
+    r = await save(changes={"summary.every": 90})
+    assert not r["success"] and r["error"]["message"] == "garden.zone: missing"
+    (tmp_path / "secrets.yaml").write_text("alarm_code: 8642\n")
+    r = await save(changes={"garden": None})  # one problem at a time isn't enough
+    assert not r["success"] and "quotes" in r["error"]["message"]
+    (tmp_path / "secrets.yaml").write_text('alarm_code: "8642"\n')
+    r = await save(changes={"summary.every": 90, "garden": None})
+    assert r["success"] and r["result"]["status"]["warnings"] == [], r
+    assert r["result"]["status"]["pending_restart"] == ["alarm.codes", "garden"]  # it still runs with the code it read
+
+
+async def test_a_google_pin_without_quotes_works_with_a_warning(hass: HomeAssistant, hass_storage, hass_ws_client, tmp_path, caplog):
+    (tmp_path / "secrets.yaml").write_text('alarm_code: "4321"\ngoogle_alarm_pin: 8642\n')
+    text = VIGIE_YAML.replace("codes: [", "codes: [{name: Google, google: true}, ") + "google_assistant: {}\n"
+    await _start(hass, hass_storage, text)
+    assert hass.data["vigie_alarm"].google_pin == "8642"
+    client = await hass_ws_client(hass)
+    r = await _ws(client, type="vigie_alarm/config_save", revision=1, changes={"summary.every": 90})
+    assert r["success"]  # not the configuration's: a save isn't held back, and doesn't clear it
+    [warning] = r["result"]["status"]["warnings"]
+    assert warning.startswith("google_alarm_pin") and warning in _logged(caplog) and "8642" not in warning + _logged(caplog)
+
+
+@pytest.mark.parametrize("key", ["entrée", "2"])
+async def test_a_zone_key_2_0_0_accepted_keeps_the_alarm_and_its_camera(hass: HomeAssistant, hass_storage, hass_ws_client, key):
+    text = VIGIE_YAML.replace("summary:", f"  {key}:\n    camera: {{image: camera.a, capture: false}}\n"
+                              "    contacts: [{entity: binary_sensor.window, name: Window}]\nsummary:")
+    await _start(hass, hass_storage, text)
+    vigie = hass.data["vigie_alarm"]
+    assert await _disarms_with(hass, "4321")
+    assert (await _ws(await hass_ws_client(hass), type="vigie_alarm/state"))["success"]
+    # its privacy is Vigie's own state, whatever Home Assistant makes of the switch's id
+    assert vigie.private_rooms == {key} and vigie.cfg.privacy[0].logical
+
+
+@pytest.mark.parametrize("release, store", [("1.0.0", "vigie"), ("2.0.0", "vigie"), ("2.0.0", "vigie_alarm"), ("2.0.0-cameras", "vigie_alarm")])  # 1.1.1's settings: 2.0.0's
+async def test_the_store_of_each_release_starts_with_a_working_alarm(hass: HomeAssistant, hass_storage, tmp_path, release, store):
+    """tests/vigie/releases: every form a release accepted, all at once, as its own Store under the domain it had."""
+    (tmp_path / "secrets.yaml").write_text('unquoted_code: 012345\ngoogle_alarm_pin: "8642"\n')  # YAML reads 5349
+    doc = document.load((Path(__file__).parent / "releases" / f"{release}.yaml").read_text())
+    for zone in doc["zones"].values():
+        if "camera" in zone:
+            zone["camera"]["capture"] = False  # it never ends: the test would wait for it
+    hass_storage[f"{store}.config"] = {"version": 1, "minor_version": 1, "key": f"{store}.config", "data": {
+        "doc": doc, "revision": 4, "saved_at": 1.0, "source": "panel",
+        "history": [{"revision": 3, "saved_at": 0.5, "source": "panel", "doc": doc}]}}
+    hass_storage[f"{store}.journal"] = {"version": 1, "minor_version": 1, "key": f"{store}.journal", "data": {
+        "sessions": [], "system_events": [{"kind": "action", "msg": "kept"}]}}
+    await _start(hass, hass_storage, None)
+    assert "vigie_alarm" in hass.data and "vigie.config" not in hass_storage
+    assert not await _disarms_with(hass, "012345") and await _disarms_with(hass, "5349")  # the warning says so
+    assert "alarm.codes[0].code: the code is not in quotes" in _note(hass)
+    assert "kept" in str(hass.data["vigie_alarm"].sessions.system_events)

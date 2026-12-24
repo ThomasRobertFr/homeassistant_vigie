@@ -9,14 +9,27 @@ no new request: the event takes those images instead (`door_mode`)."""
 
 from __future__ import annotations
 
+import unicodedata
 from typing import Iterable, Mapping, Optional
 
-__all__ = ["DOOR_SHOTS", "DOOR_SPACING", "DOOR_MERGE", "DOOR_BORROW_GRACE", "contact_camera", "door_joins", "door_mode",
+from .lang import CATALOGUE
+
+__all__ = ["contact_kind", "DOOR_SHOTS", "DOOR_SPACING", "DOOR_MERGE", "DOOR_BORROW_GRACE", "contact_camera", "door_joins", "door_mode",
            "door_slot"]
 
 DOOR_SHOTS = ("direct", "hd", "direct", "hd", "direct")  # ~9 s: SD at once, HD frames between
 DOOR_SPACING = 2.0  # s between two pictures' starts
 DOOR_MERGE = 30.0  # s: another contact of the same camera joins the event (its burst covers it)
+
+
+def contact_kind(name: str) -> str:
+    """window, sliding, garage or door: the panel's icon of a contact, from its name in the configuration in any of
+    Vigie's languages (contacts often all report the `door` device class)."""
+    plain = "".join(c for c in unicodedata.normalize("NFD", name.lower()) if not unicodedata.combining(c))
+    for kind in ("window", "sliding", "garage"):
+        if any(word in plain for texts in CATALOGUE.values() for word in texts[f"entities.contact_{kind}"].split("|")):
+            return kind
+    return "door"
 
 
 def contact_camera(entity: str, rooms: Mapping[str, str], area: Optional[str],

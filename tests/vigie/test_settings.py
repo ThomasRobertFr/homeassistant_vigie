@@ -2,6 +2,8 @@
 (core/document.py), and the settings applied at once (core/settings.py)."""
 
 import copy
+import json
+import re
 from dataclasses import fields
 from pathlib import Path
 
@@ -36,13 +38,13 @@ def test_the_layout_has_every_section_the_parser_reads():
     ("garden", C.Garden, {"warning_volume"}), ("tamper", C.Tamper, set()), ("lights", C.Lights, set()),
     ("person_check", C.PersonCheck, set()), ("prompts", C.Prompts, set()), ("drive", C.Drive, set()),
     ("summary", C.SummaryCfg, set()), ("whatsapp", C.WhatsApp, set()), ("panel", C.Panel, set()),
+    ("retention", C.Retention, set()),
 ])
 def test_a_dataclass_section_has_the_keys_its_parser_accepts(section, cls, extra):
     assert {c.key for c in node_at(section).children} == set(C._spec(cls)) | extra
 
 
 def test_the_hand_declared_sections_match_their_parsers():
-    assert {c.key for c in node_at("retention").children} == {f.name for f in fields(E.Retention)}
     assert {c.key for c in node_at("alarm.exit").children} == set(C.EXIT_KEYS)
     assert {c.key for c in node_at("sounds").children} == {"alarm", "chime"}
     for path, readers in (("sounds.alarm.zigbee", C._ZIGBEE_ALARM), ("sounds.alarm.speaker", C._SPEAKER_SOUND),
@@ -146,6 +148,31 @@ def test_bad_yaml_is_a_config_error():
         D.load("a: [")
 
 
+def test_a_key_written_twice_is_refused():
+    with pytest.raises(E.ConfigError, match=r"^entry: written twice in the same section \(lines 2 and 4\)$"):
+        D.load("alarm:\n  entry: 60\n  codes: []\n  entry: 5\n")
+    with pytest.raises(E.ConfigError, match="^hall: written twice"):
+        D.load("zones: {hall: {name: a}, hall: {name: b}}")
+    with pytest.raises(E.ConfigError) as err:
+        D.load('codes: [{name: A, code: "1234", code: "5678"}]')
+    assert "1234" not in str(err.value) and "5678" not in str(err.value)
+
+
+def test_a_merged_key_may_be_written_again():
+    text = """
+a: &a {kind: motion, check: true}
+b: &b
+  <<: *a
+  check: trust
+c: {<<: *b, kind: person, code: !secret k}
+d: {<<: [*a, *b], check: record}
+"""
+    doc = D.load(text)
+    assert doc["b"] == {"kind": "motion", "check": "trust"}
+    assert doc["c"] == {"kind": "person", "check": "trust", "code": {"!secret": "k"}}
+    assert doc["d"] == {"kind": "motion", "check": "record"}
+
+
 def test_with_changes_sets_and_removes():
     doc = {"summary": {"every": 120}, "garden": {"zone": "garden"}}
     out = D.with_changes(doc, {"summary.every": 90, "alarm.exit.away": 60})
@@ -198,6 +225,42 @@ def test_form_values_round_trip():
     assert D.from_form(api, "!secret k") == {"!secret": "k"}
     assert D.from_form(node_at("alarm.entry"), "90") == 90
     assert D.from_form(node_at("alarm.entry"), "") is None
+
+
+def test_the_secret_settings():
+    def walk(nodes):
+        for n in nodes:
+            yield n
+            yield from walk((*n.children, *((n.item,) if n.item else ())))
+    every = list(walk(SCHEMA))
+    secret = {n.path for n in every if n.info.get("secret")}
+    assert secret == {"alarm.codes[].code", "gemini.api_key", "openai.api_key", "whatsapp.api_key", "whatsapp.webhook_id",
+                      "whatsapp.hmac_key"}
+    # a new setting that looks like one: secret=True on its reader
+    like = re.compile(r"(^|_)(code|key|password|token|webhook|hmac)(_|$)")
+    assert {n.path for n in every if like.search(n.key)} == secret
+
+
+def test_a_new_secret_written_as_a_value_is_found_whatever_the_shape():
+    ref = {"!secret": "k"}
+    codes = [{"name": "A", "code": ref}, {"name": "B", "code": "864209"}]
+    assert D.new_literal({}, {"alarm": {"codes": codes}, "openai": {"strong": ["m"]}}) == "alarm.codes[1].code"
+    assert D.new_literal({"alarm": {"codes": codes}}, {"alarm": {"codes": codes[::-1]}}) is None
+    assert D.new_literal({"alarm": {"codes": codes}}, {"gemini": {"api_key": "864209"}}) == "gemini.api_key"
+    for v in (12, ["k"], "!secret two words", {"!secret": 5}):  # str() of any would be the key
+        assert D.new_literal({}, {"whatsapp": {"hmac_key": v}}) == "whatsapp.hmac_key"
+    for v in (None, "", ref):
+        assert D.new_literal({}, {"openai": {"api_key": v}}) is None
+    for doc in ({}, {"alarm": None}, {"alarm": {"codes": "x"}}, {"alarm": {"codes": ["x", None]}}, {"zones": {"a": None}}):
+        assert D.new_literal(doc, doc) is None
+
+
+def test_a_yaml_error_says_where_never_the_text():
+    for text in ('a: 1\nb: "sk-typed-1\n', "a: 1\nb: [sk-typed-1\n", "a: 1\nb: *sk-typed-1\n", "a: 1\nb: !sk-typed-1 x\n",
+                 "a: 1\nb:sk-typed-1\nc: 2\n", "a: 1\nb: !secret sk-typed-1\n"):
+        with pytest.raises(E.ConfigError, match="line [234]") as err:
+            D.load(text)
+        assert "typed" not in str(err.value)
 
 
 # --------------------------------------------------------------------------- applied at once
@@ -267,6 +330,8 @@ def test_a_zone_has_every_key_its_parser_reads():
     keyed = {f.name for f in fields(C.Zone) if "read" in f.metadata}
     from vigie_core.schema import ZONE_KEYS
     assert {c.key for c in zone.children} == keyed | set(ZONE_KEYS)
+    named = set(re.findall(r"\w+", node_at("zones").help))  # the YAML's words on a zone name every key
+    assert {n.key for c in zone.children for n in (c, *c.children, *(c.item.children if c.item else ()))} <= named
     cam = next(c for c in zone.children if c.key == "camera")
     assert {c.key for c in cam.children} == {f.metadata["yaml"] or f.name for f in fields(C.Camera)
                                              if f.metadata.get("part") == ""} | {"privacy", "recordings", "timeouts", "frigate"}
@@ -364,15 +429,80 @@ def test_dictionaries_are_edited_key_by_key():
     E.parse_config({**RAW, "messages": {"intrusion": "Out!"}, "tts": {**RAW["tts"], "options": {"voice": "x"}}})
 
 
+def _outcome(doc):
+    try:
+        return E.parse_config(copy.deepcopy(doc))
+    except E.ConfigError:
+        return "refused"
+
+
+def _in_zone(**keys):
+    return {**copy.deepcopy(RAW), "zones": {**copy.deepcopy(RAW["zones"]), "yard": keys}}
+
+
+SHORT_DOCS = [
+    *({**copy.deepcopy(RAW), n.key: v} for n in SCHEMA if n.kind == "section" for v in (None, True, False, {}, [], ["notify.a"])),
+    *({**copy.deepcopy(RAW), n.key: {c.key: None}} for n in SCHEMA for c in n.children if c.kind == "section"),
+    *({**copy.deepcopy(RAW), "sounds": {n.key: {c.key: None}}} for n in node_at("sounds").children for c in n.children),
+    *(_in_zone(**{k: v}) for k in ("camera", "contacts", "sensors", "sirens", "speakers") for v in (None, True, False, {}, [], "")),
+    *(_in_zone(camera={"image": "camera.y", k: v}) for k in ("frigate", "privacy", "timeouts", "recordings")
+      for v in (None, True, False, {})),
+    {**copy.deepcopy(RAW), "zones": None}, {**copy.deepcopy(RAW), "zones": {"a": None}}, {**copy.deepcopy(RAW), "zones": [1]},
+]
+
+
+@pytest.mark.parametrize("doc", SHORT_DOCS, ids=lambda d: str({k: v for k, v in d.items() if RAW.get(k) != v})[-90:])
+def test_the_short_forms_written_out_mean_the_same(doc):
+    before = copy.deepcopy(doc)
+    new = D.expand(doc)
+    assert doc == before and D.expand(new) == new
+    assert _outcome(new) == _outcome(doc)  # the same Config, or refused as before
+    for d in (doc, new):
+        assert D.same(D.load(D.render(d)), d)  # the YAML tab holds all of it, whatever its shape
+    if _outcome(new) == "refused":
+        return
+    form = D.form_value(node_at("zones"), new["zones"])
+    assert isinstance(form, dict)  # fields, not a YAML box
+    back = D.with_changes(new, {"zones": D.from_form(node_at("zones"), form)})
+    assert _outcome(back) == _outcome(doc)  # saved from the form: nothing lost
+
+
+def test_the_short_forms_are_shown_as_fields():
+    doc = D.expand({**_in_zone(contacts=None, camera={"image": "camera.y", "frigate": True, "privacy": True}),
+                    "notify": ["notify.a", "script.b"], "google_assistant": None})
+    assert doc["notify"] == {"targets": ["notify.a", "script.b"]} and doc["google_assistant"] == {}
+    assert doc["zones"]["yard"] == {"camera": {"image": "camera.y", "frigate": {}}}
+    assert "  targets:\n    - notify.a\n    - script.b\n" in D.render(doc)
+    secret = {"alarm": {"codes": [{"name": "A", "code": {"!secret": "alarm_code"}}]}, "tts": {"!secret": "x"}}
+    assert D.expand(secret) == secret and D.load(D.render(secret)) == secret  # references stay
+
+
+@pytest.mark.parametrize("value", ["1.10", "10", "true", "off", "null", "", " a ", "a: b", "a # b", "!secret x", "2026-01-02", "1:30", "é 🎉 \"q\" \\", "[a",
+                                   "two\nlines", "- word " * 40, "alloy", 1.0, 1.5, 1e-7, 3, True, False, {"!secret": "k"}])
+def test_an_option_keeps_its_type_through_the_form(value):
+    """tts.options: a text that looks like a number stays a text, on the one line its box has."""
+    opts = node_at("tts.options")
+    shown = json.loads(json.dumps(D.form_value(opts, {"x": value}), ensure_ascii=False))["x"]
+    typed = "true" if shown is True else "false" if shown is False else str(shown)  # as the box holds it
+    assert "\n" not in typed and typed == typed.strip()
+    back = D.from_form(opts, {"x": typed})
+    assert D.same(back, {"x": value}), (shown, back)
+
+
+def _parsed_alike(a, b):  # a bool: a failure must not print a house's configuration
+    return E.parse_config(D.resolve(a, _fake_secret)) == E.parse_config(D.resolve(b, _fake_secret))
+
+
 def test_the_house_zones_round_trip_unchanged():
     storage = Path(__file__).parents[2] / ".storage"
     store = next((s for s in (storage / "vigie_alarm.config", storage / "vigie.config") if s.exists()), None)
     if store is None:
         pytest.skip("no Store of Vigie's in .storage")
-    import json
     from vigie_core.messages import migrate
 
-    doc, _ = migrate(json.loads(store.read_text())["data"]["doc"])  # as the Store loads it
+    saved = json.loads(store.read_text())["data"]["doc"]
+    doc = D.current(saved)  # as the Store loads it
+    assert _parsed_alike(migrate(saved)[0], doc) and D.same(D.load(D.render(doc)), doc)
     zones = node_at("zones")
     assert isinstance(D.form_value(zones, doc["zones"]), dict)
     new = D.with_changes(doc, {"zones": D.from_form(zones, D.form_value(zones, doc["zones"]))})

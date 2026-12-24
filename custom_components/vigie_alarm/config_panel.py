@@ -5,9 +5,9 @@ runs or not: a configuration Vigie refused at startup is fixed here.
   as commented YAML, and the status (revision, history, startup error, what waits for a restart).
 - `vigie_alarm/config_save` {revision, and one of: changes {path: value, None to unset; for a section: {} on, None
   removed, False off (a nullable one, set to null)}, yaml (the whole text),
-  restore (an older revision)}: checked as a start would (nothing saved if Vigie refuses it), saved
-  (config_store.py), its live settings applied at once (core/settings.py). Answers what `vigie_alarm/config` does,
-  plus `changed`, `applied` (live now) and `restart` (wait for the next restart).
+  restore (an older revision)}: checked as a start would and more strictly (core/tolerance.py), and no secret newly written as a value (nothing
+  saved if Vigie refuses it), saved (config_store.py), its live settings applied at once (core/settings.py). Answers
+  what `vigie_alarm/config` does, plus `changed`, `applied` (live now) and `restart` (wait for the next restart).
 - `vigie_alarm/config_check`: the same without saving (`changed`, `applied` and `restart` as a save would).
 `panel.on_save`, when set, is called after a save with {message} (e.g. to commit a versioned copy)."""
 
@@ -49,6 +49,8 @@ def _pending(hass: HomeAssistant, store: ConfigStore, saved: Optional[Config]) -
     if vigie is None or saved is None:
         return []
     paths = document.changed_paths(store.started_doc, store.doc)
+    if vigie.cfg.alarm.codes != saved.alarm.codes:  # a code changed in secrets.yaml too
+        paths.add("alarm.codes")
     return sorted(p for p in paths if p not in LIVE or _running_value(vigie.cfg, p) != _running_value(saved, p))
 
 
@@ -58,7 +60,13 @@ def _result(hass: HomeAssistant) -> dict:
 
 
 def _new_doc(store: ConfigStore, msg: dict) -> tuple[dict, str]:
-    """The document a save or a check asks for, and its source. Raises ConfigError."""
+    """The document a save or a check asks for, in the current shape (a pasted YAML may be an older export), its short
+    forms written out, and its source. Raises ConfigError."""
+    doc, source = _asked_doc(store, msg)
+    return document.current(doc), source
+
+
+def _asked_doc(store: ConfigStore, msg: dict) -> tuple[dict, str]:
     if "yaml" in msg:
         doc = document.load(msg["yaml"], "the YAML")
         if not isinstance(doc, dict):
@@ -90,13 +98,14 @@ def _new_doc(store: ConfigStore, msg: dict) -> tuple[dict, str]:
 
 
 def _summary(old: dict, new: dict, paths: set[str]) -> str:
-    """What changed, for the journal and the commit message: old -> new for a plain value, never a secret."""
+    """What changed, for the journal and the commit message: old -> new for a plain value, the path alone for a secret
+    setting (one saved as a value must not leave the Store, even when it is removed)."""
     out = []
     for p in sorted(paths):
         node = node_at(p)
         a, b = document.get(old, p), document.get(new, p)
-        plain = node is not None and node.kind not in ("yaml", "section", "longtext") and all(
-            v is None or isinstance(v, (int, float, str, bool)) for v in (a, b))
+        plain = node is not None and node.kind not in ("yaml", "section", "longtext") and (
+            not node.info.get("secret")) and all(v is None or isinstance(v, (int, float, str, bool)) for v in (a, b))
         out.append(f"{p} {a} → {b}" if plain else p)
     return ", ".join(out)
 
@@ -119,7 +128,7 @@ async def ws_config_check(hass: HomeAssistant, connection, msg: dict[str, Any]) 
     store: ConfigStore = hass.data[DATA_CONFIG]
     try:
         doc, _ = _new_doc(store, msg)
-        new = await store.async_parse(doc)
+        new = await store.async_check(doc)
     except ConfigError as err:
         connection.send_error(msg["id"], "invalid", str(err))
         return
@@ -141,7 +150,7 @@ async def ws_config_save(hass: HomeAssistant, connection, msg: dict[str, Any]) -
         try:
             doc, source = _new_doc(store, msg)
             paths = document.changed_paths(old, doc)
-            if not paths:
+            if not paths and not store.outdated:  # else saved all the same, in the current forms
                 connection.send_result(msg["id"], {**_result(hass), "changed": [], "applied": [], "restart": []})
                 return
             new = await store.async_save(doc, msg["revision"], source)
@@ -157,10 +166,13 @@ async def ws_config_save(hass: HomeAssistant, connection, msg: dict[str, Any]) -
             live = apply_live(vigie.cfg, new, paths)
             if live is not None:
                 applied = sorted(p for p in paths if p in LIVE)
-                vigie.cfg = live
+                before, vigie.cfg = vigie.cfg, live
                 vigie.engine.cfg = live
+                # a new entry delay is said in new words: ready before the internet is cut. In the background: the
+                # save never waits for the speech engine
+                vigie._spawn(vigie._precache_tts(before), "messages")
         store.pending_restart = _pending(hass, store, new)
-    txt = _summary(old, doc, paths)
+    txt = _summary(old, doc, paths) or "old forms replaced by the current ones"
     if vigie is not None:
         try:  # saved already: the answer must say so whatever happens to the journal
             await vigie._log(f"⚙️ settings (Vigie tools): {txt}", detail=False)

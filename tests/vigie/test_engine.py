@@ -5,6 +5,7 @@ Run from the repo root:
 """
 
 import copy
+from dataclasses import replace
 
 import pytest
 import yaml
@@ -14,7 +15,7 @@ import vigie_core as E  # noqa: E402 - loaded by conftest.py
 MAIN = "binary_sensor.front_door"
 GLASS = "binary_sensor.glass_door"
 WINDOW = "binary_sensor.kitchen_window"
-PRESENCE = "binary_sensor.presence_living"
+PRESENCE = "binary_sensor.vigie_presence_living"
 
 RAW = yaml.safe_load(f"""
 alarm: {{codes: [{{name: Alice, code: "1234"}}]}}
@@ -45,14 +46,70 @@ def eng():
     return E.Engine(E.parse_config(RAW))
 
 
-def arm(eng, mode=E.ARMED_AWAY, bypassed=None):
-    eng.alarm_changed(E.DISARMED, E.ARMING, {"arm_mode": mode})
-    return eng.alarm_changed(E.ARMING, mode, {"arm_mode": mode, "bypassed_sensors": bypassed})
+def own(cmds):
+    """What a change of state does, without its announcement (AlarmChanged) and the timers of the delays themselves."""
+    return [c for c in cmds if not isinstance(c, (E.AlarmChanged, E.Presence))
+            and getattr(c, "name", None) not in (E.T_EXIT, E.T_ENTRY, E.T_TRIGGER_END)]
 
 
-def pending(eng, sensors, mode=E.ARMED_AWAY, delay=120):
-    return eng.alarm_changed(mode, E.PENDING, {"arm_mode": mode, "delay": delay,
-                                               "open_sensors": {s: "open" for s in sensors}})
+def arm(eng, mode=E.ARMED_AWAY, bypassed=()):
+    """Armed, its exit delay over, with the contacts of `bypassed` open. The commands of the end of the delay."""
+    assert eng.state != mode
+    for e in bypassed:
+        eng.contact_changed(e, "off", "on")
+    out = eng.arm(mode)
+    if eng.state == E.ARMING:
+        out = eng.timer_fired(E.T_EXIT)
+    assert eng.state == mode
+    return own(out)
+
+
+def pending(eng, sensor=MAIN, delay=None):
+    """The entry countdown, started by a contact (closed again behind) or a confirmed presence."""
+    assert eng.state in E.ARMED_STATES
+    if delay is not None:
+        eng.cfg = replace(eng.cfg, alarm=replace(eng.cfg.alarm, entry=delay))
+    if sensor.startswith(E.PRESENCE_PREFIX):
+        out = eng._presence(sensor[len(E.PRESENCE_PREFIX):], "")
+    else:
+        out = eng.contact_changed(sensor, "off", "on")
+        eng.contact_changed(sensor, "on", "off")
+    assert eng.state == E.PENDING
+    return own(out)
+
+
+def entry_over(eng):
+    """Nobody disarmed during the countdown: the alarm goes off."""
+    assert eng.state == E.PENDING
+    out = eng.timer_fired(E.T_ENTRY)
+    assert eng.state == E.TRIGGERED
+    return own(out)
+
+
+def trigger_over(eng):
+    """The trigger time is over: back to armed."""
+    assert eng.state == E.TRIGGERED
+    out = eng.timer_fired(E.T_TRIGGER_END)
+    assert eng.state in E.ARMED_STATES
+    return own(out)
+
+
+def restart(eng, state, saved=None, mode=E.ARMED_AWAY, bypassed=()):
+    """Vigie starts again (`eng` is new) in this state, a running delay having 1000 s left. `saved`: the incident
+    in progress, from the Store."""
+    for e in bypassed:
+        eng.contact_changed(e, None, "on")
+    eng.saved_incident = saved
+    out = eng.restore_alarm({"state": state, "arm_mode": mode, "bypassed": list(bypassed), "deadline": eng.clock() + 1000})
+    assert eng.state == state
+    return own(out)
+
+
+def disarm(eng):
+    assert eng.state not in (None, E.DISARMED)
+    out = eng.disarm()
+    assert eng.state == E.DISARMED
+    return own(out)
 
 
 def kinds(cmds):
@@ -78,12 +135,12 @@ def test_config_defaults():
 @pytest.mark.parametrize("mutate,match", [
     (lambda r: r.pop("alarm"), "alarm"),
     (lambda r: r["zones"]["kitchen"]["contacts"].append({"entity": MAIN, "name": "dup"}), "already in zones"),
-    (lambda r: r["zones"]["living"]["contacts"].append({"entity": "light.x", "name": "bad"}), "contacts\\[2\\].entity: a binary_sensor"),
+    (lambda r: r["zones"]["living"]["contacts"].append({"entity": "light.x", "name": "bad"}), "contacts\\[2\\].entity: light.x is not a binary_sensor"),
     (lambda r: r["zones"]["living"]["contacts"].append({"entity": "binary_sensor.x", "main": True}), r"contacts\[2\]\.name: missing"),
     (lambda r: r["zones"]["living"]["contacts"].append({"entity": "binary_sensor.x", "name": "P", "primary": True}),
      "contacts\\[2\\]: unknown key"),
     (lambda r: r["zones"]["living"]["contacts"].append({"entity": "binary_sensor.x", "label": "P"}), "unknown key"),  # name now
-    (lambda r: r["zones"]["living"]["contacts"].append("binary_sensor.x"), "expected {entity"),
+    (lambda r: r["zones"]["living"]["contacts"].append("binary_sensor.x"), r"contacts\[2\]: expected a mapping of entity, name, main"),
     (lambda r: r["zones"]["living"].update({"contacts": {MAIN: "Porte"}}), "contacts: a list"),  # a mapping is not accepted
     (lambda r: [c.update({"main": False}) for c in r["zones"]["living"]["contacts"]], "at least one contact with main: true"),
     (lambda r: r.update({"entry": {"zone": "kitchen"}}), "has no speakers"),
@@ -112,12 +169,15 @@ def test_config_defaults():
     (lambda r: r.update({"contacts": {}}), "the configuration: unknown key"),
     (lambda r: r.update({"night_speaker": "bedroom"}), "the configuration: unknown key"),
     # one way to read a number: whole numbers, no booleans, bounds declared with each key
-    (lambda r: r["entry"].update({"warning_before": 30}), "entry.warning_before: replaced by entry.warnings"),
-    (lambda r: r["entry"].update({"warnings": [{"before": 30}]}), r"entry.warnings\[0\].message"),
-    (lambda r: r["entry"].update({"warnings": [{"before": 0, "message": "x"}]}), r"entry_warning.before\[0\].before"),
-    (lambda r: r["entry"].update({"warnings": [{"before": 30, "message": "a"}, {"before": 30, "message": "b"}]}),
-     "the same time twice"),
-    (lambda r: r["entry"].update({"warnings": {"before": 30}}), "entry.warnings: a list"),
+    (lambda r: r["entry"].update({"warning_before": 30}), "entry: unknown key.* warning_before"),
+    (lambda r: r.update({"messages": {"entry_warning": {"before": [{"before": 0, "text": "x"}]}}}), r"entry_warning.before\[0\].before"),
+    (lambda r: r.update({"messages": {"entry_warning": {"before": [30, {"before": 30, "text": "b"}]}}}), "the same time twice"),
+    # an older shape's keys (core/document.py's `current` converts them first): refused, never read as something else
+    (lambda r: r["entry"].update({"warnings": []}), "entry: unknown key.* warnings"),
+    (lambda r: r.update({"messages": {"last60": "x"}}), "messages: unknown kind.* last60"),
+    (lambda r: r["zones"]["living"].update({"camera": {"image": "camera.x", "privacy": None}}), "camera.privacy: a mapping"),
+    (lambda r: r["zones"]["living"].update({"camera": {"image": "camera.x", "privacy": False}}), "camera.privacy: a mapping"),
+    (lambda r: r["zones"]["living"].update({"camera": {"image": "camera.x", "privacy": {"drive": False}}}), "unknown key.* drive"),
     (lambda r: r.update({"messages": {"intrusion": "{zone} intrusion"}}), r"messages.intrusion.text: unknown placeholder"),
     (lambda r: r.update({"messages": {"hello": "x"}}), "messages: unknown kind"),
     (lambda r: r.update({"messages": {"intrusion": {"before": [10]}}}), "messages.intrusion: unknown key"),
@@ -159,19 +219,19 @@ def test_arm_with_bypassed_sensor_alerts(eng):
     assert eng.bypassed == [WINDOW]
 
 
-def test_rearm_after_pending_does_not_realert(eng):
+def test_back_to_armed_after_the_alarm_does_not_realert(eng):
     arm(eng, bypassed=[WINDOW])
-    pending(eng, [MAIN])
-    out = eng.alarm_changed(E.PENDING, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY,
-                                                      "bypassed_sensors": [WINDOW]})
-    assert not any(isinstance(c, E.Notify) for c in out)
+    pending(eng, MAIN)
+    entry_over(eng)
+    out = trigger_over(eng)
+    assert eng.bypassed == [WINDOW] and not any(isinstance(c, E.Notify) for c in out)
 
 
 # ----------------------------------------------------------------------- entry countdown
 
 def test_main_door_away_courtesy(eng):
     arm(eng)
-    out = pending(eng, [MAIN], delay=120)
+    out = pending(eng, MAIN, delay=120)
     assert isinstance(out[0], E.Notify) and "Front door" in out[0].message
     assert out[1] == E.Say("living", eng.cfg.message("welcome", seconds_left=eng.cfg.alarm.entry))
     assert out[2] == E.Chime("living")
@@ -181,35 +241,37 @@ def test_main_door_away_courtesy(eng):
 
 def test_default_warnings_say_the_languages_texts(eng):
     arm(eng)
-    pending(eng, [MAIN])
+    pending(eng, MAIN)
     assert eng.timer_fired(E.T_WARNING_PREFIX + "1") == [E.Say("living", "One minute left before the siren."), E.Chime("living")]
     assert eng.timer_fired(E.T_WARNING_PREFIX + "2") == [E.Say("living", "Thirty seconds left before the siren."), E.Chime("living")]
     assert eng.cfg.sample_messages()["entry_warning.60"] == "One minute left before the siren."  # the Tests tab's key
     # a countdown shorter than a warning's `before`: that warning isn't scheduled
-    out = pending(eng, [MAIN], delay=45)
+    disarm(eng)
+    arm(eng)
+    out = pending(eng, MAIN, delay=45)
     assert [c.name for c in out if isinstance(c, E.StartTimer)] == [E.T_WARNING_PREFIX + "2"]
 
 
 def test_warnings_from_the_list():
     raw = copy.deepcopy(RAW)
-    raw["entry"]["warnings"] = [{"before": 20, "message": "Last call."}, {"before": 90, "message": "Ninety."},
-                                {"before": 45, "message": "Forty-five."}]
+    raw["messages"] = {"entry_warning": {"before": [{"before": 20, "text": "Last call."}, {"before": 90, "text": "Ninety."},
+                                                    {"before": 45, "text": "Forty-five."}]}}
     e = E.Engine(E.parse_config(raw))
     assert [w.before for w in e.cfg.spoken("entry_warning").before] == [90, 45, 20]  # latest first
     arm(e)
-    timers = [c for c in pending(e, [MAIN], delay=120) if isinstance(c, E.StartTimer)]
+    timers = [c for c in pending(e, MAIN, delay=120) if isinstance(c, E.StartTimer)]
     assert [(c.name, c.seconds) for c in timers] == [(E.T_WARNING_PREFIX + "1", 30), (E.T_WARNING_PREFIX + "2", 75), (E.T_WARNING_PREFIX + "3", 100)]
     assert e.timer_fired(E.T_WARNING_PREFIX + "3")[0] == E.Say("living", "Last call.")
-    raw["entry"]["warnings"] = []
+    raw["messages"] = {"entry_warning": {"before": []}}
     e = E.Engine(E.parse_config(raw))
     arm(e)
-    assert not any(isinstance(c, E.StartTimer) for c in pending(e, [MAIN], delay=120))
+    assert not any(isinstance(c, E.StartTimer) for c in pending(e, MAIN, delay=120))
 
 
 def test_warnings_after_disarm_are_silent(eng):
     arm(eng)
-    pending(eng, [MAIN])
-    eng.alarm_changed(E.PENDING, E.DISARMED, {})
+    pending(eng, MAIN)
+    disarm(eng)
     assert eng.timer_fired(E.T_WARNING_PREFIX + "2") == [] and eng.timer_fired(E.T_WARNING_PREFIX + "1") == []
 
 
@@ -230,11 +292,31 @@ def test_window_during_the_away_countdown_triggers(eng):
 
 
 def test_presence_pending_away_welcome_too(eng):
-    """Someone seen inside with no door open (lost door packet, unmonitored way in): same welcome."""
-    arm(eng)
-    out = pending(eng, [PRESENCE])
+    """Someone seen inside while a main door is open (bypassed): they may have come in by it, same welcome."""
+    arm(eng, bypassed=[MAIN])
+    out = pending(eng, PRESENCE)
     assert kinds(out) == ["Notify", "Say", "Chime", "StartTimer", "StartTimer"]
     assert out[1] == E.Say("living", eng.cfg.message("welcome", seconds_left=eng.cfg.alarm.entry))
+
+
+@pytest.mark.parametrize("lang, body, over", [
+    ("en", "Someone indoors (Living). Siren in 45 s unless disarmed.", "Someone indoors (Living)"),
+    ("fr", "Présence (Living). Sirène dans 45 s si non désarmée.", "Présence (Living)")])
+def test_a_presence_is_named_by_its_zone(eng, lang, body, over):
+    """Never by its sensor's id (binary_sensor.vigie_presence_…), in the countdown and in the alarm after it."""
+    eng.cfg = replace(eng.cfg, language=lang)
+    arm(eng, bypassed=[MAIN])
+    out = pending(eng, PRESENCE, delay=45)
+    assert out[0].message == body and out[0].fields["labels"] == over
+    assert any(over in c.message for c in eng.timer_fired(E.T_ENTRY) if isinstance(c, E.Notify))
+
+
+def test_no_entry_delay_without_a_door_is_announced_as_none(eng):
+    eng.cfg = replace(eng.cfg, alarm=replace(eng.cfg.alarm, entry_no_door=0))
+    arm(eng)
+    out = pending(eng, PRESENCE)
+    assert "in 0 s" in out[0].message and [c.text for c in out if isinstance(c, E.Say)] == [
+        eng.cfg.message("no_door", seconds_left=0)] * len(eng.cfg.speakers)
 
 
 def test_vacation_behaves_like_away(eng):
@@ -245,7 +327,7 @@ def test_vacation_behaves_like_away(eng):
 
 def test_night_window_countdown_bedroom_message(eng):
     arm(eng, E.ARMED_NIGHT)
-    out = pending(eng, [WINDOW], mode=E.ARMED_NIGHT)
+    out = pending(eng, WINDOW)
     assert out[1:] == [E.Say("bedroom", "Kitchen window open, night alarm.")]
 
 
@@ -254,20 +336,20 @@ def test_night_zone_optional_no_message():
     del raw["night"]  # no speaker where someone sleeps
     eng = E.Engine(E.parse_config(raw))
     arm(eng, E.ARMED_NIGHT)
-    assert kinds(pending(eng, [WINDOW], mode=E.ARMED_NIGHT)) == ["Notify"]  # still a countdown, told on the phone
-    out = eng.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": E.ARMED_NIGHT})
+    assert kinds(pending(eng, WINDOW)) == ["Notify"]  # still a countdown, told on the phone
+    out = entry_over(eng)
     assert E.SirensOn(E.FULL_NIGHT) in out and not any(isinstance(c, E.Say) for c in out)
 
 
 def test_night_main_door_no_courtesy_no_chime(eng):
     arm(eng, E.ARMED_NIGHT)
-    out = pending(eng, [MAIN], mode=E.ARMED_NIGHT)
+    out = pending(eng, MAIN)
     assert kinds(out) == ["Notify", "Say"] and out[1].speaker == "bedroom"
 
 
 def test_short_delay_no_warning_timer(eng):
     arm(eng)
-    out = pending(eng, [MAIN], delay=20)
+    out = pending(eng, MAIN, delay=20)
     assert not any(isinstance(c, E.StartTimer) for c in out)
 
 
@@ -275,8 +357,8 @@ def test_short_delay_no_warning_timer(eng):
 
 def test_disarm_after_pending_away(eng):
     arm(eng)
-    pending(eng, [MAIN])
-    out = eng.alarm_changed(E.PENDING, E.DISARMED, {})
+    pending(eng, MAIN)
+    out = disarm(eng)
     assert out[0] == E.SirensOff()
     assert E.CancelTimer(E.T_WARNING_PREFIX + "2") in out
     assert out[-2] == E.Say("living", "Alarm off.")
@@ -285,21 +367,21 @@ def test_disarm_after_pending_away(eng):
 
 def test_plain_disarm_only_stops(eng):
     arm(eng)
-    out = eng.alarm_changed(E.ARMED_AWAY, E.DISARMED, {})
+    out = disarm(eng)
     assert kinds(out) == ["SirensOff"] + ["CancelTimer"] * 12 + ["Notify"]  # 2: the sirens' lost timers, 1: the contacts'; who disarmed
 
 
 def test_disarm_night_no_message(eng):
     arm(eng, E.ARMED_NIGHT)
-    pending(eng, [MAIN], mode=E.ARMED_NIGHT)
-    out = eng.alarm_changed(E.PENDING, E.DISARMED, {})
+    pending(eng, MAIN)
+    out = disarm(eng)
     assert not any(isinstance(c, E.Say) for c in out)
 
 
 def test_triggered_cancels_timers(eng):
     arm(eng)
-    pending(eng, [MAIN])
-    out = eng.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})
+    pending(eng, MAIN)
+    out = entry_over(eng)
     assert E.CancelTimer(E.T_WARNING_PREFIX + "2") in out
     assert eng.timer_fired(E.T_WARNING_PREFIX + "2") == []
 
@@ -379,8 +461,8 @@ def eng2(clk):
 
 def trigger(eng, mode=E.ARMED_AWAY):
     arm(eng, mode)
-    pending(eng, [MAIN], mode=mode)
-    return eng.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": mode})
+    pending(eng, MAIN)
+    return entry_over(eng)
 
 
 def test_siren_checks_only_for_kinds_in_use():
@@ -594,7 +676,7 @@ def test_human_notification_same_without_summaries(clk):
 def test_human_notification_rounds_restart_with_a_new_incident(eng2, clk):
     trigger(eng2)
     assert kinds(seen(eng2.human_seen(["living"]))) == ["Notify"]
-    eng2.alarm_changed(E.TRIGGERED, E.DISARMED, {})
+    disarm(eng2)
     assert eng2.human_notified == {}
 
 
@@ -626,7 +708,7 @@ def test_sirens_refreshed_before_device_stops(eng2, clk):
 
 def test_disarm_ends_incident(eng2, clk):
     trigger(eng2)
-    out = [c for c in eng2.alarm_changed(E.TRIGGERED, E.DISARMED, {}) if not isinstance(c, E.Privacy)]
+    out = [c for c in disarm(eng2) if not isinstance(c, E.Privacy)]
     assert out[0] == E.SirensOff()
     assert E.CancelTimer(E.T_TICK) in out and E.CancelTimer(E.T_MESSAGE) in out
     assert out[-2] == E.Say("living", "Alarm off.")
@@ -635,16 +717,16 @@ def test_disarm_ends_incident(eng2, clk):
 
 def test_trigger_time_over_back_to_armed(eng2):
     trigger(eng2)
-    out = eng2.alarm_changed(E.TRIGGERED, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
+    out = trigger_over(eng2)
     assert E.SirensOff() in out and E.CancelTimer(E.T_TICK) in out
     assert eng2.incident is None
 
 
 def test_retrigger_starts_new_incident(eng2, clk):
     trigger(eng2)
-    eng2.alarm_changed(E.TRIGGERED, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
+    trigger_over(eng2)
     clk.t += 5
-    out = eng2.alarm_changed(E.ARMED_AWAY, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})
+    out = own(eng2.trigger("test"))
     assert E.SirensOn(E.FULL_AWAY) in out
 
 
@@ -777,7 +859,7 @@ def test_garden_warning_repeats_until_nobody_for_2_min(engG, clk):
 def test_garden_spots_stay_on_at_disarm(engG):
     arm(engG)
     engG.garden_human()
-    out = engG.alarm_changed(E.ARMED_AWAY, E.DISARMED, {})
+    out = disarm(engG)
     assert E.CancelTimer(E.T_GARDEN_WARN) in out and not any(isinstance(c, E.LightOff) for c in out)
 
 
@@ -853,14 +935,14 @@ def test_garden_milestones(eng3, clk):
     out = eng3.garden_result(False)
     assert E.RecordEvent({"kind": "garden", "milestone": "ended", "level": 0}) in out
     eng3.garden_human()
-    out = eng3.alarm_changed(E.ARMED_AWAY, E.DISARMED, {})  # a disarm closes the span itself: no milestone
+    out = disarm(eng3)  # a disarm closes the span itself: no milestone
     assert not any(isinstance(c, E.RecordEvent) for c in out)
 
 
 def test_garden_watch_stops_on_disarm(eng3, clk):
     arm(eng3)
     eng3.garden_human()
-    out = eng3.alarm_changed(E.ARMED_AWAY, E.DISARMED, {})
+    out = disarm(eng3)
     assert E.CancelTimer(E.T_GARDEN) in out
     clk.t += 30
     assert eng3.timer_fired(E.T_GARDEN) == []
@@ -870,7 +952,7 @@ def test_garden_handed_over_at_backend_countdown(eng3):
     arm(eng3)
     eng3.garden_human()
     assert eng3.level() == 2
-    out = pending(eng3, [MAIN])
+    out = pending(eng3, MAIN)
     assert E.CancelTimer(E.T_GARDEN) in out and E.CancelTimer(E.T_GARDEN_WARN) in out
     assert eng3.garden_first is None and eng3.level() == 1
     assert not any(isinstance(c, E.LightOff) for c in out)  # spots left on: someone is coming in
@@ -879,7 +961,7 @@ def test_garden_handed_over_at_backend_countdown(eng3):
 def test_garden_handed_over_when_triggered(eng3):
     arm(eng3)
     eng3.garden_human()
-    out = eng3.alarm_changed(E.ARMED_AWAY, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})  # no countdown (garden at 4 min)
+    out = own(eng3.trigger("test"))  # no countdown (garden at 4 min)
     assert E.CancelTimer(E.T_GARDEN) in out and eng3.garden_first is None
 
 
@@ -1009,14 +1091,14 @@ def test_siren_loss_ignored_when_disarmed_and_cleared_at_disarm(eng3, clk):
     eng3.siren_link("living", False)
     clk.t += 60
     eng3.timer_fired(E.SIREN_LOST_PREFIX + "living")
-    out = eng3.alarm_changed(E.ARMED_AWAY, E.DISARMED, {})
+    out = disarm(eng3)
     assert E.CancelTimer(E.SIREN_LOST_PREFIX + "living") in out
     assert eng3.sirens_lost == set() and eng3.sirens_monitored == set()
 
 
 def test_siren_monitored_again_on_resume(eng3):
     eng3.siren_link("bedroom", False)
-    eng3.resume(E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})  # silently: the alert was given at the real arming
+    restart(eng3, E.ARMED_AWAY)  # silently: the alert was given at the real arming
     assert eng3.sirens_monitored == {"living"}
 
 
@@ -1084,7 +1166,7 @@ def test_light_on_restarts_sirens(eng3, clk):
 
 def test_countdown_notification_away(eng):
     arm(eng)
-    n = pending(eng, [MAIN], delay=120)[0]
+    n = pending(eng, MAIN, delay=120)[0]
     assert n.title == "🚨 Alarm – countdown"
     assert n.message == "Front door open. Siren in 120 s unless disarmed."
     assert [a["action"] for a in n.data["actions"]] == [E.ACTION_DISARM, E.ACTION_TRIGGER]
@@ -1093,16 +1175,13 @@ def test_countdown_notification_away(eng):
 
 def test_countdown_notification_night_has_leave_button(eng):
     arm(eng, E.ARMED_NIGHT)
-    n = pending(eng, [MAIN], mode=E.ARMED_NIGHT)[0]
+    n = pending(eng, MAIN)[0]
     assert [a["action"] for a in n.data["actions"]] == [E.ACTION_DISARM, E.ACTION_ARM_AWAY, E.ACTION_TRIGGER]
 
 
 def test_countdown_notification_uses_friendly_names(eng):
     arm(eng)
-    out = eng.alarm_changed(E.ARMED_AWAY, E.PENDING, {
-        "arm_mode": E.ARMED_AWAY, "delay": 120, "open_sensors": {PRESENCE: "on"},
-        "open_labels": {PRESENCE: "Living – Presence Living"}})
-    assert out[0].message.startswith("Living – Presence Living open")
+    assert pending(eng, GLASS)[0].message.startswith("Glass door open")
 
 
 def test_no_countdown_notification_when_immediate(eng):
@@ -1113,8 +1192,8 @@ def test_no_countdown_notification_when_immediate(eng):
 
 def test_countdown_cleared_when_triggered(eng):
     arm(eng)
-    pending(eng, [MAIN])
-    out = eng.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})
+    pending(eng, MAIN)
+    out = entry_over(eng)
     assert out[0] == E.ClearNotification(E.COUNTDOWN_TAG)
 
 
@@ -1128,7 +1207,7 @@ def test_plain_disarm_from_away_says_who_and_how(eng):
     arm(eng, E.ARMED_NIGHT)  # night: someone is home, nothing to tell
     assert not any(isinstance(c, E.Notify) for c in eng.disarm("Alice", "code"))
     arm(eng)
-    pending(eng, [MAIN])
+    pending(eng, MAIN)
     n = next(c for c in eng.request(E.Disarm("notification"), by="Vigie") if isinstance(c, E.Notify))
     assert n.message == "Alarm disarmed (the notification's button)." and n.data["level"] == "important"
     arm(eng)
@@ -1138,18 +1217,18 @@ def test_plain_disarm_from_away_says_who_and_how(eng):
 
 def test_button_disarm(eng):
     arm(eng)
-    pending(eng, [MAIN])
+    pending(eng, MAIN)
     assert eng.notification_action(E.ACTION_DISARM) == [E.Disarm("notification")]
 
 
 def test_button_disarm_when_already_disarmed(eng):
-    eng.alarm_changed(None, E.DISARMED, {})
+    eng.restore_alarm(None)
     assert eng.notification_action(E.ACTION_DISARM) == []
 
 
 def test_button_leave(eng):
     arm(eng, E.ARMED_NIGHT)
-    pending(eng, [MAIN], mode=E.ARMED_NIGHT)
+    pending(eng, MAIN)
     assert eng.notification_action(E.ACTION_ARM_AWAY) == [E.ArmAway()]
 
 
@@ -1211,7 +1290,7 @@ def test_person_check_carries_its_sensor(clk):  # the history entry names the se
     raw = copy.deepcopy(RAWA)
     raw["zones"]["living"]["sensors"] = [{"entity": "binary_sensor.living_pir", "check": True}]
     e = E.Engine(E.parse_config(raw), clock=clk)
-    e.alarm_changed(None, E.DISARMED, {})
+    e.restore_alarm(None)
     arm(e)
     assert e.person_detected("living", "motion", "llm", "binary_sensor.living_pir") == [
         E.PersonCheck("living", "llm", "binary_sensor.living_pir")]
@@ -1221,11 +1300,11 @@ def test_motion_sensor_with_check(clk):
     raw = copy.deepcopy(RAWA)
     raw["zones"]["living"]["sensors"] = [{"entity": "binary_sensor.living_pir", "check": True}]  # kind: motion
     e = E.Engine(E.parse_config(raw), clock=clk)
-    e.alarm_changed(None, E.DISARMED, {})
+    e.restore_alarm(None)
     assert e.person_detected("living", "motion") == []  # disarmed: nothing
     arm(e)
     assert e.person_detected("living", "motion") == [E.PersonCheck("living", "llm")]  # away: checked, like a person
-    pending(e, [MAIN])
+    pending(e, MAIN)
     clk.t += 60
     assert e.person_detected("living", "motion") == [E.PersonCheck("living", "llm")]  # countdown: checked, not trusted
     assert e.person_detected("living", "motion")[0] == E.PersonCheck("living", "evidence")  # one per lock
@@ -1253,10 +1332,10 @@ def test_openai_compatible_vision_model():
         E.parse_config(raw)
 
 
-def test_gemini_without_a_key_is_no_vision_model():
+def test_gemini_without_a_key_is_refused():
     raw = copy.deepcopy(RAWA)
     raw["gemini"]["api_key"] = ""
-    with pytest.raises(E.ConfigError, match="needs a vision model"):
+    with pytest.raises(E.ConfigError, match="gemini.api_key: missing"):
         E.parse_config(raw)
 
 
@@ -1278,7 +1357,7 @@ def test_verdict_from_dict():
 
 def test_night_countdown_has_leave_button(eng3, clk):
     arm(eng3, E.ARMED_NIGHT)
-    out = pending(eng3, [MAIN], E.ARMED_NIGHT)
+    out = pending(eng3, MAIN)
     n = next(c for c in out if isinstance(c, E.Notify))
     assert n.data["tag"] == E.COUNTDOWN_TAG
     assert [a["action"] for a in n.data["actions"]] == [E.ACTION_DISARM, E.ACTION_ARM_AWAY, E.ACTION_TRIGGER]
@@ -1308,13 +1387,13 @@ def test_pc_night_only_garden(engA):
 def test_pc_garden_floodlight_at_any_detection_while_armed(engA):
     assert engA.person_detected("garden") == []  # disarmed: nothing
     arm(engA)
-    pending(engA, [MAIN])
+    pending(engA, MAIN)
     assert engA.person_detected("garden")[0] == E.LightOn("light.garden_floodlight_timed")
 
 
 def test_pc_checked_when_pending_or_triggered(engA):
     arm(engA)
-    pending(engA, [MAIN])
+    pending(engA, MAIN)
     assert engA.person_detected("living") == [E.PersonCheck("living", "llm")]
 
 
@@ -1363,7 +1442,7 @@ def test_pc_no_images(engA):
 
 def test_pc_confirmed_after_countdown_started_notified_once_per_zone(engA):
     arm(engA)
-    pending(engA, [MAIN])
+    pending(engA, MAIN)
     assert kinds(engA.person_result("living", "llm", V_HUMAN, 5)) == ["Presence", "Notify"]
     assert kinds(engA.person_result("living", "llm", V_HUMAN, 5)) == ["Presence"]
 
@@ -1405,7 +1484,7 @@ def test_pc_detection_during_the_lock_is_checked_when_it_ends(engA, clk):
     assert check == E.PersonCheck("living", "llm", "binary_sensor.living_person") and check.at == at
     assert engA.timer_fired(E.T_RECHECK_PREFIX + "living") == []  # once
     engA.person_detected("living")
-    engA.alarm_changed(E.ARMED_AWAY, E.DISARMED, {})
+    disarm(engA)
     assert engA.timer_fired(E.T_RECHECK_PREFIX + "living") == []
 
 
@@ -1444,15 +1523,16 @@ def test_pc_garden_confirmed_starts_watch(engA):
 
 def test_pc_trusted_presence_and_throttled_notify(engA, clk):
     arm(engA)
-    pending(engA, [MAIN])
+    pending(engA, MAIN)
     out = engA.person_result("living", "trusted", None, 1, "/media/y.jpg")
     assert kinds(out) == ["Presence", "Notify"]
     assert "own person detection" in out[0].reason and "pending" in out[0].reason
     clk.t += 300
     assert kinds(engA.person_result("living", "trusted", None, 1)) == ["Presence"]  # once per room and incident
     assert kinds(engA.person_result("bedroom", "trusted", None, 1)) == ["Presence", "Notify"]
-    engA.alarm_changed(E.PENDING, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
-    pending(engA, [MAIN])  # a new incident: notified again
+    disarm(engA)
+    arm(engA)
+    pending(engA, MAIN)  # a new incident: notified again
     assert kinds(engA.person_result("living", "trusted", None, 1)) == ["Presence", "Notify"]
 
 
@@ -1461,13 +1541,14 @@ def test_pc_trusted_throttle_without_summaries_restarts_each_incident(clk):
     raw["summary"] = {"every": 0}
     eng = E.Engine(E.parse_config(raw), clock=clk)
     arm(eng)
-    pending(eng, [MAIN])
+    pending(eng, MAIN)
     assert kinds(eng.person_result("living", "trusted", None, 1)) == ["Presence", "Notify"]
     clk.t += 30
     assert kinds(eng.person_result("living", "trusted", None, 1)) == ["Presence"]  # throttled
-    eng.alarm_changed(E.PENDING, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
+    disarm(eng)
+    arm(eng)
     clk.t += 30
-    pending(eng, [MAIN])  # a new incident within trusted_notify_every: notified again
+    pending(eng, MAIN)  # a new incident within trusted_notify_every: notified again
     assert kinds(eng.person_result("living", "trusted", None, 1)) == ["Presence", "Notify"]
 
 
@@ -1475,11 +1556,11 @@ def test_pc_trusted_garden_counts_like_the_house(engA, clk):
     # The garden is closed: once the countdown or the alarm runs, a person there is notified like
     # a room (once per incident), without a presence pulse (no presence sensor).
     arm(engA)
-    pending(engA, [MAIN])
+    pending(engA, MAIN)
     out = engA.person_result("garden", "trusted", None, 1, "/media/g.jpg")
     assert kinds(out) == ["Notify"] and "garden" in out[0].title and out[0].data["image"] == "/media/g.jpg"
     assert engA.person_result("garden", "trusted", None, 1) == []  # once per incident
-    engA.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})
+    entry_over(engA)
     clk.t += 300
     engA.timer_fired(E.T_TICK)  # sirens off
     out = engA.person_result("garden", "trusted", None, 1)
@@ -1513,13 +1594,13 @@ RAWE["zones"]["living"]["camera"]["capture"] = True
 RAWE["zones"]["living"]["camera"]["privacy"] = {"switch": "switch.living_privacy", "preset_select": "select.living_preset",
                                        "private_preset": "Private"}
 RAWE["zones"]["bedroom"]["camera"]["privacy"] = {"switch": "switch.bedroom_privacy", "preset_select": "select.bedroom_preset",
-                                         "normal_when": "away"}
+                                         "watch_during": ["away", "vacation", "visit", "triggered"]}
 
 
 @pytest.fixture
 def engE(clk):
     e = E.Engine(E.parse_config(RAWE), clock=clk)
-    e.alarm_changed(None, E.DISARMED, {})
+    e.restore_alarm(None)
     e.person_changed("home")
     return e
 
@@ -1529,7 +1610,7 @@ def test_be_config():
     assert cfg.capture.rooms == ("living",) and cfg.capture.every == 10 and cfg.capture.hd_every == 20  # the defaults
     assert cfg.night.at == "22:00" and cfg.night.wake_at == "07:00" and cfg.arming.residents == ("person.me",)
     priv = {p.key: p for p in cfg.privacy}
-    assert priv["bedroom"] == E.PrivacyCam("bedroom", "switch.bedroom_privacy",  # normal_when: away, converted
+    assert priv["bedroom"] == E.PrivacyCam("bedroom", "switch.bedroom_privacy",
                                            ("away", "vacation", "visit", "triggered"), True, "select.bedroom_preset")
     assert priv["living"].private_preset == "Private" and "night" in priv["living"].watch_during
 
@@ -1593,16 +1674,16 @@ def test_be_config_errors(patch, match):
 
 def test_capture_starts_at_the_countdown_and_becomes_the_incident(engE, clk):
     arm(engE, E.ARMED_AWAY)
-    out = pending(engE, [MAIN])
+    out = pending(engE, MAIN)
     assert isinstance(out[0], E.StartCapture)  # the cameras first
     folder = out[0].folder
     assert engE.capture == folder and folder.startswith("incident_")
     clk.t += 30
-    out = engE.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})
+    out = entry_over(engE)
     assert engE.incident == folder  # one folder for the countdown and the alarm
     assert not any(isinstance(c, E.StartCapture) for c in out)  # already running
     assert engE.snapshot()["capture"] == folder
-    out = engE.alarm_changed(E.TRIGGERED, E.DISARMED, {"arm_mode": E.ARMED_AWAY})
+    out = disarm(engE)
     assert E.StopCapture() in out and engE.capture is None
 
 
@@ -1615,7 +1696,7 @@ def test_capture_starts_with_an_immediate_alarm(engE):
 
 def test_capture_starts_with_a_trigger_without_countdown(engE):
     arm(engE, E.ARMED_AWAY)
-    out = engE.alarm_changed(E.ARMED_AWAY, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})
+    out = own(engE.trigger("test"))
     starts = [c for c in out if isinstance(c, E.StartCapture)]
     assert len(starts) == 1 and starts[0].folder == engE.incident
     assert out.index(starts[0]) < out.index(E.SirensOn(E.FULL_AWAY))  # cameras before sirens
@@ -1623,12 +1704,12 @@ def test_capture_starts_with_a_trigger_without_countdown(engE):
 
 def test_capture_stops_when_the_countdown_is_disarmed_or_over(engE):
     arm(engE, E.ARMED_AWAY)
-    pending(engE, [MAIN])
-    assert E.StopCapture() in engE.alarm_changed(E.PENDING, E.DISARMED, {"arm_mode": E.ARMED_AWAY})
+    pending(engE, MAIN)
+    assert E.StopCapture() in disarm(engE)
     arm(engE, E.ARMED_AWAY)
-    pending(engE, [MAIN])
-    engE.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})
-    out = engE.alarm_changed(E.TRIGGERED, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
+    pending(engE, MAIN)
+    entry_over(engE)
+    out = trigger_over(engE)
     assert out.count(E.StopCapture()) == 1 and engE.capture is None
 
 
@@ -1647,7 +1728,7 @@ def test_no_capture_without_captured_cameras(eng2):
 
 def test_resume_during_countdown_starts_a_capture(clk):
     new = E.Engine(E.parse_config(RAWE), clock=clk)
-    out = new.resume(E.PENDING, {"arm_mode": E.ARMED_AWAY})
+    out = restart(new, E.PENDING)
     assert [type(c) for c in out] == [E.StartCapture] and new.snapshot()["countdown"] == "entry"  # no summaries before the trigger
 
 
@@ -1681,7 +1762,7 @@ def test_leaving_from_night_mode_switches_to_away(engE):
 
 def test_leaving_during_night_countdown(engE):
     arm(engE, E.ARMED_NIGHT)
-    pending(engE, [MAIN], mode=E.ARMED_NIGHT)
+    pending(engE, MAIN)
     engE.person_changed("not_home")
     assert engE.timer_fired(E.T_LEAVE) == [E.ArmAway(notify=False)]
 
@@ -1695,7 +1776,7 @@ def test_leaving_when_already_away_does_nothing(engE):
 def test_arrival_disarms_any_armed_state(engE):
     arm(engE, E.ARMED_AWAY)
     engE.person_changed("not_home")
-    pending(engE, [MAIN])
+    pending(engE, MAIN)
     out = engE.person_changed("home")
     assert E.Disarm("home") in out
 
@@ -1703,8 +1784,8 @@ def test_arrival_disarms_any_armed_state(engE):
 def test_arrival_during_the_alarm_does_not_disarm_until_it_is_over(engE):
     arm(engE, E.ARMED_AWAY)
     engE.person_changed("not_home")
-    pending(engE, [MAIN])
-    engE.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})
+    pending(engE, MAIN)
+    entry_over(engE)
     out = engE.person_changed("home")
     assert E.Disarm("home") not in out and engE.state == E.TRIGGERED
     n = next(c for c in out if isinstance(c, E.Notify))
@@ -1732,38 +1813,40 @@ def test_wake_time_disarms_night_mode_only(engE):
 
 
 def test_privacy_when_arming_away(engE):
-    out = engE.alarm_changed(E.DISARMED, E.ARMING, {"arm_mode": E.ARMED_AWAY})
+    out = own(engE.arm(E.ARMED_AWAY))
     assert out[0] == E.Privacy("away")  # the exit delay follows the mode being armed, the cameras first
-    out = engE.alarm_changed(E.ARMING, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
+    out = own(engE.timer_fired(E.T_EXIT))
+    assert engE.state == E.ARMED_AWAY
     assert not any(isinstance(c, E.Privacy) for c in out)  # the same situation: nothing new
 
 
 def test_privacy_when_arming_night(engE):
-    out = engE.alarm_changed(E.DISARMED, E.ARMED_NIGHT, {"arm_mode": E.ARMED_NIGHT})
+    out = arm(engE, E.ARMED_NIGHT)
     assert E.Privacy("night") in out
 
 
 def test_privacy_when_disarmed(engE):
     arm(engE)
-    out = engE.alarm_changed(E.ARMED_AWAY, E.DISARMED, {})
+    out = disarm(engE)
     assert E.Privacy("disarmed") in out
 
 
 def test_privacy_when_triggered_and_visits(engE):
     arm(engE, E.ARMED_NIGHT)
-    out = engE.alarm_changed(E.ARMED_NIGHT, E.TRIGGERED, {"arm_mode": E.ARMED_NIGHT})
+    out = own(engE.trigger("test"))
     assert out[0] == E.Privacy("triggered")
-    engE.alarm_changed(E.TRIGGERED, E.DISARMED, {})
+    disarm(engE)
     arm(engE)
     assert engE.set_visitor(True)[0] == E.Privacy("visit")
     assert engE.set_visitor(False)[0] == E.Privacy("away")
 
 
-def test_no_privacy_change_back_from_pending(engE):
+def test_no_privacy_change_for_the_countdown(engE):
     arm(engE)
-    pending(engE, [PRESENCE])
-    out = engE.alarm_changed(E.PENDING, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
+    out = pending(engE, PRESENCE)
     assert not any(isinstance(c, E.Privacy) for c in out)
+    out = engE.set_visitor(True)  # back to armed: only the visit counts
+    assert engE.state == E.ARMED_AWAY and [c for c in out if isinstance(c, E.Privacy)] == [E.Privacy("visit")]
 
 
 # ======================================================================= introspection
@@ -1772,15 +1855,16 @@ def test_levels(engE, clk):
     assert engE.level() == 0
     arm(engE)
     assert engE.level() == 0
-    pending(engE, [MAIN])
+    pending(engE, MAIN)
     assert engE.level() == 1  # countdown
     engE.garden_human()  # ignored while pending
-    engE.alarm_changed(E.PENDING, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
+    disarm(engE)
+    arm(engE)
     engE.garden_human()
     assert engE.level() == 2  # garden watch
-    pending(engE, [MAIN])
+    pending(engE, MAIN)
     assert engE.level() == 1  # the entry countdown ends the garden watch (its timers only run while armed)
-    engE.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})
+    entry_over(engE)
     assert engE.level() == 3
 
 
@@ -1817,7 +1901,7 @@ def test_zone_sirens_and_speakers_are_lists():
     assert E.siren_rooms(cfg, E.FULL_NIGHT) == ["living"] and E.siren_rooms(cfg, E.FULL_AWAY) == ["living", "bedroom"]
     e = E.Engine(cfg)
     arm(e)
-    out = pending(e, [MAIN])
+    out = pending(e, MAIN)
     assert E.Say("living", cfg.message("welcome", seconds_left=cfg.alarm.entry)) in out and E.Chime("living") in out and E.Chime("living_2") in out
 
 
@@ -1921,31 +2005,23 @@ def test_changes_seen_notifies_but_never_sustains(eng2, clk):
 
 
 def test_resume_away_turns_lights_off(eng2, clk):
-    eng2.saved_incident = None
-    assert E.AllLightsOff() in eng2.resume(E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})
+    assert E.AllLightsOff() in restart(eng2, E.TRIGGERED)
 
 
 def test_restart_while_armed_monitors_cameras(eng3, clk):
     eng3.cam_up["living"] = True
-    eng3.resume(E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})  # what Vigie.start() does
+    restart(eng3, E.ARMED_AWAY)  # what Vigie.start() does
     assert "living" in eng3.monitored and eng3.state == E.ARMED_AWAY
     assert eng3.camera_ping("living", False) == [E.StartTimer(E.LOST_PREFIX + "living", 60)]
     clk.t += 60
     assert kinds(eng3.timer_fired(E.LOST_PREFIX + "living")) == ["RecordEvent", "Notify"]
 
 
-def test_backend_unavailable_roundtrip_is_silent(eng3):
-    arm(eng3, bypassed=[WINDOW])
-    assert eng3.alarm_changed(E.ARMED_AWAY, "unavailable", {}) == []
-    assert eng3.state == E.ARMED_AWAY  # last real state kept
-    out = eng3.alarm_changed("unavailable", E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY, "bypassed_sensors": [WINDOW]})
+@pytest.mark.parametrize("mode", [E.ARMED_AWAY, E.ARMED_NIGHT])
+def test_restart_while_armed_is_silent(eng3, mode):
+    out = restart(eng3, mode, mode=mode, bypassed=[WINDOW])
     assert out == []  # no second bypass notification, no camera alert
-    assert eng3.monitored
-
-
-def test_backend_appearing_after_vigie_is_silent(eng3):
-    out = eng3.alarm_changed(None, E.ARMED_NIGHT, {"arm_mode": E.ARMED_NIGHT, "bypassed_sensors": [WINDOW]})
-    assert out == [] and eng3.state == E.ARMED_NIGHT and eng3.bypassed == [WINDOW]
+    assert eng3.arm_mode == mode and eng3.bypassed == [WINDOW] and eng3.monitored
 
 
 @pytest.mark.parametrize("patch,match", [
@@ -1974,7 +2050,7 @@ def test_resume_saved_incident_keeps_id_and_sirens(eng2, clk):
     saved = eng2.incident_state()
     clk.t += 60
     new = _restarted(clk)
-    out = new.resume(E.TRIGGERED, {"arm_mode": E.ARMED_AWAY}, saved)
+    out = restart(new, E.TRIGGERED, saved)
     assert new.incident == saved["id"]
     assert kinds(out)[0] == "Notify" and E.SirensOn(E.FULL_AWAY) in out
     assert any(isinstance(c, E.CheckCameras) and c.incident == saved["id"] for c in out)
@@ -1984,7 +2060,7 @@ def test_resume_saved_incident_keeps_id_and_sirens(eng2, clk):
 
 def test_resume_without_saved_incident_starts_one(clk):
     new = _restarted(clk)
-    out = new.resume(E.TRIGGERED, {"arm_mode": E.ARMED_AWAY}, None)
+    out = restart(new, E.TRIGGERED)
     assert new.incident and new.incident.startswith("incident_")
     assert E.SirensOn(E.FULL_AWAY) in out  # last sign = now
 
@@ -1994,7 +2070,7 @@ def test_resume_not_sustained_keeps_watching_without_sirens(eng2, clk):
     saved = eng2.incident_state()
     clk.t += 400  # > sustain (300) since the last sign
     new = _restarted(clk)
-    out = new.resume(E.TRIGGERED, {"arm_mode": E.ARMED_AWAY}, saved)
+    out = restart(new, E.TRIGGERED, saved)
     assert not any(isinstance(c, E.SirensOn) for c in out) and not new.sirens_on
     assert any(isinstance(c, E.CheckCameras) for c in out) and E.CloseBlinds() in out
 
@@ -2005,11 +2081,11 @@ def test_resume_night_only_for_the_time_left(eng2, clk):
     assert saved["night"]
     clk.t += 100  # night_sirens_for = 180
     new = _restarted(clk)
-    out = new.resume(E.TRIGGERED, {"arm_mode": E.ARMED_NIGHT}, saved)
+    out = restart(new, E.TRIGGERED, saved, mode=E.ARMED_NIGHT)
     assert E.SirensOn(E.FULL_NIGHT) in out and E.StartTimer(E.T_NIGHT_STOP, 80) in out
     clk.t += 200
     new = _restarted(clk)
-    out = new.resume(E.TRIGGERED, {"arm_mode": E.ARMED_NIGHT}, saved)
+    out = restart(new, E.TRIGGERED, saved, mode=E.ARMED_NIGHT)
     assert not any(isinstance(c, (E.SirensOn, E.Say)) for c in out)
 
 
@@ -2018,20 +2094,20 @@ def test_resume_stale_saved_incident_is_not_reused(eng2, clk):
     saved = eng2.incident_state()
     clk.t += 7200
     new = _restarted(clk)
-    new.resume(E.TRIGGERED, {"arm_mode": E.ARMED_AWAY}, saved)
+    restart(new, E.TRIGGERED, saved)
     assert new.incident != saved["id"]
 
 
 def test_resume_pending_only_knows_the_countdown(clk):
     new = _restarted(clk)
-    assert new.resume(E.PENDING, {"arm_mode": E.ARMED_AWAY}) == []
+    assert restart(new, E.PENDING) == []
     assert new.snapshot()["countdown"] == "entry"
 
 
 def test_incident_state_cleared_at_disarm(eng2, clk):
     trigger(eng2)
     assert eng2.incident_state() is not None
-    eng2.alarm_changed(E.TRIGGERED, E.DISARMED, {})
+    disarm(eng2)
     assert eng2.incident_state() is None
 
 
@@ -2040,8 +2116,7 @@ def test_resume_uses_saved_incident(eng2, clk):
     saved = eng2.incident_state()
     clk.t += 100
     new = _restarted(clk)
-    new.saved_incident = saved  # loaded from the Store
-    out = new.resume(E.TRIGGERED, {"arm_mode": E.ARMED_NIGHT})
+    out = restart(new, E.TRIGGERED, saved, mode=E.ARMED_NIGHT)
     assert new.incident == saved["id"] and E.StartTimer(E.T_NIGHT_STOP, 80) in out
     assert new.saved_incident is None
 
@@ -2061,7 +2136,7 @@ RAWS["drive"] = {"credentials": "/config/creds.json", "folder": "FOLDER"}
 @pytest.fixture
 def engS(clk):
     e = E.Engine(E.parse_config(RAWS), clock=clk)
-    e.alarm_changed(None, E.DISARMED, {})
+    e.restore_alarm(None)
     return e
 
 
@@ -2076,18 +2151,18 @@ def test_summary_first_after_config():
 
 def test_countdown_starts_backfill_and_summaries_once(engS, clk):
     arm(engS)
-    out = pending(engS, [MAIN])
+    out = pending(engS, MAIN)
     folder = engS.capture
     assert E.UploadRecent(folder, engS.cfg.drive.backfill) in out
     assert not any(isinstance(c, E.StartTimer) and c.name == E.T_SUMMARY for c in out)  # the countdown: no summaries
     clk.t += 120
     assert engS.timer_fired(E.T_SUMMARY) == []
-    out = engS.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})
+    out = entry_over(engS)
     assert not any(isinstance(c, (E.UploadRecent, E.StartCapture)) for c in out)  # same incident
     assert E.StartTimer(E.T_SUMMARY, 30) in out  # the first one soon: the first checks have answered
     clk.t += 30
     assert engS.timer_fired(E.T_SUMMARY) == [E.Summarize(folder), E.StartTimer(E.T_SUMMARY, 120)]  # then every 2 min
-    out = engS.alarm_changed(E.TRIGGERED, E.DISARMED, {})
+    out = disarm(engS)
     assert E.CancelTimer(E.T_SUMMARY) in out and engS.timer_fired(E.T_SUMMARY) == []
 
 
@@ -2095,9 +2170,9 @@ def test_no_backfill_without_drive_nor_summary_when_off(clk):
     raw = copy.deepcopy(RAWE)
     raw["summary"] = {"every": 0}
     eng = E.Engine(E.parse_config(raw), clock=clk)
-    eng.alarm_changed(None, E.DISARMED, {})
+    eng.restore_alarm(None)
     arm(eng)
-    out = pending(eng, [MAIN])
+    out = pending(eng, MAIN)
     assert not any(isinstance(c, E.UploadRecent) for c in out)
     assert not any(isinstance(c, E.StartTimer) and c.name == E.T_SUMMARY for c in out)
 
@@ -2254,35 +2329,35 @@ def test_person_confirmed_then_countdown_notified_once(engA):
     arm(engA)
     out = engA.person_result("living", "llm", V_HUMAN, 5)
     assert any(isinstance(c, E.Notify) for c in out)
-    pending(engA, [PRESENCE])
+    assert engA.state == E.PENDING and list(engA.open_sensors) == [PRESENCE]
     assert kinds(engA.person_result("living", "trusted", None, 1)) == ["Presence"]
 
 
 def test_summaries_stop_when_back_to_armed(engS, clk):
     arm(engS)
-    pending(engS, [MAIN])
-    engS.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})
-    out = engS.alarm_changed(E.TRIGGERED, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
+    pending(engS, MAIN)
+    entry_over(engS)
+    out = trigger_over(engS)
     assert E.CancelTimer(E.T_SUMMARY) in out
     clk.t += 120
     assert engS.timer_fired(E.T_SUMMARY) == []
 
 
-def test_pending_then_back_to_armed_never_summarises(engS, clk):
+def test_countdown_stopped_by_a_visit_never_summarises(engS, clk):
     arm(engS)
-    pending(engS, [MAIN])
-    engS.alarm_changed(E.PENDING, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
+    pending(engS, MAIN)
+    engS.set_visitor(True)
+    assert engS.state == E.ARMED_AWAY and engS.capture
     clk.t += 120
     assert engS.timer_fired(E.T_SUMMARY) == []
 
 
-# ======================================================================= reload mid-alert
+# ======================================================================= disarmed mid-alarm
 
-def test_reload_ending_in_disarmed_stops_everything(engE, clk):
+def test_disarm_while_the_alarm_goes_off_stops_everything(engE, clk):
     trigger(engE)
     assert engE.sirens_on and engE.capture
-    assert engE.alarm_changed(E.TRIGGERED, "unavailable", {}) == []
-    out = engE.alarm_changed("unavailable", E.DISARMED, {})
+    out = disarm(engE)
     assert E.SirensOff() in out and E.StopCapture() in out and E.CancelTimer(E.T_TICK) in out
     assert engE.incident is None and not engE.sirens_on and engE.capture is None
     assert engE.state == E.DISARMED
@@ -2307,15 +2382,16 @@ def test_visit_started_mid_alarm_ends_it_and_keeps_its_capture(engS, clk):
 
 def test_visitor_on_during_countdown_clears_its_notification(engS):
     arm(engS)
-    pending(engS, [MAIN])
+    pending(engS, MAIN)
     assert E.ClearNotification(E.COUNTDOWN_TAG) in engS.set_visitor(True)
 
 
 def test_visitor_person_notified_once_per_room_per_minute(engA, clk):
-    engA.set_visitor(True)
     arm(engA)
-    pending(engA, [MAIN])
-    assert engA.person_detected("living") == [E.PersonCheck("living", "trusted")]
+    pending(engA, MAIN)
+    engA.set_visitor(True)
+    assert engA.person_detected("living") == [E.PersonCheck("living", "visit")]
+    # pictures asked for during the countdown, their result only now
     out = engA.person_result("living", "trusted", None, 1, "/media/y.jpg")
     assert kinds(out) == ["Presence", "Notify"]
     assert out[1].title.startswith("👋") and out[1].data["image"] == "/media/y.jpg"
@@ -2388,7 +2464,7 @@ def test_trusted_result_arriving_after_a_visit_started_is_no_alarm(engA, clk):
     """A person check spawned during the countdown answers after the visit started: a visit
     notification, never the alarm's “person” one."""
     arm(engA)
-    pending(engA, [MAIN])
+    pending(engA, MAIN)
     assert engA.person_detected("living") == [E.PersonCheck("living", "llm")]
     engA.set_visitor(True)  # the countdown ends, the visit starts
     out = engA.person_result("living", "trusted", None, 1, "/media/y.jpg")
@@ -2398,7 +2474,7 @@ def test_trusted_result_arriving_after_a_visit_started_is_no_alarm(engA, clk):
 
 def test_visit_started_during_the_countdown_cancels_it(engA, clk):
     arm(engA)
-    pending(engA, [MAIN])
+    pending(engA, MAIN)
     out = engA.set_visitor(True)
     assert E.ClearNotification(E.COUNTDOWN_TAG) in out and E.CancelTimer(E.T_ENTRY) in out
     assert engA.state == E.ARMED_AWAY and engA.deadline is None and engA.open_sensors == {}
@@ -2449,7 +2525,7 @@ def test_visit_records_from_armed_without_leds_and_resumes_after_restart(engS, c
     saved = engS.visit_state()
     assert saved == {"record": folder, "started": clk.t - 50, "last": clk.t}
     new = E.Engine(engS.cfg, clock=clk)
-    new.alarm_changed(None, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
+    restart(new, E.ARMED_AWAY)
     new.visitor = True  # from the Store, before the alarm's state
     out = new.resume_visit(saved)
     assert out == [E.StartCapture(folder)]  # the same Drive folder, no second backfill
@@ -2459,6 +2535,6 @@ def test_visit_records_from_armed_without_leds_and_resumes_after_restart(engS, c
 def test_disarm_stops_the_visit_record_at_once(engS):
     arm(engS)
     engS.set_visitor(True)
-    out = engS.alarm_changed(E.ARMED_AWAY, E.DISARMED, {})
+    out = disarm(engS)
     assert E.StopCapture() in out and engS.capture is None and engS.visit_record is None
     assert engS.set_visitor(False) == []  # the HA layer ends the mode after: nothing left to do

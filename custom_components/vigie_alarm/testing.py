@@ -11,6 +11,7 @@ from homeassistant.exceptions import ServiceValidationError
 from .util import media_url
 from .base import VigieBase
 from .core import ARMED_NIGHT
+from .core.const import GARDEN_SPEAKER
 from .core.samples import WITH_PICTURE, notification_sample
 from .core.service_options import ROOM_SCENARIOS, SIREN_SCENARIOS
 
@@ -59,7 +60,7 @@ class TestingMixin(VigieBase):
         and the message's own `enabled`, like test_sounds."""
         text = self.cfg.sample_messages().get(key) or self.cfg.message(key)
         await self._log(f"🧪 test message '{key}' on {speaker} at {volume:.0%}: {text}")
-        await self._say(speaker, text, volume=volume)
+        await self._say(self.cfg.speaker_key(speaker), text, volume=volume)
 
     def _latest_picture(self) -> str:
         """A recent picture for the test notifications: the last summary's, else the newest camera event or
@@ -100,18 +101,15 @@ class TestingMixin(VigieBase):
             kind, _, key = target.partition("_")
             if kind == "chime" and key in self.cfg.sirens:
                 await self._log(f"🧪 test chime {key}")
-                async with self._siren_lock:
-                    await self._each("chime", {key: self._siren_sound(key, "chime")})
+                await self.sirens.chime(key)
                 await asyncio.sleep(3)
             elif kind == "alarm" and key in self.cfg.zones and self.cfg.zones[key].sound_speakers:
-                await self._log(f"🧪 test alarm sound {key}: 10 s of {self.sound_url()}")
-                async with self._siren_lock:
-                    await self._each("alarm sound", {ent: self._sound_on(ent, 10)  # stopped by their own timers, as the garden's
-                                                     for ent in self.cfg.zones[key].sound_speakers})
+                await self._log(f"🧪 test alarm sound {key}: 10 s of {self.sirens.sound_url()}")
+                await self.sirens.sound("alarm sound", key, 10)
                 await asyncio.sleep(12)
-            elif kind == "say" and self.cfg.speakers_of(key):
+            elif kind == "say" and self.cfg.speakers_of(spk := self.cfg.speaker_key(key)):
                 await self._log(f"🧪 test message {key}")
-                await self._say(key, self.cfg.message("garden_warning" if key == "garden" else "test"))
+                await self._say(spk, self.cfg.message("garden_warning" if spk == GARDEN_SPEAKER else "test"))
                 await asyncio.sleep(4)
             else:  # the schema accepts only service_options.sound_targets
                 _LOGGER.warning("vigie_alarm: unknown test target %s", target)

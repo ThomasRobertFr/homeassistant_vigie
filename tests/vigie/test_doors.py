@@ -1,6 +1,6 @@
 """Doors and windows on the camera timelines: the rules (custom_components/vigie_alarm/core/doors.py)."""
 
-from vigie_core.doors import (DOOR_MERGE, DOOR_SHOTS, DOOR_SPACING, contact_camera, door_joins,  # noqa: E402
+from vigie_core.doors import (DOOR_MERGE, DOOR_SHOTS, DOOR_SPACING, contact_camera, contact_kind, door_joins,  # noqa: E402
                               door_mode, door_slot)
 
 CAMS = ["living", "kitchen", "hall"]
@@ -47,3 +47,9 @@ def test_contact_in_a_zone_without_camera_has_a_timeline():
     assert contact_camera("binary_sensor.cellar", {"binary_sensor.cellar": "cellar"}, None, zones) == "cellar"
     assert contact_camera("binary_sensor.x", {}, "living", zones) == "living"  # by its HA area's zone
     assert contact_camera("binary_sensor.x", {}, "garage", zones) is None
+
+
+def test_a_contact_s_kind_comes_from_its_name_in_any_language():
+    kinds = {"window": ["Fenêtre du salon", "FENETRE", "Kitchen window 1", "Bay window", "Velux"], "garage": ["Garage", "Porte de garage"],
+             "sliding": ["Baie de la cuisine", "Porte coulissante", "Sliding door"], "door": ["Front door", "Porte d'entrée", ""]}
+    assert {k: [contact_kind(n) for n in names] for k, names in kinds.items()} == {k: [k] * len(n) for k, n in kinds.items()}

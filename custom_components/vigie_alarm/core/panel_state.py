@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any, Callable, Optional
 
 from . import document
+from .doors import contact_kind
 from .live import live_stream
 from .samples import sample_kinds
 from .schema import leaves, nodes, schema_json
@@ -127,7 +128,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
     zones = [{"room": key, "sirens": zone_sirens(cfg, state_of, key), "sensors": zone_sensors(cfg, state_of, key),
               "history": timeline(key)}
              for key, z in cfg.zones.items() if z.camera is None]
-    contacts = [{**(state_of(e) or {}), "label": label, "main": e in cfg.main_doors, "area": area_of(e)}
+    contacts = [{**(state_of(e) or {}), "label": label, "kind": contact_kind(label), "main": e in cfg.main_doors, "area": area_of(e)}
                 for e, label in [*cfg.main_doors.items(), *cfg.other_contacts.items()]]
     wa = run.get("wa_stats")
     return {
@@ -146,7 +147,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
         "zones": zones,
         # every zone, in the configuration's order (the cards'): its heading, and its sounds for the Tests tab
         "zone_info": [{"key": k, "name": z.name, "icon": z.icon, "outdoors": k == cfg.garden.zone, "chimes": list(z.sirens),
-                       "say": bool(cfg.speakers_of(k)), "alarm": bool(z.sound_speakers)}
+                       "say": cfg.speaker_key(k) == k and bool(cfg.speakers_of(k)), "alarm": bool(z.sound_speakers)}
                       for k, z in cfg.zones.items()],
         "contacts": contacts,
         "sirens": {k: state_of(s.entity) or {} for k, s in cfg.sirens.items()},

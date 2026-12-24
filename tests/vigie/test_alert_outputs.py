@@ -11,8 +11,8 @@ import yaml
 
 import vigie_core as E  # noqa: E402 - loaded by conftest.py
 
-MAIN = "binary_sensor.front_door"
-WINDOW = "binary_sensor.kitchen_window"
+from test_engine import MAIN, WINDOW, arm, disarm, entry_over, pending, restart, trigger, trigger_over
+
 ROOM_LIGHT = "light.lampes_living"
 LAMP = "light.lampe_living"
 
@@ -37,7 +37,7 @@ zones:
   kitchen:
     contacts: [{{entity: {WINDOW}, name: Kitchen window}}]
   garden:
-    camera: {{image: camera.garden_direct, privacy: {{switch: switch.garden_privacy, drive: false}}, capture: false}}
+    camera: {{image: camera.garden_direct, privacy: {{switch: switch.garden_privacy, auto: false}}, capture: false}}
 gemini: {{api_key: KEY, strong: [gemini-4-carbon]}}
 entrance_light: {{light: {ROOM_LIGHT}, after_disarm: 600}}
 night: {{zone: bedroom}}
@@ -60,25 +60,9 @@ def clk():
 @pytest.fixture
 def eng(clk):
     e = E.Engine(E.parse_config(RAW), clock=clk)
-    e.alarm_changed(None, E.DISARMED, {})
+    e.restore_alarm(None)
     e.dark = True
     return e
-
-
-def arm(eng, mode=E.ARMED_AWAY):
-    eng.alarm_changed(E.DISARMED, E.ARMING, {"arm_mode": mode})
-    return eng.alarm_changed(E.ARMING, mode, {"arm_mode": mode})
-
-
-def pending(eng, sensors, mode=E.ARMED_AWAY):
-    return eng.alarm_changed(mode, E.PENDING, {"arm_mode": mode, "delay": 120,
-                                               "open_sensors": {s: "open" for s in sensors}})
-
-
-def trigger(eng, mode=E.ARMED_AWAY):
-    arm(eng, mode)
-    pending(eng, [MAIN], mode)
-    return eng.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": mode})
 
 
 def opened(eng, entity=MAIN):
@@ -107,9 +91,9 @@ def test_privacy_drives_the_shutter_or_only_reads_it():
     assert cfg.cameras["living"].privacy_switch == "switch.living_privacy"
     priv = {c.key: c for c in cfg.privacy}
     assert priv["living"].auto  # driven
-    assert not priv["garden"].auto and cfg.cameras["garden"].privacy_switch == "switch.garden_privacy"  # drive: false
+    assert not priv["garden"].auto and cfg.cameras["garden"].privacy_switch == "switch.garden_privacy"  # auto: false
     raw["zones"]["living"]["camera"] = {"image": "camera.living", "privacy_switch": "switch.living_privacy"}
-    with pytest.raises(E.ConfigError, match="replaced by privacy"):
+    with pytest.raises(E.ConfigError, match="unknown key.* privacy_switch"):
         E.parse_config(raw)
 
 
@@ -194,7 +178,7 @@ def test_door_after_dark_armed_turns_the_light_on(eng, mode):
 
 def test_door_after_dark_during_the_countdown(eng):
     arm(eng)
-    pending(eng, [MAIN])
+    pending(eng, MAIN)
     assert welcome(opened(eng)) == [E.WelcomeLight(ROOM_LIGHT)]
 
 
@@ -206,8 +190,8 @@ def test_door_in_daylight_nothing(eng):
 
 def test_disarmed_recently_turns_the_light_on(eng, clk):
     arm(eng)
-    pending(eng, [MAIN])
-    eng.alarm_changed(E.PENDING, E.DISARMED, {})
+    pending(eng, MAIN)
+    disarm(eng)
     clk.t += 300
     assert opened(eng) == [E.WelcomeLight(ROOM_LIGHT)]
     clk.t += 301  # 10 min 1 s after the disarm
@@ -217,13 +201,13 @@ def test_disarmed_recently_turns_the_light_on(eng, clk):
 def test_disarmed_for_long_or_unknown_nothing(eng, clk):
     assert opened(eng) == []  # disarmed since before Vigie started
     arm(eng)
-    eng.alarm_changed(E.ARMED_AWAY, E.DISARMED, {})
+    disarm(eng)
     clk.t += 3600
     assert opened(eng) == []
 
 
 def test_exit_delay_nothing(eng):
-    eng.alarm_changed(E.DISARMED, E.ARMING, {"arm_mode": E.ARMED_AWAY})  # leaving: the room stays dark
+    eng.arm(E.ARMED_AWAY)  # leaving: the room stays dark
     assert opened(eng) == []
 
 
@@ -242,7 +226,7 @@ def test_no_light_configured_nothing(clk):
     raw = copy.deepcopy(RAW)
     del raw["entrance_light"]
     e = E.Engine(E.parse_config(raw), clock=clk)
-    e.alarm_changed(None, E.DISARMED, {})
+    e.restore_alarm(None)
     e.dark = True
     arm(e)
     assert welcome(opened(e)) == []
@@ -250,8 +234,7 @@ def test_no_light_configured_nothing(clk):
 
 def test_welcome_light_comes_with_the_bypassed_door_logic(eng):
     """A bypassed main door that re-opens still starts a countdown."""
-    eng.alarm_changed(E.DISARMED, E.ARMING, {"arm_mode": E.ARMED_AWAY})
-    eng.alarm_changed(E.ARMING, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY, "bypassed_sensors": [MAIN]})
+    arm(eng, bypassed=[MAIN])
     out = opened(eng)
     assert out[0] == E.WelcomeLight(ROOM_LIGHT)
     assert eng.state == E.PENDING and E.StartTimer(E.T_ENTRY, 120) in out
@@ -265,56 +248,58 @@ def leds(cmds):
 
 def test_leds_on_at_the_countdown_not_again_when_triggered(eng):
     arm(eng)
-    assert leds(pending(eng, [MAIN])) == [E.CameraLeds(True)]
-    assert leds(eng.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})) == []  # no off/on toggle
+    assert leds(pending(eng, MAIN)) == [E.CameraLeds(True)]
+    assert leds(entry_over(eng)) == []  # no off/on toggle
     assert eng.leds
 
 
 def test_leds_on_when_triggered_without_a_countdown(eng):
     arm(eng)
-    out = pending(eng, [WINDOW])  # a window: the entry countdown, Vigie cuts it short
+    out = opened(eng, WINDOW)  # a window while away: at once
+    assert eng.state == E.TRIGGERED
     assert leds(out) == [E.CameraLeds(True)]
 
 
 def test_leds_at_night_too_and_off_with_it(eng):
     arm(eng, E.ARMED_NIGHT)
-    assert leds(pending(eng, [MAIN], E.ARMED_NIGHT)) == [E.CameraLeds(True)]
-    out = eng.alarm_changed(E.PENDING, E.DISARMED, {})
+    assert leds(pending(eng, MAIN)) == [E.CameraLeds(True)]
+    out = disarm(eng)
     assert leds(out) == [E.CameraLeds(False)]
     assert not eng.leds
 
 
-def test_leds_off_when_back_to_armed(eng):
+def test_leds_off_when_a_visit_stops_the_countdown(eng):
     arm(eng)
-    pending(eng, [MAIN])
-    out = eng.alarm_changed(E.PENDING, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
+    pending(eng, MAIN)
+    out = eng.set_visitor(True)
+    assert eng.state == E.ARMED_AWAY
     assert leds(out) == [E.CameraLeds(False)]
 
 
 def test_leds_off_when_the_alarm_ends_back_to_armed(eng):
     trigger(eng)
-    out = eng.alarm_changed(E.TRIGGERED, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
+    out = trigger_over(eng)
     assert leds(out) == [E.CameraLeds(False)]
 
 
 def test_leds_off_at_disarm_once(eng):
     trigger(eng)
-    out = eng.alarm_changed(E.TRIGGERED, E.DISARMED, {})
+    out = disarm(eng)
     assert leds(out) == [E.CameraLeds(False)]
-    assert leds(eng.alarm_changed(E.DISARMED, E.ARMING, {"arm_mode": E.ARMED_AWAY})) == []
+    assert leds(eng.arm(E.ARMED_AWAY)) == []
 
 
 def test_leds_never_toggled_by_arming_or_a_quiet_disarm(eng):
     assert leds(arm(eng)) == []
-    assert leds(eng.alarm_changed(E.ARMED_AWAY, E.DISARMED, {})) == []
+    assert leds(disarm(eng)) == []
 
 
 def test_leds_back_on_after_a_restart_while_triggered(clk):
     e = E.Engine(E.parse_config(RAW), clock=clk)
-    out = e.resume(E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})
+    out = restart(e, E.TRIGGERED)
     assert leds(out) == [E.CameraLeds(True)]
     e2 = E.Engine(E.parse_config(RAW), clock=clk)
-    assert leds(e2.resume(E.PENDING, {"arm_mode": E.ARMED_AWAY})) == [E.CameraLeds(True)]
+    assert leds(restart(e2, E.PENDING)) == [E.CameraLeds(True)]
 
 
 def test_no_led_camera_no_command(clk):
@@ -322,6 +307,6 @@ def test_no_led_camera_no_command(clk):
     for z in raw["zones"].values():
         (z.get("camera") or {}).pop("led", None)
     e = E.Engine(E.parse_config(raw), clock=clk)
-    e.alarm_changed(None, E.DISARMED, {})
+    e.restore_alarm(None)
     arm(e)
-    assert leds(pending(e, [MAIN])) == []
+    assert leds(pending(e, MAIN)) == []

@@ -33,7 +33,7 @@ from core.commands import (AlarmChanged, AllLightsOff, ArmAway, ArmNight, Camera
                            GroupPost, LightOff, LightOn, Notify, PersonCheck, Presence, Privacy, RecordEvent, Say,
                            SirensOff, SirensOn, StartCapture, StartTimer, StopCapture, Summarize, TriggerAlarm,
                            UploadRecent, WelcomeLight)
-from core.const import ARMED_STATES, DISARMED  # noqa: E402
+from core.const import ARMED_STATES  # noqa: E402
 from core.doors import door_joins  # noqa: E402
 from core.engine import Engine  # noqa: E402
 from core.events import EventFeed, event_context  # noqa: E402
@@ -114,7 +114,7 @@ class Sim:
         self.contact_zone = {e: k for k, z in self.cfg.zones.items() for e in z.contacts}
         self.visit_source = ""
         self.feed = EventFeed(self.event_context, lambda _payload: None, lambda: self.t)
-        self.handle(self.engine.alarm_changed(None, DISARMED, {}))
+        self.handle(self.engine.restore_alarm(None))
         self.handle(self.engine.person_changed("home"))
 
     # ------------------------------------------------------------------ clock
@@ -236,7 +236,7 @@ class Sim:
         elif isinstance(cmd, CancelTimer):
             self.timers.pop(cmd.name, None)
         elif isinstance(cmd, Say):
-            self.log(f"🔊 {cmd.speaker}: \"{cmd.text}\"")
+            self.log(f"🔊 {self.cfg.speaker_name(cmd.speaker)}: \"{cmd.text}\"")
         elif isinstance(cmd, Chime):
             siren = cfg.sirens.get(cmd.siren)
             self.log(f"🔔 chime {cmd.siren}", rooms=[siren.zone if siren else None])

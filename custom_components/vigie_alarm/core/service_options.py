@@ -11,7 +11,7 @@ import copy
 from typing import Any
 
 from .config import Config
-from .const import GARDEN_SPEAKER
+from .messages import SPEAKER_GARDEN
 from .samples import KINDS
 
 # Keep in sync with testing.py (what each does). ROOM_SCENARIOS take a camera's zone; SIREN_SCENARIOS a siren key.
@@ -22,8 +22,9 @@ ROOM_SCENARIOS = {"camera_lost", "camera_back", "person_detected", "human_seen"}
 
 
 def message_speakers(cfg: Config) -> list[str]:
-    """test_message's speakers: every zone with speakers, then the garden warning's (heard outdoors)."""
-    return [*cfg.speakers, *([GARDEN_SPEAKER] if cfg.garden.speakers else [])]
+    """test_message's speakers: every zone with speakers, then the garden warning's (heard outdoors), which
+    a zone named "garden" gives its name to (Config.speaker_key)."""
+    return list(dict.fromkeys([*cfg.speakers, *([SPEAKER_GARDEN] if cfg.garden.speakers else [])]))
 
 
 def sound_targets(cfg: Config) -> list[str]:

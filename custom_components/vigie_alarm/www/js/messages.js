@@ -1,6 +1,6 @@
 // ---- The messages and notifications editor (Settings › messages, notifications): every kind of Vigie's catalogue
 // (core/messages.py, sent by vigie_alarm/config in the node's info.keys: groups, kinds, and the spoken defaults) as one
-// table, by group: on or off (a padlock: locked), what is said (Vigie's default in grey, yours in the text colour,
+// table, by group: on or off, what is said (Vigie's default in grey, yours in the text colour,
 // marked), where or to whom, the level, the times. A row opens in place to edit it.
 //
 // Its value is the dictionary editor's (core/document.py form_value / from_form): {kind: {enabled, text, speakers,
@@ -23,10 +23,11 @@ const mgOn = (k, o) => o.enabled ?? k.enabled;
 // the notify targets, named as the panel names them.
 function mgZones() {
   const zs = CFG.values.zones && typeof CFG.values.zones === "object" ? CFG.values.zones : {};
-  // "garden" in a `speakers` list is always the garden warning's speakers (core/messages.py), never a zone so named
-  const out = Object.entries(zs).filter(([k]) => k !== "garden")
+  // with a garden watch, "garden" in a `speakers` list is the garden warning's speakers (Config.speaker_key), not a zone so named
+  const watch = CFG.present.includes("garden");
+  const out = Object.entries(zs).filter(([k]) => k !== "garden" || !watch)
     .map(([k, z]) => [k, z?.name || cfgAreaName(z?.area || k), (z?.speakers || []).length > 0]);
-  if (CFG.present.includes("garden")) out.push(["garden", "Garden warning", true]);
+  if (watch) out.push(["garden", "Garden warning", true]);
   return out;
 }
 const mgZoneName = (z) => mgZones().find((x) => x[0] === z)?.[1] || z;
@@ -46,8 +47,7 @@ const mgTargetName = (t) => cfgStates()[t]?.attributes?.friendly_name
 const mgTag = (text, cls = "", tip = "") => `<span class="mg-tag ${cls}"${tip ? ` data-tip="${esc(tip)}"` : ""}>${esc(text)}</span>`;
 function mgRow(n, key, o, saved) {
   const k = mgInfo(n).kinds[key], on = mgOn(k, o), ui = MG_UI[n.path];
-  const sw = k.locked ? `<span class="mg-lock" data-tip="Locked: always ${mgSpoken(n) ? "said" : "sent"}">${ic("lock")}</span>`
-    : `<input type="checkbox" class="switch" data-mg-on="1"${on ? " checked" : ""} aria-label="${esc(key)} on">`;
+  const sw = `<input type="checkbox" class="switch" data-mg-on="1"${on ? " checked" : ""} aria-label="${esc(key)} on">`;
   let txt, tags = [];
   if (mgSpoken(n)) {
     const def = mgInfo(n).defaults?.[mgLang()]?.[key] || "";
@@ -78,7 +78,7 @@ const mgPh = (k, field) => k.placeholders.length
 const mgChip = (attr, val, on, label, extra = "") => `<button class="mg-chip${extra}" data-${attr}="${esc(val)}" aria-pressed="${on}">${esc(label)}</button>`;
 function mgEdit(n, key, o) {
   const k = mgInfo(n).kinds[key], spoken = mgSpoken(n), f = [];
-  f.push(`<div class="mg-help">${esc(k.help)}${k.locked ? " Locked: it can't be turned off." : !k.enabled ? " Off by default." : ""}</div>`);
+  f.push(`<div class="mg-help">${esc(k.help)}${!k.enabled ? " Off by default." : ""}</div>`);
   if (spoken) {
     const def = mgInfo(n).defaults?.[mgLang()]?.[key] || "";
     f.push(`<label class="mg-f"><span>Text</span><div><textarea data-mg-f="text" rows="2" placeholder="${esc(def)}">${esc(o.text || "")}</textarea>`
@@ -182,7 +182,7 @@ document.addEventListener("click", (ev) => {
   const btn = t.closest("button, a"), d = btn?.dataset || {};
   if (d.mgFilter) { ui.filter = d.mgFilter; mgDraw(root); return; }
   const row = t.closest(".mg-row");
-  if (row && !t.closest("input, .mg-lock")) { ui.open = ui.open === row.dataset.mg ? null : row.dataset.mg; mgDraw(root); return; }
+  if (row && !t.closest("input")) { ui.open = ui.open === row.dataset.mg ? null : row.dataset.mg; mgDraw(root); return; }
   const box = t.closest(".mg-edit");
   if (!box || !btn) return;
   ev.preventDefault();

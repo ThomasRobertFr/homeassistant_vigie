@@ -123,7 +123,7 @@ function timelineHtml(c, hist, selT, win = null, capAt = undefined) {
     const st = evSt(e);
     const minor = st === "trace" || st === "false_positive" || st === "area";
     return `<button class="m ${minor ? "minor " : ""}${e.pending ? "pending " : ""}${e.t === selT ? "sel" : ""}" style="left:${pct(e.t).toFixed(2)}%;--c:var(--st-${st})"`
-      + ` data-tl="${c.room}" data-t="${e.t}" data-tipid="tl-${c.room}-${e.t}" data-tip="${esc(tlTip(e))}"></button>`;
+      + ` data-tl="${c.room}" data-t="${e.t}" data-tipid="tl-${c.room}-${e.t}" data-tip-html="${esc(tlTip(e))}"></button>`;
   }).join("");
   const motion = capAt === undefined ? motionMarks(c, t0, t1, pct) + tlHealth(c, t0, t1, pct) : "";  // the cards' timelines, not the viewer's
   const zb = zoneBands(t0, t1, pct);

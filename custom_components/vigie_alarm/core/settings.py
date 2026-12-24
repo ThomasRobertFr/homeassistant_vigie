@@ -3,7 +3,7 @@
 A setting is "live" (core/schema.py, `apply="live"` in config.py) when every use reads it at the time it needs it,
 from the running Config (`vigie.cfg` / `engine.cfg`, replaced at each save), never from a copy made at
 startup: a change then applies at once, and a timer already running keeps its old length. Before marking one
-live, check every reader. Every other change waits for the next restart."""
+live, check every reader (`sirens.Sirens` keeps the Config of the startup). Every other change waits for the next restart."""
 
 from __future__ import annotations
 

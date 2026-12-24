@@ -31,8 +31,7 @@ MODES = {"llm": "person check", "evidence": "camera detection", "trusted": "came
          "visit": "camera's person detection (visitor mode)", "check": "camera check", "garden": "garden check",
          "recording": "camera recording", "trace": "periodic snapshot", "contact": "door or window"}
 ALARM = {"arming": "🛡️ Arming", "armed": "🛡️ Armed", "rearmed": "🛡️ Back to armed", "resumed": "🔁 Resumed after a restart",
-         "pending": "⏳ Countdown", "bypass_countdown": "⏳ Countdown (bypassed sensor reopened)",
-         "triggered": "🚨 Alarm triggered", "disarmed": "🔓 Disarmed", "closed_on_startup": "🔓 Closed at startup"}
+         "pending": "⏳ Countdown", "triggered": "🚨 Alarm triggered", "disarmed": "🔓 Disarmed", "closed_on_startup": "🔓 Closed at startup"}
 _UPDATED = "\x00UPDATED\x00"  # replaced after hashing: the page counts as changed only when its content does
 
 
@@ -215,7 +214,7 @@ ul.ev li { display: flex; gap: 12px; padding: 8px 4px; border-bottom: 1px solid 
 ul.ev li .t { flex: none; width: 64px; color: var(--muted); font-variant-numeric: tabular-nums; }
 ul.ev li .b { min-width: 0; flex: 1; }
 ul.ev li.triggered, ul.ev li.human { background: color-mix(in srgb, #d20f39 8%, transparent); }
-ul.ev li.pending, ul.ev li.bypass_countdown, ul.ev li.likely_human { background: color-mix(in srgb, #df8e1d 9%, transparent); }
+ul.ev li.pending, ul.ev li.likely_human { background: color-mix(in srgb, #df8e1d 9%, transparent); }
 ul.ev li.detail { font-size: 12px; color: var(--muted); padding: 3px 4px; }
 #details:not(:checked) ~ main li.detail { display: none; }
 .pics { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }

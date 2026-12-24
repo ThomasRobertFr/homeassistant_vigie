@@ -44,3 +44,21 @@ def test_every_entity_name_renders():
                         ("entities.privacy", {}), ("entities.google_alarm", {}),
                         *((f"entities.level_{i}", {}) for i in range(4))):
             assert cfg.t(key, **kw)
+
+
+def test_the_refusals_are_translated():
+    """alarm_control_panel.py's REFUSALS: a message in both of Home Assistant's translation files, known to the keypads."""
+    import ast
+    import json
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2] / "custom_components" / "vigie_alarm"
+    said = re.search(r"^REFUSALS = (\{.*?^\})", (root / "alarm_control_panel.py").read_text(), re.M | re.S)
+    cards = re.search(r"^const REFUSED = \{(.*?)^\}", (root / "cards" / "vigie-alarm-cards.js").read_text(), re.M | re.S)
+    assert said and cards
+    refusals = ast.literal_eval(said[1])
+    assert dict(re.findall(r'(\w+): \["\w+", "([^"]+)"\]', cards[1])) == refusals  # the same texts, for an error without its key
+    for language in ("en", "fr"):
+        texts = json.loads((root / "translations" / f"{language}.json").read_text())["exceptions"]
+        assert set(texts) == set(refusals) and all(t["message"] for t in texts.values()), language

@@ -25,14 +25,14 @@ function render() {
   const e = S.engine, a = S.alarm || {}, now = Date.now() / 1000;
   const [al, ac, ai] = ALARM[a.state] || [a.state, "", "shield-outline"];
   $("h-alarm").className = "pill ico-only " + ac; $("h-alarm").innerHTML = ic(ai);  // the icon alone, coloured; the words in the tooltip
-  $("h-alarm").dataset.tip = esc(`${al}${a.state === "armed_custom_bypass" ? ` (${sessionName({ mode: e.arm_mode })})` : ""}${a.since ? ` since ${when(a.since)}` : ""}${a.changed_by ? ` · by ${a.changed_by}` : ""}`);
+  $("h-alarm").dataset.tip = `${al}${a.state === "armed_custom_bypass" ? ` (${sessionName({ mode: e.arm_mode })})` : ""}${a.since ? ` since ${when(a.since)}` : ""}${a.changed_by ? ` · by ${a.changed_by}` : ""}`;
   const p = S.person?.state;
   $("h-person").className = "pill ico-only " + (p === "home" ? "ok" : "");
   $("h-person").innerHTML = ic(p === "home" ? "home" : "home-export-outline");
   const where = (st) => st === "home" || st === "on" ? "home" : st === "not_home" || st === "off" ? "away" : st || "?";
   const vis = (S.person?.visitors || []).filter((v) => v.present).map((v) => v.label);
-  $("h-person").dataset.tip = lines((S.person?.residents || []).map((r) => `${haName(r.entity)}: ${where(r.state)}`).join("\n")
-    + ((S.person?.visitors || []).length ? `\nVisitors on the Wi-Fi: ${vis.join(", ") || "none"}${S.person?.visitor_wifi ? " (visitor mode from the Wi-Fi)" : ""}` : ""));
+  $("h-person").dataset.tip = (S.person?.residents || []).map((r) => `${haName(r.entity)}: ${where(r.state)}`).join("\n")
+    + ((S.person?.visitors || []).length ? `\nVisitors on the Wi-Fi: ${vis.join(", ") || "none"}${S.person?.visitor_wifi ? " (visitor mode from the Wi-Fi)" : ""}` : "");
   const inet = S.internet?.state;
   $("h-internet").className = "pill ico-only " + (inet === "on" ? "ok" : "bad");
   $("h-internet").innerHTML = ic(inet === "on" ? "web" : "web-off");
@@ -45,7 +45,7 @@ function render() {
 
 function renderHeaderExtra(e, a, now) {
   // What matters during an incident or a fault, as short pills (the details are in their tooltips).
-  const out = [], pill = (cls, html, tip) => out.push(`<span class="pill ${cls}"${tip ? ` data-tipid="pill-${out.length}" data-tip="${esc(lines(tip))}"` : ""}>${html}</span>`);
+  const out = [], pill = (cls, html, tip) => out.push(`<span class="pill ${cls}"${tip ? ` data-tipid="pill-${out.length}" data-tip="${esc(tip)}"` : ""}>${html}</span>`);
   if (a.state === "pending" && a.delay) pill("warn", `${ic("timer-sand")} ${leftClock(a.since + a.delay)}`);
   if (e.incident) {
     pill(e.sirens_on ? "bad" : "info", `${ic(e.incident_night ? "weather-night" : "alarm-light")} ${ic(e.sirens_on ? "volume-high" : "volume-off")}`

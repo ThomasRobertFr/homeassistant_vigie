@@ -24,7 +24,7 @@ async function loadSetup() {
   if (setupLoading) return;
   setupLoading = true;
   try { SETUP = await ws({ type: "vigie_alarm/setup" }); renderSetup(); }
-  catch (e) { $("setup-zones").innerHTML = `<span class="err">${esc(e.message || e)}</span>`; }
+  catch (e) { $("setup-zones").innerHTML = `<span class="err">${esc(errText(e))}</span>`; }
   finally { setupLoading = false; }
 }
 // Live states: refreshed every 5 s while the tab shows (and a vigie_alarm_event triggers the main poll, not this).
@@ -77,7 +77,7 @@ function entityName(x, label) {
   if (!x) return "";
   const name = label || x.name || haName(x.entity);
   const st = STATE_WORDS[x.state] || x.state;
-  return `<a class="ent" data-entity="${esc(x.entity)}" data-tip="${esc(`<b>${esc(name)}</b><div class='muted'>${esc(x.entity)}</div><div>${esc(st)}${x.since ? " · " + esc(ago(x.since)) : ""}</div>`)}">${esc(name)}</a>`;
+  return `<a class="ent" data-entity="${esc(x.entity)}" data-tip-html="${esc(`<b>${esc(name)}</b><div class='muted'>${esc(x.entity)}</div><div>${esc(st)}${x.since ? " · " + esc(ago(x.since)) : ""}</div>`)}">${esc(name)}</a>`;
 }
 document.addEventListener("click", (ev) => {
   const a = ev.target.closest?.("a.ent[data-entity]");
@@ -196,7 +196,7 @@ function zoneCard(z, mode) {
 function renderSetup() {
   if (!SETUP) return;
   const st = S?.alarm?.state;  // until a mode is picked: the alarm's own, away when disarmed
-  const mode = setupMode || (st === "armed_night" || st === "armed_home" ? "night" : st === "pending" ? "countdown" : "away");
+  const mode = setupMode || (st === "armed_night" ? "night" : st === "pending" ? "countdown" : "away");
   document.querySelectorAll("#setup-mode [data-mode]").forEach((b) => b.setAttribute("aria-checked", b.dataset.mode === mode));
   $("setup-mode-help").textContent = MODE_HELP[mode]();
   renderHealth(SETUP.issues);
@@ -217,7 +217,7 @@ document.addEventListener("click", (ev) => {
   ev.stopPropagation();
   if (t.dataset.goto) cfgGoto(t.dataset.goto);
   else if (t.dataset.zoneRestart && confirm("Restart Home Assistant now? The alarm is back in its state once it has restarted.")) {
-    run("Restarting Home Assistant", () => haSvc("homeassistant", "restart"));
+    run("Restarting Home Assistant", () => haSvc("homeassistant", "restart"), { cuts: true });
   }
 });
 if (VIEW === "tools") showTab(location.hash.slice(1));

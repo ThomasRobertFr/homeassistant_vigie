@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 import vigie_core as E
+from vigie_core import document
 import yaml
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "vigie.example.yaml"
@@ -20,6 +21,6 @@ _Loader.add_constructor("!secret", lambda loader, node: SECRETS[node.value])
 
 @pytest.mark.skipif(not EXAMPLE.exists(), reason="vigie.example.yaml is only in the public vigie repo")
 def test_example_config_is_valid():
-    cfg = E.parse_config(yaml.load(EXAMPLE.read_text(), Loader=_Loader))
+    cfg = E.parse_config(document.current(yaml.load(EXAMPLE.read_text(), Loader=_Loader)))
     assert cfg.llm and set(cfg.cameras) == {"living_room"}
     assert cfg.check_mode("living_room") == "llm"

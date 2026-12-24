@@ -31,8 +31,9 @@ flowchart LR
 | `core/clients.py` | The vision model's and Google Drive's HTTP clients. |
 | `core/sessions.py`, `core/area.py` | Arm sessions, event statuses, the panel's glow; which zone timeline an event goes on. |
 | `core/visit.py`, `core/presence.py`, `core/vacation.py`, `core/doors.py`, `core/recordings.py`, `core/frigate.py`, `core/whatsapp.py` | The rules of each feature, apart from their HA side. |
+| `core/tolerance.py` | What a public release accepted and a save now refuses: a warning at a start. |
 | `core/schema.py` | The configuration's layout for the editor: sections and keys, from `config.py`'s declarations (plus the keys parsers read by hand). |
-| `core/document.py` | The configuration as a document: YAML in and out (`!secret` kept as references), the commented YAML, changes by path. |
+| `core/document.py` | The configuration as a document: YAML in and out (`!secret` kept as references), an older one converted (`current`: a document goes through it before `parse_config`, which takes the current shape only), the short forms written out (`expand`), the commented YAML, changes by path. |
 | `core/settings.py` | Applying a save's live settings to the running Config. |
 | `config_store.py`, `config_panel.py` | The Store (`.storage/vigie_alarm.config`: revisions, history) and the editor's websocket commands. |
 | `core/setup.py` | The tools panel's Overview tab: each zone's parts, what they do per mode (asked to a throwaway `Engine`, not restated), and the problems seen now. `panel.py` builds it from the saved configuration while a change waits for a restart. |
@@ -41,13 +42,14 @@ flowchart LR
 | `core/panel_state.py` | The panel's `vigie_alarm/state` and `vigie_alarm/config` answers, built from plain data: `panel.py` and `config_panel.py` give them Home Assistant's states, the UI demo its generated week's. |
 | `__init__.py`, `services.py` | Setup and the services (all admin-only; their choices from `core/service_options.py`). |
 | `vigie.py` | The `Vigie` class: start, stop, `handle()` (the filters) and `_execute()` (one branch per command). |
-| `listeners.py`, `journal.py`, `bus.py` (the public events), `sirens.py`, `leds.py`, `capture.py`, `cameras.py`, `cloud.py`, `incident.py`, `privacy.py`, `tts.py`, `doors.py`, `recordings.py`, `frigate.py`, `purge.py`, `health.py`, `ping.py`, `whatsapp.py`, `household.py`, `vacation.py`, `card.py`, `drill.py`, `testing.py` | One mixin of `Vigie` each, named after its topic. |
+| `listeners.py`, `journal.py`, `bus.py` (the public events), `leds.py`, `capture.py`, `cameras.py`, `cloud.py`, `incident.py`, `privacy.py`, `tts.py`, `doors.py`, `recordings.py`, `frigate.py`, `purge.py`, `health.py`, `ping.py`, `whatsapp.py`, `household.py`, `vacation.py`, `card.py`, `drill.py`, `testing.py` | One mixin of `Vigie` each, named after its topic. |
+| `sirens.py` | `Sirens`, an object of its own (`Vigie.sirens`): it gets Home Assistant, the configuration, the journal and the background tasks, and knows nothing else of Vigie. |
 | `base.py` | Typing only: the attributes and methods one mixin calls on another, for pyright. |
 | `alarm_control_panel.py`, `binary_sensor.py`, `sensor.py`, `switch.py`, `event.py` | The entities: no polling, written at every Vigie update. |
 | `panel.py`, `www/` | The two sidebar panels and their websocket commands. `www/vendor/`: hls.js (the footage player, and a live video's HLS where the browser has no player of its own; loaded only when a video plays), unmodified, with its licence. |
 | `cards/vigie-alarm-cards.js` | The dashboard cards, loaded on every dashboard by `__init__.py`. |
 | `tools/vigie_ui/` | The panel without Home Assistant, to work on it: see [Working on the panel](#working-on-the-panel). |
-| `tests/vigie/` | One test file per feature; `test_example_config.py` checks that `vigie.example.yaml` (repository root) is accepted. `test_optional_backends.py` runs a house with no camera, vision model, Drive or WhatsApp; `test_no_llm.py` one with cameras and no vision model. |
+| `tests/vigie/` | One test file per feature; `test_example_config.py` checks that `vigie.example.yaml` (repository root) is accepted. `test_optional_backends.py` runs a house with no camera, vision model, Drive or WhatsApp; `test_no_llm.py` one with cameras and no vision model. `test_releases.py` starts a configuration of each public release (`releases/`). |
 
 ## Checking a change
 
@@ -55,15 +57,7 @@ flowchart LR
 ./tools/vigie_check.sh
 ```
 
-`tests/vigie/test_config_store.py` (the configuration's Store and editor commands) and `tests/vigie/test_ha_safety.py` (the sirens, notifications and arming when a device or service fails) run inside a real Home Assistant; `vigie_check.sh` skips them. To run them:
-
-```bash
-uv run -p 3.14 --no-project --with pytest-homeassistant-custom-component --with home-assistant-frontend --with pyyaml \
-  --with habluetooth==7.2.1 --with icmplib --with mutagen --with ha-ffmpeg --with pymicro-vad --with pyspeex-noise --with numpy \
-  pytest -p no:cacheprovider -p pytest_homeassistant_custom_component -o asyncio_mode=auto tests/vigie/test_config_store.py tests/vigie/test_ha_safety.py -q
-```
-
-It runs the unit tests, ruff and pyright (against Home Assistant from PyPI, `pyrightconfig.json`). **All must pass with nothing reported**: pyright's 0 errors is the rule, not a goal. Then restart HA and check its log for `vigie` errors.
+It runs the unit tests, ruff, pyright (against Home Assistant from PyPI, `pyrightconfig.json`) and the scripts' syntax. Beside them it runs, inside a real Home Assistant, `tests/vigie/test_config_store.py` (the configuration's Store and editor commands), `tests/vigie/test_ha_safety.py` (the sirens, notifications and arming when a device or service fails, a visit or the silent alarm over a restart) and `tests/vigie/test_ha_drill.py` (the rehearsal, and what something real does meanwhile). **All must pass with nothing reported**: pyright's 0 errors is the rule, not a goal. Then restart HA and check its log for `vigie` errors.
 
 ## Working on the panel
 
@@ -97,7 +91,8 @@ doesn't answer: a new websocket command or Home Assistant call in `www/js` needs
 - **Entities** set `_attr_*` values (in `VigieEntity._read()`, before each write), and never override HA's cached properties (`is_on`, `native_value`, `available`…).
 - **State-change handlers** take `Event[EventStateChangedData]`.
 - **Schemas** use `probatio` (`import probatio as vol`): HA's own voluptuous, which it also installs under the `voluptuous` name at runtime.
-- **A new setting:** a field in its `core/config.py` section (unknown keys are refused) with its default, its `help` (the editor and the commented YAML show it) and `unit`, and a line in [configuration.md](configuration.md#other-settings). A key read by a parser by hand is declared in `core/schema.py`; `tests/vigie/test_settings.py` checks the layout against the parsers. A list setting gets its item (a field, or a record's fields) in `core/schema.py`'s `_ITEMS`, so the editor edits it item by item; a new key of a zone goes in `_ZONE` (`test_a_zone_has_every_key_its_parser_reads` checks it). Mark it `apply="live"` only after checking that every reader takes it from the running Config (`vigie.cfg`, `engine.cfg`), not a copy made at startup.
+- **A new setting:** a field in its `core/config.py` section (unknown keys are refused) with its default, its `help` (the editor and the commented YAML show it) and `unit`, and a line in [configuration.md](configuration.md#other-settings). A key read by a parser by hand is declared in `core/schema.py`; `tests/vigie/test_settings.py` checks the layout against the parsers. A list setting gets its item (a field, or a record's fields) in `core/schema.py`'s `_ITEMS`, so the editor edits it item by item; a new key of a zone goes in `_ZONE` (`test_a_zone_has_every_key_its_parser_reads` checks it). A secret (a key, a code) gets `secret=True` on its reader, or in its `info` in `core/schema.py`: a save then takes a `!secret` reference only, and the journal never says it. Mark it `apply="live"` only after checking that every reader takes it from the running Config (`vigie.cfg`, `engine.cfg`), not a copy made at startup.
+- **A setting renamed, removed or checked more strictly:** a public release may have saved the old one, and an update never stops an alarm. It needs its conversion (`migrate` in `core/messages.py`, with its warning in `deprecated`) or its tolerance (`stricter` in `core/tolerance.py`), a line in [upgrading.md](upgrading.md) and a case in `tests/vigie/test_releases.py`.
 - **A new command type** is held back by the rehearsal by default (`core.DRILL_ALLOWED`).
 - **A new language:** a dict per module in `core/lang/`, a word list in `core/lang/whatsapp.py`, its name in `prompts.LANGUAGES`. `tests/vigie/test_i18n.py` checks every key exists. Entity ids never depend on the language.
 

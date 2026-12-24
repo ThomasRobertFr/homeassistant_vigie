@@ -400,7 +400,7 @@ function cfgSection(n, top) {
       : cfgField(n);
   }
   // An optional section is on while present; a nullable one is off while null (absent: its defaults).
-  const on = n.nullable ? !(CFG.off || []).includes(n.path) : !n.optional || CFG.present.includes(n.path);
+  const on = n.nullable ? !(CFG.off || []).includes(n.path) : !n.optional || CFG.present.includes(n.path) || !!cfgEdits[n.path];
   const body = (n.children || []).map((c) => cfgSection(c, false)).join("");
   const to = n.nullable ? (on ? "off" : "default") : n.optional ? (on ? "remove" : "on") : "";
   const toggle = to ? `<button class="cf-toggle" data-section="${esc(n.path)}" data-to="${to}">${on ? "Turn off" : "Turn on"}</button>` : "";
@@ -431,13 +431,17 @@ function renderConfig(note = "") {
   const err = CFG.status.startup_error;
   const banner = err ? `<div class="card cfg-error"><b>Vigie isn't running: its configuration was refused.</b><br><code>${esc(err)}</code>`
     + `<br><span class="small">Fix it here, save, then restart Home Assistant.</span></div>` : "";
+  const warns = CFG.status.warnings || [];  // what a later version will refuse (core/tolerance.py, messages.py's deprecated)
+  const todo = warns.length ? `<div class="card cfg-warnings small"><b>To change in the configuration</b> (the alarm runs with it):`
+    + `<ul>${warns.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`
+    + `${CFG.status.outdated ? `<button id="cfg-renew">Save the new forms</button>` : ""}</div>` : "";
   const history = CFG.status.history.length ? `<details class="cfg-hist"><summary class="small muted">History (${CFG.status.history.length})</summary>`
     + CFG.status.history.map((h) => `<div class="small">Revision ${h.revision}, ${when(h.saved_at)} (${esc(h.source)}) `
       + `<button data-restore="${h.revision}">Back to it</button></div>`).join("") + `</details>` : "";
   const body = cfgMode === "yaml"
     ? `<textarea id="cfg-yaml" class="mono" spellcheck="false">${esc(CFG.yaml)}</textarea>`
     : CFG.schema.map((n) => cfgSection(n, true)).join("");
-  host.innerHTML = banner + `<div class="cfg-bar cfg-top">
+  host.innerHTML = banner + todo + `<div class="cfg-bar cfg-top">
       <span class="seg"><button data-cfg-mode="form" aria-pressed="${cfgMode === "form"}">Form</button><button data-cfg-mode="yaml" aria-pressed="${cfgMode === "yaml"}">YAML</button></span>
       ${cfgMode === "form" ? `<input type="search" id="cfg-q" placeholder="Search settings (&quot;required&quot;: what must be set)" value="${esc(cfgQuery)}" spellcheck="false">` : ""}
       ${cfgMode === "form" ? `<button id="cfg-chg" aria-pressed="false" hidden data-tip="Show only the settings changed and not saved yet"></button>` : ""}
@@ -515,7 +519,7 @@ async function loadConfig(note) {
     cfgEdits = {};
     renderConfig(note);
     if (!CFG.running && VIEW === "tools") showTab("settings");
-  } catch (e) { $("cfg-editor").innerHTML = `<span class="err">${esc(e.message || e)}</span>`; }
+  } catch (e) { $("cfg-editor").innerHTML = `<span class="err">${esc(errText(e))}</span>`; }
 }
 
 function cfgResult(r) {
@@ -536,7 +540,7 @@ function cfgMark(root, rel) {
 const cfgErrPath = (msg) => (String(msg).match(/^([\w.[\]]+):/) || [])[1] || "";
 
 function cfgShowError(e) {
-  const msg = e.message || e;
+  const msg = errText(e);
   $("cfg-note").innerHTML = `<span class="err">Not saved: ${esc(msg)}</span>`;
   const path = cfgErrPath(msg), parts = path.split(".");  // "alarm.entry: must be…" -> its field
   let row = null;
@@ -605,12 +609,28 @@ document.addEventListener("click", async (ev) => {
     const tree = row.querySelector(":scope > .cf-input > .cf-part");
     if (tree) { row.classList.add("tree"); tree.classList.add("changed"); }
     cfgDirty(true);
-  } else if (t.dataset.section) {  // a section on or off: saved at once
+  } else if (t.dataset.section) {  // a section off: saved at once; on: saved with its fields (Vigie refuses it without those it needs)
     ev.preventDefault();
     const path = t.dataset.section, to = t.dataset.to;
+    if (to !== "on" && CFG.status.warnings?.length) {  // saved with the other changes: one more thing to fix would refuse it alone
+      cfgEdits[path] = to === "off" ? false : null;
+      t.disabled = true;
+      t.textContent = "Off once saved";
+      cfgDirty(true);
+      return;
+    }
     if (!$("cfg-save").disabled) { toast("Save or undo your changes first: turning a section on or off redraws the form"); return; }
     if ((to === "remove" || to === "off") && !confirm(`Turn ${path} off? Its settings are removed (the history keeps them).`)) return;
-    cfgSave({ changes: { [path]: to === "on" ? {} : to === "off" ? false : null } });
+    if (to === "on") {
+      cfgEdits = { [path]: {} };  // first: its fields are set in it
+      renderConfig(`${esc(path)} is on once saved: fill its required settings, then Save.`);
+      const sec = document.querySelector(`#cfg-editor [data-section="${CSS.escape(path)}"]`).closest("details");
+      sec.open = true;
+      cfgDirty(true);
+      sec.scrollIntoView({ block: "start" });
+      return;
+    }
+    cfgSave({ changes: { [path]: to === "off" ? false : null } });
   } else if (t.dataset.restore) {
     if (confirm(`Go back to revision ${t.dataset.restore}? It is checked and saved as a new revision.`)) cfgSave({ restore: +t.dataset.restore });
   } else if (t.id === "cfg-chg") {
@@ -618,16 +638,19 @@ document.addEventListener("click", async (ev) => {
     cfgMarks();
   } else if (t.id === "cfg-save") {
     cfgSave();
+  } else if (t.id === "cfg-renew") {  // nothing else to change: Vigie writes what it converted
+    if (!$("cfg-save").disabled) { toast("Save or undo your changes first: a save writes the new forms too"); return; }
+    cfgSave({ changes: {} });
   } else if (t.id === "cfg-undo") {
     loadConfig("Changes dropped.");
   } else if (t.id === "cfg-check") {
     try {
       const r = await ws({ type: "vigie_alarm/config_check", yaml: $("cfg-yaml").value });
       $("cfg-note").innerHTML = `<span class="ok">Vigie accepts it.</span> If saved: ${esc(cfgResult(r))}`;
-    } catch (e) { $("cfg-note").innerHTML = `<span class="err">Refused: ${esc(e.message || e)}</span>`; }
+    } catch (e) { $("cfg-note").innerHTML = `<span class="err">Refused: ${esc(errText(e))}</span>`; }
   } else if (t.id === "cfg-restart") {
     if (confirm("Restart Home Assistant now? The alarm is back in its state once it has restarted.")) {
-      run("Restarting Home Assistant", () => haSvc("homeassistant", "restart"));
+      run("Restarting Home Assistant", () => haSvc("homeassistant", "restart"), { cuts: true });
     }
   }
 });

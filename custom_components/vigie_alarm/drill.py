@@ -8,9 +8,9 @@ sirens, speech, blinds, lights, LEDs and any arming or disarming are held back a
 What the alert groups would get goes to the owner's test chat, and every phone notification is
 marked 🧪 (Vigie._notify). The incident is `drill_<date>_<time>` (its capture and Drive folders too).
 
-It ends after its duration (`drill_stop`), with the panel's Stop, or at once on anything real: an
-an arm, disarm or trigger request, the person tracker (a departure must arm the house), a scheduled night arming
-or wake (`_drill_abort`, from the listeners). The engine is then disarmed as after a real alarm
+It doesn't start while a departure is about to arm the house (`Engine.leave_at`). It ends after its duration
+(`drill_stop`), with the panel's Stop, or at once on anything real: an arm, disarm or trigger request, a visit asked for,
+the person tracker (a departure must arm the house), a scheduled night arming or wake (`_drill_abort`). The engine is then disarmed as after a real alarm
 (the shutters close again) and the real event is handled normally. Nothing of the drill is saved as
 an incident in progress; a restart during a drill closes the shutters it opened.
 """
@@ -64,6 +64,8 @@ class DrillMixin(VigieBase):
     async def drill_start(self, minutes: int = 3, cheap: bool = False) -> None:
         why = ("a drill is already running" if self.drill is not None
                else "the alarm isn't disarmed" if self.engine.state != DISARMED
+               # its timer would end inside the rehearsal, and the empty house stay disarmed
+               else "everyone just left, the house arms soon" if self.engine.leave_at is not None
                else "an incident's capture is running" if self.incident_capture() is not None else "")
         if why:
             await self._log(f"🧪 drill refused: {why}", detail=False)
@@ -74,18 +76,21 @@ class DrillMixin(VigieBase):
         private = [c.key for c in self.cfg.privacy
                    if (c.key in self.private_rooms if c.logical
                        else (s := self.hass.states.get(c.switch)) is not None and s.state == "on")]
-        self.drill = {"started": time.time(), "until": time.time() + minutes * 60, "minutes": minutes,
-                      "disarmed_at": e.disarmed_at, "incident": None, "cheap": cheap, "private": private}
+        d = self.drill = {"started": time.time(), "until": time.time() + minutes * 60, "minutes": minutes,
+                          "disarmed_at": e.disarmed_at, "incident": None, "cheap": cheap, "private": private}
         e.id_prefix = "drill_"
         self._emit("rehearsal", {"on": True, "minutes": minutes, "reason": None})
         await self._log(f"🧪 drill: a {minutes}-min away alarm rehearsal, the real alarm disarmed (sirens, speech, blinds, "
                         "lights and arming held back; WhatsApp to the test chat)"
                         + (f"; cheap models: {', '.join(self.cfg.vision.fast)}" if cheap else ""), detail=False)
         await self._notify(self.cfg.t("journal.drill_start_title"), self.cfg.t("journal.drill_start", minutes=minutes))
+        if self.drill is not d:
+            return  # ended meanwhile, by something real or Stop: the engine is the real alarm's again
         cmds: list[Command] = []
-        for old, new in ((DISARMED, ARMING), (ARMING, ARMED_AWAY), (ARMED_AWAY, TRIGGERED)):
-            cmds += e.alarm_changed(old, new, {"arm_mode": ARMED_AWAY})
-        self.drill["incident"] = e.incident
+        e.arm_mode = ARMED_AWAY
+        for state in (ARMING, ARMED_AWAY, TRIGGERED):
+            cmds += e.enter(state)
+        d["incident"] = e.incident
 
         @callback
         def _end(_now: Any) -> None:
@@ -94,8 +99,9 @@ class DrillMixin(VigieBase):
 
         self._timers[T_DRILL] = async_call_later(self.hass, minutes * 60, _end)
         self._save(1)
-        self.refresh()
-        await self.handle(cmds)
+        self.refresh()  # fires its events: what listens to them may end it at once
+        if self.drill is d:  # else its commands would no longer be held back
+            await self.handle(cmds)
 
     async def drill_stop(self, reason: str = "stopped") -> None:
         task = self._drill_end(reason)
@@ -130,7 +136,7 @@ class DrillMixin(VigieBase):
         here, synchronously: a real event handled right after (an arming that opens them) must come later, since
         the latest privacy request wins."""
         e = self.engine
-        run = self._drill_filter(e.alarm_changed(TRIGGERED, DISARMED, {}) if e.state == TRIGGERED else [])
+        run = self._drill_filter(e.enter(DISARMED) if e.state == TRIGGERED else [])
         if any(isinstance(c, Privacy) for c in run):
             self._drill_close_shutters((self.drill or {}).get("private"))
         return [c for c in run if not isinstance(c, Privacy)]

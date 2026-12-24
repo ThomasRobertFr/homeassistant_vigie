@@ -265,7 +265,7 @@ function stepButton() {
   const b = $("tl-step"), t = STEP_ALL ? "Arrows: all images" : "Arrows: events";
   b.innerHTML = ic(STEP_ALL ? "filmstrip" : "image-multiple-outline");
   b.classList.toggle("on", STEP_ALL);
-  b.setAttribute("aria-label", t); b.dataset.tipid = "tl-step"; b.dataset.tip = esc(t);
+  b.setAttribute("aria-label", t); b.dataset.tipid = "tl-step"; b.dataset.tip = t;
 }
 $("tl-step").onclick = () => {
   STEP_ALL = !STEP_ALL;

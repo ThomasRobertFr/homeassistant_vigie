@@ -4,7 +4,7 @@ import copy
 
 import pytest
 import vigie_core as E
-from test_engine import MAIN, RAW, Clock, arm, kinds, pending
+from test_engine import MAIN, RAW, Clock, arm, entry_over, kinds, pending
 
 RAWN = copy.deepcopy(RAW)
 RAWN["zones"]["living"]["camera"] = {"image": "camera.living_direct", "capture": False}
@@ -61,15 +61,15 @@ def test_record_never_alarms(eng):
     assert eng.person_detected("bedroom", "person", "record") == [E.PersonCheck("bedroom", "record")]
     out = eng.person_result("bedroom", "record", None, 3, "/media/x.jpg")
     assert kinds(out) == ["Notify"]
-    pending(eng, [MAIN])  # during the countdown a person sensor is trusted, whatever its check
+    pending(eng, MAIN)  # during the countdown a person sensor is trusted, whatever its check
     assert eng.person_detected("bedroom", "person", "record") == [E.PersonCheck("bedroom", "trusted")]
     assert eng.person_detected("bedroom", "motion", "record") == [E.PersonCheck("bedroom", "evidence")]
 
 
 def test_alarm_without_llm_has_tick_but_no_checks_or_summaries(eng):
     arm(eng)
-    pending(eng, [MAIN])
-    out = eng.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})
+    pending(eng, MAIN)
+    out = entry_over(eng)
     names = [c.name for c in out if isinstance(c, E.StartTimer)]
     assert E.T_TICK in names and E.T_CHECK not in names and E.T_SUMMARY not in names
     assert not any(isinstance(c, (E.CheckCameras, E.Summarize)) for c in out)
@@ -78,8 +78,8 @@ def test_alarm_without_llm_has_tick_but_no_checks_or_summaries(eng):
 def test_sirens_tick_without_cameras(clk):
     eng = E.Engine(E.parse_config(RAW), clock=clk)  # no camera at all: the sustain still stops the sirens
     arm(eng)
-    pending(eng, [MAIN])
-    out = eng.alarm_changed(E.PENDING, E.TRIGGERED, {"arm_mode": E.ARMED_AWAY})
+    pending(eng, MAIN)
+    out = entry_over(eng)
     assert E.StartTimer(E.T_TICK, E.SIREN_TICK) in out
     clk.t += eng.cfg.triggered.sustain + 1
     assert E.SirensOff() in eng.timer_fired(E.T_TICK)

@@ -12,6 +12,7 @@ import asyncio
 
 from .base import VigieBase
 from .core import send_with_tries
+from .sirens import run_each
 
 
 class LedsMixin(VigieBase):
@@ -34,11 +35,11 @@ class LedsMixin(VigieBase):
             return
         word = "on" if on else "off"
         await self._log(f"💡 camera LEDs {word}: {', '.join(room for room, _ in targets)}", detail=False)
-        await self._each(f"LED {word}", {room: self._led(room, entity, on) for room, entity in targets})
+        await run_each(self._log, f"LED {word}", {room: self._led(room, entity, on) for room, entity in targets})
 
     async def _led(self, room: str, entity: str, on: bool) -> None:
         """A camera command (core/camcommand.py): the capture goes on, up to 3 tries with the capture held off
-        the camera after a failure; still failing, it raises (`_each` journals it)."""
+        the camera after a failure; still failing, it raises (`run_each` journals it)."""
         async def send() -> None:
             await self.hass.services.async_call("switch", "turn_on" if on else "turn_off",
                                                 target={"entity_id": entity}, blocking=True)

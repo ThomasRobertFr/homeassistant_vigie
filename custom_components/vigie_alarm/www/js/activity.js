@@ -8,7 +8,7 @@
 const ACT_JOIN = 1800, ACT_CHECK = 120;  // s
 const ACTIVITY = { filter: "", rows: [], events: [], calls: { calls: [], prompts: {} }, type: "" };  // type: the one shown in "By type"
 const actZones = (v) => (Array.isArray(v) ? v : typeof v === "object" && v ? Object.keys(v) : [v]).filter(Boolean).map((z) => esc(roomName(z))).join(", ");
-const actMode = (m) => ({ armed_away: "away", armed_vacation: "vacation", armed_night: "the night", armed_home: "the night" })[m] || String(m || "").replace(/_/g, " ");
+const actMode = (m) => ({ armed_away: "away", armed_vacation: "vacation", armed_night: "the night" })[m] || String(m || "").replace(/_/g, " ");
 const actBy = (e) => e.by ? ` <span class="muted">by ${esc(e.by)}</span>` : "";
 const pctOf = (v) => v == null ? "" : `${Math.round(v * 100)} %`;
 const SEEN = { person: "Person sensor", motion: "Motion sensor" };
@@ -155,7 +155,7 @@ async function loadEvents() {
     const [res, calls] = await Promise.all([ws({ type: "vigie_alarm/events", limit: 200 }), ws({ type: "vigie_alarm/llm_calls", limit: 60 })]);
     Object.assign(ACTIVITY, { events: res.events || [], rows: activityRows(res.events || []), calls });
     renderActivity();
-  } catch (e) { box.innerHTML = `<span class="err">${esc(e.message || e)}</span>`; }
+  } catch (e) { box.innerHTML = `<span class="err">${esc(errText(e))}</span>`; }
   finally { delete box.dataset.loading; }
 }
 $("act-load").onclick = loadEvents;

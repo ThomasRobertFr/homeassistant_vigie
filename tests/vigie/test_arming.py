@@ -11,7 +11,7 @@ import pytest
 import vigie_core as E  # noqa: E402 - loaded by conftest.py
 
 from test_drill import drill
-from vigie_core.google_mirror import check_pin
+from vigie_core.google_mirror import check_pin, pin_warning
 
 from test_engine import MAIN, RAW, GLASS, WINDOW, Clock
 
@@ -98,7 +98,7 @@ def test_mapping_form():
     ({"codes": [{"name": "G", "google": True}, {"name": "H", "google": True}, {"name": "T", "code": "1234"}]},
      "at most one"),
     ({"codes": [{"name": "T", "code": "12"}]}, "4 to 8 digits"),
-    ({"codes": [{"name": "T", "code": 1234}, {"name": "T", "code": "5678"}]}, "a name"),
+    ({"codes": [{"name": "T", "code": "1234"}, {"name": "T", "code": "5678"}]}, "a name"),
     ({"codes": [{"name": "T", "code": "1234"}, {"name": "U", "code": "1234"}]}, "same code"),
     ({"codes": [{"name": "G", "google": True}]}, "at least one resident's keypad code"),
     ({"codes": [{"name": "T", "code": "1234", "pin": 1}]}, "unknown key"),
@@ -308,14 +308,9 @@ def saved_state(eng, clk, after):
 
 def test_restore_nothing_is_disarmed(clk):
     e = E.Engine(E.parse_config(raw_vigie()), clock=clk)
-    e.restore_alarm({"state": "armed_custom_bypass", "arm_mode": "x"})
-    assert e.state == E.DISARMED
-
-
-def test_restore_armed_home_state_becomes_night(clk):
-    e = E.Engine(E.parse_config(raw_vigie()), clock=clk)
-    e.restore_alarm({"state": "armed_home", "arm_mode": "armed_home"})  # a state saved by an older version
-    assert e.state == E.ARMED_NIGHT and e.arm_mode == E.ARMED_NIGHT
+    for state, mode in (("armed_custom_bypass", "x"), ("armed_home", "armed_home"), (["armed_away"], {})):
+        e.restore_alarm({"state": state, "arm_mode": mode})
+        assert e.state == E.DISARMED
 
 
 def test_restore_arming_keeps_what_is_left(eng, clk):
@@ -372,6 +367,26 @@ def test_restore_alarm_going_off(eng, clk):
     assert timers(out)[E.T_TRIGGER_END] == 1700
 
 
+@pytest.mark.parametrize("state, left, open_sensors", [
+    (E.ARMING, 40, {}), (E.ARMED_AWAY, None, {}), (E.PENDING, 90, {MAIN: "on"}), (E.TRIGGERED, 500, {MAIN: "on"})])
+def test_restore_from_the_store(clk, state, left, open_sensors):
+    """The saved state as it is on disk (its keys are a format: an update of Vigie reads what the last one wrote)."""
+    e = E.Engine(E.parse_config(raw_vigie()), clock=clk)
+    e.contact_changed(WINDOW, None, "on")
+    going_off = state == E.TRIGGERED
+    saved = {"state": state, "arm_mode": E.ARMED_AWAY, "bypassed": [] if state == E.ARMING else [WINDOW],
+             "changed_by": "Alice", "deadline": None if left is None else clk.t + left, "open_sensors": open_sensors,
+             "trigger_reason": "Front door" if going_off else "", "trigger_zone": "living" if going_off else None,
+             "leave_at": None}
+    out = e.restore_alarm(saved)
+    assert not any(isinstance(c, E.AlarmChanged) for c in out)
+    assert e.alarm_state() == saved
+    assert e.alarm_attributes() == {
+        "arm_mode": E.ARMED_AWAY, "delay": left, "expires_at": saved["deadline"], "open_sensors": open_sensors or None,
+        "bypassed_sensors": saved["bypassed"] or None, "changed_by": "Alice",
+        "trigger_reason": "Front door" if going_off else None, "trigger_zone": "living" if going_off else None}
+
+
 def test_restore_alarm_over_is_back_to_armed(eng, clk):
     armed_away(eng, clk)
     run(eng, eng.contact_changed(WINDOW, "off", "on"))
@@ -423,6 +438,16 @@ def test_google_pin_is_never_a_keypad_code():
     with pytest.raises(ValueError):
         check_pin("5678", ["1234", "5678"])
     assert check_pin("4321", ["1234", "5678"]) == "4321"
+
+
+def test_a_google_pin_without_quotes_works_as_yaml_read_it_with_a_warning():
+    assert check_pin(5349) == "5349"  # what YAML makes of 012345
+    warning = pin_warning(5349, "google_alarm_pin")
+    assert warning.startswith("google_alarm_pin (Google Home's PIN, in secrets.yaml): not in quotes") and "5349" not in warning
+    assert pin_warning("012345", "google_alarm_pin") == ""
+    for bad in (12, True, 1234.5):
+        with pytest.raises(ValueError):
+            check_pin(bad)
 
 
 # ---- what the HA layer is told

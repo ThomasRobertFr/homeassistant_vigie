@@ -27,14 +27,14 @@ T_CONTACTS_LOST = "contacts_lost"  # contacts unavailable for tamper.lost_after 
 T_GARDEN_WARN = "garden_warning"  # the garden message, repeated while someone is there
 T_GROUP_START = "whatsapp_group_start"  # the alert groups are told, start_after s after the trigger
 T_SUMMARY = "incident_summary"  # Gemini summary of the incident, while the alarm goes off (not the countdown)
-# The alarm's own delays (alarm.mode: vigie): one runs at a time, its end is Engine.deadline
+# The alarm's own delays: one runs at a time, its end is Engine.deadline
 T_EXIT = "alarm_exit"  # arming -> armed
 T_ENTRY = "alarm_entry"  # pending -> triggered
 T_TRIGGER_END = "alarm_trigger_end"  # triggered -> back to the armed mode
-ARM_MODES = (ARMED_AWAY, ARMED_NIGHT, ARMED_VACATION)  # the modes Vigie arms in (alarm.mode: vigie)
-VIGIE_ALARM = "alarm_control_panel.vigie"  # the panel when Vigie is the alarm (alarm.mode: vigie)
+ARM_MODES = (ARMED_AWAY, ARMED_NIGHT, ARMED_VACATION)  # the modes Vigie arms in
+VIGIE_ALARM = "alarm_control_panel.vigie"  # Vigie's alarm entity
 PRESENCE_PREFIX = "binary_sensor.vigie_presence_"  # + zone key: a confirmed presence, an alarm sensor when away
-GARDEN_SPEAKER = "garden"  # message target: the garden zone's speaker sirens (garden.warning_volume); not a zone, so no intrusion message outdoors
+GARDEN_SPEAKER = "@garden"  # message target: the garden zone's speaker sirens (garden.warning_volume); not a zone (no zone key has a @), so no intrusion message outdoors
 COUNTDOWN_TAG = "alarme_compte_a_rebours"
 ACTION_DISARM = "ALARM_DISARM"
 ACTION_ARM_AWAY = "ALARM_ARM_AWAY"

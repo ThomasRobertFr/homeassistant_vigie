@@ -164,7 +164,7 @@ With a `google_assistant:` section, Vigie creates `alarm_control_panel.vigie_goo
 - "Arm the alarm" ends the visit (the house arms again after the exit delay).
 
 1. Set up HA's [Google Assistant integration](https://www.home-assistant.io/integrations/google_assistant/) with a `secure_devices_pin`, and expose `alarm_control_panel.vigie_google` (not `alarm_control_panel.vigie`).
-2. Put the PIN in `secrets.yaml`, use it for `secure_devices_pin`, and name it in the configuration:
+2. Put the PIN in `secrets.yaml`, in quotes (without them, YAML reads it as a number, and another one when it starts with 0), use it for `secure_devices_pin`, and name it in the configuration:
    ```yaml
    google_assistant:
      pin_secret: google_alarm_pin   # the secrets.yaml key

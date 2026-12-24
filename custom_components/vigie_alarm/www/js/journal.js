@@ -46,7 +46,7 @@ function eventMatchesFilter(ev, filter) {
   if (filter === "alerts") {
     const isCamAlert = ev.kind === "camera" && ["human", "likely_human", "possible_human"].includes(ev.status);
     const isSecAlert = ev.kind === "contact" || ev.kind === "tamper" || ev.kind === "garden" || ev.kind === "summary"
-      || (ev.kind === "alarm" && ["pending", "bypass_countdown", "triggered"].includes(ev.milestone));
+      || (ev.kind === "alarm" && ["pending", "triggered"].includes(ev.milestone));
     if (!isCamAlert && !isSecAlert) return false;
   } else if (filter === "pets") {
     if (!(ev.kind === "camera" && ev.status === "pet")) return false;
@@ -64,7 +64,6 @@ function alarmMilestoneText(ev) {
   if (m === "armed" || m === "rearmed") return `${ic("lock")} ${m === "rearmed" ? "Back to armed" : "Armed"} (${esc(SESSION_MODES[ev.mode] || ev.mode || "?")})${ev.bypassed?.length ? ` · bypassed: ${esc(ev.bypassed.join(", "))}` : ""}`;
   if (m === "resumed") return `${ic("restart")} Resumed on startup (${esc(ev.state)}${ev.mode ? ` · ${esc(SESSION_MODES[ev.mode] || ev.mode)}` : ""})`;
   if (m === "pending") return `${ic("timer-sand")} <b>Countdown started</b>${ev.delay ? ` (${Math.round(ev.delay)} s)` : ""}${ev.sensors?.length ? `: ${esc(ev.sensors.join(", "))}` : ""}`;
-  if (m === "bypass_countdown") return `${ic("timer-sand")} <b>Bypassed contact countdown</b>${ev.delay ? ` (${Math.round(ev.delay)} s)` : ""}`;
   if (m === "triggered") return `${ic("alarm-light")} <b style="color:var(--bad)">Alarm triggered</b>${ev.reason ? `: ${esc(ev.reason)}` : ""}`;
   if (m === "disarmed") return `${ic("lock-open-variant")} ${ev.end_reason === "cancelled" ? "Arming cancelled (disarmed)" : "Disarmed"}${ev.by ? ` · by ${esc(ev.by)}` : ""}`;
   if (m === "closed_on_startup") return `${ic("lock-open-variant")} Session closed on startup (alarm already disarmed)`;
@@ -113,7 +112,7 @@ function nonCamEventHtml(ev) {
 function sbColor(ev) {
   if (ev.kind === "camera") return `var(--st-${ev.pending ? "pending" : ev.status || "trace"})`;
   if (ev.kind === "alarm" && ["visit_started", "visit_ended"].includes(ev.milestone)) return "var(--span-visit)";
-  if (ev.kind === "alarm") return ev.milestone === "triggered" ? "var(--bad)" : ev.milestone === "pending" || ev.milestone === "bypass_countdown" ? "var(--warn)" : "var(--muted)";
+  if (ev.kind === "alarm") return ev.milestone === "triggered" ? "var(--bad)" : ev.milestone === "pending" ? "var(--warn)" : "var(--muted)";
   if (ev.kind === "contact") return "var(--accent)";
   if (ev.kind === "garden") return "#2a9d8f";
   if (ev.kind === "summary") return "var(--accent)";
@@ -121,7 +120,7 @@ function sbColor(ev) {
 }
 function sbMinor(ev) {
   return ev.kind === "camera" ? ev.status === "trace" || ev.status === "false_positive"
-    : ev.kind === "alarm" && !["pending", "bypass_countdown", "triggered"].includes(ev.milestone);
+    : ev.kind === "alarm" && !["pending", "triggered"].includes(ev.milestone);
 }
 function sessionBandHtml(s, events) {
   const evs = events.filter((e) => e.kind !== "action" && eventMatchesFilter(e, sessionFilter));
@@ -139,7 +138,7 @@ function sessionBandHtml(s, events) {
       const tip = e.kind === "camera" ? tlTip(e)
         : `<div>${nonCamEventHtml(e)}</div><div>${esc(when(e.t))}</div>`;
       return `<button class="m ${sbMinor(e) ? "minor " : ""}${e.pending ? "pending" : ""}" style="left:${pct(e.t).toFixed(2)}%;--c:${sbColor(e)}"`
-        + ` data-sl="${e.t}" data-ss="${esc(s.id)}" data-tipid="sb-${lane}-${e.t}-${i}" data-tip="${esc(tip)}"></button>`;
+        + ` data-sl="${e.t}" data-ss="${esc(s.id)}" data-tipid="sb-${lane}-${e.t}-${i}" data-tip-html="${esc(tip)}"></button>`;
     }).join("");
     return `<div class="sb-row"><span class="sb-lab">${lane ? esc(roomName(lane)) : "Alarm"}</span><div class="tl">${lane ? "" : spanStrip(t0, t1, pct)}${marks}</div></div>`;  // the spans once, on the alarm lane
   }).join("");

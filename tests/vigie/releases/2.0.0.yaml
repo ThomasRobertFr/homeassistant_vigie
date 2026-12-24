@@ -1,0 +1,27 @@
+# Every form 1.1.0, 1.1.1 and 2.0.0 accepted (they read the configuration the same way) that has changed since.
+alarm:
+  codes: [{name: Me, code: !secret unquoted_code}]
+language: en
+notify: {targets: [notify.mobile_app_phone], critical: "no"}
+tts: {entity: tts.test}
+entry:
+  zone: living_room
+  warnings: [{before: 50, message: "Fifty seconds."}]
+night: {zone: living_room, sirens_for: 180}
+messages:
+  welcome: "{seconds_left:d} seconds."
+notifications:
+  triggered: {message: "{reason[0]}"}
+zones:
+  living_room:
+    contacts: [{entity: binary_sensor.front_door, name: Front door, main: true}]
+    speakers: [media_player.living_room]
+    sirens: [switch.siren_alarm]
+  2:
+    sensors: [{entity: binary_sensor.pir, stuck_reload: true}]
+sounds: {alarm: {zigbee: {duration: 120}}}
+triggered: {siren_refresh: 60}
+lights: {exclude: [porch]}
+garden: {}
+whatsapp: {}
+gemini: {strong: [a-model]}

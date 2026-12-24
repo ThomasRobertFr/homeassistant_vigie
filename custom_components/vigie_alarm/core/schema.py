@@ -19,6 +19,7 @@ in info.keys: groups, kinds) over the same values. A record's info may carry:
 - short: the key a record holding only it is written as (sirens: `switch.x_alarm` for {entity: switch.x_alarm});
 - show: how a choice shows a value written another way (sensors' check: true shows as llm), and keep: how a
   choice's value is written back (llm as true);
+- secret: a save takes the value as a `!secret` reference only (core/document.py's new_literal), and the journal never says it;
 - suggest: for an entity, what fits the role, first in the panel's lists ("binary_sensor[door,window]": that
   device class; "switch.*_alarm": that suffix; "siren": the domain)."""
 
@@ -33,7 +34,6 @@ from .const import ARMED_STATES
 from .lang import DEFAULT_MESSAGES
 from .messages import LEVELS, NOTIFY, NOTIFY_GROUPS, SPOKEN, SPOKEN_GROUPS
 from .prompts import LANGUAGES
-from .retention import Retention
 
 __all__ = ["Node", "SCHEMA", "node_at", "entry_of", "nodes", "leaves", "LIVE", "schema_json"]
 
@@ -47,7 +47,7 @@ class Node:
     default: Any = None  # shown when unset (JSON-able; None: none)
     unit: str = ""
     apply: str = "restart"  # config.APPLY
-    info: dict = field(default_factory=dict)  # lo, hi, gt; choices; domain
+    info: dict = field(default_factory=dict)  # lo, hi, gt; choices; domain; secret
     required: bool = False
     optional: bool = False  # a section whose absence turns its feature off
     nullable: bool = False  # a section set to null is off (absent: its defaults)
@@ -124,26 +124,6 @@ def _node(path: str, kind: str, help: str, **kw: Any) -> Node:
     return Node(key=path.rsplit(".", 1)[-1], path=path, kind=kind, help=help, **kw)
 
 
-def _secs(path: str, help: str, default: int, *, lo: float = 1, apply: str = "restart") -> Node:
-    return _node(path, "int", help, default=default, unit="s", info={"lo": lo}, apply=apply)
-
-
-_ZONES_HELP = (
-    "The house, one zone per place: {key: {…}}. A zone's key names its presence sensor, its capture folder and its "
-    "panel card: don't rename one lightly. In each zone, all optional:\n"
-    "- area: the Home Assistant area whose lights belong here (default: the key); name; icon.\n"
-    "- night: full (alarm sound and checks, the default), check (checks, no sound), \"off\" (someone sleeps here).\n"
-    "- check, summary (default true): its camera is checked during the alarm, its pictures go to the summaries; "
-    "note: told to the vision model in those checks.\n"
-    "- camera: {image, hd, host, ping, signal, led, capture, every, hd_every, separate_queues, privacy: {switch, watch_during, auto, preset_select, private_preset, "
-    "normal_preset} (no switch: Vigie keeps the camera private itself), recordings, frigate: {camera, copy, before, max, pause_in_privacy, events}, timeouts: {direct, hd, hd_hold}}.\n"
-    "- contacts: its doors and windows, [{entity, name, main}]. name is said in the messages; main: true for a main "
-    "door (the entry countdown), the others alarm at once while away.\n"
-    "- sirens: switch.<id>_alarm (a Zigbee2MQTT siren, or {entity, duration, melody, volume} to name its "
-    "entities), siren.*, or media_player.* (a speaker playing the alarm sound).\n"
-    "- speakers: [{entity, volume}] for the spoken messages.\n"
-    "- sensors: [{entity, kind: person | motion, check: true | trust | record | false, event_only}].")
-
 _SOUND_HELP = {  # the keys of config.py's _ZIGBEE_SOUND, _SPEAKER_SOUND, _SIREN_SOUND readers
     "melody": ("The melody's number on the Zigbee siren.", ""),
     "volume": ("The Zigbee siren's volume.", ""),
@@ -196,26 +176,13 @@ def _vision(provider: str) -> Node:
     url = (_node("openai.url", "text", "The API's base URL (…/v1).", default=OPENAI_URL),) if provider == "openai" else ()
     return _section(provider, help + " One of gemini and openai at most; without one, sensors use check: trust or "
                     "record and there are no camera checks or summaries.", url + (
-        _node(f"{provider}.api_key", "text", "The API key (!secret <key>)."),
+        _node(f"{provider}.api_key", "text", "The API key (!secret <key>).", required=provider == "gemini",
+              info={"secret": True}),
         _node(f"{provider}.fast", "yaml", "The person check's first opinion: model names, tried in order.",
               widget="list"),
         _node(f"{provider}.strong", "yaml", "The alarm's camera checks, the garden watch, double checks and "
-              "summaries: model names, tried in order.", widget="list"),
+              "summaries: model names, tried in order.", widget="list", required=True),
     ), optional=True)
-
-
-_RETENTION_HELP = {
-    "full": "Every captured image is kept this long.",
-    "thin_every": "Then one image per camera this often…",
-    "thin_until": "…until this age; older capture images go (but an incident's or event's).",
-    "keep": "An incident's or an event's pictures, and the journal, are kept this long.",
-    "recordings": "The cameras' own recordings and their events. At most keep.",
-    "visit": "A visit's record. Between full and keep.",
-    "metrics": "The cameras' health, Frigate's missing footage included (Vigie tools › Monitoring › Camera health), a file "
-               "per day: a day's goes once it ended this long ago.",
-}
-_RETENTION = tuple(_secs(f"retention.{f.name}", _RETENTION_HELP[f.name], getattr(Retention(), f.name))
-                   for f in fields(Retention))
 
 
 def _hint(nodes: tuple, key: str, **info: Any) -> tuple:
@@ -249,12 +216,9 @@ _ZONE = Node(key="", path=_Z, kind="section", children=(
                  _fields(C.Camera, f"{_Z}.camera.timeouts", part="timeouts")),
     ), optional=True),
     _node(f"{_Z}.contacts", "yaml", "Its doors and windows. A main door starts the entry countdown; the others alarm "
-          "at once while away.", default=[], item=Node(key="", path=f"{_Z}.contacts[]", kind="section", children=(
-              _node(f"{_Z}.contacts[].entity", "entity", "The contact (binary_sensor, on: open).", required=True,
-                    info={"domain": "binary_sensor", "suggest": [_CONTACT_CLASSES]}),
-              _node(f"{_Z}.contacts[].name", "text", "Said in the messages (\"{label} open\").", required=True),
-              _node(f"{_Z}.contacts[].main", "bool", "A main door: the entry countdown.", default=False),
-          )), widget="list"),
+          "at once while away.", default=[], widget="list", item=Node(
+              key="", path=f"{_Z}.contacts[]", kind="section",
+              children=_hint(_fields(C.Contact, f"{_Z}.contacts[]"), "entity", suggest=[_CONTACT_CLASSES]))),
     _node(f"{_Z}.sensors", "yaml", "Its presence sensors: traces on the timeline; with check, they start the "
           "camera's person check while armed.", default=[], widget="list", item=Node(
               key="", path=f"{_Z}.sensors[]", kind="section", info={"short": "entity"}, children=_hint(
@@ -279,6 +243,21 @@ _ZONE = Node(key="", path=_Z, kind="section", children=(
         children=_hint(_fields(C.Speaker, f"{_Z}.speakers[]"), "entity", suggest=["media_player"]))),
 ))
 ZONE_KEYS = ("camera", "contacts", "sensors", "sirens", "speakers")  # read by _zones by hand
+
+
+def _shape(n: Node) -> str:
+    """How a key is written, when it isn't a plain value: {image, privacy: {…}}, [entity or {entity, kind: person | motion}]."""
+    if n.item is not None:
+        short = n.item.info.get("short")
+        return f"[{short + ' or ' if short else ''}{_shape(n.item)}]"
+    keys = [c.key + (f": {inner}" if (inner := _shape(c) or " | ".join(c.info.get("choices", ()))) else "") for c in n.children]
+    return "{" + ", ".join(keys) + "}" if keys else ""
+
+
+_ZONES_HELP = (  # the YAML's only words on a zone's keys: from _ZONE, so a new key is in it
+    "The house, one zone per place: {key: {…}}. A zone's key names its presence sensor, its capture folder and its "
+    "panel card: don't rename one lightly. In each zone, all optional:\n"
+    + "\n".join(f"- {c.key}: " + (f"{shape}. " if (shape := _shape(c)) else "") + c.help for c in _ZONE.children))
 
 
 def _item(path: str, kind: str, help: str = "", **kw: Any) -> Node:
@@ -320,7 +299,7 @@ def _timings(path: str, help: str) -> Node:
 
 _MSG = "messages[]"
 _MESSAGE = Node(key="", path=_MSG, kind="section", info={"short": "text"}, children=(
-    _node(f"{_MSG}.enabled", "bool", "Said or not (a locked one can't be turned off; empty: its default)."),
+    _node(f"{_MSG}.enabled", "bool", "Said or not (empty: its default)."),
     _node(f"{_MSG}.text", "longtext", "What is said (empty: the default; the placeholders the kind lists)."),
     _node(f"{_MSG}.speakers", "yaml", "Zone keys whose speakers say it (garden: the garden warning's), instead of "
           "the default ones.", widget="list", default=[], item=_item(f"{_MSG}.speakers", "text", "A zone key, or garden")),
@@ -329,7 +308,7 @@ _MESSAGE = Node(key="", path=_MSG, kind="section", info={"short": "text"}, child
 ))
 _NOT = "notifications[]"
 _NOTIFICATION = Node(key="", path=_NOT, kind="section", children=(
-    _node(f"{_NOT}.enabled", "bool", "Sent or not (a locked one can't be turned off; empty: its default)."),
+    _node(f"{_NOT}.enabled", "bool", "Sent or not (empty: its default)."),
     _node(f"{_NOT}.title", "text", "Its title (empty: Vigie's; the placeholders the kind lists)."),
     _node(f"{_NOT}.message", "longtext", "Its text (empty: Vigie's)."),
     _node(f"{_NOT}.targets", "yaml", "Who gets it, instead of notify.targets.", widget="list", default=[],
@@ -340,13 +319,11 @@ _NOTIFICATION = Node(key="", path=_NOT, kind="section", children=(
 
 
 def _kind_help(kinds: dict) -> dict:
-    """The panel's words for each kind: what it is, locked or not, its placeholders."""
+    """The panel's words for each kind: what it is, off by default or not, its placeholders."""
     out = {}
     for k, kind in kinds.items():
         bits = [kind.help]
-        if kind.locked:
-            bits.append("Locked: can't be turned off.")
-        elif not kind.enabled:
+        if not kind.enabled:
             bits.append("Off by default.")
         if kind.placeholders:
             bits.append("Placeholders: " + ", ".join("{" + p + "}" for p in kind.placeholders) + ".")
@@ -359,7 +336,7 @@ def _kind_help(kinds: dict) -> dict:
 def _kinds(kinds: dict, groups: tuple) -> dict:
     """The messages and notifications editor's catalogue (www/js/messages.js): each kind as data, by group."""
     def one(k: Any) -> dict:
-        out = {"help": k.help, "locked": k.locked, "enabled": k.enabled, "placeholders": list(k.placeholders),
+        out = {"help": k.help, "enabled": k.enabled, "placeholders": list(k.placeholders),
                "timed": k.timed, "before": list(k.before)}
         if hasattr(k, "to"):
             out.update(where=k.where, to=k.to)
@@ -378,7 +355,7 @@ _DICTS: dict[str, tuple[dict, Node]] = {  # the dictionaries edited key by key: 
                        **_kinds(NOTIFY, NOTIFY_GROUPS)}, _NOTIFICATION),
     "visitors.devices": ({"kind": "entity", "domain": _PRESENCE}, _item("visitors.devices", "text", "Its name in the "
                                                                          "journal and the notifications.")),
-    "tts.options": ({"kind": "text"}, _item("tts.options", "yaml", "A value (a text, a number…).", widget="scalar")),
+    "tts.options": ({"kind": "text"}, _item("tts.options", "yaml", "A value (a text, a number…). In quotes, a number stays a text: \"1.10\".", widget="scalar")),
 }
 
 
@@ -418,7 +395,8 @@ SCHEMA: tuple[Node, ...] = _with_items((
     _section("visitors", "Visits and visitor mode.", _fields(C.Visitors, "visitors")),
     _section("triggered", "The alarm going off.", _fields(C.Triggered, "triggered")),
     _section("capture", "Images of every camera, all the time (the local evidence).", _fields(C.Capture, "capture")),
-    _section("retention", "How long pictures and journal entries are kept (the purge runs every hour).", _RETENTION),
+    _section("retention", "How long pictures and journal entries are kept (the purge runs every hour).",
+             _fields(C.Retention, "retention")),
     _section("storage", "Where Vigie keeps its pictures.", _fields(C.Storage, "storage")),
     _section("entrance_light", "A light turned on when a main door opens after dark.",
              _fields(C.EntranceLight, "entrance_light")),

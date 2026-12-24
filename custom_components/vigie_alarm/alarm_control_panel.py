@@ -29,7 +29,7 @@ The code lives only in `secrets.yaml` (the configuration's `google_assistant.pin
 configuration.yaml (Google's own PIN check). This entity checks it again, against `vigie.google_pin`, read
 here at startup: to change the PIN, edit secrets.yaml, then restart. A PIN that isn't 4 to 8 digits, or that is a
 keypad code (alarm.codes), is refused at startup (core/google_mirror.py `check_pin`): the entity then refuses every
-command, and the log says why."""
+command, and the log says why. One without quotes works as YAML read it, with a warning."""
 
 from __future__ import annotations
 
@@ -53,10 +53,10 @@ from homeassistant.util.yaml import load_yaml
 
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .const import DOMAIN, SIGNAL_UPDATE
+from .const import DATA_CONFIG, DOMAIN, SIGNAL_UPDATE
 from .core import (QUIET_OFF, ARM_MODES, ARMED_AWAY, ARMED_NIGHT, ARMED_STATES, ARMED_VACATION, AWAY_MODES, DISARMED, LOCKOUT,
                    MAX_FAILURES, VIGIE_ALARM, CodeResult)
-from .core.google_mirror import GOOGLE_ARMED, check_pin, mirror_state, pin_matches
+from .core.google_mirror import GOOGLE_ARMED, check_pin, mirror_state, pin_matches, pin_warning
 
 if TYPE_CHECKING:
     from .vigie import Vigie
@@ -74,7 +74,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         return
     try:
         secrets = await hass.async_add_executor_job(load_yaml, hass.config.path("secrets.yaml"))
-        pin = str(secrets.get(pin_secret) or "") if isinstance(secrets, dict) else ""
+        pin = (secrets.get(pin_secret) or "") if isinstance(secrets, dict) else ""
     except Exception as err:  # noqa: BLE001 - missing file, bad YAML
         _LOGGER.error("vigie_alarm: cannot read %s from secrets.yaml: %s", pin_secret, err)
         pin = ""
@@ -82,13 +82,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         _LOGGER.error("vigie_alarm: no %s in secrets.yaml, the Google alarm entity will refuse every command", pin_secret)
     else:
         try:
+            warning = pin_warning(pin, pin_secret)
             pin = check_pin(pin, [c.code for c in vigie.cfg.alarm.keypad_codes()])
+            if warning:
+                _LOGGER.warning("vigie_alarm: %s", warning)
+                hass.data[DATA_CONFIG].pin_warning = warning
         except ValueError as err:
             _LOGGER.error("vigie_alarm: %s in secrets.yaml refused (%s), the Google alarm entity will refuse every command",
                           pin_secret, err)
             pin = ""
     vigie.google_pin = pin
     async_add_entities([VigieAlarm(vigie), GoogleAlarm(vigie)])
+
+
+REFUSALS = {  # translations/*.json's exceptions, and the dashboard keypads' words (cards/vigie-alarm-cards.js REFUSED): the text
+    "code_wrong": "Wrong code",
+    "code_locked": "Code locked, try again later",
+    "code_visitor": "A visitor's code can't do that",
+    "not_armed": "The alarm is off: no visit needed",
+}
+
+
+def _refusal(key: str) -> ServiceValidationError:
+    """A refused request: its key, which the dashboards recognise and translate, and its English text."""
+    return ServiceValidationError(REFUSALS[key], translation_domain=DOMAIN, translation_key=key)
 
 
 async def _refuse(v: Any, res: CodeResult, what: str, user: Optional[str]) -> NoReturn:
@@ -102,7 +119,8 @@ async def _refuse(v: Any, res: CodeResult, what: str, user: Optional[str]) -> No
                 else v.cfg.t("journal.code_refused", what=what))
         await v._notify(v.cfg.t("journal.code_refused_title"), body, {"tag": "vigie_code", "level": "important"},
                         "code_refused", {"what": what})
-    raise ServiceValidationError("Code locked, try again later" if res.reason == "locked" else "Wrong code")
+    raise _refusal("code_locked" if res.reason == "locked" else "code_wrong")
+
 
 class VigieAlarm(AlarmControlPanelEntity):
     _attr_unique_id = "vigie_alarm"
@@ -164,7 +182,7 @@ class VigieAlarm(AlarmControlPanelEntity):
         res = v.codes.check(code)
         if res.ok and res.visitor is not None and what != "disarm":
             await v._log(f"🔐 {what}: {res.name}'s code is a visitor's, it can't do that", detail=False)
-            raise ServiceValidationError("A visitor's code can't do that")
+            raise _refusal("code_visitor")
         if res.ok:
             return res
         await _refuse(v, res, what, await self._user())
@@ -177,7 +195,7 @@ class VigieAlarm(AlarmControlPanelEntity):
                 await v._log(f"🔑 {res.name}'s visitor code: the visit goes on", detail=False)
             until = time.time() + res.visitor if res.visitor else None
             if not await v.start_visit(f"🔑 {res.name}'s visitor code", res.name or "", until):
-                raise ServiceValidationError("The alarm is off: no visit needed")
+                raise _refusal("not_armed")
             return
         await v.alarm_request("disarm", by=res.name if res is not None else await self._user(),
                               how="code" if res is not None else "")
@@ -286,7 +304,7 @@ class GoogleAlarm(AlarmControlPanelEntity):
                 await _refuse(v, res, "Google Home disarm", "Google Home")
         elif not pin_matches(code, v.google_pin):
             _LOGGER.warning("vigie_alarm: Google alarm command refused (wrong or missing code)")
-            raise ServiceValidationError("Wrong code")
+            raise _refusal("code_wrong")
         # Show "disarmed" first, synchronously: HA builds Google's reply right after this starts.
         self._show("disarmed")
         self.hass.async_create_task(self._visitor())

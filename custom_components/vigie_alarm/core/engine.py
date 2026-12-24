@@ -6,8 +6,9 @@ returns. Everything here is deterministic and unit-tested (`tests/vigie/test_eng
 
 It is also the alarm itself: `arm`, `disarm` and `trigger` requests, the exit and entry delays, the
 trigger time, the contacts and confirmed presences as alarm sensors, auto-bypass, and `restore_alarm` after
-a restart. Every state change goes through `alarm_changed` (the rehearsal feeds it fake ones); the HA layer
-routes the engine's own TriggerAlarm / Disarm / ArmAway / ArmNight back to it (`request`).
+a restart. A state change sets the fields that go with it (arm_mode, bypassed, open_sensors, the delay), then
+goes through `_go` (announced) and `enter` (what follows from it, read from those fields); the rehearsal calls
+`enter` alone. The HA layer routes the engine's own TriggerAlarm / Disarm / ArmAway / ArmNight back to it (`request`).
 
 What it covers: the entry countdown (courtesy messages, chime, notification with
 buttons), immediate alarm for the other contacts when away, bypassed sensors, the
@@ -102,7 +103,6 @@ from .const import (
     T_CHECK,
     T_RECHECK_PREFIX,
     TRIGGERED,
-    UNKNOWN_STATES,
     VISIT_PREFIX,
 )
 from .privacy import watch_situation
@@ -117,7 +117,6 @@ LIGHTS_MESSAGE_EVERY = 60  # s: "lights off" is said at most this often while li
 RESUME_WINDOW = 3600  # s: an incident saved before a restart is resumed if it started less than this ago
 RESUME_MIN_COUNTDOWN = 30.0  # s: a countdown resumed after a restart gets at least this much
 RESUME_MIN_LEAVE = 30.0  # s: and the leave delay (arming.leave_after): the trackers have time to speak
-LEGACY_MODES = {"armed_home": ARMED_NIGHT}  # an earlier name of the night mode, in a store saved by an older version
 CHANGES_TEXT_MAX = 400  # characters of the burglary signs in one notification
 TAMPER_TAGS = {"camera": "vigie_cam_", "siren": "vigie_siren_"}  # notification tag + camera zone / siren key
 ALERT_LOCK = 10  # s: during the countdown or the alarm, a zone's detections are checked at most this often
@@ -136,17 +135,6 @@ def siren_reachable(state: Optional[str]) -> Optional[bool]:
     if state is None:
         return None
     return state != "unavailable"
-
-
-def _sensors(attr: Any) -> list[str]:
-    """open_sensors / bypassed_sensors: dict, list or None."""
-    if not attr:
-        return []
-    if isinstance(attr, dict):
-        return list(attr)
-    if isinstance(attr, (list, tuple)):
-        return [str(x) for x in attr]
-    return []
 
 
 class Engine:
@@ -676,8 +664,16 @@ class Engine:
                        "visit_person", {"zone": room})]
 
     # ---- countdown notification
-    def _countdown_notify(self, labels: list[str], delay: float, night: bool, no_door: str = "") -> Notify:
-        """`no_door`: the zone where someone is though no door opened."""
+    def _sensor_label(self, entity: str) -> str:
+        """An alarm sensor as said to people: a contact's name, or the zone of a presence."""
+        if not entity.startswith(PRESENCE_PREFIX):
+            return self.cfg.label(entity)
+        key = zone_of(self.cfg, entity) or ""
+        return self.cfg.t("engine.presence_label", zone=self.cfg.zones[key].name if key in self.cfg.zones else key)
+
+    def _countdown_notify(self, labels: list[str], delay: float, night: bool, no_door: str = "",
+                          presence: bool = False) -> Notify:
+        """`no_door`: the zone where someone is though no door opened. `presence`: someone is there, nothing opened just now."""
         t = self.cfg.t
         actions = [{"action": ACTION_DISARM, "title": t("engine.button_disarm")}]
         if night:
@@ -686,7 +682,7 @@ class Engine:
         what = ", ".join(labels) if labels else t("engine.countdown_sensor")
         return Notify(t("engine.countdown_title"),
                       t("engine.countdown_no_door", zone=no_door, delay=int(delay)) if no_door
-                      else t("engine.countdown_body", what=what, delay=int(delay)),
+                      else t("engine.countdown_presence" if presence else "engine.countdown_body", what=what, delay=int(delay)),
                       {"tag": COUNTDOWN_TAG, "level": "alarm",
                        "timeout": int(delay), "actions": actions}, "countdown", {"labels": what, "seconds": int(delay)})
 
@@ -805,14 +801,11 @@ class Engine:
         return []
 
     def _go(self, new: str, reason: str = "") -> list[Command]:
-        """A state change of its own: announced (AlarmChanged), then reacted to (alarm_changed)."""
+        """The alarm's state changes: announced (AlarmChanged, with the attributes once it has), then what follows
+        from it (`enter`)."""
         old = self.state or DISARMED
-        attrs = self.alarm_attributes()
-        if new != DISARMED:
-            attrs["arm_mode"] = self.arm_mode  # the mode being entered, also from disarmed
-        out: list[Command] = self.alarm_changed(old, new, attrs)
-        return [AlarmChanged(old, new, {**self.alarm_attributes(), **({"arm_mode": self.arm_mode}
-                                                                     if new != DISARMED else {})}, reason), *out]
+        out = self.enter(new)
+        return [AlarmChanged(old, new, self.alarm_attributes(), reason), *out]
 
     def _start_delay(self, name: str, seconds: float) -> StartTimer:
         self.deadline, self.delay = self.clock() + seconds, seconds
@@ -829,7 +822,7 @@ class Engine:
         nothing. No exit delay: armed at once."""
         if mode not in ARM_MODES:
             return []
-        if self.state in (None, *UNKNOWN_STATES):
+        if self.state is None:
             self.state = DISARMED
         out: list[Command] = []
         if self.state != DISARMED:
@@ -856,7 +849,7 @@ class Engine:
 
     def disarm(self, by: Optional[str] = None, how: str = "") -> list[Command]:
         """`by`: who (a code's name, an HA user, "Vigie"); `how`: what asked for it (engine.how_<how>)."""
-        if self.state in (DISARMED, None, *UNKNOWN_STATES):
+        if self.state in (DISARMED, None):
             return []
         self.changed_by, self.disarm_how = by, how
         out = self._stop_delays()
@@ -915,7 +908,7 @@ class Engine:
         if name == T_EXIT and self.state == ARMING:
             return self._armed()
         if name == T_ENTRY and self.state == PENDING:
-            labels = ", ".join(self.cfg.label(e) for e in self.open_sensors) or self.cfg.t("engine.countdown_sensor")
+            labels = ", ".join(self._sensor_label(e) for e in self.open_sensors) or self.cfg.t("engine.countdown_sensor")
             return self.trigger(self.cfg.t("engine.trigger_entry_timeout", labels=labels))
         if name == T_TRIGGER_END and self.state == TRIGGERED:
             self._stop_delays()
@@ -932,8 +925,7 @@ class Engine:
         disarmed."""
         now = self.clock()
         saved = saved if isinstance(saved, dict) else {}
-        state, mode = (LEGACY_MODES.get(s, s) if isinstance(s, str) else s
-                       for s in (saved.get("state"), saved.get("arm_mode")))
+        state, mode = saved.get("state"), saved.get("arm_mode")
         if state not in (DISARMED, ARMING, PENDING, TRIGGERED, *ARM_MODES) or (
                 state != DISARMED and mode not in ARM_MODES):
             state = DISARMED
@@ -956,22 +948,22 @@ class Engine:
         self.arm_mode = mode if state != DISARMED else self.arm_mode
         if state == DISARMED:
             self.bypassed, self.open_sensors = [], {}
-            return self.resume(DISARMED, {})
+            return self._resume(DISARMED)
         if state == ARMING:
             if left <= 0:
                 self.state = ARMING
                 return self._armed()
             timer = self._start_delay(T_EXIT, left)
-            return [*self.resume(ARMING, self.alarm_attributes()), timer]
+            return [*self._resume(ARMING), timer]
         if state == PENDING:
             timer = self._start_delay(T_ENTRY, max(RESUME_MIN_COUNTDOWN, left))
-            return [*self.resume(PENDING, self.alarm_attributes()), timer]
+            return [*self._resume(PENDING), timer]
         if state == TRIGGERED and left > 0:
             timer = self._start_delay(T_TRIGGER_END, left)
-            return [*self.resume(TRIGGERED, self.alarm_attributes()), timer]
+            return [*self._resume(TRIGGERED), timer]
         self.open_sensors = {}
         self.saved_incident = None  # the trigger time ran out during the stop: no incident to resume
-        return self.resume(mode, self.alarm_attributes())
+        return self._resume(cast(str, mode))  # one of ARM_MODES, checked above
 
     # ---- automatic arming
     def person_changed(self, new: Optional[str]) -> list[Command]:
@@ -994,7 +986,7 @@ class Engine:
                 out.append(Notify(self.cfg.t("engine.home_alarm_title"), self.cfg.t("engine.home_alarm_body"),
                                   {"tag": "vigie_home_alarm", "level": "alarm", "actions": self.alarm_buttons()},
                                   "home_during_alarm"))
-            elif old is not None and self.state not in (DISARMED, None, "unknown", "unavailable"):
+            elif old is not None and self.state not in (DISARMED, None):
                 out.append(Disarm("home"))
             return out
         if old == "home":
@@ -1499,18 +1491,14 @@ class Engine:
                 "last_sign": self.last_sign, "strong_until": self.strong_until,
                 "group_started": self.group_started}
 
-    def resume(self, state: Optional[str], attrs: dict, saved: Optional[dict] = None) -> list[Command]:
-        """Take the alarm's state at a (re)start (restore_alarm), or a fake one (tests).
+    def _resume(self, state: str) -> list[Command]:
+        """Take the alarm's state at a (re)start, restore_alarm having set the fields that go with it.
 
         While armed, the cameras answering pings are monitored again (silently: the
         "unreachable at arming" alert was given at the real arming). Triggered: the incident is
-        resumed (`saved`: the one in progress before the restart, same id so the Drive folder
+        resumed (`saved_incident`: the one in progress before the restart, same id so the Drive folder
         continues). Pending: the countdown goes on (restore_alarm restarts its timer)."""
-        if state in (None, *UNKNOWN_STATES):
-            return []
         self.state = state
-        self.arm_mode = attrs.get("arm_mode") or (state if state in ARMED_STATES else self.arm_mode)
-        self.bypassed = _sensors(attrs.get("bypassed_sensors"))
         if state in (*ARMED_STATES, PENDING, TRIGGERED):
             self.monitored = {r for r in self.watched if self.cam_up.get(r, True)}
             self.sirens_monitored = {k for k in self.cfg.sirens if self.siren_up.get(k, True)}
@@ -1519,25 +1507,21 @@ class Engine:
         out: list[Command] = []
         if state == PENDING:
             out = self._alert_on(self._new_id(self.clock()))
-        if saved is None:
-            saved = self.saved_incident
-        self.saved_incident = None  # used (or obsolete) once the alarm's real state is known
-        if state == TRIGGERED and self.incident is None:  # an incident already running: no-op
+        saved, self.saved_incident = self.saved_incident, None  # used, or obsolete
+        if state == TRIGGERED:
             out = self._begin_incident(resumed=True, saved=saved)
             self._emit("resumed", {"sirens": self.sirens_on})
         elif state == PENDING:
             self._emit("resumed", {"sirens": False})
         return [*gone, *out]
 
-    def alarm_changed(self, old: Optional[str], new: str, attrs: dict) -> list[Command]:
-        if new in UNKNOWN_STATES:
-            return []
-        if old is None:  # the first state known (a test, a restart: restore_alarm calls resume itself)
-            return self.resume(new, attrs)
-        before = self.watch_situation()
-        out = self._alarm_reactions(old, new, attrs)
+    def enter(self, new: str) -> list[Command]:
+        """The alarm's state becomes `new`: what follows from it. The caller has set the fields that go with it.
+        On its own (no announcement, no delay running): the rehearsal."""
+        old, before = self.state or DISARMED, self.watch_situation()
+        out = self._alarm_reactions(old, new)
         out = [*self._privacy_from(before), *out]  # the cameras first (an alarm: they open)
-        ev = self._alarm_event(old, new, attrs)
+        ev = self._alarm_event(old, new)
         if ev is not None:
             self._emit(*ev)
         return out
@@ -1552,11 +1536,9 @@ class Engine:
         out, self.events = self.events, []
         return out
 
-    def _alarm_event(self, old: str, new: str, attrs: dict) -> Optional[tuple[str, dict]]:
+    def _alarm_event(self, old: str, new: str) -> Optional[tuple[str, dict]]:
         """The public event of a state change, read after the reactions (bypassed contacts known)."""
         cfg = self.cfg
-        if new == old:
-            return None
         if new == ARMING:
             return ("arming", {"mode": self.arm_mode, "by": self.changed_by, "delay": self.delay,
                                    "open": [cfg.label(e) for e in sorted(self.contacts_on)
@@ -1564,14 +1546,12 @@ class Engine:
         if new in ARMED_STATES and old in (DISARMED, ARMING):
             return ("armed", {"mode": new, "by": self.changed_by, "bypassed": [cfg.label(e) for e in self.bypassed]})
         if new == PENDING:
-            opened = _sensors(attrs.get("open_sensors"))
-            entity = opened[0] if opened else None
-            names = attrs.get("open_labels") or {}
+            entity = next(iter(self.open_sensors), None)
             presence = bool(entity and entity.startswith(PRESENCE_PREFIX))
-            return ("countdown", {"opened": (names.get(entity) or cfg.label(entity)) if entity and not presence else None,
+            return ("countdown", {"opened": cfg.label(entity) if entity and not presence else None,
                                       "entity": entity if not presence else None, "zone": zone_of(cfg, entity),
                                       "reason": "presence" if presence else "contact",
-                                      "deadline": self.deadline, "delay": attrs.get("delay") or self.delay})
+                                      "deadline": self.deadline, "delay": self.delay})
         if new == TRIGGERED:
             return ("triggered", {"reason": self.trigger_reason or None, "zone": self.trigger_zone})
         if old == TRIGGERED and new in ARMED_STATES and self.last_incident:
@@ -1581,20 +1561,15 @@ class Engine:
             return ("disarmed", {"by": self.changed_by, "from": old})
         return None
 
-    def _alarm_reactions(self, old: str, new: str, attrs: dict) -> list[Command]:
+    def _alarm_reactions(self, old: str, new: str) -> list[Command]:
         cfg = self.cfg
         self.state = new
-        if attrs.get("arm_mode"):
-            self.arm_mode = attrs["arm_mode"]
-        elif new in ARMED_STATES:
+        if new in ARMED_STATES:
             self.arm_mode = new
-        out: list[Command] = []
-
-        out += self._arming_messages(old, new, attrs)
+        out = self._arming_messages(old, new)
         if new != TRIGGERED:
             self.trigger_reason, self.trigger_zone = "", None
         if new in ARMED_STATES:
-            self.bypassed = _sensors(attrs.get("bypassed_sensors"))
             if old in (DISARMED, ARMING):
                 out += self._camera_baseline()
             if old in (DISARMED, ARMING) and cfg.notifying("armed"):
@@ -1618,13 +1593,12 @@ class Engine:
                 out += self._alert_off()
             return out
 
-        if new == PENDING and old in ARMED_STATES:
-            opened = _sensors(attrs.get("open_sensors"))
-            delay = float(attrs.get("delay") or cfg.alarm.entry_for(self.arm_mode))
+        if new == PENDING:
+            opened = list(self.open_sensors)
+            delay = float(self.delay or 0)  # just started (_tripped): 0 is an alarm at once
             others = [e for e in opened if e in cfg.other_contacts]
             mains = [e for e in opened if e in cfg.main_doors]
-            names = attrs.get("open_labels") or {}
-            labels = [cfg.main_doors.get(e) or cfg.other_contacts.get(e) or names.get(e) or e for e in opened]
+            labels = [self._sensor_label(e) for e in opened]
             # The house's countdown takes over from a garden watch (its timers only run while armed): ended
             # here as at the trigger, spots left on.
             out = [*self._end_garden(), *self._alert_on(self._new_id(self.clock()))]  # the cameras first
@@ -1635,7 +1609,8 @@ class Engine:
                     out.append(self._countdown_notify(labels, delay, night=False,
                                                       no_door=cfg.zones[zone].name if zone in cfg.zones else zone))
                     return out + cfg.say("no_door", list(cfg.speakers), seconds_left=int(delay))
-                out.append(self._countdown_notify(labels, delay, night=False))
+                presence = bool(first and first.startswith(PRESENCE_PREFIX))
+                out.append(self._countdown_notify(labels, delay, night=False, presence=presence))
                 # A main door (or a presence while one is open, bypassed or none is configured): the welcome.
                 out += self._entry_courtesy(delay)
                 return out
@@ -1786,7 +1761,7 @@ class Engine:
             return cfg.say("arming", [cfg.entry.zone], text=cfg.timing_message("arming", t, t.before))
         return []
 
-    def _arming_messages(self, old: str, new: str, attrs: dict) -> list[Command]:
+    def _arming_messages(self, old: str, new: str) -> list[Command]:
         """What is said as the house arms: the exit delay (`arming`, again at its `before`), the contacts left
         open (`open_at_arming`: in the entry zone, at night in the night zone), then `armed` / `night_armed`."""
         cfg = self.cfg
@@ -1795,7 +1770,7 @@ class Engine:
         if old == ARMING and new != ARMING:
             out += [CancelTimer(f"{T_ARMING_PREFIX}{i}") for i in range(1, len(arming.before) + 1)]
         if new == ARMING and old == DISARMED:
-            delay = float(self.delay or attrs.get("delay") or cfg.alarm.exit.get(self.arm_mode or "", 0) or 0)
+            delay = float(self.delay or cfg.alarm.exit.get(self.arm_mode or "", 0))  # a rehearsal has no delay running
             out += cfg.say("arming", [cfg.entry.zone], seconds_left=int(delay), minutes_left=round(delay / 60))
             opened = [e for e in sorted(self.contacts_on) if e in cfg.main_doors or e in cfg.other_contacts]
             if opened:
@@ -1806,9 +1781,8 @@ class Engine:
         elif new in ARMED_STATES and old in (DISARMED, ARMING):
             night = new in NIGHT_MODES
             zone = cfg.night.zone if night else cfg.entry.zone
-            bypassed = _sensors(attrs.get("bypassed_sensors"))
-            if old == DISARMED and bypassed:  # armed at once: what is open was not said yet
-                out += cfg.say("open_at_arming", [zone], labels=", ".join(cfg.label(e) for e in bypassed))
+            if old == DISARMED and self.bypassed:  # armed at once: what is open was not said yet
+                out += cfg.say("open_at_arming", [zone], labels=", ".join(cfg.label(e) for e in self.bypassed))
             out += cfg.say("night_armed" if night else "armed", [zone])
         return out
 

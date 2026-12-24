@@ -4,12 +4,12 @@ configurations, and every notification Vigie sends having a kind of the catalogu
 import re
 import ast
 import copy
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 import vigie_core as E  # noqa: E402 - loaded by conftest.py
+from vigie_core import document as D
 from vigie_core import messages as M
 from test_engine import MAIN, RAW, arm, pending
 
@@ -55,14 +55,14 @@ def test_entry_warnings_timed():
     cfg = cfg_with(messages={"entry_warning": {"before": [90, {"before": 20, "text": "Last call."}]}})
     eng = E.Engine(cfg)
     arm(eng)
-    timers = [(c.name, c.seconds) for c in pending(eng, [MAIN], delay=120) if isinstance(c, E.StartTimer)]
+    timers = [(c.name, c.seconds) for c in pending(eng, MAIN, delay=120) if isinstance(c, E.StartTimer)]
     assert timers[-2:] == [(E.T_WARNING_PREFIX + "1", 30), (E.T_WARNING_PREFIX + "2", 100)]
     assert eng.timer_fired(E.T_WARNING_PREFIX + "1")[0] == E.Say("living", "90 seconds left before the siren.")
     assert eng.timer_fired(E.T_WARNING_PREFIX + "2")[0] == E.Say("living", "Last call.")
     off = E.Engine(cfg_with(messages={"entry_warning": {"enabled": False}}))
     arm(off)
     assert not any(isinstance(c, E.StartTimer) and c.name.startswith(E.T_WARNING_PREFIX)
-                   for c in pending(off, [MAIN], delay=120))
+                   for c in pending(off, MAIN, delay=120))
 
 
 def test_minutes_left():
@@ -86,13 +86,13 @@ def test_the_house_shape_migrates_without_a_change():
                                                                 {"before": 35, "text": "Trente secondes. Vous êtes filmé."}]}
     assert migrated["messages"]["intrusion"] == "Intrusion. Quittez les lieux."  # a bare text stays bare
     assert raw["entry"]["warnings"]  # the input is left as it was
-    for cfg in (E.parse_config(raw), E.parse_config(migrated)):  # the old shape still parses: the same
-        eng = E.Engine(cfg)
-        arm(eng)
-        timers = [(c.name, c.seconds) for c in pending(eng, [MAIN], delay=120) if isinstance(c, E.StartTimer)]
-        assert (E.T_WARNING_PREFIX + "1", 55) in timers and (E.T_WARNING_PREFIX + "2", 85) in timers
-        assert eng.timer_fired(E.T_WARNING_PREFIX + "2")[0] == E.Say("living", "Trente secondes. Vous êtes filmé.")
-        assert cfg.say("intrusion", ["living"]) == [E.Say("living", "Intrusion. Quittez les lieux.")]
+    cfg = E.parse_config(migrated)
+    eng = E.Engine(cfg)
+    arm(eng)
+    timers = [(c.name, c.seconds) for c in pending(eng, MAIN, delay=120) if isinstance(c, E.StartTimer)]
+    assert (E.T_WARNING_PREFIX + "1", 55) in timers and (E.T_WARNING_PREFIX + "2", 85) in timers
+    assert eng.timer_fired(E.T_WARNING_PREFIX + "2")[0] == E.Say("living", "Trente secondes. Vous êtes filmé.")
+    assert cfg.say("intrusion", ["living"]) == [E.Say("living", "Intrusion. Quittez les lieux.")]
     assert M.migrate(migrated) == (migrated, False)  # once is enough
 
 
@@ -100,10 +100,10 @@ def test_no_warnings_stays_none():
     raw = copy.deepcopy(RAW)
     raw["entry"]["warnings"] = []
     assert M.migrate(raw)[0]["messages"] == {"entry_warning": {"enabled": False}}
-    eng = E.Engine(E.parse_config(raw))
+    eng = E.Engine(E.parse_config(M.migrate(raw)[0]))
     arm(eng)
     assert not any(isinstance(c, E.StartTimer) and c.name.startswith(E.T_WARNING_PREFIX)
-                   for c in pending(eng, [MAIN], delay=120))
+                   for c in pending(eng, MAIN, delay=120))
 
 
 def test_old_default_texts_migrate():
@@ -111,9 +111,123 @@ def test_old_default_texts_migrate():
     raw["messages"] = {"last60": "A minute."}
     migrated, _ = M.migrate(raw)
     assert migrated["messages"] == {"entry_warning": {"before": [{"before": 60, "text": "A minute."}, 30]}}
-    cfg = E.parse_config(raw)
+    cfg = E.parse_config(migrated)
     texts = [cfg.timing_message("entry_warning", t, t.before) for t in cfg.spoken("entry_warning").before]
     assert texts == ["A minute.", "Thirty seconds left before the siren."]
+
+
+OLD_WARNINGS = [{"before": 65, "message": "Old, a minute."}, {"before": 35, "message": "Old, soon."}]
+AS_NEW = [{"before": 65, "text": "Old, a minute."}, {"before": 35, "text": "Old, soon."}]
+
+
+@pytest.mark.parametrize("new,old,out", [
+    # the new key wins; the old one fills in what it doesn't say
+    ({"before": [20]}, OLD_WARNINGS, {"before": [20]}),
+    ({"before": []}, OLD_WARNINGS, {"before": []}),
+    ({"volume": 0.4}, OLD_WARNINGS, {"volume": 0.4, "before": AS_NEW}),
+    ({"enabled": False}, OLD_WARNINGS, {"enabled": False, "before": AS_NEW}),
+    ("New.", OLD_WARNINGS, {"text": "New.", "before": [65, 35]}),  # its text, at the old times
+    ({"text": "New."}, OLD_WARNINGS, {"text": "New.", "before": [65, 35]}),
+    (None, OLD_WARNINGS, {"before": AS_NEW}),
+    ({"!secret": "words"}, OLD_WARNINGS, {"text": {"!secret": "words"}, "before": [65, 35]}),
+    # old: none said
+    ({"before": [20]}, [], {"before": [20]}),
+    ({"enabled": True}, [], {"enabled": True}),
+    ({"volume": 0.4}, [], {"volume": 0.4, "enabled": False}),
+])
+def test_a_new_entry_warning_wins_over_the_old_keys(new, old, out):
+    raw = {**copy.deepcopy(RAW), "messages": {"entry_warning": new}}
+    raw["entry"]["warnings"] = old
+    migrated, changed = M.migrate(raw)
+    assert changed and migrated["messages"] == {"entry_warning": out} and "warnings" not in migrated["entry"]
+    assert M.migrate(migrated) == (migrated, False)
+    E.parse_config(D.resolve(migrated, lambda k: "Words."))
+
+
+def test_a_new_entry_warning_wins_over_the_old_default_texts():
+    for new, out in (({"before": [20]}, {"before": [20]}), ("New.", {"text": "New.", "before": [60, 30]}),
+                     ({"volume": 0.4}, {"volume": 0.4, "before": [{"before": 60, "text": "A minute."}, 30]})):
+        got, _ = M.migrate({"messages": {"last60": "A minute.", "entry_warning": new}})
+        assert got == {"messages": {"entry_warning": out}}
+
+
+def test_the_old_keys_a_new_one_replaces_are_named():
+    privs = [{"drive": False, "auto": True}, {"normal_when": "away", "watch_during": ["night"]}, {"drive": False}, None]
+    zones = {f"z{i}": {"camera": {"privacy": p}} for i, p in enumerate(privs)}
+    raw = {"entry": {"warnings": OLD_WARNINGS}, "messages": {"last60": "A", "entry_warning": "New."}, "zones": zones}
+    assert M.superseded(raw) == ["entry.warnings", "messages.last60", "zones.z0.camera.privacy.drive",
+                                 "zones.z1.camera.privacy.normal_when"]
+    for new in (None, {"volume": 0.4}, {"enabled": False}):  # all of the old one is kept
+        assert M.superseded({"entry": {"warnings": OLD_WARNINGS}, "messages": {"entry_warning": new}}) == []
+    assert M.superseded(M.migrate(raw)[0]) == [] and M.superseded({"zones": [1], "messages": "x"}) == M.superseded(None) == []
+
+
+OLD = {"entry": {"warnings": OLD_WARNINGS}, "messages": {"last30": "Old, soon."}, "person_check": {"stuck_reset_after": 60},
+       "sounds": {"alarm": {"speaker": {"loud": "/vigie_static/sounds/alarm_loud.wav", "quiet": "/local/q.wav"}}},
+       "zones": {"a": {"camera": {"privacy": {"switch": "switch.a", "drive": False, "normal_when": "away"}}},
+                 "b": {"camera": {"privacy": None}, "sensors": ["binary_sensor.x", {"entity": "binary_sensor.y", "stuck_reload": True}]}}}
+
+
+def test_each_old_form_is_named_with_what_replaces_it():
+    warnings = M.deprecated(OLD)
+    replaced = {w.split(":")[0]: re.search("replaced by ([^ ]+)", w)[1].rstrip(".") for w in warnings if "replaced by" in w}
+    assert replaced == {
+        "entry.warnings": "messages.entry_warning", "messages.last30": "messages.entry_warning",
+        "sounds.alarm.speaker.loud": "/vigie_alarm_static/sounds/…",
+        "zones.a.camera.privacy.drive": "zones.a.camera.privacy.auto",
+        "zones.a.camera.privacy.normal_when": "zones.a.camera.privacy.watch_during",
+        "zones.b.camera.privacy": "zones.b.camera.privacy.watch_during"}
+    assert all("next save" in w and "later major version" in w for w in warnings if "replaced by" in w)
+    assert [w.split(":")[0] for w in warnings if "does nothing any more" in w] == ["person_check.stuck_reset_after", "zones.b.sensors[1].stuck_reload"]
+    assert len(warnings) == 8 and "Old," not in str(warnings)
+    # said once: nothing is left to say of the converted one, nor of one that isn't a configuration
+    assert M.deprecated(M.migrate(OLD)[0]) == [] == M.deprecated(None) == M.deprecated({"zones": [1], "messages": "x", "entry": None})
+    [w] = M.deprecated({"zones": {"a": {"camera": {"privacy": {"drive": False, "auto": True}}}}})
+    assert "not used, as zones.a.camera.privacy.auto beside it says otherwise" in w and "replaced" not in w
+
+
+def test_whatever_migrate_changes_is_named():
+    """A conversion without its warning would be dropped one day without anyone told."""
+    for part in ({k: v} for k, v in OLD.items()):
+        assert M.migrate(part)[1] and M.deprecated(part), part
+    assert M.migrate(OLD)[0]["sounds"]["alarm"]["speaker"] == {"loud": "/vigie_alarm_static/sounds/alarm_loud.wav", "quiet": "/local/q.wav"}
+    assert E.SOUNDS_URL + "/" == M._SOUNDS
+
+
+def test_an_old_value_keeps_its_meaning():
+    for empty in (None, 0, ""):  # read as false
+        got, _ = M.migrate({"zones": {"a": {"camera": {"privacy": {"switch": "switch.a", "drive": empty}}}}})
+        assert got["zones"]["a"]["camera"]["privacy"] == {"switch": "switch.a", "auto": False}
+    got, _ = M.migrate({"entry": {"warnings": [{"before": "60", "message": "A"}]}})  # 1.0.0 took it as a number
+    assert got["messages"]["entry_warning"]["before"] == [{"before": 60, "text": "A"}]
+
+
+def test_an_old_text_kept_as_a_secret_stays_a_reference():
+    ref = {"!secret": "words"}
+    got, _ = M.migrate({"entry": {"warnings": [{"before": 30, "message": ref}]}})
+    assert got["messages"]["entry_warning"]["before"] == [{"before": 30, "text": ref}]
+    got, _ = M.migrate({"messages": {"last60": ref}})
+    assert got["messages"]["entry_warning"]["before"] == [{"before": 60, "text": ref}, 30]
+
+
+@pytest.mark.parametrize("change,match", [
+    ({"entry": {"warnings": [{"before": 30}]}}, r"entry.warnings\[0\].message"),
+    ({"entry": {"warnings": {"before": 30}}}, "entry.warnings: a list"),
+    ({"entry": {"warnings": OLD_WARNINGS}, "messages": {"entry_warning": 3}}, "messages.entry_warning: a text"),
+    ({"entry": {"warnings": OLD_WARNINGS}, "messages": {"entry_warning": [1]}}, "messages.entry_warning: a text"),
+])
+def test_an_old_key_that_cant_be_converted_is_a_clear_refusal(change, match):
+    with pytest.raises(E.ConfigError, match=match):
+        D.current(change)
+
+
+def test_current_converts_first_then_writes_the_short_forms_out():
+    doc = {"notify": ["notify.a"], "zones": {"a": {"camera": {"privacy": None, "frigate": True}}, "b": {"camera": {"privacy": True}}}}
+    out = D.current(doc)
+    assert out["notify"] == {"targets": ["notify.a"]} and out["zones"]["b"] == {"camera": {}}
+    assert out["zones"]["a"]["camera"]["frigate"] == {}
+    assert "disarmed" in out["zones"]["a"]["camera"]["privacy"]["watch_during"]  # never private, still
+    assert D.current(out) == out and doc["notify"] == ["notify.a"]
 
 
 # --------------------------------------------------------------------------- notifications
@@ -136,21 +250,13 @@ def test_notification_settings():
     assert M.all_targets(s, d) == (*d, "notify.mobile_app_other")
 
 
-def test_every_kind_can_be_turned_off(monkeypatch):
+def test_every_kind_can_be_turned_off():
     for kinds in (M.SPOKEN, M.NOTIFY):
         for k in kinds.values():
-            assert not k.locked
             assert bool(k.before) <= k.timed
     c = cfg_with(messages={"welcome": {"enabled": False}, "night_door": {"enabled": False}},
                  notifications={"countdown": {"enabled": False}, "triggered": {"enabled": False}})
     assert c.say("welcome", ["living"]) == [] and not c.notifying("triggered")
-    # the lock itself still works, should a kind need one
-    monkeypatch.setitem(M.SPOKEN, "welcome", replace(M.SPOKEN["welcome"], locked=True))
-    monkeypatch.setitem(M.NOTIFY, "triggered", replace(M.NOTIFY["triggered"], locked=True))
-    with pytest.raises(E.ConfigError, match="messages.welcome.enabled: this message can't be turned off"):
-        cfg_with(messages={"welcome": {"enabled": False}})
-    with pytest.raises(E.ConfigError, match="notifications.triggered.enabled: this notification can't"):
-        cfg_with(notifications={"triggered": {"enabled": False}})
 
 
 def _kinds_in(path: Path) -> list[tuple[int, str]]:
@@ -287,12 +393,12 @@ def test_incident_over():
 
 
 def test_trigger_time_over_keeps_what_the_incident_saw():
-    from test_engine import RAW2, trigger
+    from test_engine import RAW2, trigger, trigger_over
     eng = E.Engine(E.parse_config(RAW2))
     trigger(eng)
     eng.human_seen(["living"])
     incident = eng.incident
-    eng.alarm_changed(E.TRIGGERED, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
+    trigger_over(eng)
     assert eng.last_incident["id"] == incident and eng.last_incident["zones"] == ["living"]
 
 
@@ -304,7 +410,7 @@ def test_alarm_buttons():
     raw["whatsapp"] = {"url": "http://waha:3000", "api_key": "K", "webhook_id": "hook", "hmac_key": "s", "alert_chats": ["120363000000000001@g.us"]}
     eng = E.Engine(E.parse_config(raw))
     arm(eng)
-    pending(eng, [MAIN])
+    pending(eng, MAIN)
     out = eng.trigger("Front door")
     n = next(c for c in out if isinstance(c, E.Notify) and c.kind == "triggered")
     assert [a["action"] for a in n.data["actions"]] == [E.ACTION_FALSE_ALARM, E.ACTION_SILENCE, E.ACTION_TELL_GROUPS]
@@ -326,7 +432,7 @@ def test_its_me_on_a_person_detected_during_the_countdown():
     from test_engine import RAW2
     eng = E.Engine(E.parse_config(RAW2))
     arm(eng)
-    pending(eng, [MAIN])
+    pending(eng, MAIN)
     n = next(c for c in eng.person_result("living", "trusted", None, 1) if isinstance(c, E.Notify))
     assert n.data["actions"] == [{"action": E.ACTION_ITS_ME, "title": "It's me / a visitor"},
                                  {"action": E.ACTION_TRIGGER, "title": "Alarm now"}]
@@ -396,3 +502,25 @@ def test_the_docs_show_the_catalogues_levels():
     text = (ROOT / "docs" / "configuration.md").read_text().split("\n### Notifications\n")[1]
     rows = dict(re.findall(r"^\| `(\w+)` \|.*\| (alarm|important|info|low) \|", text, re.M))
     assert rows == {k: n.level for k, n in M.NOTIFY.items()}
+
+
+@pytest.mark.parametrize("text", ["{seconds_left:d} s", "{seconds_left!r} s", "{seconds_left.real} s", "{seconds_left[0]} s",
+                                  "{seconds_left:{seconds_left}} s"])
+def test_a_spoken_placeholder_is_its_name_alone(text):
+    for messages in ({"welcome": text}, {"welcome": {"enabled": False, "text": text}},
+                     {"entry_warning": {"before": [{"before": 30, "text": text}]}}):
+        with pytest.raises(E.ConfigError, match=r"a placeholder is its name alone, like \{seconds_left\}"):
+            cfg_with(messages=messages)
+
+
+def test_a_notification_may_format_its_placeholders():
+    cfg_with(notifications={"summary": {"title": "{likelihood:.0%}"}})
+    with pytest.raises(E.ConfigError, match="name alone, like {label}"):
+        cfg_with(notifications={"summary": {"title": "{label.x}"}})
+    with pytest.raises(E.ConfigError, match="name alone, like {until}"):  # said as is: no text to fall back on
+        cfg_with(notifications={"visit_ending": {"before": [{"before": 30, "text": "{until:>9}"}]}})
+
+
+def test_a_message_turned_off_has_a_sample_too():
+    cfg = cfg_with(messages={"welcome": {"enabled": False, "text": "Hello, {seconds_left} s"}})
+    assert cfg.sample_messages()["welcome"] == "Hello, 30 s"  # the Tests tab says it all the same

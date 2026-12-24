@@ -10,7 +10,7 @@ import vigie_core as E  # noqa: E402 - loaded by conftest.py
 
 from test_arming import armed_away, eng, fire, run  # noqa: F401 - fixtures
 from test_drill import drill
-from test_engine import MAIN, V_HUMAN, V_NOBODY, WINDOW, Clock, arm, eng2, eng3, engA, tick, trigger  # noqa: F401
+from test_engine import MAIN, V_HUMAN, V_NOBODY, WINDOW, Clock, arm, eng2, eng3, engA, tick, trigger, trigger_over  # noqa: F401
 
 
 @pytest.fixture
@@ -205,14 +205,14 @@ def test_alarm_over(eng2, clk):
     trigger(eng2)
     clk.t += 1800
     eng2.drain_events()
-    eng2.alarm_changed(E.TRIGGERED, E.ARMED_AWAY, {"arm_mode": E.ARMED_AWAY})
+    trigger_over(eng2)
     (t, d), = eng2.drain_events()
     assert t == "alarm_over" and d["minutes"] == 30 and d["zones"] == [] and d["ended"].startswith("incident_")
     assert eng2.sirens_reason == "alarm_over"
 
 
 def test_house_empty(eng):
-    eng.alarm_changed(None, E.DISARMED, {})
+    eng.restore_alarm(None)
     eng.contact_changed(WINDOW, "off", "on")
     eng.person_changed("home")
     eng.drain_events()

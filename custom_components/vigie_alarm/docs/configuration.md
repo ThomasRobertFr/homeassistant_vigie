@@ -14,7 +14,7 @@ Vigie is configured in **Vigie tools › Settings**. The [Quick start](../../../
 - [Disk use](#disk-use)
 - [Other settings](#other-settings)
 
-What each setting changes in Vigie's behaviour: [How it works](how-it-works.md).
+What each setting changes in Vigie's behaviour: [How it works](how-it-works.md). What to change after an update: [Upgrading](upgrading.md).
 
 ## Editing the configuration
 
@@ -23,15 +23,32 @@ What each setting changes in Vigie's behaviour: [How it works](how-it-works.md).
 - **Form:** a card per section and a field per setting, with its help, default and limits. The search box keeps the settings whose name or help matches. Type `required` to see only the settings that must be set.
 - **YAML:** the whole configuration as one text, each setting with its help as a comment. **Check** tests it, **Save** saves it.
 
+Short forms (`frigate: true`, `notify: [notify.mobile_app_phone]`, an empty `contacts:`) are accepted in the YAML. Vigie saves them written out, so the form and the YAML show each setting.
+
+A YAML exported from an older Vigie can be pasted as it is, and an older saved version restored: Vigie converts its old keys (`entry.warnings`, a camera's `privacy: {normal_when, drive}`…) and saves the current ones. When a setting is there under both its old and its new key, the new one wins; the old one only fills in what the new one leaves out.
+
+A section marked *off* in the form (`garden`, `whatsapp`, `gemini`…) shows its fields once turned on, and is saved with them: Vigie refuses one that is there without the settings it needs.
+
 When you save:
 
 - **Vigie checks everything first.** A configuration it refuses is never saved, and the panel names the wrong setting.
 - **Settings marked *live* apply at once.** The others wait for the next restart, and a **Restart** button shows.
 - **History** keeps the last 20 versions, to go back to one.
 
-**Secrets:** write `!secret <key>` as a value (a code, an API key). The value stays in `secrets.yaml`; Vigie only stores and shows the reference.
+**Secrets:** the alarm codes, the API keys and WhatsApp's `webhook_id` and `hmac_key` go in `secrets.yaml`. In Vigie, write `!secret <key>`: it stores and shows the reference only. Vigie refuses to save the value itself, because its configuration may be copied, backed up or put in git. `secrets.yaml` is read at each save: a key you just added works at once.
 
-**If Vigie refuses its configuration at startup** (after an update, say), the alarm doesn't run. A notification says why, and Settings stays available to fix it.
+A configuration that already holds such a value still starts, and its other settings can be saved. To fix it, put the value in `secrets.yaml` and write the reference. The old value stays in the history and in any copy, so change the code or the key too. Going back to a version that holds it is refused.
+
+**Alarm codes are in quotes**, in `secrets.yaml` too: `alarm_code: "012345"`. Without them, YAML reads a number, and another one when the code starts with 0: Vigie refuses to save with it.
+
+**After an update**, a configuration that an older version accepted still starts, even when Vigie would no longer save it. Vigie then says what to change in the log, in a notification and at the top of Settings:
+
+- **An old form of a setting** still works, and any save writes the new one: **Save the new forms** does it when you have nothing else to change.
+- **A value Vigie would now refuse** must be fixed: until then every save is refused, with the setting's name and what to do.
+
+Each old form and what replaces it: [Upgrading](upgrading.md).
+
+**If Vigie refuses its configuration at startup**, the alarm doesn't run. A notification says why, and Settings stays available to fix it.
 
 The examples below are YAML. The form has the same sections and names.
 
@@ -78,7 +95,7 @@ A zone is a place in the house, usually a room. Everything Vigie watches or cont
 | `speakers` | Speakers for the spoken messages, each with its volume |
 | `night` | At night: `full` (sirens and checks, the default), `check` (checks only), `"off"` (someone sleeps here) |
 
-At least one contact in the house must be a main door. The zone's key (`living_room`) names its entities and its capture folder, so it can't be changed once the zone is added.
+At least one contact in the house must be a main door. The zone's key (`living_room`) is lowercase letters without accents, digits and `_`, not digits only. It names the zone's entities and its capture folder, so it can't be changed once the zone is added; `name` is what is shown.
 
 ## Cameras
 
@@ -229,14 +246,15 @@ notifications:
 |---|---|---|
 | `enabled` | said or not | sent or not |
 | text | `text` | `title`, `message` |
-| where | `speakers`: zone keys (`garden`: the garden's speakers), instead of the default ones | `targets`, instead of `notify.targets` |
+| where | `speakers`: zone keys (`garden`: with a garden watch, the garden warning's speakers), instead of the default ones | `targets`, instead of `notify.targets` |
 | `level` | – | `alarm`, `important`, `info` or `low`, instead of Vigie's |
 | `volume` | 0 to 1, instead of each speaker's | – |
 | `before` | timed kinds: when, in seconds before the end | the same |
 
 - **Every kind can be turned off**, the alarm's own ones too. Turning off `welcome` or `night_door` leaves a resident walking in with no spoken warning before the siren; turning off `countdown` or `triggered` leaves you without the alarm's notifications and their buttons.
-- **Placeholders:** each kind lists its own; any other is refused. A literal brace is doubled: `{{`.
+- **Placeholders:** each kind lists its own; any other is refused. A literal brace is doubled: `{{`. A spoken message takes the name alone (`{seconds_left}`); a notification's `title` or `message` may format it (`{likelihood:.0%}`).
 - **Timed kinds** (`entry_warning`, `arming`, `visit_ending`) take `before`: a list of seconds, or of `{before, text}` for a text of its own. A time that doesn't fit (a 60 s warning in a 45 s countdown) is skipped. For none at all, turn the kind off (`enabled: false`).
+- **Without internet:** the messages whose words are known in advance are generated at startup, and again when a setting that applies at once changes them (`alarm.entry`), so a cloud voice still says them.
 - **A spoken message turned off** is a mute of its own. The filters apply in this order: the [rehearsal](modes.md#rehearsal), the [silent alarm](modes.md#silent-alarm) (visits included), the message's own `enabled`, [sounds off](modes.md#sounds-off) (sirens only). The visit's own messages (`visit_start`, `visit_ending`, `visit_over`) are said during the visit.
 - **New kinds that are on by default** start talking after an update: `arming`, `open_at_arming`, the visit messages, `person_seen`, `tamper`. Turn off the ones you don't want.
 
@@ -352,7 +370,7 @@ The **Monitoring** tab of Vigie tools shows what each category takes.
 
 ## Other settings
 
-Each one has its help and default in the editor. Unknown keys are refused, so a typo never goes unnoticed.
+Each one has its help and default in the editor. Unknown keys are refused, and so is a key written twice in a section, so a typo never goes unnoticed. An on/off setting takes `true` or `false`, without quotes (`"false"` is refused); left empty, it takes its default.
 
 | Section | What it sets | More |
 |---|---|---|
@@ -366,7 +384,7 @@ Each one has its help and default in the editor. Unknown keys are refused, so a 
 | `arming` | `residents`: arms when the last one leaves, disarms when one comes back | [Arming](how-it-works.md#arming-and-disarming) |
 | `visitors` | Visitors' devices, how long a visit lasts, the visitor card | [Visits](modes.md#visits) |
 | `garden` | The garden watch: its zone, floodlight and delays. No section, no garden watch | [The garden](how-it-works.md#the-garden) |
-| `lights` | Lights never turned off during an alarm (floodlights, decorations) | |
+| `lights` | `exclude`: lights never turned off during an alarm (floodlights, decorations), as entities or `"*<suffix>"`. `ignore_automations`: automations that may switch lights | |
 | `entrance_light` | A light turned on when someone comes in after dark | |
 | `prompts` | What the vision model is told: `household` (who may come in, pets) and each zone's `note` | |
 | `gemini` or `openai` | The vision model | [Setup](setup.md#gemini-vision-model) |

@@ -5,6 +5,7 @@ Each section is a frozen dataclass whose fields say how the configuration sets t
 read and checked (`_n(...)`: the one way to read a number, with its bounds) and, when it differs from the
 field's name, its yaml name. `_section` / `_read` read a mapping from these declarations: its keys are those
 fields' (plus a parser's `extra` keys, the sub-mappings it reads itself), so any other key is an error.
+A check that refuses what a public release accepted goes through core/tolerance.py's `stricter`: a start only warns.
 Fields without a reader are built by the parsers (views of the zones, computed values). Checks across keys
 or sections are in the parsers and in _validate().
 
@@ -32,11 +33,11 @@ from .prompts import (DEFAULT_CAMERA_CHECK_PROMPT, DEFAULT_GARDEN_NOTE, DEFAULT_
                       DEFAULT_SUMMARY_PROMPT, LANGUAGES, PROMPT_FIELDS)
 from .commands import Say
 from .lang import DEFAULT_MESSAGES, tr
-from .messages import (SPEAKER_GARDEN, SPOKEN, MessageError, NotifySetting, Spoken, Timing, migrate,
+from .messages import (SAMPLE, SPEAKER_GARDEN, SPOKEN, MessageError, NotifySetting, Spoken, Timing,
                        parse_messages, parse_notifications, timing_text)
 from .cam_ping import HOST_RE
 from .recordings import DEFAULT_FOLDERS, DEFAULT_TIME, FOLDER_DIRECTIVES, check_time_format
-from .retention import Retention
+from .tolerance import stricter, tolerating
 from .vacation import Vacation, VacationError, parse_vacation
 
 
@@ -56,8 +57,8 @@ _DEC = "decimal"  # a _num kind: decimals allowed, a whole number stays an int (
 
 class _Read:
     """A reader that also says how the settings editor shows its value: `kind` (int, float, decimal, text,
-    longtext, bool, choice, entity, time) and `info` (lo, hi, gt; choices; domain). A plain function reader is
-    edited as YAML."""
+    longtext, bool, choice, entity, time) and `info` (lo, hi, gt; choices; domain; secret). A plain function reader
+    is edited as YAML."""
 
     def __init__(self, fn: _Reader, kind: str, **info: Any) -> None:
         self.fn, self.kind, self.info = fn, kind, {k: v for k, v in info.items() if v is not None}
@@ -122,6 +123,7 @@ def _opt(default: Any, read: _Reader, *, yaml: str = "", part: str = "", require
 
 
 _text = _Read(lambda v, where: None if v is None or v == "" else str(v), "text")
+_secret_text = _Read(_text.fn, "text", secret=True)  # a save takes it as a `!secret` reference only (document.new_literal)
 
 
 def _str_fn(v: Any, where: str) -> str:
@@ -132,15 +134,44 @@ def _str_fn(v: Any, where: str) -> str:
 
 
 _str = _Read(_str_fn, "text")
-_flag = _Read(lambda v, where: bool(v), "bool")
+
+
+def _flag_fn(v: Any, where: str) -> Optional[bool]:
+    """true or false, nothing else: a text ("false") would count as true. Empty: the default."""
+    if v is None or v == "":
+        return None
+    if not isinstance(v, bool):
+        stricter(ConfigError(f"{where}: true or false, got {v!r}"),
+                 f"{where}: a text or a number, so it counts as {'true' if v else 'false'}: write true or false, without quotes")
+    return bool(v)
+
+
+_flag = _Read(_flag_fn, "bool")
 
 
 def _raw(v: Any, where: str) -> Any:
     return v
 
 
-def _items(v: Any, where: str) -> tuple:
-    return tuple(v or ())
+def _entities(suffixes: bool = False) -> _Reader:
+    """Entities, a list or one alone -> a tuple (empty entries dropped). `suffixes`: also "*<suffix>"; never "*"
+    alone, every entity."""
+    rule = r"[a-z0-9_]+\.[a-z0-9_]+" + (r"|\*[a-z0-9_.]+" if suffixes else "")
+
+    what = "an entity" + (" or *suffix" if suffixes else "")
+
+    def read(v: Any, where: str) -> tuple:
+        out = tuple(x for x in (v if isinstance(v, (list, tuple)) else [v]) if x not in (None, ""))
+        for x in out:
+            if not isinstance(x, str) or not re.fullmatch(rule, x):
+                err = ConfigError(f"{where}: {x!r} is not {what}")
+                if v and not isinstance(v, (list, tuple, dict, str)):
+                    raise err
+                stricter(err, f"{where}: something in it is not {what}" + (
+                    ': "*" leaves out every light' if suffixes and x == "*" else ", so it has no effect") + ": write entities only")
+        # what isn't a text can't be compared with an entity; a mapping's keys were read as its entities
+        return tuple(x for x in (v if isinstance(v, dict) else out) if isinstance(x, str))
+    return read
 
 
 def _entity(value: Any, domain: str, where: str, required: bool = False) -> Optional[str]:
@@ -193,7 +224,11 @@ def _mapping(raw: Any, where: str, keys: Any) -> dict:
         raise ConfigError(f"{where}: expected a mapping of {', '.join(keys)}")
     unknown = sorted(set(map(str, raw)) - set(keys))
     if unknown:
-        raise ConfigError(f"{where or 'the configuration'}: unknown key(s) {', '.join(unknown)}")
+        # `code:"…"` without a space is one long key: its value isn't said, it may be a secret
+        glued = any(":" in k for k in unknown)
+        raise ConfigError(f"{where or 'the configuration'}: unknown key(s) "
+                          + ", ".join(k.split(":")[0] + ":…" if ":" in k else k for k in unknown)
+                          + (" (a space is missing after the colon)" if glued else ""))
     return raw
 
 
@@ -375,6 +410,17 @@ class Camera:
 
 
 @dataclass(frozen=True)
+class Contact:
+    """A door or window of a zone (`zones.<key>.contacts`), as written; the Config keeps them by entity (main_doors,
+    other_contacts, Zone.contacts)."""
+    entity: str = field(metadata=_m(_ent("binary_sensor"), required="missing (a binary_sensor)",
+                                    help="The contact (binary_sensor, on: open)."))
+    name: str = field(metadata=_m(_text, required="missing (said in the messages: '{label} open')",
+                                  help='Said in the messages ("{label} open").'))
+    main: bool = _opt(False, _flag, help="A main door: the entry countdown.")
+
+
+@dataclass(frozen=True)
 class Siren:
     """A siren with an entity of its own (a zone's `sirens`, but the speakers). Its availability is its
     liveness, like a camera's ping. `kind`:
@@ -522,9 +568,6 @@ class Zone:
                          help="Its camera's pictures go into the incident summaries.")
     note: str = _opt("", lambda v, where: str(v or "").strip(), kind="longtext",
                      help="Told to the vision model in this camera's checks: what it sees, who is normal there.")
-
-
-_OLD_ENTRY_KEYS = ("warning_before", "minute_warning_before")
 
 
 @dataclass(frozen=True)
@@ -703,10 +746,10 @@ class Tamper:
 
 @dataclass(frozen=True)
 class Lights:
-    exclude: tuple = _opt((), _items,
+    exclude: tuple = _opt((), _entities(suffixes=True),
                           help="Lights never treated as switched on by hand (a list of entities, or *suffixes): "
                                "floodlights, decorations…")
-    ignore_parents: tuple = _opt((), _items, yaml="ignore_automations",
+    ignore_parents: tuple = _opt((), _entities(), yaml="ignore_automations",
                                  help="Automations whose light changes are legitimate (a list of automation "
                                       "entities).")
 
@@ -777,6 +820,26 @@ class Capture:
 
 
 @dataclass(frozen=True)
+class Retention:
+    """How long pictures and journal entries are kept (core/retention.py applies it)."""
+    # The capture's defaults are short, for small disks: at the default capture rate a camera writes ~50 MB an
+    # hour; these keep ~60 MB per camera. An event's or an incident's pictures are kept to `keep`.
+    full: int = _opt(3600, _n(lo=1), unit="s", help="Every captured image is kept this long.")
+    thin_every: int = _opt(1800, _n(lo=1), unit="s", help="Then one image per camera this often…")
+    thin_until: int = _opt(86400, _n(lo=1), unit="s",
+                           help="…until this age; older capture images go (but an incident's or event's).")
+    keep: int = _opt(45 * 86400, _n(lo=1), unit="s",
+                     help="An incident's or an event's pictures, and the journal, are kept this long.")
+    recordings: int = _opt(7 * 86400, _n(lo=1), unit="s",
+                           help="The cameras' own recordings and their events. At most keep.")
+    visit: int = _opt(15 * 86400, _n(lo=1), unit="s",  # its capture, from the backfill before it, and its Drive folder
+                      help="A visit's record. Between full and keep.")
+    metrics: int = _opt(30 * 86400, _n(lo=1), unit="s",
+                        help="The cameras' health, Frigate's missing footage included (Vigie tools › Monitoring › Camera "
+                             "health), a file per day: a day's goes once it ended this long ago.")
+
+
+@dataclass(frozen=True)
 class SummaryCfg:
     """summary: the incident summary by Gemini, from the countdown on."""
     every: int = _opt(120, _n(lo=0), unit="s", apply="live",
@@ -803,6 +866,18 @@ def _code_visitor(v: Any, where: str) -> Optional[int]:
     return _num(v, where, lo=60, hi=86400)
 
 
+def _code(v: Any, where: str) -> str:
+    """A code, a text only: YAML reads an unquoted one as a number, another one when it starts with 0 (012345 is
+    octal). The value is never in the error."""
+    if v is None:
+        return ""
+    if not isinstance(v, str):
+        stricter(ConfigError(f"{where}: put the code in quotes, in secrets.yaml too (without them, YAML reads it as a number)"),
+                 f"{where}: the code is not in quotes, so YAML reads it as a number. If it starts with 0, that is another number, "
+                 "and the code you type is refused. Put it in quotes, in secrets.yaml too, then restart")
+    return str(v)
+
+
 @dataclass(frozen=True)
 class AlarmCode:
     """An alarm code (alarm.codes). `name`: what the journal and `changed_by` show. The `google` one has no
@@ -812,8 +887,8 @@ class AlarmCode:
     (0: as long as there is activity), and ends it when arming; it never disarms."""
     name: str = field(metadata=_m(lambda v, where: str(v or "").strip(), kind="text",
                                   help="Who the code is: shown in the journal and as changed_by."))
-    code: str = _opt("", lambda v, where: "" if v is None else str(v), kind="text",
-                     help="4 to 8 digits; write !secret <key> to keep it in secrets.yaml.")
+    code: str = _opt("", _Read(_code, "text", secret=True),
+                     help="Write !secret <key>; the code itself, 4 to 8 digits, goes in secrets.yaml, in quotes.")
     google: bool = _opt(False, _flag, kind="bool",
                         help="This entry is Google Home's PIN (google_assistant.pin_secret), no code here.")
     visitor: Optional[int] = _opt(None, _code_visitor,
@@ -1043,13 +1118,13 @@ class WhatsApp:
     Being in a chat is the permission: anyone there may send that chat's commands. Absent (no url): off."""
     url: str = _opt("", _waha_url, required=True, kind="text",
                     help="WAHA's base URL, e.g. http://<add-on hostname>:3000.")
-    api_key: str = _opt("", _text, required=True,
+    api_key: str = _opt("", _secret_text, required=True,
                         help="WAHA's X-Api-Key (!secret <key>).")
     session: str = _opt("default", _text,
                         help="The WAHA session.")
-    webhook_id: str = _opt("", _text, required=True,
+    webhook_id: str = _opt("", _secret_text, required=True,
                            help="The Home Assistant webhook WAHA posts the messages to (!secret <key>).")
-    hmac_key: str = _opt("", _text, required=True,
+    hmac_key: str = _opt("", _secret_text, required=True,
                          help="WAHA signs every webhook with it (!secret <key>).")
     # groups told of an alarm going off while away (…@g.us): family, friends, neighbours…
     alert_chats: tuple = _opt((), _chats(("@g.us",), "a group id (…@g.us)"),
@@ -1148,6 +1223,16 @@ class Config:
             return self.garden.speakers
         return self.speakers.get(key, ())
 
+    def speaker_key(self, name: str) -> str:
+        """The message target of a name as a user writes it (a message's `speakers`, the test services): a zone, or
+        "garden", the garden warning's speakers when there are some."""
+        return GARDEN_SPEAKER if name == SPEAKER_GARDEN and self.garden.speakers else name
+
+    @staticmethod
+    def speaker_name(key: str) -> str:
+        """A message target as a user writes it (the journal): speaker_key's inverse."""
+        return SPEAKER_GARDEN if key == GARDEN_SPEAKER else key
+
     def entry_sirens(self) -> list[str]:
         """The sirens that chime during the entry countdown: the entry zone's whose kind has a chime."""
         zone = self.zones.get(self.entry.zone)
@@ -1184,13 +1269,20 @@ class Config:
 
     def message(self, key: str, **kw: Any) -> str:
         """A spoken kind's text, formatted (said or not: `say` checks `enabled`)."""
-        m = self.messages.get(key)
-        return (m.text if m else DEFAULT_MESSAGES[self.language].get(key, key)).format(**kw)
+        return self._format(self.message_template(key), key, kw)
+
+    def _format(self, text: str, key: str, kw: dict) -> str:
+        """A text with its values; Vigie's own when that fails (one tolerated at the start, like {who[0]}): a
+        countdown or an alarm goes on whatever its words."""
+        try:
+            return text.format(**kw)
+        except (LookupError, ValueError, TypeError, AttributeError):
+            return DEFAULT_MESSAGES[self.language].get(key, key).format(**kw)
 
     def timing_message(self, key: str, timing: Timing, seconds_left: float) -> str:
         """The text of a timed kind's `before` entry, with seconds_left / minutes_left."""
         text = timing_text(self.language, key, timing, self.message_template(key))
-        return text.format(seconds_left=int(round(seconds_left)), minutes_left=int(round(seconds_left / 60)))
+        return self._format(text, key, {"seconds_left": int(round(seconds_left)), "minutes_left": int(round(seconds_left / 60))})
 
     def message_template(self, key: str) -> str:
         m = self.messages.get(key)
@@ -1202,8 +1294,7 @@ class Config:
         m = self.messages.get(key)
         if m is not None and not m.enabled:
             return []
-        targets = list(m.speakers) if m is not None and m.speakers is not None else [z for z in zones if z]
-        targets = [GARDEN_SPEAKER if t == SPEAKER_GARDEN else t for t in targets]
+        targets = [self.speaker_key(s) for s in m.speakers] if m is not None and m.speakers is not None else [z for z in zones if z]
         said = text if text is not None else self.message(key, **kw)
         return [Say(t, said, m.volume if m is not None else None) for t in targets if self.speakers_of(t)]
 
@@ -1241,12 +1332,12 @@ class Config:
         <kind>.<seconds>: what `fixed_messages` holds, plus the kinds with a contact, zone or name in them."""
         door = next(iter(self.main_doors.values()), self.t("journal.door_fallback"))
         zone = next((z.name for z in self.zones.values()), "")
-        values = {"label": door, "labels": door, "zone": zone, "name": next(iter(self.cameras), ""), "who": ""}
+        values = {**SAMPLE, "label": door, "labels": door, "zone": zone, "name": next(iter(self.cameras), ""), "who": ""}
         out = self.fixed_messages()
         for key, m in self.messages.items():
             kind = SPOKEN[key]
             if key not in out and not kind.timed:
-                out[key] = self.message(key, **{p: values.get(p, "") for p in kind.placeholders})
+                out[key] = self.message(key, **{p: values[p] for p in kind.placeholders})
         return out
 
     def t(self, key: str, /, **kw: Any) -> str:
@@ -1277,20 +1368,30 @@ _TOP_KEYS = ("alarm", "zones", "sounds", "entry", "night", "tts", "notify", "bli
              "google_assistant", "vacation")
 
 
+def _on(raw: Any, where: str = "", needs: str = "") -> bool:
+    """A section that turns its feature on is there: even empty ({}), it is then checked (Settings shows it on).
+    `needs`: the setting it can't be on without."""
+    if raw is None or raw is False:
+        return False
+    if needs and not raw:
+        stricter(ConfigError(f"{where}.{needs}: missing"), f"{where}: there but empty, so it is off: remove it, or set {where}.{needs}")
+        return False
+    return True
+
+
 def _req(d: dict, key: str, where: str) -> Any:
     if key not in d or d[key] in (None, ""):
         raise ConfigError(f"{where}: missing '{key}'")
     return d[key]
 
 
-def parse_config(raw: Any) -> Config:
-    """Validate the configuration (an older one is first migrated: core/messages.py)."""
+def parse_config(raw: Any, tolerated: Optional[list[str]] = None) -> Config:
+    """Validate the configuration, in its current shape: an older document goes through core/document.py's `current`
+    first, or its old keys are refused here. `tolerated`: a list, at a start: what a public release accepted and a
+    save now refuses is accepted, each with a warning added to it (core/tolerance.py)."""
     try:
-        try:
-            raw, _changed = migrate(raw)
-        except MessageError as err:
-            raise ConfigError(str(err)) from None
-        return _validate(_parse(raw))
+        with tolerating(tolerated):
+            return _validate(_parse(raw))
     except ConfigError:
         raise
     except (TypeError, ValueError, AttributeError, IndexError, KeyError) as err:
@@ -1402,19 +1503,32 @@ def _sounds(raw: Any) -> Sounds:
 
 def _vision(raw: dict) -> Vision:
     """`gemini:` (with an api_key) or `openai:`, one at most."""
-    gm = _mapping(raw.get("gemini"), "gemini", ("api_key", "fast", "strong"))
-    oa = _mapping(raw.get("openai"), "openai", ("url", "api_key", "fast", "strong"))
-    if gm and oa:
-        raise ConfigError("gemini and openai: one vision model provider, not both")
-    if oa:
+    has_gemini, has_openai = _on(raw.get("gemini")), _on(raw.get("openai"))
+    if has_gemini and has_openai:
+        err = ConfigError("gemini and openai: one vision model provider, not both")
+        if {} not in (raw["gemini"], raw["openai"]):
+            raise err
+        stricter(err, "gemini and openai: only one can be there, so the empty one is off: remove it")
+        has_gemini, has_openai = raw["gemini"] != {}, raw["openai"] != {}
+    if has_openai and raw["openai"] == {}:
+        stricter(ConfigError("openai.strong: at least one model"),
+                 "openai: there but empty, so it is off: remove it, or set openai.strong")
+        return Vision()
+    if has_openai:
+        oa = _mapping(raw["openai"], "openai", ("url", "api_key", "fast", "strong"))
         url = str(oa.get("url") or OPENAI_URL).rstrip("/")
         if not re.fullmatch(r"https?://\S+", url):
             raise ConfigError(f"openai.url: an http(s) URL, got {url!r}")
         return Vision(provider="openai", api_key=str(oa.get("api_key") or ""), url=url,
                       fast=_models(oa.get("fast"), "openai.fast"), strong=_models(oa.get("strong"), "openai.strong"))
-    key = str(gm.get("api_key") or "")
-    return Vision(provider="gemini" if key else "", api_key=key, fast=_models(gm.get("fast"), "gemini.fast"),
-                  strong=_models(gm.get("strong"), "gemini.strong"))
+    if not has_gemini:
+        return Vision()
+    gm = _mapping(raw["gemini"], "gemini", ("api_key", "fast", "strong"))
+    fast, strong = _models(gm.get("fast"), "gemini.fast"), _models(gm.get("strong"), "gemini.strong")
+    if not gm.get("api_key"):
+        stricter(ConfigError("gemini.api_key: missing"), "gemini: no api_key, so no vision model: set gemini.api_key, or remove gemini")
+        return Vision()
+    return Vision(provider="gemini", api_key=str(gm["api_key"]), fast=fast, strong=strong)
 
 
 def _models(v: Any, where: str) -> tuple:
@@ -1425,19 +1539,6 @@ def _models(v: Any, where: str) -> tuple:
     if not isinstance(v, list) or not all(isinstance(m, str) and m for m in v):
         raise ConfigError(f"{where}: a list of model names")
     return tuple(v)
-
-
-def _contact(value: Any, where: str) -> tuple[str, str, bool]:
-    """A zone's contact, {entity, name, main (default false)} -> (entity, name, main)."""
-    if not isinstance(value, dict):
-        raise ConfigError(f"{where}: expected {{entity: binary_sensor.…, name: …, main: true/false}}")
-    _mapping(value, where, ("entity", "name", "main"))
-    ent = str(value.get("entity") or "")
-    if not ent.startswith("binary_sensor."):
-        raise ConfigError(f"{where}.entity: a binary_sensor, got {ent or None!r}")
-    if not value.get("name"):
-        raise ConfigError(f"{where}.name: missing (said in the messages: '{{label}} open')")
-    return ent, str(value["name"]), bool(value.get("main", False))
 
 
 def _siren(value: Any, where: str) -> tuple[str, str, tuple]:
@@ -1472,15 +1573,14 @@ def _camera(zone: Zone, c: Any, where: str) -> tuple[Camera, Optional[PrivacyCam
     """A zone's camera -> (its Camera, with the zone's settings, its PrivacyCam if it has `privacy:`)."""
     if not isinstance(c, dict):
         raise ConfigError(f"{where}: expected a mapping (image, hd, person…)")
-    if "privacy_switch" in c:
-        raise ConfigError(f"{where}.privacy_switch: replaced by privacy: {{switch: …, auto: false}} (a shutter Vigie "
-                          "only reads)")
     vals = _read(Camera, c, where, extra=("privacy", "recordings", "timeouts", "frigate"))
     if vals.get("host") and not HOST_RE.fullmatch(vals["host"]):
         raise ConfigError(f"{where}.host: an IP address or a host name, got {vals['host']!r}")
-    raw_priv = c.get("privacy")
-    if raw_priv is None or raw_priv is True:
-        raw_priv = {}  # absent: the defaults (no shutter: Vigie keeps the camera private itself)
+    raw_priv = c.get("privacy", True)
+    if raw_priv is None or raw_priv is False:  # not to be read as the defaults
+        raise ConfigError(f"{where}.privacy: a mapping (never private: {{watch_during: [{', '.join(WATCH_SITUATIONS)}]}})")
+    if raw_priv is True:
+        raw_priv = {}  # or absent: the defaults (no shutter: Vigie keeps the camera private itself)
     defaults = {"watch_during": tuple(s for s in WATCH_DEFAULT if not (s == "night" and zone.night == "off"))}
     priv = _section(PrivacyCam, raw_priv, f"{where}.privacy", key=zone.key, defaults=defaults)
     if priv.switch is None:
@@ -1493,6 +1593,9 @@ def _camera(zone: Zone, c: Any, where: str) -> tuple[Camera, Optional[PrivacyCam
     return Camera(key=zone.key, **vals, recordings=rec_path, recordings_folders=rec_folders,
                   recordings_time=rec_time, night=zone.night, check=zone.check, summary=zone.summary,
                   note=zone.note), priv
+
+
+_ZONE_KEY = re.compile(r"(?=.*[a-z_])[a-z0-9_]+")  # the panel's CFG_KEY (www/js/config.js)
 
 
 def _zones(raw: Any) -> tuple[dict, dict, list, dict]:
@@ -1508,8 +1611,13 @@ def _zones(raw: Any) -> tuple[dict, dict, list, dict]:
 
     for key, z in raw.items():
         key, where = str(key), f"zones.{key}"
-        if not key.replace("_", "").isalnum() or key != key.lower():
-            raise ConfigError(f"{where}: a zone key is lowercase letters, digits and _ (it names entities and folders)")
+        if not _ZONE_KEY.fullmatch(key):
+            err = ConfigError(f"{where}: a zone key is lowercase letters without accents, digits and _, not digits only "
+                              "(it names entities and folders; `name` is what is shown)")
+            if not key.replace("_", "").isalnum() or key != key.lower():
+                raise err
+            stricter(err, f"{where}: a zone key takes lowercase letters without accents, digits and _, not digits only: some of the "
+                          "zone's entities may be missing. Give it another key in the YAML (its `name` is what is shown)")
         vals = _read(Zone, z, where, extra=("camera", "contacts", "sirens", "speakers", "sensors"),
                      defaults={"area": key, "name": key.replace("_", " ").capitalize().strip()})
         z = z or {}
@@ -1518,10 +1626,10 @@ def _zones(raw: Any) -> tuple[dict, dict, list, dict]:
         if not isinstance(cs, list):
             raise ConfigError(f"{where}.contacts: a list of {{entity, name, main}}")
         for i, value in enumerate(cs):
-            ent, label, is_main = _contact(value, f"{where}.contacts[{i}]")
-            once(ent, f"{where}.contacts")
-            contacts[ent] = (key, label, is_main)
-            mine.append(ent)
+            contact = _section(Contact, value, f"{where}.contacts[{i}]")
+            once(contact.entity, f"{where}.contacts")
+            contacts[contact.entity] = (key, contact.name, contact.main)
+            mine.append(contact.entity)
         zig, sound = [], []
         srs = z.get("sirens") or []
         if not isinstance(srs, list):
@@ -1533,6 +1641,13 @@ def _zones(raw: Any) -> tuple[dict, dict, list, dict]:
                 sound.append(ent)
             else:
                 skey = key if not zig else f"{key}_{len(zig) + 1}"
+                if skey in sirens:  # a zone's second siren and the zone named so
+                    stricter(ConfigError(f"{where}.sirens: the siren key '{skey}' is already taken by zone "
+                                         f"{sirens[skey].zone} (rename the zone {skey})"),
+                             f"{where}.sirens: two sirens would be named {skey}, so one gets another name: rename the zone {skey} "
+                             "in the YAML")
+                    # not the same: one of the two would never sound
+                    skey = next(k for n in range(2, len(sirens) + 3) if (k := f"{key}_{n}") not in sirens)
                 sirens[skey] = Siren(key=skey, entity=ent, zone=key, kind=kind, entities=zent)
                 zig.append(skey)
         spk = []
@@ -1569,8 +1684,8 @@ def _zones(raw: Any) -> tuple[dict, dict, list, dict]:
 
 
 def _garden(raw: Any, zones: dict) -> Garden:
-    """garden: the garden watch (absent or empty: none)."""
-    if not raw:
+    """garden: the garden watch (absent or null: none)."""
+    if not _on(raw, "garden", "zone"):
         return Garden()
     vals = _read(Garden, raw, "garden", extra=("warning_volume",))
     if vals["zone"] not in zones:
@@ -1596,12 +1711,7 @@ def _parse(raw: Any) -> Config:
         raise ConfigError("zones: at least one contact with main: true (the main doors)")
     speakers = {k: z.speakers for k, z in zones.items() if z.speakers}
 
-    raw_entry = raw.get("entry")
-    old = [k for k in _OLD_ENTRY_KEYS if isinstance(raw_entry, dict) and k in raw_entry]
-    if old:
-        raise ConfigError(f"entry.{old[0]}: replaced by entry.warnings, a list of {{before: seconds, message: text}} "
-                          "(docs/configuration.md)")
-    entry = _section(Entry, raw_entry, "entry")
+    entry = _section(Entry, raw.get("entry"), "entry")
     language = _language(raw.get("language"))
     night = _section(Night, raw.get("night"), "night")
     tts = _section(Tts, raw.get("tts"), "tts")
@@ -1681,9 +1791,7 @@ def _prompts(raw: Any) -> Prompts:
 
 
 def _retention(raw: Any) -> Retention:
-    """retention: core/retention.py's durations (s, each > 0)."""
-    raw = _mapping(raw, "retention", [f.name for f in fields(Retention)])
-    r = Retention(**{f.name: _num(raw[f.name], f"retention.{f.name}", lo=1) for f in fields(Retention) if f.name in raw})
+    r = _section(Retention, raw, "retention")
     if not r.full <= r.thin_until <= r.keep:
         raise ConfigError("retention: full <= thin_until <= keep")
     if r.recordings > r.keep:
@@ -1694,7 +1802,7 @@ def _retention(raw: Any) -> Retention:
 
 
 def _whatsapp(raw: Any) -> WhatsApp:
-    if not raw:
+    if not _on(raw, "whatsapp", "url"):
         return WhatsApp()
     wa = _section(WhatsApp, raw, "whatsapp")
     chats = [*wa.alert_chats, *wa.visitor_chats, *([wa.test_chat] if wa.test_chat else [])]
@@ -1758,9 +1866,12 @@ def _validate(cfg: Config) -> Config:
             raise ConfigError(f"zones.{room}.camera.hd_every: at least its `every` ({every:g} s; every image is then "
                               "HD): set both when only `every` is raised above the global `capture.hd_every`")
     for where, (length, _margin) in plays.items():
-        if cfg.cameras and cfg.night.sirens_for > length:
+        if cfg.night.sirens_for > length:
             # At night the sirens are never refreshed: the device would stop before Vigie does.
-            raise ConfigError(f"night.sirens_for must be <= {where} (no refresh at night)")
+            err = ConfigError(f"night.sirens_for must be <= {where} (no refresh at night)")
+            if cfg.cameras:
+                raise err
+            stricter(err, f"night.sirens_for: longer than {where}, so at night the sirens stop sooner: lower it, or raise {where}")
     if not cfg.person_check.escalate <= cfg.person_check.confirm:
         raise ConfigError("person_check: need escalate_threshold <= confirm_threshold")
     return cfg

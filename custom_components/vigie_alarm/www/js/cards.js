@@ -78,7 +78,7 @@ function doorDot(d) {
   const open = d.state === "on", byp = isBypassed(d), cls = byp ? "" : open ? "warn" : d.state === "off" ? "ok" : "bad";
   const trig = contactTrigger(d), inc = recentOf("contacts", d.entity);
   const glow = inc.length ? " incident" : trig ? " armed" : "";
-  const tip = `${esc(d.label)} · ${open ? "open" : d.state === "off" ? "closed" : esc(d.state)} since ${esc(when(d.since))}${byp ? " · bypassed" : ""}`;
+  const tip = `${d.label} · ${open ? "open" : d.state === "off" ? "closed" : d.state} since ${when(d.since)}${byp ? " · bypassed" : ""}`;
   const attrs = `data-tipid="${esc(d.entity)}" data-tip="${esc(tip)}"`;
   return open ? `<button class="dot ${cls}${glow}" data-closed="${esc(d.entity)}" ${attrs}></button>` : `<span class="dot ${cls}${glow}" ${attrs}></span>`;
 }

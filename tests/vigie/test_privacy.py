@@ -87,6 +87,14 @@ def test_old_privacy_keys_are_converted():
     assert cams["d"]["watch_during"] == ["night", "away", "vacation", "visit", "triggered"]  # watched at night
     assert cams["e"] == {"switch": "switch.e"}
     assert migrate(out) == (out, False)
+    never = {"zones": {"a": {"camera": {"privacy": False}}}}  # null only: false was never a way to write it
+    assert migrate(never) == (never, False)
+    # beside the new keys, which win; null says nothing
+    for priv, new in (({"drive": False, "auto": True}, {"auto": True}),
+                      ({"drive": False, "auto": None}, {"auto": False}),
+                      ({"normal_when": "away", "watch_during": ["night"]}, {"watch_during": ["night"]}),
+                      ({"normal_when": "away", "watch_during": None}, {"watch_during": ["away", "vacation", "visit", "triggered"]})):
+        assert migrate({"zones": {"a": {"camera": {"privacy": priv}}}})[0]["zones"]["a"]["camera"]["privacy"] == new
 
 
 def test_watch_situation_and_watches():
