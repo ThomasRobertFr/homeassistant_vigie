@@ -206,11 +206,33 @@ def test_pause_log():
 
 
 def test_footage_window():
-    assert F.footage_window(T0 + 1, T0 + 600) is None
-    assert F.footage_window(T0 + 1, T0 + 60 + 600 + 59) is None  # the first minute isn't whole
-    assert F.footage_window(T0 + 1, T0 + 180 + 600) == (T0 + 60, T0 + 180)
+    now = T0 + 300
+    assert F.footage_window(T0 + 0.4, now, [(T0, T0 + 280), (T0 + 280, T0 + 290.7)]) == (T0 + 1, T0 + 290)  # the newest filed
+    assert F.footage_window(T0, now, [(T0, T0 + 200)]) == (T0, now - F.FOOTAGE_SETTLE)  # nothing since: missing
+    assert F.footage_window(T0, now) == (T0, now - F.FOOTAGE_SETTLE)
+    assert F.footage_window(T0 + 290, now, [(T0, T0 + 290.7)]) is None  # nothing new
+    assert F.footage_window(T0, T0 + 10, [(T0, T0 + 99)]) == (T0, T0 + 10)  # never ahead of now
     late = T0 + 86400
-    assert F.footage_window(T0, late + 600) == (late - F.FOOTAGE_CATCH_UP, late)  # Frigate away for a day
+    assert F.footage_window(T0, late, [(late - 9, late)]) == (late - F.FOOTAGE_CATCH_UP, late)  # Frigate away for a day
+
+
+def test_footage_as_it_goes_adds_up():
+    """Read every 20 s, segments filed 12 s late: the same minutes as measured at once, less than a minute behind."""
+    segs = segs_of(T0 - 60, T0 + 600, [(T0 + 130, T0 + 250)])
+    total, cursor = {}, float(T0)
+    for now in range(T0 + 20, T0 + 540, 20):
+        filed = [s for s in segs if s[1] + 12 <= now]
+        window = F.footage_window(cursor, now, filed)
+        if window is None:
+            continue
+        cursor = window[1]
+        assert now - cursor <= F.FOOTAGE_SETTLE
+        for m, (got, miss) in F.footage_minutes(filed, *window).items():
+            t = total.setdefault(m, [0, 0])
+            t[0] += got
+            t[1] += miss
+    whole = F.footage_minutes(segs, T0, T0 + 480)
+    assert {m: total[m] for m in whole} == whole and whole[T0 + 180] == [0, 60]
 
 
 def test_segments():

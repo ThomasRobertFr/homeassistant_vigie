@@ -29,7 +29,7 @@ def test_countdown_and_disarm_in_english():
     (n,) = notifies(out)
     assert n.title == "🚨 Alarm – countdown"
     assert n.message == "Front door open. Siren in 30 s unless disarmed."  # the label is the configured one
-    assert [a["title"] for a in n.data["actions"]] == ["Disarm", "I'm leaving (away)"]
+    assert [a["title"] for a in n.data["actions"]] == ["Disarm", "I'm leaving (away)", "Alarm now"]
     (d,) = notifies(e.alarm_changed(E.PENDING, E.DISARMED, {}))
     assert (d.title, d.message) == ("Alarm", "Alarm disarmed.")
 

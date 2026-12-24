@@ -20,7 +20,9 @@
   "integration_type": "service",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/ThomasRobertFr/homeassistant_vigie/issues",
-  "requirements": [],
+  "requirements": [
+    "icmplib>=3.0.4"
+  ],
   "single_config_entry": true,
   "version": "2.0.0"
 }

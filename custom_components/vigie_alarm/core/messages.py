@@ -58,7 +58,7 @@ class SpokenKind:
 class NotifyKind:
     key: str
     help: str
-    level: str = "info"  # the level Vigie gives it (some kinds vary: the highest)
+    level: str = "info"  # the level it is sent at, unless its notification says one (VARYING: here, the highest)
     locked: bool = False  # can't be turned off (none is)
     enabled: bool = True
     placeholders: tuple = ()
@@ -70,6 +70,8 @@ _LEFT = ("seconds_left", "minutes_left")
 
 SPOKEN: dict[str, SpokenKind] = {k.key: k for k in (
     SpokenKind("welcome", "the entry zone", "A countdown starts while away.", placeholders=("seconds_left",)),
+    SpokenKind("no_door", "every zone's speakers", "Instead of the welcome: someone is indoors while away though no "
+               "main door opened (alarm.entry_no_door).", "all", placeholders=("seconds_left",)),
     SpokenKind("entry_warning", "the entry zone", "Before the end of an away countdown, with the entry chime.",
                placeholders=_LEFT, timed=True, before=(60, 30)),
     SpokenKind("disarmed", "the entry zone", "Disarmed after a countdown or an alarm while away.",
@@ -102,17 +104,18 @@ SPOKEN: dict[str, SpokenKind] = {k.key: k for k in (
 
 NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
     # the alarm itself
-    NotifyKind("countdown", "A countdown starts, with its Disarm (and at night I'm leaving) buttons.", "alarm",
+    NotifyKind("countdown", "A countdown starts, with its Disarm, Alarm now (and at night I'm leaving) buttons.", "alarm",
                placeholders=("labels", "seconds")),
     NotifyKind("triggered", "The alarm goes off.", "alarm", placeholders=("reason",)),
+    NotifyKind("home_during_alarm", "A resident comes home while the alarm goes off: it is not disarmed.", "alarm"),
     NotifyKind("resume", "Home Assistant restarted during an alarm.", "alarm"),
     NotifyKind("person_detected", "The person check (or a trusted sensor) confirms someone.", "alarm",
                placeholders=("zone",)),
     NotifyKind("person_seen", "A camera check round sees someone during the alarm.", "alarm",
                placeholders=("zone", "description")),
-    NotifyKind("no_image", "A detection the camera gave no image for: not checked.", "important",
+    NotifyKind("no_image", "A detection the camera gave no image for: not checked.", "alarm",
                placeholders=("zone", "state")),
-    NotifyKind("llm_unavailable", "A detection the vision model couldn't check.", "important",
+    NotifyKind("llm_unavailable", "A detection the vision model couldn't check.", "alarm",
                placeholders=("zone", "state")),
     NotifyKind("armed_quiet", "Armed away or vacation while the sirens won't sound: sounds off, silent alarm or a "
                "visit.", "important", placeholders=("why",)),
@@ -127,8 +130,12 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
     NotifyKind("siren_back", "A lost siren is reachable again.", placeholders=("name",)),
     NotifyKind("cameras_down", "Cameras unreachable at arming.", placeholders=("zones",)),
     NotifyKind("sirens_down", "Sirens unreachable at arming.", placeholders=("sirens",)),
+    NotifyKind("contacts_lost", "Door or window contacts unreachable, while armed or at arming.", "important",
+               placeholders=("labels",)),
+    NotifyKind("contacts_back", "Every lost contact is reachable again."),
     # the alarm going off
-    NotifyKind("changes_seen", "A camera check sees signs of a burglary.", placeholders=("zones", "changes")),
+    NotifyKind("changes_seen", "A camera check sees signs of a burglary.", "alarm",
+               placeholders=("zones", "changes")),
     NotifyKind("summary", "The incident summary, with its likelihood.", "alarm",
                placeholders=("label", "likelihood", "text")),
     NotifyKind("sirens_stopped", "The sirens stop: no sign of anyone for a while.", placeholders=("minutes",)),
@@ -138,15 +145,17 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
     # arming and disarming
     NotifyKind("armed", "Armed: the mode, and what was bypassed.", "low", enabled=False,
                placeholders=("mode", "labels")),
-    NotifyKind("bypassed", "Armed with contacts open: ignored until disarmed.", placeholders=("labels",)),
+    NotifyKind("bypassed", "Armed with contacts open: ignored until disarmed.", "important",
+               placeholders=("labels",)),
     NotifyKind("leaving", "The countdown's I'm leaving button: armed away.", placeholders=("seconds",)),
-    NotifyKind("disarmed", "Disarmed from away or vacation: who and how.", placeholders=("who", "how")),
+    NotifyKind("disarmed", "Disarmed from away or vacation: who and how.", "important",
+               placeholders=("who", "how")),
     NotifyKind("code_refused", "A wrong alarm code (and the lock after too many).", "important",
                placeholders=("what",)),
     NotifyKind("muted", "Sounds off: a siren that would have sounded.", "low", placeholders=("what",)),
     # visits and the silent alarm
     NotifyKind("visit_started", "A visit starts.", placeholders=("end", "source")),
-    NotifyKind("visit_person", "Someone seen during a visit (recorded, no alert).", enabled=False,
+    NotifyKind("visit_person", "Someone seen during a visit (recorded, no alert).", "important", enabled=False,
                placeholders=("zone",)),
     NotifyKind("visit_ending", "A visit ends soon.", enabled=False, placeholders=(*_LEFT, "until"), timed=True,
                before=(300,)),
@@ -163,12 +172,16 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
     NotifyKind("whatsapp_up", "Vigie's WhatsApp is back."),
     NotifyKind("whatsapp_keepalive", "The weekly reminder to open WhatsApp Business."),
     NotifyKind("whatsapp_disarm_failed", "A disarm asked from WhatsApp failed.", "important", placeholders=("name",)),
-    NotifyKind("whatsapp_visit", "A visit or silent alarm ended or extended from WhatsApp.", placeholders=("name",)),
+    NotifyKind("whatsapp_visit", "A visit or silent alarm ended or extended from WhatsApp.", "important",
+               placeholders=("name",)),
 )}
+
+# The kinds whose level depends on the case: their notifications say it each time.
+VARYING = ("person_detected", "summary", "disarmed", "whatsapp_visit")
 
 # The kinds by subject, in the order the panel lists them (each kind in one group).
 SPOKEN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Arming and the countdown", ("arming", "open_at_arming", "armed", "welcome", "entry_warning", "disarmed")),
+    ("Arming and the countdown", ("arming", "open_at_arming", "armed", "welcome", "no_door", "entry_warning", "disarmed")),
     ("Night", ("night_armed", "night_door", "night_intrusion")),
     ("The alarm going off", ("intrusion", "person_seen", "lights_off", "tamper")),
     ("Visits", ("visit_start", "visit_ending", "visit_over")),
@@ -176,10 +189,10 @@ SPOKEN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Tests", ("test",)),
 )
 NOTIFY_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("The alarm itself", ("countdown", "triggered", "resume", "person_detected", "person_seen", "no_image",
+    ("The alarm itself", ("countdown", "triggered", "home_during_alarm", "resume", "person_detected", "person_seen", "no_image",
                           "llm_unavailable", "armed_quiet")),
     ("Tampering", ("camera_lost", "siren_lost", "internet_lost", "camera_back", "siren_back", "cameras_down",
-                   "sirens_down")),
+                   "sirens_down", "contacts_lost", "contacts_back")),
     ("The alarm going off", ("changes_seen", "summary", "sirens_stopped", "sirens_restarted", "incident_over")),
     ("Arming and disarming", ("armed", "bypassed", "leaving", "disarmed", "code_refused", "muted")),
     ("Visits and the silent alarm", ("visit_started", "visit_person", "visit_ending", "visit_over", "silent_started")),
@@ -416,7 +429,7 @@ def apply_notify(settings: dict[str, NotifySetting], default_targets: tuple, kin
         return NotifyOut(title, message, dict(data), default_targets)
     if not s.enabled:
         return None
-    out_data = dict(data)
+    out_data = {"level": NOTIFY[kind].level, **data}
     if s.level:
         out_data["level"] = s.level
     return NotifyOut(_render(s.title, fields, title) if s.title else title,
@@ -445,7 +458,8 @@ def migrate(raw: Any) -> tuple[Any, bool]:
     - messages.last60 / last30 (the default warnings' texts) -> messages.entry_warning.before;
     - a camera's privacy: `drive: false` -> `auto: false`; `normal_when: away` -> `watch_during` without night;
       `normal_when` otherwise dropped (in a `night: off` zone, night written in, as it watched then); `privacy:
-      null` or `false` (never private) -> `watch_during` with every situation (_migrate_privacy)."""
+      null` or `false` (never private) -> `watch_during` with every situation (_migrate_privacy);
+    - person_check.stuck_reset_after and the zone sensors' stuck_reload: dropped (_drop_stuck)."""
     if not isinstance(raw, dict):
         return raw, False
     out = copy.deepcopy(raw)
@@ -483,7 +497,27 @@ def migrate(raw: Any) -> tuple[Any, bool]:
     if out.get("messages") == {}:
         out.pop("messages")
     changed = _migrate_privacy(out) or changed
+    changed = _drop_stuck(out) or changed
     return out, changed
+
+
+def _drop_stuck(raw: dict) -> bool:
+    """The settings of a reset of stuck detections Vigie doesn't do, removed in place; True when there were some."""
+    changed = False
+    check = raw.get("person_check")
+    if isinstance(check, dict) and "stuck_reset_after" in check:
+        del check["stuck_reset_after"]
+        if not check:
+            del raw["person_check"]
+        changed = True
+    zones = raw.get("zones")
+    for z in (zones.values() if isinstance(zones, dict) else ()):
+        sensors = z.get("sensors") if isinstance(z, dict) else None
+        for s in (sensors if isinstance(sensors, list) else ()):
+            if isinstance(s, dict) and "stuck_reload" in s:
+                del s["stuck_reload"]
+                changed = True
+    return changed
 
 
 _WATCH_ALL = ["disarmed", "night", "away", "vacation", "visit", "triggered"]

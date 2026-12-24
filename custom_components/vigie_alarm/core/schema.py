@@ -135,14 +135,14 @@ _ZONES_HELP = (
     "- night: full (alarm sound and checks, the default), check (checks, no sound), \"off\" (someone sleeps here).\n"
     "- check, summary (default true): its camera is checked during the alarm, its pictures go to the summaries; "
     "note: told to the vision model in those checks.\n"
-    "- camera: {image, hd, ping, led, capture, every, hd_every, separate_queues, privacy: {switch, watch_during, auto, preset_select, private_preset, "
+    "- camera: {image, hd, host, ping, signal, led, capture, every, hd_every, separate_queues, privacy: {switch, watch_during, auto, preset_select, private_preset, "
     "normal_preset} (no switch: Vigie keeps the camera private itself), recordings, frigate: {camera, copy, before, max, pause_in_privacy, events}, timeouts: {direct, hd, hd_hold}}.\n"
     "- contacts: its doors and windows, [{entity, name, main}]. name is said in the messages; main: true for a main "
     "door (the entry countdown), the others alarm at once while away.\n"
     "- sirens: switch.<id>_alarm (a Zigbee2MQTT siren, or {entity, duration, melody, volume} to name its "
     "entities), siren.*, or media_player.* (a speaker playing the alarm sound).\n"
     "- speakers: [{entity, volume}] for the spoken messages.\n"
-    "- sensors: [{entity, kind: person | motion, check: true | trust | record | false, stuck_reload, event_only}].")
+    "- sensors: [{entity, kind: person | motion, check: true | trust | record | false, event_only}].")
 
 _SOUND_HELP = {  # the keys of config.py's _ZIGBEE_SOUND, _SPEAKER_SOUND, _SIREN_SOUND readers
     "melody": ("The melody's number on the Zigbee siren.", ""),

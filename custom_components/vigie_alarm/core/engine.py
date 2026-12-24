@@ -21,7 +21,7 @@ from __future__ import annotations
 import math
 
 import time as _time
-from typing import Any, Callable, Optional, cast
+from typing import Any, Callable, Iterable, Optional, cast
 
 from .commands import (
     AlarmChanged,
@@ -67,6 +67,7 @@ from .const import (
     ACTION_ITS_ME,
     ACTION_SILENCE,
     ACTION_TELL_GROUPS,
+    ACTION_TRIGGER,
     ARM_MODES,
     ARMED_AWAY,
     ARMED_NIGHT,
@@ -92,12 +93,14 @@ from .const import (
     T_WARNING_PREFIX,
     T_ARMING_PREFIX,
     T_LEAVE,
+    T_CONTACTS_LOST,
     T_MESSAGE,
     T_NIGHT_STOP,
     T_GROUP_START,
     T_SUMMARY,
     T_TICK,
     T_CHECK,
+    T_RECHECK_PREFIX,
     TRIGGERED,
     UNKNOWN_STATES,
     VISIT_PREFIX,
@@ -113,9 +116,14 @@ CHANGES_NOTIFY_EVERY = 120  # s: burglary signs (changes between images) are not
 LIGHTS_MESSAGE_EVERY = 60  # s: "lights off" is said at most this often while lights are switched on
 RESUME_WINDOW = 3600  # s: an incident saved before a restart is resumed if it started less than this ago
 RESUME_MIN_COUNTDOWN = 30.0  # s: a countdown resumed after a restart gets at least this much
+RESUME_MIN_LEAVE = 30.0  # s: and the leave delay (arming.leave_after): the trackers have time to speak
 LEGACY_MODES = {"armed_home": ARMED_NIGHT}  # an earlier name of the night mode, in a store saved by an older version
 CHANGES_TEXT_MAX = 400  # characters of the burglary signs in one notification
 TAMPER_TAGS = {"camera": "vigie_cam_", "siren": "vigie_siren_"}  # notification tag + camera zone / siren key
+ALERT_LOCK = 10  # s: during the countdown or the alarm, a zone's detections are checked at most this often
+OTHER_CAMERAS_DELAY = 30  # s: someone seen on one camera: the others are looked at within this (they miss people too)
+ROUND_JOIN = 2  # s: a camera whose check is due this soon joins the round starting now
+CHANGES_ROOM_EVERY = 600  # s: the same camera's burglary signs, compared with before the alarm, are told again after this
 GARDEN_SEEN_MARGIN = 15  # s: a garden person counts as still there up to check_every + this after a sighting
 
 
@@ -160,8 +168,9 @@ class Engine:
         self.sirens_reason: Optional[str] = None  # why the sirens last started or stopped (the `sirens` event)
         self.sirens_sent_at = 0.0
         self.last_changes_notify = 0.0
-        self.check_step = 0  # rounds since the last person seen (triggered.check_backoff)
-        self.check_due = 0.0  # when the next round starts
+        self.check_steps: dict[str, int] = {}  # camera -> its checks since the last person seen (triggered.check_backoff)
+        self.check_dues: dict[str, float] = {}  # camera -> when its next check starts
+        self.changes_told: dict[str, float] = {}  # camera -> its burglary signs were last notified
         # garden
         self.garden_first: Optional[float] = None  # watch active while set
         self.garden_last = 0.0
@@ -169,6 +178,7 @@ class Engine:
         self.garden_spots = False  # garden.spots turned on by the garden watch (turned off when it ends)
         # tampering
         self.cam_up: dict[str, bool] = {}  # last known ping state per room
+        self.watched = {r for r, c in cfg.cameras.items() if c.ping or c.host}  # pinged; ping.py adds those it finds
         self.monitored: set[str] = set()  # cameras seen alive since arming
         self.lost: set[str] = set()
         self.siren_up: dict[str, bool] = {}  # Zigbee siren key -> available in HA (Zigbee2MQTT availability)
@@ -179,6 +189,9 @@ class Engine:
         self.last_lights_message = 0.0
         # person check
         self.pc_locks: dict[str, float] = {}
+        self.came_home = False  # a resident came home while the alarm goes off: disarmed once it is over
+        self.pc_missed: dict[str, tuple[float, str, str]] = {}  # zone -> (time, kind, sensor) of its last detection during the lock
+        self.pc_person: set[str] = set()  # zones whose check in progress comes from a person sensor
         self.person_state: Optional[str] = None
         self.pc_trusted_notified: dict[str, float] = {}
         self.alert_rooms: set[str] = set()  # rooms whose person was already notified in this incident
@@ -208,6 +221,10 @@ class Engine:
         self.visit_last = 0.0  # last activity: a door or window, an indoor person detection
         # the alarm itself
         self.contacts_on: set[str] = set()  # contacts open now (auto-bypass at the end of the exit delay)
+        self.contact_known: dict[str, str] = {}  # contact -> its last "on" / "off", kept while it is unavailable
+        self.contacts_gone: dict[str, float] = {}  # contact -> since when it has been unavailable
+        self.contacts_lost: set[str] = set()  # those the user was told about since the arming
+        self.leave_at: Optional[float] = None  # the house was left: armed away then (T_LEAVE), also after a restart
         self.changed_by: Optional[str] = None  # who armed or disarmed last (a code's name, an HA user)
         self.events: list[tuple[str, dict]] = []  # public events (core/events.py), drained by the HA layer
         self.trigger_reason = ""  # why the alarm went off last (cleared at the disarm and back to armed)
@@ -363,6 +380,8 @@ class Engine:
             self.incident_started = self.last_sign = now
             self.strong_until = 0.0
         self.last_changes_notify = 0.0
+        self.changes_told = {}
+        self.came_home = False
         self.sirens_on = False
         night_left = cfg.night.sirens_for - (now - self.incident_started)
         out: list[Command] = self._alert_on(cast(str, self.incident))  # the cameras first (set just above)
@@ -422,7 +441,7 @@ class Engine:
             self.strong_until = max(self.strong_until, now + self.cfg.triggered.strong_sustain)
         if not self.sirens_on:
             return [Notify(self.cfg.t("engine.sustain_title"), self.cfg.t("engine.sustain_body", what=what),
-                           {"tag": "vigie_sustain", "level": "important"}, "sirens_restarted", {"what": what}),
+                           {"tag": "vigie_sustain"}, "sirens_restarted", {"what": what}),
                     *self._sirens_on(now, "sign")]
         return []
 
@@ -434,33 +453,43 @@ class Engine:
         tick = StartTimer(T_TICK, SIREN_TICK)
         if not (self.cfg.cameras and self.cfg.llm):
             return [tick]
-        self.check_step = 0
+        self.check_steps, self.check_dues = {}, {}
         return [*self._check_round(), tick]
 
     def _check_round(self) -> list[Command]:
-        """A round of camera checks now (none in visitor mode: an expected visit; the rounds go on in case it
-        ends), and the next one after check_backoff[rounds since the last person seen]."""
-        backoff = self.cfg.triggered.check_backoff
-        delay = backoff[min(self.check_step, len(backoff) - 1)]
-        self.check_step += 1
-        self.check_due = self.clock() + delay
-        out: list[Command] = [] if self.visitor else [CheckCameras(self._check_rooms(), self.incident or "",
-                                                                   next_in=delay)]
+        """The cameras whose check is due, checked now (none in visitor mode: an expected visit; the rounds go on in
+        case it ends). Each one's next check comes check_backoff[its checks since the last person seen] later."""
+        now, backoff = self.clock(), self.cfg.triggered.check_backoff
+        rooms = tuple(r for r in self._check_rooms() if self.check_dues.get(r, 0.0) <= now + ROUND_JOIN)
+        for r in rooms:
+            step = self.check_steps.get(r, 0)
+            self.check_steps[r] = step + 1
+            self.check_dues[r] = now + backoff[min(step, len(backoff) - 1)]
+        delay = self._next_check(now)
+        out: list[Command] = [] if self.visitor or not rooms else [CheckCameras(rooms, self.incident or "", next_in=delay)]
         return out + [StartTimer(T_CHECK, delay)]
 
-    def _person_seen(self) -> list[Command]:
-        """A person seen while the alarm goes off (a camera check, the camera's own detection, a confirmed
-        person check): the rounds start their backoff again. The next one comes check_backoff[0] s from now
-        at the latest."""
-        if self.state != TRIGGERED or self.incident is None or not self.cfg.cameras:
+    def _next_check(self, now: float) -> float:
+        dues = [self.check_dues[r] for r in self._check_rooms() if r in self.check_dues]
+        return max(1.0, min(dues) - now) if dues else self.cfg.triggered.check_backoff[-1]
+
+    def _look_again(self, rooms: Iterable[str]) -> list[Command]:
+        """Something is going on in these zones while the alarm goes off (a person seen, a burglary sign): their
+        cameras start their backoff again (check_backoff[0] s from now at the latest). The person moves, and a
+        camera can miss them: the others are looked at within OTHER_CAMERAS_DELAY s, then back off from there."""
+        if self.state != TRIGGERED or self.incident is None or not (self.cfg.cameras and self.cfg.llm):
             return []
-        first = self.cfg.triggered.check_backoff[0]
-        self.check_step = 0
-        if self.check_due - self.clock() <= first:
-            return []  # the next round comes sooner anyway, and waits `first` after it
-        self.check_step = 1
-        self.check_due = self.clock() + first
-        return [StartTimer(T_CHECK, first)]
+        now, backoff, hot = self.clock(), self.cfg.triggered.check_backoff, set(rooms)
+        others = next((i for i, d in enumerate(backoff) if d >= OTHER_CAMERAS_DELAY), len(backoff) - 1)
+        before = min(self.check_dues.values(), default=math.inf)
+        for r in self._check_rooms():
+            step, delay = (0, backoff[0]) if r in hot else (others, max(backoff[0], OTHER_CAMERAS_DELAY))
+            self.check_steps[r] = min(self.check_steps.get(r, 0), step)
+            if self.check_dues.get(r, math.inf) > now + delay:
+                self.check_dues[r] = now + delay
+                self.check_steps[r] = step + 1  # this check is the backoff's first
+        due = min(self.check_dues.values(), default=math.inf)
+        return [StartTimer(T_CHECK, max(1.0, due - now))] if due < before else []
 
     def human_seen(self, rooms: list[str], description: str = "", incident: Optional[str] = None,
                    image: str = "") -> list[Command]:
@@ -469,7 +498,7 @@ class Engine:
 
         Each room where a person is seen is notified with the check's picture, at most once per
         HUMAN_NOTIFY_EVERY s per room. Each notification has its own tag, so they pile up on the phone
-        instead of replacing each other. The check rounds start their backoff again (`_person_seen`)."""
+        instead of replacing each other. The check rounds start their backoff again (`_look_again`)."""
         if not rooms or self.incident is None or (incident is not None and incident != self.incident):
             return []
         if self.visitor:
@@ -490,7 +519,7 @@ class Engine:
                               {"zone": room, "description": description}))
         out += self._person_seen_message(rooms)
         return out + self.sign(self.cfg.t("engine.sign_person_seen", rooms=", ".join(rooms)),
-                                     zone=rooms[0]) + self._person_seen()
+                                     zone=rooms[0]) + self._look_again(rooms)
 
     def changes_seen(self, rooms: dict[str, str], incident: Optional[str] = None) -> list[Command]:
         """Signs of a burglary between two images of a camera check (room -> what changed).
@@ -502,11 +531,14 @@ class Engine:
             return []
         self._emit("round_changes", {"zones": dict(rooms)})
         now = self.clock()
-        if now - self.last_changes_notify < CHANGES_NOTIFY_EVERY:
+        # Compared with before the alarm, a sign stays: news once per camera, then at most every CHANGES_ROOM_EVERY s.
+        rooms = {r: txt for r, txt in rooms.items() if now - self.changes_told.get(r, -math.inf) >= CHANGES_ROOM_EVERY}
+        if not rooms or now - self.last_changes_notify < CHANGES_NOTIFY_EVERY:
             return []
         self.last_changes_notify = now
+        self.changes_told.update(dict.fromkeys(rooms, now))
         t = self.cfg.t
-        return [Notify(t("engine.changes_title", rooms=", ".join(rooms)),
+        return [*self._look_again(rooms), Notify(t("engine.changes_title", rooms=", ".join(rooms)),
                        t("engine.changes_sep").join(t("engine.changes_item", room=r, text=txt)
                                                     for r, txt in rooms.items())[:CHANGES_TEXT_MAX],
                        {"tag": "vigie_changes", "level": "alarm"}, "changes_seen",
@@ -644,14 +676,17 @@ class Engine:
                        "visit_person", {"zone": room})]
 
     # ---- countdown notification
-    def _countdown_notify(self, labels: list[str], delay: float, night: bool) -> Notify:
+    def _countdown_notify(self, labels: list[str], delay: float, night: bool, no_door: str = "") -> Notify:
+        """`no_door`: the zone where someone is though no door opened."""
         t = self.cfg.t
         actions = [{"action": ACTION_DISARM, "title": t("engine.button_disarm")}]
         if night:
             actions.append({"action": ACTION_ARM_AWAY, "title": t("engine.button_leaving")})
+        actions.append({"action": ACTION_TRIGGER, "title": t("engine.button_trigger")})  # last: away from Disarm
         what = ", ".join(labels) if labels else t("engine.countdown_sensor")
         return Notify(t("engine.countdown_title"),
-                      t("engine.countdown_body", what=what, delay=int(delay)),
+                      t("engine.countdown_no_door", zone=no_door, delay=int(delay)) if no_door
+                      else t("engine.countdown_body", what=what, delay=int(delay)),
                       {"tag": COUNTDOWN_TAG, "level": "alarm",
                        "timeout": int(delay), "actions": actions}, "countdown", {"labels": what, "seconds": int(delay)})
 
@@ -674,6 +709,8 @@ class Engine:
             return [ArmAway()]
         if action == ACTION_FALSE_ALARM:  # an old summary's button must never disarm an armed house
             return [Disarm("notification")] if self.state in (PENDING, TRIGGERED) else []
+        if action == ACTION_TRIGGER:  # the countdown only: an old notification must never set off an armed house
+            return [TriggerAlarm(self.cfg.t("engine.trigger_button"))] if self.state == PENDING else []
         if action == ACTION_TELL_GROUPS and self.state == TRIGGERED:
             return [CancelTimer(T_GROUP_START), *self._group_started()]
         return []
@@ -689,6 +726,15 @@ class Engine:
             return 1
         return 0
 
+    def contacts_watched(self) -> list[str]:
+        """The contacts whose opening would do something now (the panel's glow): start the countdown or set the alarm
+        off while armed, count as a human sign while it goes off (away). Not during a visit, nor one bypassed or
+        unavailable."""
+        if not (self.state in ARMED_STATES or (self.state == TRIGGERED and not self.incident_night)) or self.visitor:
+            return []
+        return [e for e in (*self.cfg.main_doors, *self.cfg.other_contacts)
+                if e not in self.bypassed and e not in self.contacts_gone]
+
     def snapshot(self) -> dict:
         """Everything the engine knows, JSON-friendly (times are epoch seconds)."""
         now = self.clock()
@@ -702,6 +748,7 @@ class Engine:
             "level": self.level(),
             "countdown": "entry" if self.state == PENDING else None,
             "bypassed": list(self.bypassed),
+            "contacts_watched": self.contacts_watched(),
             "incident": self.incident,
             "incident_night": self.incident_night,
             "capture": self.capture,
@@ -720,6 +767,7 @@ class Engine:
             "lost": sorted(self.lost),
             "sirens_up": dict(self.siren_up),
             "sirens_lost": sorted(self.sirens_lost),
+            "contacts_lost": sorted(self.contacts_lost),
             "internet_up": self.internet_up,
             "person": self.person_state,
             "pc_locks": {r: t for r, t in self.pc_locks.items() if now - t < self.cfg.person_check.lock},
@@ -742,7 +790,7 @@ class Engine:
         `disarmed` while one runs."""
         return {"state": self.state, "arm_mode": self.arm_mode, "bypassed": list(self.bypassed),
                 "changed_by": self.changed_by, "deadline": self.deadline, "open_sensors": dict(self.open_sensors),
-                "trigger_reason": self.trigger_reason, "trigger_zone": self.trigger_zone}
+                "trigger_reason": self.trigger_reason, "trigger_zone": self.trigger_zone, "leave_at": self.leave_at}
 
     def request(self, cmd: Command, by: Optional[str] = None) -> list[Command]:
         """One of the engine's own alarm commands, carried out by the engine itself when it is the alarm."""
@@ -848,8 +896,16 @@ class Engine:
         self.open_sensors = {entity: "on"}
         if self._away() and entity in cfg.other_contacts:
             return self.trigger(cfg.t("engine.trigger_away_open", label=cfg.label(entity)))
-        timer = self._start_delay(T_ENTRY, cfg.alarm.entry)
+        delay = min(cfg.alarm.entry, cfg.alarm.entry_no_door) if self._no_door(entity) else cfg.alarm.entry_for(self.arm_mode)
+        timer = self._start_delay(T_ENTRY, delay)
         return [timer, *self._go(PENDING)]
+
+    def _no_door(self, entity: Optional[str]) -> bool:
+        """The countdown comes from someone indoors though no main door opened: they didn't come in like someone
+        who lives here. Not when a main door is open or bypassed (they may have used it), nor without main doors."""
+        doors = self.cfg.main_doors
+        return bool(entity and entity.startswith(PRESENCE_PREFIX) and doors
+                    and not any(d in self.contacts_on or d in self.bypassed for d in doors))
 
     def _presence(self, room: str, reason: str) -> list[Command]:
         """A confirmed presence: its sensor's pulse (the history), and an alarm sensor."""
@@ -864,7 +920,9 @@ class Engine:
         if name == T_TRIGGER_END and self.state == TRIGGERED:
             self._stop_delays()
             self.open_sensors = {}
-            return self._go(self.arm_mode or ARMED_AWAY)
+            home = self.came_home and self.person_state == "home"
+            out = self._go(self.arm_mode or ARMED_AWAY)
+            return [*out, Disarm("home")] if home else out
         return []
 
     def restore_alarm(self, saved: Optional[dict]) -> list[Command]:
@@ -890,6 +948,10 @@ class Engine:
             left = float(saved["deadline"]) - now
         except (KeyError, TypeError, ValueError):
             left = 0.0
+        try:
+            self.leave_at = float(saved["leave_at"])  # goes on once the residents' states are read (resume_leave)
+        except (KeyError, TypeError, ValueError):
+            self.leave_at = None
         self.deadline = self.delay = None
         self.arm_mode = mode if state != DISARMED else self.arm_mode
         if state == DISARMED:
@@ -920,17 +982,39 @@ class Engine:
         self.person_state = new
         if old == new:
             return []
+        if old is None and new != "home":
+            return self.resume_leave()  # known at last after a restart
         if new == "home":
+            self.leave_at = None
             out: list[Command] = [CancelTimer(T_LEAVE)]
-            if old is not None and self.state not in (DISARMED, None, "unknown", "unavailable"):
+            if old is not None and self.state == TRIGGERED:
+                # Someone may be inside: only a person's own action stops an alarm going off, never a phone's position.
+                # Once it is over, being home disarms again (_delay_over).
+                self.came_home = True
+                out.append(Notify(self.cfg.t("engine.home_alarm_title"), self.cfg.t("engine.home_alarm_body"),
+                                  {"tag": "vigie_home_alarm", "level": "alarm", "actions": self.alarm_buttons()},
+                                  "home_during_alarm"))
+            elif old is not None and self.state not in (DISARMED, None, "unknown", "unavailable"):
                 out.append(Disarm("home"))
             return out
         if old == "home":
             self._emit("house_empty", {"arms_in": self.cfg.arming.leave_after if self._will_arm() else None,
                                        "open": [self.cfg.label(e) for e in sorted(self.contacts_on)
                                                 if e in self.cfg.main_doors or e in self.cfg.other_contacts]})
+            self.leave_at = self.clock() + self.cfg.arming.leave_after
             return [StartTimer(T_LEAVE, self.cfg.arming.leave_after)]
         return []
+
+    def resume_leave(self) -> list[Command]:
+        """After a restart during the leave delay: it goes on, if the house is still empty. Residents not known yet:
+        nothing now, `person_changed` calls this once they are. No delay was running: nothing (a house disarmed on
+        purpose while away stays disarmed)."""
+        if self.leave_at is None or self.person_state is None:
+            return []
+        if self.person_state == "home":
+            self.leave_at = None
+            return []
+        return [StartTimer(T_LEAVE, max(RESUME_MIN_LEAVE, self.leave_at - self.clock()))]
 
     def _will_arm(self) -> bool:
         """The house left empty now would be armed away at the end of leave_after (`_left`)."""
@@ -938,6 +1022,7 @@ class Engine:
                                                           and self.arm_mode in NIGHT_MODES)
 
     def _left(self) -> list[Command]:
+        self.leave_at = None
         if self.person_state in (None, "home", "unknown", "unavailable"):
             return []
         return [ArmAway(notify=False)] if self._will_arm() else []
@@ -967,8 +1052,8 @@ class Engine:
 
     def _person_detected(self, room: str, kind: str = "person", check: str = "llm", sensor: str = "") -> list[Command]:
         """A zone sensor with `check` turned on (`kind`: person, e.g. a camera's own person detection, or
-        motion): the person check of the zone's camera. While the countdown or the alarm runs, a person
-        sensor is trusted; a motion sensor gets an LLM check (one per room every person_check.lock).
+        motion): the person check of the zone's camera. While the countdown or the alarm runs, a sensor
+        with an LLM check keeps it (one per room every ALERT_LOCK s); a person sensor without one is trusted.
         `check` (the sensor's): "llm" as above; "trust": the detection is believed without an LLM ("detect":
         pictures, then an alarm indoors, the garden watch outside); "record": pictures and a notification."""
         cfg = self.cfg
@@ -978,19 +1063,13 @@ class Engine:
         light: list[Command] = []
         if room == cfg.garden.zone and cfg.garden.light and state in (*ARMED_STATES, PENDING, TRIGGERED):
             light = [LightOn(cfg.garden.light)]  # at once, whatever the LLM says: someone may be coming home
-        if state in (PENDING, TRIGGERED) and kind == "person":
+        if state in (PENDING, TRIGGERED) and (self.visitor or check == "trust" or (
+                kind == "person" and (check != "llm" or not cfg.llm))):
             return [*light, PersonCheck(room, "trusted", sensor)]
-        if state in (PENDING, TRIGGERED) and check == "trust":
-            return [*light, PersonCheck(room, "trusted", sensor)]
-        if state in (PENDING, TRIGGERED):  # motion: checked; a confirmed person is a sign (person_result)
+        if state in (PENDING, TRIGGERED):  # checked: a camera takes pets for people; a confirmed person is a sign
             if check != "llm":
                 return [*light, PersonCheck(room, "evidence", sensor)]
-            now = self.clock()
-            if now - self.pc_locks.get(room, 0) < cfg.person_check.lock:
-                self.pc_locked = True
-                return [*light, PersonCheck(room, "evidence", sensor)]
-            self.pc_locks[room] = now
-            return [*light, PersonCheck(room, "llm", sensor)]
+            return [*light, *self._locked_check(room, kind, sensor, ALERT_LOCK)]
         # Watched while armed: away, and the garden at night (indoors at night: nothing, the occupants are home).
         if not (state in AWAY_MODES or (state in NIGHT_MODES and room == cfg.garden.zone)):
             return []
@@ -999,11 +1078,44 @@ class Engine:
         now = self.clock()
         if check == "trust" and room == cfg.garden.zone and self.garden_first:
             return [*light, PersonCheck(room, "detect", sensor)]  # no LLM watch: each detection keeps the watch going
-        if now - self.pc_locks.get(room, 0) < cfg.person_check.lock or (room == cfg.garden.zone and self.garden_first):
+        if room == cfg.garden.zone and self.garden_first:
             self.pc_locked = now - self.pc_locks.get(room, 0) < cfg.person_check.lock
             return [*light, PersonCheck(room, "evidence", sensor)]
+        if check == "llm":
+            return [*light, *self._locked_check(room, kind, sensor, cfg.person_check.lock)]
+        if now - self.pc_locks.get(room, 0) < cfg.person_check.lock:
+            self.pc_locked = True
+            return [*light, PersonCheck(room, "evidence", sensor)]
         self.pc_locks[room] = now
-        return [*light, PersonCheck(room, {"trust": "detect", "record": "record"}.get(check, "llm"), sensor)]
+        return [*light, PersonCheck(room, "detect" if check == "trust" else "record", sensor)]
+
+    def _locked_check(self, room: str, kind: str, sensor: str, lock: float) -> list[Command]:
+        """A model check of this zone, at most one every `lock` s. A detection sooner only adds its pictures now, and
+        the last one is checked when the lock ends (`_t_recheck`): the first may have been a cat, this one not."""
+        now = self.clock()
+        left = self.pc_locks.get(room, -math.inf) + lock - now
+        if left > 0:
+            self.pc_locked = True
+            self.pc_missed[room] = (now, kind, sensor)
+            return [PersonCheck(room, "evidence", sensor), StartTimer(T_RECHECK_PREFIX + room, left)]
+        self.pc_locks[room] = now
+        self.pc_missed.pop(room, None)
+        (self.pc_person.add if kind == "person" else self.pc_person.discard)(room)
+        return [PersonCheck(room, "llm", sensor)]
+
+    def _t_recheck(self, name: str) -> list[Command]:
+        """The zone's lock is over: its last detection meanwhile, checked on the pictures of its moment, if the zone
+        is still watched (not disarmed, no visit, no garden watch looking already)."""
+        room = name[len(T_RECHECK_PREFIX):]
+        missed = self.pc_missed.pop(room, None)
+        garden = room == self.cfg.garden.zone
+        watched = self.state in (*AWAY_MODES, PENDING, TRIGGERED) or (self.state in NIGHT_MODES and garden)
+        if missed is None or not watched or self.visitor or (garden and self.garden_first):
+            return []
+        at, kind, sensor = missed
+        self.pc_locks[room] = self.clock()
+        (self.pc_person.add if kind == "person" else self.pc_person.discard)(room)
+        return [PersonCheck(room, "llm", sensor, at)]
 
     def should_escalate(self, v: Verdict) -> bool:
         return v.human or v.confidence >= self.cfg.person_check.escalate
@@ -1016,7 +1128,8 @@ class Engine:
         if image:
             data["image"] = image
         if self.state == PENDING:  # someone who should be there set the countdown off: a visit stops it
-            data["actions"] = [{"action": ACTION_ITS_ME, "title": cfg.t("engine.button_its_me")}]
+            data["actions"] = [{"action": ACTION_ITS_ME, "title": cfg.t("engine.button_its_me")},
+                               {"action": ACTION_TRIGGER, "title": cfg.t("engine.button_trigger")}]
         if mode == "visit":
             # Visitor mode while armed: the camera is trusted. Indoors (away) it is an alarm sensor, so a new silent
             # incident starts and the capture records the visit; the garden is only recorded.
@@ -1036,7 +1149,7 @@ class Engine:
             # The garden is no alarm sensor (no pulse), but once the countdown or the alarm runs it counts
             # like the indoors: closed to anyone but the occupants, a person there is likely carrying things out.
             out = [] if room == cfg.garden.zone else self._presence(
-                room, f"the camera's own person detection, trusted without an LLM check while the alarm is {self.state}")
+                room, f"the camera's own person detection, believed without an LLM check while the alarm is {self.state}")
             if self._new_alert_rooms([room]):
                 self._emit("person_confirmed", {"zone": room, "confidence": None, "source": "trusted",
                                                 "image": image or None})
@@ -1045,13 +1158,13 @@ class Engine:
                 out.append(Notify(cfg.t("engine.person_title", room=room),
                                   cfg.t("engine.camera_detection_body", state=self.state, more=more),
                                   {**data, "tag": "vigie_human"}, "person_detected", {"zone": room}))
-            return out + sign + self._person_seen()
+            return out + sign + self._look_again([room])
         if mode == "record":  # check: record: the user is told, nothing else
             return [Notify(cfg.t("engine.person_title", room=room), cfg.t("engine.record_body", state=self.state),
                            {**data, "level": "info", "tag": f"vigie_record_{room}"}, "person_detected", {"zone": room})]
         if mode == "detect":  # check: trust, while armed: the camera's own detection is believed
             if self.state in (PENDING, TRIGGERED):
-                return self.sign(cfg.t("engine.sign_camera_person", room=room), zone=room) + self._person_seen()
+                return self.sign(cfg.t("engine.sign_camera_person", room=room), zone=room) + self._look_again([room])
             if room == cfg.garden.zone:
                 return self.garden_human()
             if self.state not in AWAY_MODES:
@@ -1063,6 +1176,10 @@ class Engine:
                            {"zone": room})]
         if mode != "llm":
             return []
+        if (n_images == 0 or verdict is None) and self.state in (PENDING, TRIGGERED) and room in self.pc_person:
+            # Nobody can check it (the internet cut?) and something is going on already: the camera is believed.
+            self._check_result(room, "no_image" if n_images == 0 else "unavailable", None, first, image or None, "sign")
+            return self.person_result(room, "trusted", None, n_images, image)
         if n_images == 0:
             self._check_result(room, "no_image", None, first, None, "none")
             return [*self._emit("llm_unavailable", {"zone": room, "why": "no_image"}),
@@ -1079,9 +1196,19 @@ class Engine:
             self._check_result(room, "nobody", verdict, first, image, "none")
             return []
         if self.state in (PENDING, TRIGGERED):
-            # Another check already started the countdown: no duplicate, but it's a sign.
+            # The countdown or the alarm runs already: a sign, and the zone's first person is notified.
             self._check_result(room, "person", verdict, first, image, "sign")
-            return self.sign(cfg.t("engine.sign_person_confirmed", room=room), zone=room) + self._person_seen()
+            told: list[Command] = []
+            if not self.visitor and self._new_alert_rooms([room]):
+                self.human_notified[room] = self.clock()
+                self._emit("person_confirmed", {"zone": room, "confidence": verdict.confidence, "source": "check",
+                                                "image": image or None, "description": verdict.description})
+                told = [Notify(cfg.t("engine.person_title", room=room),
+                               cfg.t("engine.llm_confirmed_body", models=verdict.model, description=verdict.description),
+                               {**data, "tag": f"vigie_human_{room}"}, "person_detected", {"zone": room})]
+            if room != cfg.garden.zone and not self.visitor:
+                told = [Presence(room, f"LLM check ({verdict.model}, {verdict.confidence:.0%}): {verdict.description}"), *told]
+            return told + self.sign(cfg.t("engine.sign_person_confirmed", room=room), zone=room) + self._look_again([room])
         if room == cfg.garden.zone:
             self._check_result(room, "person", verdict, first, image, "garden")
             return self.garden_human()
@@ -1205,12 +1332,12 @@ class Engine:
     # ---- tampering
     def _camera_baseline(self) -> list[Command]:
         """At arming: cameras and sirens alive are monitored; the others get one alert."""
-        self.monitored = {r for r, c in self.cfg.cameras.items() if c.ping and self.cam_up.get(r, True)}
+        self.monitored = {r for r in self.watched if self.cam_up.get(r, True)}
         self.lost = set()
         self.sirens_monitored = {k for k in self.cfg.sirens if self.siren_up.get(k, True)}
         self.sirens_lost = set()
         out: list[Command] = []
-        down = [r for r, c in self.cfg.cameras.items() if c.ping and not self.cam_up.get(r, True)]
+        down = [r for r in self.cfg.cameras if r in self.watched and not self.cam_up.get(r, True)]
         if down:
             msg = self.cfg.t("engine.cameras_down_body", rooms=", ".join(down))
             out += [RecordEvent({"kind": "tamper", "event": "cameras_unreachable_at_arming", "msg": msg, "rooms": down}),
@@ -1223,7 +1350,55 @@ class Engine:
                                  "rooms": list(dict.fromkeys(self.cfg.sirens[k].zone for k in sdown))}),
                     Notify(self.cfg.t("engine.sirens_down_title"), msg, {"tag": "vigie_sirens"}, "sirens_down",
                            {"sirens": ", ".join(sdown)})]
+        self.contacts_lost = set()
+        return out + self._contacts_alert(sorted(self.contacts_gone), at_arming=True)
+
+    # The contacts' availability in HA: an unavailable one can't set the alarm off. Told once, together (a Zigbee
+    # outage takes them all), never a sign of someone inside.
+    def _contact_link(self, entity: str, state: Optional[str]) -> list[Command]:
+        if state in (None, "unavailable"):  # `unknown`: available, no state sent yet (as siren_reachable)
+            if entity in self.contacts_gone:
+                return []
+            self.contacts_gone[entity] = self.clock()
+            first = len(self.contacts_gone.keys() - self.contacts_lost) == 1  # else the timer already runs
+            return self._contacts_timer(self.cfg.tamper.lost_after) if first else []
+        if self.contacts_gone.pop(entity, None) is None or entity not in self.contacts_lost:
+            return []  # its timer finds it back
+        self.contacts_lost.discard(entity)
+        out: list[Command] = [self._contacts_event("contacts_back", [entity]),
+                              *self._emit("tamper", {"what": "contact", "key": entity, "lost": False})]
+        if not self.contacts_lost:
+            out.append(Notify(self.cfg.t("engine.contacts_back_title"), self.cfg.t("engine.contacts_back_body"),
+                              {"tag": "vigie_contacts"}, "contacts_back"))
         return out
+
+    def _contacts_timer(self, seconds: float) -> list[Command]:
+        return [StartTimer(T_CONTACTS_LOST, seconds)] if self.state in (*ARMED_STATES, PENDING, TRIGGERED) else []
+
+    def _t_contacts_lost(self, _name: str) -> list[Command]:
+        if self.state not in (*ARMED_STATES, PENDING, TRIGGERED):
+            return []
+        now, after = self.clock(), self.cfg.tamper.lost_after
+        waiting = {e: t + after - now for e, t in self.contacts_gone.items() if e not in self.contacts_lost}
+        late = [left for left in waiting.values() if left > 1]
+        return [*self._contacts_alert(sorted(e for e, left in waiting.items() if left <= 1)),
+                *(self._contacts_timer(min(late)) if late else [])]
+
+    def _contacts_alert(self, entities: list[str], at_arming: bool = False) -> list[Command]:
+        if not entities:
+            return []
+        self.contacts_lost.update(entities)
+        for e in entities:
+            self._emit("tamper", {"what": "contact", "key": e, "lost": True})
+        labels, t = ", ".join(self.cfg.label(e) for e in sorted(self.contacts_lost)), self.cfg.t
+        return [self._contacts_event("contacts_unreachable_at_arming" if at_arming else "contacts_lost", entities),
+                Notify(t("engine.contacts_lost_title"), t("engine.contacts_lost_body", labels=labels),
+                       {"tag": "vigie_contacts", "level": "important"}, "contacts_lost", {"labels": labels})]
+
+    def _contacts_event(self, what: str, entities: list[str]) -> RecordEvent:
+        zones = [z for e in entities if (z := zone_of(self.cfg, e))]
+        return RecordEvent({"kind": "tamper", "event": what, "contacts": [self.cfg.label(e) for e in entities],
+                            "rooms": list(dict.fromkeys(zones)), "alarm": self.state})
 
     # Camera pings and the Zigbee sirens' availability in HA (Zigbee2MQTT's): one rule. Monitored once seen alive
     # while armed; gone for tamper.lost_after -> an alert and a strong sign; back -> told.
@@ -1337,8 +1512,10 @@ class Engine:
         self.arm_mode = attrs.get("arm_mode") or (state if state in ARMED_STATES else self.arm_mode)
         self.bypassed = _sensors(attrs.get("bypassed_sensors"))
         if state in (*ARMED_STATES, PENDING, TRIGGERED):
-            self.monitored = {r for r, c in self.cfg.cameras.items() if c.ping and self.cam_up.get(r, True)}
+            self.monitored = {r for r in self.watched if self.cam_up.get(r, True)}
             self.sirens_monitored = {k for k in self.cfg.sirens if self.siren_up.get(k, True)}
+        # a contact not back a while after the restart is told (again: it can't set the alarm off)
+        gone: list[Command] = self._contacts_timer(self.cfg.tamper.lost_after) if self.contacts_gone else []
         out: list[Command] = []
         if state == PENDING:
             out = self._alert_on(self._new_id(self.clock()))
@@ -1350,7 +1527,7 @@ class Engine:
             self._emit("resumed", {"sirens": self.sirens_on})
         elif state == PENDING:
             self._emit("resumed", {"sirens": False})
-        return out
+        return [*gone, *out]
 
     def alarm_changed(self, old: Optional[str], new: str, attrs: dict) -> list[Command]:
         if new in UNKNOWN_STATES:
@@ -1443,7 +1620,7 @@ class Engine:
 
         if new == PENDING and old in ARMED_STATES:
             opened = _sensors(attrs.get("open_sensors"))
-            delay = float(attrs.get("delay") or cfg.alarm.entry)
+            delay = float(attrs.get("delay") or cfg.alarm.entry_for(self.arm_mode))
             others = [e for e in opened if e in cfg.other_contacts]
             mains = [e for e in opened if e in cfg.main_doors]
             names = attrs.get("open_labels") or {}
@@ -1452,8 +1629,14 @@ class Engine:
             # here as at the trigger, spots left on.
             out = [*self._end_garden(), *self._alert_on(self._new_id(self.clock()))]  # the cameras first
             if self._away():
+                first = opened[0] if opened else None
+                if first and self._no_door(first):
+                    zone = zone_of(cfg, first) or ""
+                    out.append(self._countdown_notify(labels, delay, night=False,
+                                                      no_door=cfg.zones[zone].name if zone in cfg.zones else zone))
+                    return out + cfg.say("no_door", list(cfg.speakers), seconds_left=int(delay))
                 out.append(self._countdown_notify(labels, delay, night=False))
-                # A main door or a confirmed presence (no door open): the welcome either way.
+                # A main door (or a presence while one is open, bypassed or none is configured): the welcome.
                 out += self._entry_courtesy(delay)
                 return out
             out.append(self._countdown_notify(labels, delay, night=self._night()))
@@ -1476,14 +1659,18 @@ class Engine:
             self.incident = None
             self.sirens_on, self.sirens_reason = False, "disarmed"
             self.disarmed_at = self.clock()
+            self.pc_missed = {}
+            self.came_home = False
             self.monitored = set()
             self.lost = set()
             self.sirens_monitored = set()
             self.sirens_lost = set()
+            self.contacts_lost = set()
             out = [SirensOff(), *self._alert_off(), *self._visit_stop_record(), *self._cancel_all(),
                    *self._cancel_incident(), *self._end_garden(),
                    *[CancelTimer(LOST_PREFIX + r) for r in self.cfg.cameras],
-                   *[CancelTimer(SIREN_LOST_PREFIX + k) for k in self.cfg.sirens], CancelTimer(T_INTERNET)]
+                   *[CancelTimer(SIREN_LOST_PREFIX + k) for k in self.cfg.sirens], CancelTimer(T_INTERNET),
+                   CancelTimer(T_CONTACTS_LOST)]
             if was_alert and mode_away:
                 out += cfg.say("disarmed", [cfg.entry.zone], who=self.changed_by or "")
             if was_alert or mode_away:  # from away or vacation: who and how (after a countdown: in its place)
@@ -1501,7 +1688,7 @@ class Engine:
         how_txt = f" ({how})" if how and how.lower() not in who.lower() else ""
         body = cfg.t("engine.disarmed_by", who=who, how=how_txt) if who else (
             cfg.t("engine.disarmed_how", how=how_txt) if how_txt else cfg.t("engine.disarmed_body"))
-        data = {"tag": COUNTDOWN_TAG, "timeout": 60, "level": "important"} if was_alert else {"tag": "vigie_disarmed"}
+        data = {"tag": COUNTDOWN_TAG, "timeout": 60, "level": "important"} if was_alert else {"tag": "vigie_disarmed", "level": "info"}
         return Notify(cfg.t("engine.disarmed_title"), body, data, "disarmed", {"who": who, "how": how})
 
     def _welcome_light_wanted(self) -> bool:
@@ -1515,10 +1702,19 @@ class Engine:
         return (self.state == DISARMED and self.disarmed_at is not None
                 and self.clock() - self.disarmed_at <= el.after_disarm)
 
+    def contact_was(self, entity: str, old: Optional[str]) -> Optional[str]:
+        """A contact's state before a change: `old`, or its last known one when it was unavailable or unknown."""
+        return old if old in ("on", "off") else self.contact_known.get(entity, old)
+
     def contact_changed(self, entity: str, old: Optional[str], new: Optional[str]) -> list[Command]:
         """A contact changed: kept for auto-bypass; closed, no longer bypassed (watched as any other from
         then on); opened, the room light for a main door after dark, a human sign while the alarm goes off,
-        and an alarm sensor (`_tripped`)."""
+        and an alarm sensor (`_tripped`). One back from unavailable is compared with its last known state: closed
+        then, open now, it was opened meanwhile; open before too (a Zigbee restart), nothing new."""
+        old = self.contact_was(entity, old)
+        link = self._contact_link(entity, new)
+        if new in ("on", "off"):
+            self.contact_known[entity] = new
         if new == "on":
             self.contacts_on.add(entity)
         elif new == "off":
@@ -1528,8 +1724,8 @@ class Engine:
         if old != new and new in ("on", "off") and (entity in self.cfg.main_doors or entity in self.cfg.other_contacts):
             self._visit_activity()
         if not (old == "off" and new == "on"):
-            return []
-        out: list[Command] = []
+            return link
+        out: list[Command] = link
         light = self.cfg.entrance_light.light
         if light and entity in self.cfg.main_doors and self._welcome_light_wanted():
             out.append(WelcomeLight(light))
@@ -1546,6 +1742,8 @@ class Engine:
             return self._gone("siren", name[len(SIREN_LOST_PREFIX):])
         if name.startswith(T_WARNING_PREFIX):
             return self._t_entry_warning(name)
+        if name.startswith(T_RECHECK_PREFIX):
+            return self._t_recheck(name)
         if name.startswith(T_ARMING_PREFIX):
             return self._t_arming_warning(name)
         handler = self._timers.get(name)
@@ -1561,7 +1759,8 @@ class Engine:
         return {T_EXIT: self._delay_over, T_ENTRY: self._delay_over, T_TRIGGER_END: self._delay_over,
                 T_GARDEN: self._t_garden, T_GARDEN_WARN: self._t_garden_warn,
                 T_GROUP_START: lambda _n: self._group_started(), T_SUMMARY: self._t_summary,
-                T_LEAVE: lambda _n: self._left(), T_INTERNET: self._t_internet}
+                T_LEAVE: lambda _n: self._left(), T_INTERNET: self._t_internet,
+                T_CONTACTS_LOST: self._t_contacts_lost}
 
     @property
     def _incident_timers(self) -> dict[str, Callable[[str], list[Command]]]:

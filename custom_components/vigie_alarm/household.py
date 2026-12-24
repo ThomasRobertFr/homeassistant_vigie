@@ -58,6 +58,7 @@ class HouseholdMixin(VigieBase):
         if self.drill is not None:
             self._drill_abort(f"residents: {house}")  # a departure must arm the real house
         cmds = self.engine.person_changed(house)
+        self._save(1)  # the leave delay goes on after a restart
         if cmds:
             self._run(cmds)
         self.refresh()

@@ -14,9 +14,11 @@ Person check (rules: core/engine.py; mode table: docs/how-it-works.md):
    `escalate_threshold`, the `strong` models double-check and their verdict replaces the first.
 
 Camera check (while the alarm goes off; every camera in parallel, one `strong` call each):
-- No new image request: the capture's HD frame if under 25 s old, else its latest direct image (marked
-  "(SD)" in the journal), with the camera's previous image (its last check, else the capture's first of
-  the incident, else its latest timeline image of the last 15 min) and the real gap between them. Outside
+- No new image request. Three images (core.alarm_images): the camera as it was before the incident (else its
+  previous image: its last check, the capture's first of the incident, its latest timeline image of the last
+  15 min); the still images of the last STRIP_SPAN s tiled into one (movement, and never older than the
+  capture's pace); the capture's HD frame if under 25 s old, else its latest direct image (marked "(SD)" in the
+  journal). Always comparing with before the incident keeps a drawer opened three rounds ago visible. Outside
   a capture (the garden watch, `vigie_alarm.check_cameras`) it asks for one HD frame, else a direct image.
 - The prompt gives each image's resolution and, when the two differ, says a difference in sharpness is
   not a change. The model answers: a human (with a confidence), a pet, signs of a burglary between the
@@ -37,8 +39,8 @@ from typing import Any, Optional
 
 from homeassistant.util import dt as dt_util
 
-from .util import media_url
-from .const import (CHECK_BUDGET, CHECK_FRAME_WAIT, CHECK_TOTAL, HD_MAX_AGE, PERSON_CAPTURE_BEFORE,
+from .util import media_url, tile_images
+from .const import (BASELINE_BEFORE, STRIP_MAX, STRIP_SPAN, CHECK_BUDGET, CHECK_FRAME_WAIT, CHECK_TOTAL, HD_MAX_AGE, PERSON_CAPTURE_BEFORE,
                     PERSON_CAPTURE_WAIT, TRUSTED_HISTORY_EVERY)
 from .core import (
     capture_feeds_person_check,
@@ -49,11 +51,14 @@ from .core import (
     STATUS_TRACE,
     CheckCameras,
     RoomCheck,
+    alarm_images,
+    is_hd,
     classify_camera_event,
     sequence_phrase,
 )
 
 from .base import VigieBase
+from .core.report import folder_start
 
 _LOGGER = logging.getLogger(__package__)
 
@@ -97,6 +102,23 @@ class CamerasMixin(VigieBase):
             return direct[0], "direct", direct[1]
         return None
 
+    def _baseline(self, room: str, folder: str) -> Optional[tuple[str, float]]:
+        """This camera just before the incident (its folder's name says when it started): the last HD frame of
+        BASELINE_BEFORE s before, else the last image. None: it didn't watch then."""
+        t0 = folder_start(folder)
+        found = self.capture_paths(t0 - BASELINE_BEFORE, t0, [room]) if t0 else []
+        best = next((x for x in reversed(found) if x[3]), found[-1] if found else None)
+        return None if best is None else (best[1], best[0])
+
+    async def _strip(self, room: str, out: str) -> tuple[Optional[str], int, float]:
+        """(the last still images of this camera tiled into `out`, how many, over how long); (None, 0, 0) with
+        fewer than two."""
+        now = time.time()
+        found = [(t, p) for t, p, _r, hd in self.capture_paths(now - STRIP_SPAN, now, [room]) if not hd][-STRIP_MAX:]
+        if len(found) < 2 or not await self.hass.async_add_executor_job(tile_images, [p for _t, p in found], out):
+            return None, 0, 0.0
+        return out, len(found), found[-1][0] - found[0][0]
+
     async def _check_image(self, room: str, path: str, exclude: Optional[str]) -> Optional[tuple[str, str, float]]:
         """(image, source, time) for a check. During a capture: its images, never a new request.
         Otherwise one HD frame (else a direct image) into `path`, uploaded."""
@@ -139,14 +161,20 @@ class CamerasMixin(VigieBase):
             return room, None, entry
         image, source, taken = got
         self._last_frame[room] = (image, taken)
+        alarm = situation == ALARM_GOING_OFF and self.engine.incident == folder
+        base = self._baseline(room, folder) if alarm else None
+        if base is not None and await self.hass.async_add_executor_job(os.path.exists, base[0]):
+            prev = base
+        strip, n_strip, span = await self._strip(room, path.replace(".jpg", "_strip.jpg")) if alarm else (None, 0, 0.0)
         gap = None if prev is None else taken - prev[1]
-        before = (situation == ALARM_GOING_OFF and prev is not None and self.engine.incident == folder
-                  and prev[1] < self.engine.incident_started)
-        entry.update({"frames": ([prev[0]] if prev else []) + [image], "source": source,
+        before = alarm and prev is not None and prev[1] < self.engine.incident_started
+        entry.update({"frames": ([prev[0]] if prev else []) + ([strip] if strip else []) + [image], "source": source,
                       "gap": None if gap is None else round(gap)})
         ctx: dict[str, Any] = {"kind": mode, "room": room}
         budget = min(CHECK_BUDGET, deadline - time.monotonic() - 1)
-        res = await self._room_check(room, entry["frames"], gap, before, situation, ctx, budget=budget)
+        res = await self._room_check(room, entry["frames"], gap, before, situation, ctx, budget=budget,
+                                     images=alarm_images(gap, prev is not None and is_hd(prev[0]), before, n_strip, span,
+                                                         is_hd(image)) if alarm else None)
         verdict_dict = None if res is None else dataclasses.asdict(res)
         entry.update({
             "verdict": verdict_dict,
@@ -224,16 +252,20 @@ class CamerasMixin(VigieBase):
         return room, res, entry
 
     # ------------------------------------------------------------------ person check
-    async def _person_capture_frames(self, room: str, n: int) -> list[tuple[str, float, bool]]:
+    async def _person_capture_frames(self, room: str, n: int, at: Optional[float] = None) -> list[tuple[str, float, bool]]:
         """While the capture runs on this camera: its last `n` images around a person detection
         (path, epoch, hd), from PERSON_CAPTURE_BEFORE s before it (the camera's own detection comes
         late) to PERSON_CAPTURE_WAIT s after it (waited for). [] if it doesn't run, has none, or is too
-        sparse to hold `n` images in that window (`capture.every`)."""
+        sparse to hold `n` images in that window (`capture.every`). `at`: a past detection checked now
+        (person_check.lock is over): the images around that moment, nothing to wait for."""
         cap = self._capture
         if cap is None or room not in cap["rooms"]:
             return []
         if not capture_feeds_person_check(self.cfg.capture_pace(room)[0], n, PERSON_CAPTURE_BEFORE + PERSON_CAPTURE_WAIT):
             return []  # too sparse for a sequence: the check takes its own direct images
+        if at is not None:
+            return [(path, t, hd) for t, path, _r, hd in
+                    self.capture_paths(at - PERSON_CAPTURE_BEFORE, at + PERSON_CAPTURE_WAIT, [room])][-n:]
         since = time.time() - PERSON_CAPTURE_BEFORE
         await asyncio.sleep(PERSON_CAPTURE_WAIT)
         if self._capture is not cap:
@@ -249,7 +281,8 @@ class CamerasMixin(VigieBase):
         return {"sensor": sensor, "sensor_name": st.attributes.get("friendly_name", sensor) if st else sensor,
                 **({"sensor_kind": cs.kind} if cs else {})}
 
-    async def _person_check(self, room: str, mode: str, why: Optional[str] = None, sensor: str = "") -> None:
+    async def _person_check(self, room: str, mode: str, why: Optional[str] = None, sensor: str = "",
+                            at: Optional[float] = None) -> None:
         cfg, cam = self.cfg, self.cfg.cameras[room]
         trig = self._sensor_info(sensor)  # what started it, for the history entry
 
@@ -275,7 +308,7 @@ class CamerasMixin(VigieBase):
         elif mode in ("detect", "record"):
             reason = why or {"detect": "sensor_trusted", "record": "sensor_recorded"}[mode]
         else:
-            reason = why or "sensor_llm"
+            reason = why or ("sensor_llm" if at is None else "sensor_recheck")
         self._person_busy.add(room)  # a door burst borrows these pictures meanwhile (doors.py)
         entry = self._history_add(room, {"mode": mode, "why": reason, "status": STATUS_POSSIBLE_HUMAN, "pending": True,
                                          "frames": frames, **trig})
@@ -283,7 +316,7 @@ class CamerasMixin(VigieBase):
             n = cfg.person_check.frames
             phrase: Optional[str] = None
             hd_ok = False
-            borrowed = await self._person_capture_frames(room, n)
+            borrowed = await self._person_capture_frames(room, n, at)
             if borrowed:  # the capture runs: its images around the detection (on Drive during an incident)
                 frames.extend(path for path, _t, _hd in borrowed)
                 phrase = sequence_phrase([hd for _p, _t, hd in borrowed], cfg.capture_pace(room)[0])

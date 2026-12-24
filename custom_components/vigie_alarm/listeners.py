@@ -8,9 +8,6 @@ from collections.abc import Callable
 from typing import Any
 
 from homeassistant.core import Event, EventStateChangedData, callback
-from homeassistant.helpers.event import (
-    async_call_later,
-)
 
 from .base import VigieBase
 from .core import (ACTION_ITS_ME, ACTION_SILENCE, ACTION_VISIT_ALARM, PENDING, QUIET_SILENT, QUIET_VISIT,
@@ -27,7 +24,8 @@ class ListenersMixin(VigieBase):
     def _on_contact(self, event: Event[EventStateChangedData]) -> None:
         old, new = event.data.get("old_state"), event.data.get("new_state")
         ent = event.data["entity_id"]
-        old_s, new_s = old.state if old else None, new.state if new else None
+        new_s = new.state if new else None
+        old_s = self.engine.contact_was(ent, old.state if old else None)  # back from unavailable: as it was before
         if old_s == "off" and new_s == "on" and self.sessions.active is not None:
             self.sessions.record_event({
                 "kind": "contact",
@@ -91,33 +89,13 @@ class ListenersMixin(VigieBase):
         room = self._person_rooms[ent]
         sensor = self.cfg.check_sensors()[ent]
         old, new = event.data.get("old_state"), event.data.get("new_state")
-        if new is None:
-            return
-        if new.state != "on":
-            unsub = self._stuck.pop(ent, None)
-            if unsub:
-                unsub()
+        if new is None or new.state != "on":
             return
         if old is not None and old.state == "on":
             return  # anything else (off, unavailable: an `event_only` sensor's first detection) is a new detection
-        # Tapo detections often never turn off: force the state to off after a while (`stuck_reload`),
-        # so the next detection is a new off -> on.
-        if sensor.stuck_reload and ent not in self._stuck:
-            self._stuck[ent] = async_call_later(self.hass, self.cfg.person_check.stuck_after, self._stuck_cb(ent))
         cmds = self.engine.person_detected(room, sensor.kind, sensor.check, ent)
         if cmds:  # nothing when disarmed: no image, no history entry (by design)
             self._run(cmds)
-
-    def _stuck_cb(self, ent: str) -> Callable[[Any], None]:
-        @callback
-        def _fired(_now: Any) -> None:
-            self._stuck.pop(ent, None)
-            st = self.hass.states.get(ent)
-            if st is not None and st.state == "on":
-                # Force the state to off, as in Developer tools > States: the integration only rewrites it
-                # at its next event, so that one is a new off -> on, with no reload of the camera.
-                self.hass.states.async_set(ent, "off", st.attributes, context=st.context)
-        return _fired
 
     @callback
     def _on_notif_action(self, event: Event) -> None:

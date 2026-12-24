@@ -108,3 +108,16 @@ def test_camera_own_capture_pace():
         E.parse_config(_cfg_with_camera_pace({"every": 30}))  # the global hd_every (20) is below it
     with pytest.raises(E.ConfigError, match="every"):
         E.parse_config(_cfg_with_camera_pace({"every": 45, "hd_every": 60}))  # above 30 s
+
+
+def test_alarm_images_are_described_in_order():
+    p = E.alarm_images(95, True, True, 4, 10.2, True)
+    assert "Image 1 (high resolution)" in p and "95 seconds earlier, before the alarm" in p
+    assert "Image 2 is a grid of 4" in p and "last 10 seconds" in p and "Image 3 (high resolution) is the latest" in p
+    assert "images 2 and 3 together" in p and "Compare them with image 1" in p
+    alone = E.alarm_images(None, False, False, 0, 0, False)
+    assert alone.startswith("Image 1 (low resolution) is the latest") and "no earlier image" in alone and "grid" not in alone
+
+
+def test_the_household_note_reaches_the_camera_check():
+    assert "Two cats live here." in E.room_check_prompt("living", 30, household="Two cats live here.")

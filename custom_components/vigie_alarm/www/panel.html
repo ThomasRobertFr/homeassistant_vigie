@@ -104,19 +104,17 @@
   </section>
 
   <section data-pane="monitor" hidden>
-  <h2>Metrics &amp; monitoring</h2>
-  <div class="mon-grid">
-    <div class="card" id="c-engine"><h3>Engine</h3><div id="s-engine"></div></div>
+  <div class="mon">
+    <div class="card" id="c-now"><div id="s-verdict"></div><div id="s-facts" class="facts"></div>
+      <div class="fact-panel" data-mon-panel="engine" hidden><div id="s-engine"></div></div>
+      <div class="fact-panel" data-mon-panel="cloud" hidden><div id="s-cloud"></div></div>
+      <div class="fact-panel" data-mon-panel="whatsapp" hidden><div id="c-wa" hidden><div class="small"><b>WhatsApp</b></div><div id="s-wa"></div></div></div>
+    </div>
     <div class="card" id="c-health"><div id="cam-health"><div class="h-head"><h3>Camera health</h3></div></div></div>
-    <div class="card" id="c-cloud"><h3>Cloud today</h3><div id="s-cloud"></div>
-      <div id="c-wa" hidden style="margin-top:6px"><div class="small"><b>WhatsApp</b></div><div id="s-wa"></div></div></div>
-    <div class="card" id="c-storage"><h3>Storage <span class="muted small">by retention category · measured hourly</span></h3><div id="s-storage"></div></div>
-    <div class="card" id="c-events"><h3>Events <span class="muted small">vigie_alarm_event, newest first · <a class="zlink" href="https://www.thomas-robert.fr/ha/vigie/automations/" target="_blank" rel="noopener">what they carry</a></span>
-      <button id="vevents-load" class="mon-reload" title="Reload the list"><span data-ic="refresh"></span></button></h3>
-      <div class="calls mon-list" id="vevents"><span class="muted small">loading…</span></div></div>
-    <div class="card" id="c-calls"><h3>LLM calls <span class="muted small">what was sent and what came back, newest first</span>
-      <button id="calls-load" class="mon-reload" title="Reload the list"><span data-ic="refresh"></span></button></h3>
-      <div class="calls mon-list" id="calls"><span class="muted small">loading…</span></div></div>
+    <div class="card" id="c-activity"><div class="h-head"><h3>Activity</h3><span class="seg" id="act-filters"></span>
+      <button id="act-load" class="hint" title="Reload the list"><span data-ic="refresh"></span></button></div>
+      <div id="act-types" class="dev-types"></div><div class="calls mon-scroll" id="vevents"><span class="muted small">loading…</span></div></div>
+    <div class="card" id="c-storage"><h3>Storage</h3><div id="s-storage"></div></div>
   </div>
   </section>
 
@@ -245,7 +243,8 @@
 <!-- include js/setup.js -->
 <!-- include js/tests.js -->
 <!-- include js/llm_calls.js -->
-<!-- include js/vigie_events.js -->
+<!-- include js/activity.js -->
+<!-- include js/monitor.js -->
 <!-- include js/boot.js -->
 </script>
 </body>

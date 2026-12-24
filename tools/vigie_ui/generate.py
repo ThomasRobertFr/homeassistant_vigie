@@ -26,7 +26,7 @@ import sim
 from story import VIGIE  # noqa: F401  (puts Vigie's core on sys.path)
 
 from core import document  # noqa: E402
-from core.cam_metrics import DUR_EDGES  # noqa: E402
+from core.cam_metrics import DUR_EDGES, PING_EDGES  # noqa: E402
 from core.config import parse_config  # noqa: E402
 from core.presence import household  # noqa: E402
 from core.panel_state import config_result, panel_state, session_detail  # noqa: E402
@@ -166,6 +166,9 @@ def running(cfg: Any, week: sim.Week, lookup: dict, story: Any, pool: dict) -> d
         "last_check": week.last_check, "capture": capture, "llm_stats": week.llm_stats,
         "uploads": {"day": day, "ok": rng.randint(90, 120), "failed": 0, "bytes": rng.randint(4, 7) * 10**8,
                     "last_ok": now - rng.uniform(300, 1500), "last_error": None},
+        # Vigie pings its cameras (their `ping` entities say up or down)
+        "pings": {r: {"host": f"192.168.1.{40 + i}", "state": week.pings.get(r, ("on", now))[0], "since": week.pings.get(r, ("on", now))[1]}
+                  for i, r in enumerate(rooms)},
         "storage": {"by": {"capture_full": [361809, 47240151918], "capture_thinned": [13936, 2412849264],
                            "capture_old": [203, 27565571], "recordings": [2701, 36726692999], "metrics": [8, 6213775],
                            "other": [486, 38653423],
@@ -196,12 +199,13 @@ def health(cfg: Any, week: sim.Week) -> dict:
     lost = datetime.fromtimestamp(week.end - 5 * 3600).replace(second=0).timestamp()
     rooms = {}
     for i, (room, cam) in enumerate(cfg.cameras.items()):
-        rooms[room] = {"hd": bool(cam.hd), "capture": room in cfg.capture.rooms, "slow": i % 3 == 2,
+        rooms[room] = {"hd": bool(cam.hd), "capture": room in cfg.capture.rooms, "slow": i % 3 == 2, "ping": (9, 14, 32)[i % 3],
+                       "signal": (-52, -60, -71)[i % 3] if cam.signal else None,
                        "dropped": [[lost, lost + 9 * 60, 1], [lost + 20 * 60, lost + 50 * 60, 0.1]]
                        if cam.frigate is not None else None,
                        "flaky": [[night, night + 45 * 60, 0.35]] if room == cfg.garden.zone else []}
     return {"start": week.start, "every": cfg.capture.every, "hd_every": cfg.capture.hd_every,
-            "edges": list(DUR_EDGES), "rooms": rooms}
+            "edges": list(DUR_EDGES), "ping_edges": list(PING_EDGES), "rooms": rooms}
 
 
 def make(doc: dict, cfg: Any, ents: dict, week: sim.Week, pool: dict, label: str) -> dict:

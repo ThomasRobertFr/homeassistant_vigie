@@ -20,13 +20,14 @@ Assistant integration:
   `retention.recordings`), with `source: frigate`, what Frigate saw (`label`) and Frigate's thumbnail copied under
   `<storage.root>/frigate/<day>/` (Frigate deletes its own); the panel's ▶ plays its footage.
 - **Missing footage** (`footage_minutes`, `PauseLog`): how much of each minute Frigate recorded, for the cameras' health
-  (core/cam_metrics.py), measured `FOOTAGE_SETTLE` s after the fact (Frigate files its segments late) and kept by Vigie:
-  Frigate forgets its own. A gap of up to `FOOTAGE_JOIN` s between two segments is normal. A minute in which the camera's
+  (core/cam_metrics.py), kept by Vigie: Frigate forgets its own. Measured as it goes, up to the newest segment filed
+  (`footage_window`: a minute can come in several parts); with nothing filed since, up to `FOOTAGE_SETTLE` s ago. A gap of up to `FOOTAGE_JOIN` s between two segments is normal. A minute in which the camera's
   Frigate recording was off (privacy, or by hand), or within `PAUSE_PAD` s of it, isn't measured: nothing is missing.
 """
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -39,7 +40,7 @@ __all__ = ["FOOTAGE_CATCH_UP", "FOOTAGE_MARGIN", "FOOTAGE_SETTLE", "PauseLog", "
 SETTLE = 30  # s after the end of a span before Frigate serves all of its footage (10-s segments, closed ones only)
 WINDOW = 300  # s of footage per copied clip (~6.5 MB in SD): a failed one is fetched again alone
 REVIEW_BACKFILL = 6 * 3600  # s: at startup, the review items this recent become events (older ones: missed)
-FOOTAGE_SETTLE = 600  # s before a minute's footage is measured: Frigate files its segments late (footage.js FOOT_RECENT)
+FOOTAGE_SETTLE = 40  # s without a newer segment before that time counts as missing: Frigate files its 10-s segments within ~15 s
 FOOTAGE_CATCH_UP = 6 * 3600  # s measured at most after Frigate didn't answer: well under its shortest retention (a day)
 FOOTAGE_JOIN = 3.0  # s between two segments that is no gap (footage.js FOOT_JOIN)
 FOOTAGE_MARGIN = 60  # s asked on each side of what is measured: a gap across its edge is seen whole
@@ -228,17 +229,19 @@ def segments(answer: Any) -> Optional[list[Span]]:
         return None
 
 
-def footage_window(cursor: float, now: float) -> Optional[tuple[int, int]]:
-    """The whole minutes to measure now, [t0, t1): from `cursor` (the first not measured yet) to `FOOTAGE_SETTLE` s ago,
-    the oldest beyond `FOOTAGE_CATCH_UP` given up. None: none yet."""
-    t1 = int((now - FOOTAGE_SETTLE) // 60 * 60)
-    t0 = max(int(-(-cursor // 60) * 60), t1 - FOOTAGE_CATCH_UP)
+def footage_window(cursor: float, now: float, segs: Iterable[Span] = ()) -> Optional[tuple[int, int]]:
+    """What to measure now, [t0, t1): from `cursor` (the first second not measured yet) to the end of the newest segment
+    filed, or to `FOOTAGE_SETTLE` s ago when it is older (nothing came since: missing). The oldest beyond
+    `FOOTAGE_CATCH_UP` is given up. None: nothing yet."""
+    newest = max((b for _a, b in segs), default=0.0)
+    t1 = int(max(min(newest, now), now - FOOTAGE_SETTLE))
+    t0 = max(math.ceil(cursor), t1 - FOOTAGE_CATCH_UP)
     return (t0, t1) if t0 < t1 else None
 
 
 def footage_minutes(segs: Iterable[Span], t0: int, t1: int, paused: Sequence[Span] = ()) -> dict[int, list[int]]:
-    """{minute: [s recorded, s missing]} of the minutes of [t0, t1), from the segments of that span and
-    `FOOTAGE_MARGIN` s on each side; the minutes near a pause are left out."""
+    """{minute: [s recorded, s missing]} of [t0, t1), only their part of it for its first and last minutes, from the
+    segments of that span and `FOOTAGE_MARGIN` s on each side; the minutes near a pause are left out."""
     gaps: list[Span] = []
     at = float(t0 - FOOTAGE_MARGIN)
     for a, b in [*sorted(segs), (float(t1 + FOOTAGE_MARGIN),) * 2]:
@@ -246,11 +249,12 @@ def footage_minutes(segs: Iterable[Span], t0: int, t1: int, paused: Sequence[Spa
             gaps.append((at, a))
         at = max(at, b)
     out = {}
-    for m in range(t0, t1, 60):
-        if any(a - PAUSE_PAD < m + 60 and b + PAUSE_PAD > m for a, b in paused):
+    for m in range(t0 // 60 * 60, t1, 60):
+        lo, hi = max(m, t0), min(m + 60, t1)
+        if any(a - PAUSE_PAD < hi and b + PAUSE_PAD > lo for a, b in paused):
             continue
-        missing = round(sum(max(0.0, min(b, m + 60) - max(a, m)) for a, b in gaps))
-        out[m] = [60 - missing, missing]
+        missing = round(sum(max(0.0, min(b, hi) - max(a, lo)) for a, b in gaps))
+        out[m] = [hi - lo - missing, missing]
     return out
 
 

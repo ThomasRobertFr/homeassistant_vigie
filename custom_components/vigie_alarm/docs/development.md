@@ -26,7 +26,8 @@ flowchart LR
 | `core/events.py` | The public events: their types, the context every one carries, lockdown. The engine records its own in `Engine.events`, beside its commands; `bus.py` fires them. |
 | `core/prompts.py`, `core/summary.py` | The vision model's prompts, schemas and answers; the incident summary. |
 | `core/capture_plan.py`, `core/capstore.py`, `core/camqueue.py`, `core/retention.py` | The capture's timing, its files and index, one camera's request queues, how long things are kept. |
-| `core/cam_metrics.py` | The cameras' health: per camera and minute, their requests, capture slots and missing Frigate footage; the day files and their bins. |
+| `core/cam_metrics.py` | The cameras' health: per camera and minute, their requests, capture slots, pings, signal and missing Frigate footage; the day files and their bins. |
+| `core/cam_ping.py` | Vigie's own pings: a camera's address, and when it counts as down. |
 | `core/clients.py` | The vision model's and Google Drive's HTTP clients. |
 | `core/sessions.py`, `core/area.py` | Arm sessions, event statuses, the panel's glow; which zone timeline an event goes on. |
 | `core/visit.py`, `core/presence.py`, `core/vacation.py`, `core/doors.py`, `core/recordings.py`, `core/frigate.py`, `core/whatsapp.py` | The rules of each feature, apart from their HA side. |
@@ -40,7 +41,7 @@ flowchart LR
 | `core/panel_state.py` | The panel's `vigie_alarm/state` and `vigie_alarm/config` answers, built from plain data: `panel.py` and `config_panel.py` give them Home Assistant's states, the UI demo its generated week's. |
 | `__init__.py`, `services.py` | Setup and the services (all admin-only; their choices from `core/service_options.py`). |
 | `vigie.py` | The `Vigie` class: start, stop, `handle()` (the filters) and `_execute()` (one branch per command). |
-| `listeners.py`, `journal.py`, `bus.py` (the public events), `sirens.py`, `leds.py`, `capture.py`, `cameras.py`, `cloud.py`, `incident.py`, `privacy.py`, `tts.py`, `doors.py`, `recordings.py`, `frigate.py`, `purge.py`, `health.py`, `whatsapp.py`, `household.py`, `vacation.py`, `card.py`, `drill.py`, `testing.py` | One mixin of `Vigie` each, named after its topic. |
+| `listeners.py`, `journal.py`, `bus.py` (the public events), `sirens.py`, `leds.py`, `capture.py`, `cameras.py`, `cloud.py`, `incident.py`, `privacy.py`, `tts.py`, `doors.py`, `recordings.py`, `frigate.py`, `purge.py`, `health.py`, `ping.py`, `whatsapp.py`, `household.py`, `vacation.py`, `card.py`, `drill.py`, `testing.py` | One mixin of `Vigie` each, named after its topic. |
 | `base.py` | Typing only: the attributes and methods one mixin calls on another, for pyright. |
 | `alarm_control_panel.py`, `binary_sensor.py`, `sensor.py`, `switch.py`, `event.py` | The entities: no polling, written at every Vigie update. |
 | `panel.py`, `www/` | The two sidebar panels and their websocket commands. `www/vendor/`: hls.js (the footage player, and a live video's HLS where the browser has no player of its own; loaded only when a video plays), unmodified, with its licence. |
@@ -54,12 +55,12 @@ flowchart LR
 ./tools/vigie_check.sh
 ```
 
-`tests/vigie/test_config_store.py` runs the configuration's Store and editor commands inside a real Home Assistant; `vigie_check.sh` skips it. To run it:
+`tests/vigie/test_config_store.py` (the configuration's Store and editor commands) and `tests/vigie/test_ha_safety.py` (the sirens, notifications and arming when a device or service fails) run inside a real Home Assistant; `vigie_check.sh` skips them. To run them:
 
 ```bash
 uv run -p 3.14 --no-project --with pytest-homeassistant-custom-component --with home-assistant-frontend --with pyyaml \
-  --with mutagen --with ha-ffmpeg --with pymicro-vad --with pyspeex-noise --with numpy \
-  pytest -p no:cacheprovider -p pytest_homeassistant_custom_component -o asyncio_mode=auto tests/vigie/test_config_store.py -q
+  --with habluetooth==7.2.1 --with icmplib --with mutagen --with ha-ffmpeg --with pymicro-vad --with pyspeex-noise --with numpy \
+  pytest -p no:cacheprovider -p pytest_homeassistant_custom_component -o asyncio_mode=auto tests/vigie/test_config_store.py tests/vigie/test_ha_safety.py -q
 ```
 
 It runs the unit tests, ruff and pyright (against Home Assistant from PyPI, `pyrightconfig.json`). **All must pass with nothing reported**: pyright's 0 errors is the rule, not a goal. Then restart HA and check its log for `vigie` errors.
@@ -72,7 +73,8 @@ uv run tools/vigie_ui/serve.py      # http://127.0.0.1:4014
 
 The real page (`www/`) in a fake Home Assistant (`tools/vigie_ui/web/fake_ha.js`), on a week of a demo house made
 by Vigie's own engine: nights, away days with pets and false alarms, a visit, a garden watch, a break-in with a
-camera unplugged. `?moment=alarm` opens the week at the break-in's alarm; `?view=tools`, Vigie tools. The page is
+camera unplugged. `?moment=alarm` opens the week at the break-in's alarm; `?view=tools`, Vigie tools; `?view=tools&cameras=7`, its Monitoring tab with
+more cameras (up to 12). The page is
 assembled again at each load (edit `www/` and reload) and the week is generated again when `core/`, the
 generator or the house changes. Writes (settings, actions) stay in the page.
 

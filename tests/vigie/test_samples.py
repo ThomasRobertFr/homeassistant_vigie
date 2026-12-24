@@ -28,7 +28,7 @@ def test_countdown_sample_keeps_the_real_wording_with_inert_buttons():
     n = S.notification_sample("countdown", real, lang="fr")
     assert n.message == real.message and n.data["level"] == "alarm"
     assert [a["title"] for a in n.data["actions"]] == [a["title"] for a in real.data["actions"]]
-    assert [a["action"] for a in n.data["actions"]] == ["VIGIE_TEST_DISARM", "VIGIE_TEST_ARM_AWAY"]
+    assert [a["action"] for a in n.data["actions"]] == ["VIGIE_TEST_DISARM", "VIGIE_TEST_ARM_AWAY", "VIGIE_TEST"]
     assert real.data["tag"] == E.COUNTDOWN_TAG  # the real one is untouched
     # and the engine ignores those actions
     eng = E.Engine(E.parse_config(RAW))

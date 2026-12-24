@@ -188,6 +188,10 @@ class _Builder:
             return f"📵 <b>{_e(self.zone(where))}</b> {thing} {state}{extra}"
         if what == "cameras_unreachable_at_arming":
             return "📵 Cameras unreachable at arming: " + _e(", ".join(self.zone(r) for r in ev.get("rooms") or ()))
+        if what in ("contacts_lost", "contacts_unreachable_at_arming", "contacts_back"):
+            names = _e(", ".join(map(str, ev.get("contacts") or ())))
+            return (f"🚪 Contacts reachable again: {names}" if what == "contacts_back" else
+                    f"🚪 Contacts unreachable{'' if what == 'contacts_lost' else ' at arming'}: {names}")
         if what == "sirens_unreachable_at_arming":
             return "📵 Sirens unreachable at arming: " + _e(", ".join(map(str, ev.get("sirens") or ())))
         if what == "light_on":

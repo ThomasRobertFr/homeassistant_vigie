@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, fields, replace
 from typing import Any, Callable, Optional, TypeVar, cast
 
 from .clients import OPENAI_URL
-from .const import ARMED_AWAY, ARMED_NIGHT, ARMED_VACATION, FULL_NIGHT, GARDEN_SPEAKER
+from .const import ARMED_AWAY, ARMED_NIGHT, ARMED_VACATION, FULL_NIGHT, GARDEN_SPEAKER, NIGHT_MODES
 
 # The alarm sound files shipped in the component (sounds/, served at SOUNDS_URL by panel.py): 5 min, 8 kHz mono
 # (what a typical camera speaker gets).
@@ -34,6 +34,7 @@ from .commands import Say
 from .lang import DEFAULT_MESSAGES, tr
 from .messages import (SPEAKER_GARDEN, SPOKEN, MessageError, NotifySetting, Spoken, Timing, migrate,
                        parse_messages, parse_notifications, timing_text)
+from .cam_ping import HOST_RE
 from .recordings import DEFAULT_FOLDERS, DEFAULT_TIME, FOLDER_DIRECTIVES, check_time_format
 from .retention import Retention
 from .vacation import Vacation, VacationError, parse_vacation
@@ -321,8 +322,15 @@ class Camera:
     image: str = field(metadata=_m(_ent("camera"), required=True,
                                    help="The camera entity used for still images (the fast one)."))
     night: str = "full"  # the zone's: at night full (alarm sound + checks), check (checks only), off (neither)
+    host: Optional[str] = _opt(None, _text,
+                               help="The camera's address (IP or name): Vigie pings it, for the tampering alerts and "
+                                    "the camera's health. Empty: the address its integration uses, when it has one "
+                                    "for this camera alone.")
     ping: Optional[str] = _opt(None, _ent("binary_sensor"),
-                               help="A binary_sensor pinging the camera: its liveness, for tampering alerts.")
+                               help="A binary_sensor saying whether the camera answers, used for the tampering alerts "
+                                    "instead of Vigie's own ping.")
+    signal: Optional[str] = _opt(None, _ent("sensor"),
+                                 help="A sensor of the camera's Wi-Fi signal, in dBm: shown in its health.")
     hd: Optional[str] = _opt(None, _ent("camera"),
                              help="The full-resolution camera entity (opens a stream for each frame): the HD frames. "
                                   "Optional.")
@@ -448,7 +456,7 @@ class Sensor:
     """A presence sensor of a zone (`zones.<key>.sensors`): a camera's own person or motion detection, a PIR…
     Every one is a trace on the zone's timeline (a key point when it turns on). With `check`, turning on
     also starts the person check of the zone's camera while armed away (the garden: at night too); while the
-    alarm goes off, a person sensor is trusted (presence, human sign) and a motion sensor gets a check.
+    countdown or the alarm runs, a person sensor without a model check is trusted (presence, human sign).
     `check` (SENSOR_CHECKS): "" none; "llm" its pictures go to the vision model, a confirmed person alarms;
     "trust" the detection itself alarms (no LLM); "record" pictures and a notification, never an alarm."""
     entity: str = field(metadata=_m(_ent("binary_sensor"), required=True,
@@ -461,8 +469,6 @@ class Sensor:
                       help="What turning on does while armed: false (a trace only), true or llm (the vision model "
                            "checks the camera's pictures), trust (the detection alarms by itself), record (pictures "
                            "and a notification, no alarm).")
-    stuck_reload: bool = _opt(False, _flag,
-                              help="Still on after person_check.stuck_reset_after: its state is forced to off.")
     event_only: bool = _opt(False, _flag,
                             help="It only reports detections (some cameras' ONVIF sensors): it is unavailable "
                                  "until its first detection and drops back to it at random, which means "
@@ -711,7 +717,7 @@ class PersonCheck:
                        help="Pictures sent to the vision model per check.")
     lock: int = _opt(45, _n(lo=1), unit="s", apply="live",
                      help="One check per zone at a time: a detection sooner after the zone's last check only adds its"
-                          " pictures.")
+                          " pictures, and the last one is checked when this time is over.")
     trusted_notify_every: int = _opt(120, _n(lo=0), unit="s",
                                      help="A trusted detection (check: trust) notifies again after this long (0: "
                                           "every time).")
@@ -721,9 +727,6 @@ class PersonCheck:
     escalate: float = _opt(0.3, _n(float, lo=0, hi=1), yaml="escalate_threshold", apply="live",
                            help="From this confidence the strong model looks again (0 to 1). Lower: more double "
                                 "checks. At most confirm_threshold.")
-    stuck_after: int = _opt(60, _n(lo=1), yaml="stuck_reset_after", unit="s",
-                            help="A detection still on this long: its state is forced to off (sensors with "
-                                 "stuck_reload).")
 
 
 def _template(key: str) -> _Reader:
@@ -863,11 +866,23 @@ class AlarmCore:
     entry: int = _opt(120, _n(lo=0, hi=600), unit="s", apply="live",
                       help="A main door while away, any contact at night: the time to disarm before the alarm goes "
                            "off.")
+    entry_night: Optional[int] = _opt(None, lambda v, where: None if v is None or v == "" else _num(v, where, lo=0, hi=600),
+                                      unit="s", apply="live", kind="int",
+                                      help="The entry delay at night, when you may be the one opening a window (none: "
+                                           "the same as `entry`).")
+    entry_no_door: int = _opt(20, _n(lo=0, hi=600), unit="s", apply="live",
+                              help="A person confirmed indoors while away though no main door opened (a broken window):"
+                                   " the time to disarm, at most `entry`. The full `entry` applies when no main door "
+                                   "is configured, or while one is open or bypassed.")
     trigger_time: int = _opt(1800, _n(lo=60, hi=3600), unit="s", apply="live",
                              help="How long the alarm stays triggered, then back to the armed mode.")
     codes: tuple = _opt((), _codes, required="at least one resident's keypad code",
                         help="The alarm codes: a list of {name, code} (code: !secret <key>), with optionally visitor:"
                              " and one {name, google: true}.")
+
+    def entry_for(self, mode: Optional[str]) -> int:
+        """The entry delay in this armed mode."""
+        return self.entry_night if mode in NIGHT_MODES and self.entry_night is not None else self.entry
 
     def keypad_codes(self) -> tuple:
         return tuple(c for c in self.codes if not c.google)
@@ -1202,7 +1217,8 @@ class Config:
 
     def fixed_messages(self) -> dict[str, str]:
         """key -> text of the messages Vigie says with known words (pre-generated, offered by the Tests tab): the
-        kinds without placeholders, each timed entry as <kind>.<seconds>, `arming` with the away exit delay, `welcome` with the entry delay."""
+        kinds without placeholders, each timed entry as <kind>.<seconds>, `arming` with the away exit delay, `welcome` and `no_door` with
+        their entry delay."""
         out: dict[str, str] = {}
         for key, m in self.messages.items():
             if not m.enabled:
@@ -1214,6 +1230,8 @@ class Config:
                 out[key] = self.message(key, seconds_left=int(exit_s), minutes_left=int(round(exit_s / 60)))
             elif key == "welcome":
                 out[key] = self.message(key, seconds_left=self.alarm.entry)
+            elif key == "no_door":  # must be ready: the internet may be cut on purpose
+                out[key] = self.message(key, seconds_left=min(self.alarm.entry, self.alarm.entry_no_door))
             elif not SPOKEN[key].placeholders:
                 out[key] = self.message(key)
         return out
@@ -1458,6 +1476,8 @@ def _camera(zone: Zone, c: Any, where: str) -> tuple[Camera, Optional[PrivacyCam
         raise ConfigError(f"{where}.privacy_switch: replaced by privacy: {{switch: …, auto: false}} (a shutter Vigie "
                           "only reads)")
     vals = _read(Camera, c, where, extra=("privacy", "recordings", "timeouts", "frigate"))
+    if vals.get("host") and not HOST_RE.fullmatch(vals["host"]):
+        raise ConfigError(f"{where}.host: an IP address or a host name, got {vals['host']!r}")
     raw_priv = c.get("privacy")
     if raw_priv is None or raw_priv is True:
         raw_priv = {}  # absent: the defaults (no shutter: Vigie keeps the camera private itself)

@@ -281,7 +281,7 @@ class Sim:
         elif isinstance(cmd, RecordEvent):
             self.sm.record_event(dict(cmd.event))
         elif isinstance(cmd, PersonCheck):
-            self.at(self.later(3, 6), lambda c=cmd, t0=self.t: self.person_check(c, t0))
+            self.at(self.later(3, 6), lambda c=cmd, t0=self.t: self.person_check(c, c.at or t0))
         elif isinstance(cmd, Presence):
             self.log(f"🧍 presence confirmed: {cmd.room}" + (f" ({cmd.reason})" if cmd.reason else ""), detail=False)
         elif isinstance(cmd, StartCapture):

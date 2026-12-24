@@ -1,7 +1,7 @@
 # /// script
 # dependencies = ["playwright", "pillow"]
 # ///
-"""The docs' screenshots, taken from the demo: `docs/images/{panel,llm-check,incident,overview,messages,cards}.png`.
+"""The docs' screenshots, taken from the demo: `docs/images/{panel,llm-check,incident,overview,messages,cards,footage}.png`.
 
     uv run tools/vigie_ui/serve.py              # in another terminal
     uv run tools/vigie_ui/screenshots.py        # into custom_components/vigie_alarm/docs/images/
@@ -98,6 +98,16 @@ async def main(base: str, out: Path) -> None:
         box = await card.bounding_box()
         save(await page.screenshot(clip={"x": box["x"], "y": top["y"] - 10, "width": box["width"],
                                          "height": end["y"] + end["height"] + 10 - top["y"]}), out, "messages")
+        await page.context.close()
+
+        # footage: a camera recorded by Frigate, on a past moment of its timeline (▶ plays it)
+        page, frame = await open_page(browser, base, "")
+        card = frame.locator('.card.cam[data-room="living_room"]')
+        tl = card.locator(".tl")
+        size = await tl.bounding_box()
+        await tl.click(position={"x": size["width"] * 0.42, "y": size["height"] / 2})
+        await page.wait_for_timeout(1500)
+        save(await card.screenshot(), out, "footage")
         await page.context.close()
 
         # cards: the keypad (armed away, a window bypassed), the row card and the sensors card

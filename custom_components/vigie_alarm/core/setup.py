@@ -51,7 +51,7 @@ def entities(cfg: Any) -> list[str]:
         cam = z.camera
         if cam is not None:
             priv = next((p.switch for p in cfg.privacy if p.key == z.key), None)
-            out += [e for e in (cam.image, cam.hd, cam.ping, cam.led, cam.privacy_switch, priv) if e]
+            out += [e for e in (cam.image, cam.hd, cam.ping, cam.signal, cam.led, cam.privacy_switch, priv) if e]
         out += list(z.contacts) + [s.entity for s in z.sensors] + [cfg.sirens[k].entity for k in z.sirens]
         out += list(z.sound_speakers) + [s.entity for s in z.speakers]
     out += list(cfg.arming.residents) + list(cfg.visitors.devices)
@@ -106,7 +106,8 @@ def _ask_engine(cfg: Any) -> dict[str, dict[str, str]]:
     return out
 
 
-def _zone(cfg: Any, key: str, states: Mapping[str, Mapping[str, Any]], asked: dict[str, dict[str, str]]) -> dict:
+def _zone(cfg: Any, key: str, states: Mapping[str, Mapping[str, Any]], asked: dict[str, dict[str, str]],
+          pings: Mapping[str, dict]) -> dict:
     z = cfg.zones[key]
     roles = [r for r, zone in (("entry", cfg.entry.zone), ("night", cfg.night.zone), ("garden", cfg.garden.zone))
              if zone == key]
@@ -114,7 +115,8 @@ def _zone(cfg: Any, key: str, states: Mapping[str, Mapping[str, Any]], asked: di
     privacy = next((p for p in cfg.privacy if p.key == key), None)
     camera = None if cam is None else {
         **(_st(states, cam.image) or {}),
-        "hd": _st(states, cam.hd), "ping": _st(states, cam.ping), "led": _st(states, cam.led),
+        "hd": _st(states, cam.hd), "ping": _st(states, cam.ping), "pinged": pings.get(key),
+        "signal": _st(states, cam.signal), "led": _st(states, cam.led),
         "privacy": _st(states, privacy.switch if privacy else cam.privacy_switch),
         "capture": cam.capture, "check": cam.check, "summary": cam.summary,
     }
@@ -131,7 +133,7 @@ def _zone(cfg: Any, key: str, states: Mapping[str, Mapping[str, Any]], asked: di
         "camera": camera,
         "contacts": [{**(_st(states, e) or {}), "label": cfg.label(e), "main": e in cfg.main_doors,
                       "effects": asked[e]} for e in z.contacts],
-        "sensors": [{**(_st(states, s.entity) or {}), "kind": s.kind, "check": s.check, "stuck_reload": s.stuck_reload, "event_only": s.event_only,
+        "sensors": [{**(_st(states, s.entity) or {}), "kind": s.kind, "check": s.check, "event_only": s.event_only,
                      "effects": asked[s.entity]} for s in z.sensors],
         "sirens": sirens,
         "speakers": [{**(_st(states, s.entity) or {}), "volume": s.volume} for s in z.speakers],
@@ -176,12 +178,14 @@ def _issues(cfg: Any, zones: list[dict], house: dict, states: Mapping[str, Mappi
             if c.get("state") == "on":
                 add("warn", "open", entity=c["entity"], zone=z["key"], label=c["label"])
         cam = z["camera"]
-        if cam is not None and cam["ping"] is None:
+        if cam is not None and cam["ping"] is None and cam["pinged"] is None:
             add("info", "no_ping", zone=z["key"])
         if cam is not None and not any(s["check"] for s in z["sensors"]):
             add("info", "no_check", zone=z["key"])
         if not z["sirens"] and (z["contacts"] or any(s["check"] for s in z["sensors"])):
             add("info", "zone_silent", zone=z["key"])
+    if runtime.get("ping_failing"):
+        add("warn", "ping_failing")
     for room, why in (runtime.get("frigate") or {}).items():  # camera.frigate set, its Frigate camera not found
         add("warn", f"frigate_{why}", zone=room)
     if not cfg.main_doors:
@@ -204,13 +208,13 @@ def setup_view(cfg: Any, states: Mapping[str, Mapping[str, Any]], runtime: Optio
     timestamp), frigate ({zone: why} of the zones whose Frigate camera isn't found, core/frigate.py)}."""
     runtime = runtime or {}
     asked = _ask_engine(cfg)
-    zones = [_zone(cfg, k, states, asked) for k in cfg.zones]
+    zones = [_zone(cfg, k, states, asked, (runtime or {}).get("pings") or {}) for k in cfg.zones]
     exit_ = {mode.removeprefix("armed_"): s for mode, s in cfg.alarm.exit.items()}
     house = {
         "residents": [{**(_st(states, e) or {}), "home": (states.get(e) or {}).get("state") in _HOME}
                       for e in cfg.arming.residents],
         "leave_after": cfg.arming.leave_after,
-        "delays": {"exit": exit_, "entry": cfg.alarm.entry, "trigger_time": cfg.alarm.trigger_time,
+        "delays": {"exit": exit_, "entry": cfg.alarm.entry, "entry_night": cfg.alarm.entry_for(ARMED_NIGHT), "trigger_time": cfg.alarm.trigger_time,
                    "warnings": [w.before for w in (cfg.spoken("entry_warning").before if cfg.spoken("entry_warning").enabled else ()) if w.before < cfg.alarm.entry]},  # those said
         "night": {"at": cfg.night.at, "wake_at": cfg.night.wake_at, "zone": cfg.night.zone,
                   "sirens_for": cfg.night.sirens_for,  # the night alarm: once, these zones only, no sustain

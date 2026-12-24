@@ -265,3 +265,24 @@ def test_feed_keeps_recent_and_fires_edges():
     other = E.EventFeed(lambda: {}, lambda p: None, lambda: 0)
     other.load([*feed.recent, {"type": "nope"}, "junk"])
     assert len(other.recent) == 2
+
+
+def test_the_panel_says_every_event():
+    """www/js/activity.js words each event type (Vigie tools › Monitoring)."""
+    import re
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[2] / "custom_components/vigie_alarm/www/js/activity.js").read_text("utf-8")
+    table = js[js.index("const ACT = {"):js.index("\n};", js.index("const ACT = {"))]
+    assert set(re.findall(r"^  (\w+): \[", table, re.M)) == set(E.EVENT_TYPES)
+
+
+def test_the_panel_explains_every_event():
+    """activity.js's "Event types" (ACT_ABOUT) lists each type once."""
+    import re
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[2] / "custom_components/vigie_alarm/www/js/activity.js").read_text("utf-8")
+    start = js.index("const ACT_ABOUT = [")
+    found = re.findall(r"(\w+): \"", js[start:js.index("\n];", start)])
+    assert sorted(found) == sorted(E.EVENT_TYPES)

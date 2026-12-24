@@ -18,6 +18,7 @@ from .privacy import *  # noqa: F401,F403
 from .capstore import *  # noqa: F401,F403
 from .retention import *  # noqa: F401,F403
 from .cam_metrics import *  # noqa: F401,F403
+from .cam_ping import *  # noqa: F401,F403
 from .camqueue import *  # noqa: F401,F403
 from .live import *  # noqa: F401,F403
 from .area import *  # noqa: F401,F403

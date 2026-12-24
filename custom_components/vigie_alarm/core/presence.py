@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Optional
 
 _UNKNOWN = (None, "", "unknown", "unavailable")
@@ -29,6 +30,22 @@ def household(states: dict[str, Optional[str]]) -> Optional[str]:
     if not known:
         return None
     return "home" if any(known) else "not_home"
+
+
+MISSED_WINDOW = timedelta(hours=1)
+
+
+def missed(at: str, last_alive: Optional[float], now: datetime) -> bool:
+    """A daily time ("HH:MM") passed while Vigie was stopped, less than MISSED_WINDOW ago: it is caught up. `last_alive`
+    (epoch): the Store's last write, which any arming or disarming updates, so one that ran is never run again over
+    what was done since. `now`: local, aware."""
+    if not at or last_alive is None:
+        return False
+    h, m = (int(x) for x in at.split(":"))
+    due = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    if due > now:
+        due -= timedelta(days=1)
+    return last_alive < due.timestamp() and now - due <= MISSED_WINDOW
 
 
 ON, OFF = "on", "off"

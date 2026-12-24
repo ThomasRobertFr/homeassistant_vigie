@@ -147,6 +147,8 @@ class PersonCheck:
     room: str
     mode: str
     sensor: str = ""  # the zone sensor (entity) whose detection started it; empty when no sensor did
+    at: Optional[float] = field(default=None, compare=False)  # epoch of the detection, when it is checked later
+    #   (made during person_check.lock): the pictures are the capture's of that moment
 
 
 @dataclass(frozen=True)

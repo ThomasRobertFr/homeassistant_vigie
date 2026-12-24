@@ -71,6 +71,24 @@ def _write_file(path: str, content: bytes) -> None:
         f.write(content)
 
 
+def tile_images(paths: list[str], out: str) -> bool:
+    """Up to 4 pictures tiled two by two into one JPEG (a model bills an image the same whatever its size).
+    False if Pillow or a picture fails: the caller does without."""
+    try:
+        from PIL import Image  # shipped with Home Assistant
+
+        w, h = 640, 360
+        grid = Image.new("RGB", (2 * w, h * (2 if len(paths) > 2 else 1)))
+        for i, p in enumerate(paths[:4]):
+            with Image.open(p) as im:
+                grid.paste(im.convert("RGB").resize((w, h)), ((i % 2) * w, (i // 2) * h))
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        grid.save(out, "JPEG", quality=88)
+        return True
+    except Exception:  # noqa: BLE001 - an optional picture: never costs the check
+        return False
+
+
 def iso(t: Any) -> Any:
     """An epoch time as an ISO UTC string for an entity attribute, or None."""
     return datetime.fromtimestamp(t, timezone.utc).isoformat() if t else None

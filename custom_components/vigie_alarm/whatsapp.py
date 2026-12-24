@@ -454,13 +454,13 @@ class WhatsAppMixin(VigieBase):
                 self._postpone_silent(60)
                 await reply(self.cfg.t("whatsapp.mode_end_with_alarm", word=self._mode_word()))
                 await self._notify("💬 WhatsApp", self.cfg.t("whatsapp.mode_end_with_alarm_notify", name=name,
-                                                             word=self._mode_word()), None, "whatsapp_visit",
+                                                             word=self._mode_word()), {"level": "info"}, "whatsapp_visit",
                                    {"name": name})
                 return
             word = self._mode_word()
             await self.set_quiet(QUIET_OFF, exit_delay=self.quiet.visit, source=f"WhatsApp, {name}")
             await reply(self.cfg.t("whatsapp.mode_over", Word=word.capitalize()))
-            await self._notify("💬 WhatsApp", self.cfg.t("whatsapp.mode_over_notify", name=name, word=word), None,
+            await self._notify("💬 WhatsApp", self.cfg.t("whatsapp.mode_over_notify", name=name, word=word), {"level": "info"},
                                "whatsapp_visit", {"name": name})
 
     def _mode_word(self) -> str:
@@ -621,7 +621,7 @@ class WhatsAppMixin(VigieBase):
         await self.set_quiet(QUIET_OFF)
         await self._wa_send(chat, self.cfg.t("whatsapp.mode_over", Word=word))
         await self._notify(self.cfg.t("whatsapp.mode_over_title", Word=word),
-                           self.cfg.t("whatsapp.mode_over_asked" if asked else "whatsapp.mode_over_timeout"), None,
+                           self.cfg.t("whatsapp.mode_over_asked" if asked else "whatsapp.mode_over_timeout"), {"level": "info"},
                            "whatsapp_visit")
 
 

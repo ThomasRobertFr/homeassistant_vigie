@@ -148,6 +148,16 @@ entities:
     device_class: connectivity
     state: 'on'
     device: kitchen_camera_ping
+  sensor.living_room_camera_signal:
+    name: Living room camera signal
+    device_class: signal_strength
+    state: '-52'
+    device: living_room_camera
+  sensor.kitchen_camera_signal:
+    name: Kitchen camera signal
+    device_class: signal_strength
+    state: '-60'
+    device: kitchen_camera
   binary_sensor.kitchen_bay_window:
     name: Kitchen bay window
     device_class: door

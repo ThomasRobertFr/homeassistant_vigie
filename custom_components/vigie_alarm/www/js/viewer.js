@@ -80,8 +80,9 @@ async function openEvent(room, ev, at = "def") {  // at: "def" (its usual first 
   const urls = await Promise.all(files.map(mediaUrl));
   const vurl = ev.video ? await mediaUrl(ev.video) : null;
   if (tok !== Z.tok) return;  // another event was asked for meanwhile (an arrow held down)
+  const f0 = (i) => String(files[i]);
   const name = (i) => i === files.length - 1 && ev.hd ? "HD" : (ev.mode === "check" || ev.mode === "garden") && files.length > 1
-    ? (i === files.length - 1 ? "latest" : "previous") : "";
+    ? (i === files.length - 1 ? "latest" : f0(i).endsWith("_strip.jpg") ? "last seconds" : "previous") : "";
   const items = files.map((f, i) => ({ src: urls[i], kind: "img", cap: name(i) })).filter((x) => x.src);
   if (vurl) items.push({ src: vurl, kind: "video", cap: "" });
   if (!items.length) { if (capRooms().includes(room) || cardOf(room)?.frigate) zoomEventMoment(room, ev.t); return; }  // no picture of its own: the capture's nearest

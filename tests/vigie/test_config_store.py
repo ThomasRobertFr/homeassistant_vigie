@@ -272,3 +272,78 @@ async def test_old_stores_taken_over_once(hass: HomeAssistant, hass_storage):
     entry = hass.config_entries.async_entries("vigie_alarm")[0]
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_vigie_pings_the_cameras_itself(hass: HomeAssistant, hass_storage, hass_ws_client, monkeypatch):
+    """ping.py: the address from the camera's integration, the signal, a camera lost, pings that can't be sent."""
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+    from custom_components.vigie_alarm import ping as P
+
+    def camera(domain: str, data: dict, cams: int) -> list[str]:
+        conf = MockConfigEntry(domain=domain, data=data)
+        conf.add_to_hass(hass)
+        return [er.async_get(hass).async_get_or_create(
+            "camera", domain, f"{domain}{i}", config_entry=conf, device_id=dr.async_get(hass).async_get_or_create(
+                config_entry_id=conf.entry_id, identifiers={(domain, str(i))}).id).entity_id for i in range(cams)]
+
+    [own] = camera("tapo", {"ip_address": "10.0.0.4"}, 1)
+    recorder = camera("nvr", {"host": "10.0.0.9"}, 2)
+    answers: dict = {"10.0.0.4": 12.0}
+    asked = []
+
+    def ping_all(hosts):
+        asked.append(hosts)
+        if answers.get("error"):
+            raise OSError("Operation not permitted")
+        return {h: answers.get(h) for h in hosts}
+
+    monkeypatch.setattr(P, "ping_all", ping_all)
+    hass.states.async_set("sensor.rssi", "-61")
+    text = VIGIE_YAML.replace("    night: false\n", f"    night: false\n    camera: {{image: {recorder[0]}, hd: {own}, "
+                              "signal: sensor.rssi, capture: false}\n")
+    text = text.replace("summary:", f"  yard:\n    camera: {{image: {recorder[1]}, capture: false}}\nsummary:")
+    entry = await _start(hass, hass_storage, text)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    vigie = hass.data["vigie_alarm"]
+    assert vigie.ping_hosts == {"living": "10.0.0.4"} and asked[0] == ["10.0.0.4"]  # not the recorder's address
+    assert vigie.engine.watched == {"living"} and vigie.engine.cam_up == {"living": True}
+    assert hass.states.get("binary_sensor.vigie_camera_living_unreachable").state == "off"
+    assert hass.states.get("binary_sensor.vigie_camera_yard_unreachable") is None
+    client = await hass_ws_client(hass)
+    setup = (await _ws(client, type="vigie_alarm/setup"))["result"]
+    notes = {(i["code"], i.get("zone")) for i in setup["issues"]}
+    assert ("no_ping", "yard") in notes and ("no_ping", "living") not in notes
+
+    answers.clear()  # it stops answering
+    for _ in range(3):
+        assert vigie.engine.cam_up["living"] is True
+        await vigie._ping_round()
+    assert vigie.engine.cam_up["living"] is False and vigie.camera_pings()["living"]["state"] == "off"
+    assert vigie.health.current()[-1]["c"]["living"]["x"] == 1
+
+    answers.update({"10.0.0.4": 9.0, "error": True})  # nothing can be sent: says nothing about the camera
+    await vigie._ping_round()
+    assert vigie.engine.cam_up["living"] is False and vigie.ping_failing
+    setup = (await _ws(client, type="vigie_alarm/setup"))["result"]
+    assert "ping_failing" in {i["code"] for i in setup["issues"]}
+    answers.pop("error")
+    await vigie._ping_round()
+    assert vigie.engine.cam_up["living"] is True and vigie.ping_failing is None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_save_never_reports_what_it_did_not_write(hass: HomeAssistant, hass_storage, hass_ws_client):
+    await _start(hass, hass_storage)
+    client = await hass_ws_client(hass)
+    store = hass.data["vigie_alarm_config"]
+
+    async def save(text):
+        return await _ws(client, type="vigie_alarm/config_save", revision=store.revision, yaml=text)
+
+    res = await save(VIGIE_YAML.replace("every: 120", "every: 120, evry: 90"))
+    assert not res["success"] and "evry" in res["error"]["message"] and store.revision == 1
+    res = await save(VIGIE_YAML.replace("{targets: [notify.mobile_app_phone]}", "[notify.other]"))
+    assert res["success"] and store.revision == 2 and store.doc["notify"] == ["notify.other"]
+    res = await save(VIGIE_YAML.replace("{targets: [notify.mobile_app_phone]}", "[notify.other]"))
+    assert res["success"] and res["result"]["changed"] == [] and store.revision == 2  # really nothing to save

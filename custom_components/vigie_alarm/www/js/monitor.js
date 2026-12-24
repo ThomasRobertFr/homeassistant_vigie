@@ -1,0 +1,69 @@
+// ---- Monitoring (Vigie tools), top to bottom: what an owner asks first, the numbers behind it one click away.
+// - The verdict: is everything working? The problems (monProblems: bad, warn), then the cameras to watch (health.js
+//   camVerdict). Under it the key facts, one tile each; a tile opens its details (metrics.js: the engine's stages,
+//   the cloud, WhatsApp).
+// - Camera health (health.js), the activity feed (activity.js), the storage.
+const MON = { open: null, factsHtml: "", verdictHtml: "" };
+const RECENT_ERROR = 3600;  // s: an error of the vision model or Drive this recent is a problem, older ones only count
+
+function monProblems(e) {  // [level, text], the worst first
+  const out = [], now = Date.now() / 1000, add = (level, text) => out.push([level, text]);
+  for (const c of S.cameras) {
+    const name = esc(roomName(c.room)), im = c.images || {};
+    if (c.ping?.state === "off" || e.lost.includes(c.room)) add("bad", `The ${name} camera is offline${c.ping?.since ? ` since ${hm(c.ping.since)}` : ""}`);
+    else if (Object.keys(im.backoff_until || {}).length) add("warn", `The ${name} camera answers, but its images fail`);
+    if (c.footage_failing) add("warn", `Frigate hasn't answered for the ${name} camera since ${hm(c.footage_failing)}`);
+  }
+  if (S.internet && S.internet.state !== "on") add("bad", "The internet is down");
+  for (const k of e.sirens_lost || []) add("bad", `A siren doesn't answer: ${esc(k)}`);
+  const L = S.llm_stats || {}, U = S.uploads || {}, W = S.whatsapp, disk = S.storage?.disk;
+  if (L.last_error && now - L.last_error.t < RECENT_ERROR) add("warn", `An AI check failed ${ago(L.last_error.t)}`);
+  if (S.drive && U.last_error && U.last_error.t > (U.last_ok || 0)) add("warn", `The last upload to Drive failed ${ago(U.last_error.t)}`);
+  if (W?.ok === false) add("bad", `WhatsApp is down: ${esc(W.status_text || "no connection")}`);
+  if (disk && disk[2] / disk[0] < 0.1) add("warn", `Only ${gb(disk[2])} free on the disk`);
+  return out.sort((a, b) => (a[0] === "bad" ? 0 : 1) - (b[0] === "bad" ? 0 : 1));
+}
+const gb = (b) => b >= 1e9 ? `${b >= 1e10 ? Math.round(b / 1e9) : (b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
+
+function renderMonitor() {  // at every vigie_alarm/state, while the tab shows
+  if (VIEW !== "tools" || $("c-now").closest("[data-pane]").hidden) return;
+  const e = S.engine, probs = monProblems(e), bad = probs.filter(([l]) => l === "bad").length;
+  const watch = healthCams().map((c) => [c, camVerdict(c)]).filter(([, v]) => v && (v.level === "warn" || v.level === "bad") && !v.now);
+  const alarm = e.level === 3;
+  const [cls, icon, title] = alarm ? ["bad", "alarm-light", "The alarm is going off"]
+    : bad ? ["bad", "alert-outline", probs.length > 1 ? `${probs.length} problems` : "One problem"]
+    : probs.length ? ["warn", "alert-outline", probs.length > 1 ? `${probs.length} things need a look` : "One thing needs a look"]
+    : ["ok", "check-circle-outline", watch.length ? "Everything is working right now" : "Everything is working"];
+  const list = probs.map(([l, t]) => `<li class="${l}">${t}</li>`).join("")
+    + watch.map(([c, v]) => `<li class="watch"><a class="zlink" data-hcam="${esc(c.room)}">${esc(roomName(c.room))}</a>: ${esc(v.label.toLowerCase())}, ${esc(v.why)} <span class="muted">(${esc(healthSpanName())})</span></li>`).join("");
+  const html = `<div class="mon-title ${cls}">${ic(icon)}<b>${title}</b></div>${list ? `<ul class="mon-list-now">${list}</ul>` : ""}`;
+  if (html !== MON.verdictHtml) $("s-verdict").innerHTML = MON.verdictHtml = html;
+  renderFacts(e);
+  document.querySelectorAll("[data-mon-panel]").forEach((el) => { el.hidden = el.dataset.monPanel !== MON.open; });
+}
+
+function renderFacts(e) {
+  const today = new Date().toLocaleDateString("en-CA"), L = S.llm_stats || {}, U = S.uploads || {}, W = S.whatsapp;
+  const cams = S.cameras.filter((c) => c.ping), up = cams.filter((c) => c.ping.state === "on").length;
+  const models = L.day === today ? Object.values(L.models || {}) : [], sum = (k) => models.reduce((a, m) => a + (m[k] || 0), 0);
+  const disk = S.storage?.disk, tile = (open, icon, name, value, cls = "") => {
+    const inner = `<span class="muted small">${ic(icon)} ${name}</span><b class="${cls}">${value}</b>`;
+    return open ? `<button class="fact" data-mon-open="${open}" aria-expanded="${MON.open === open}">${inner}</button>` : `<div class="fact">${inner}</div>`;
+  };
+  const [level] = LEVEL[e.level] || ["?"];
+  const html = [
+    cams.length ? tile("", "cctv", "Cameras", `${up} of ${cams.length} online`, up < cams.length ? "bad" : "") : "",
+    tile("engine", "shield-check-outline", "Alarm engine", level[0].toUpperCase() + level.slice(1), e.level === 3 ? "bad" : e.level ? "warn" : ""),
+    S.config?.vision === false ? "" : tile("cloud", "robot-outline", "AI checks today", sum("calls") ? `${sum("calls")}${sum("errors") ? `, ${sum("errors")} failed` : ", none failed"}` : "None", sum("errors") ? "warn" : ""),
+    S.drive ? tile("cloud", "cloud-upload-outline", "Drive", U.last_ok ? `Sent ${ago(U.last_ok)}` : "Nothing sent yet") : "",
+    W ? tile("whatsapp", "account-voice", "WhatsApp", W.ok === true ? "Connected" : W.ok === false ? "Down" : "Not checked yet", W.ok === false ? "bad" : "") : "",
+    disk ? tile("", "image-multiple-outline", "Disk", `${gb(disk[2])} free`, disk[2] / disk[0] < 0.1 ? "warn" : "") : "",
+  ].join("");
+  if (html !== MON.factsHtml) $("s-facts").innerHTML = MON.factsHtml = html;
+}
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest?.("[data-mon-open]");
+  if (!b) return;
+  MON.open = MON.open === b.dataset.monOpen ? null : b.dataset.monOpen;
+  renderMonitor();
+});

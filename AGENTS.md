@@ -13,6 +13,7 @@ Vigie is a Home Assistant custom integration: an alarm (`alarm_control_panel.vig
 | What Vigie does for each event, in each alarm state | [docs/how-it-works.md](custom_components/vigie_alarm/docs/how-it-works.md) |
 | Sounds off, silent alarm, visits, rehearsal, presence simulation | [docs/modes.md](custom_components/vigie_alarm/docs/modes.md) |
 | Every setting of the configuration | [docs/configuration.md](custom_components/vigie_alarm/docs/configuration.md) |
+| Vigie with Frigate: setup and possibilities | [docs/frigate.md](custom_components/vigie_alarm/docs/frigate.md) |
 | WhatsApp, the panel, cards, entities, services | [docs/whatsapp.md](custom_components/vigie_alarm/docs/whatsapp.md), [docs/panel.md](custom_components/vigie_alarm/docs/panel.md) |
 | The events and entities users' automations rely on (an API: add, never rename) | [docs/automations.md](custom_components/vigie_alarm/docs/automations.md), `core/events.py` |
 | External services (vision model, Drive, WAHA, Google) | [docs/setup.md](custom_components/vigie_alarm/docs/setup.md) |
@@ -35,6 +36,7 @@ When a change alters behaviour, update the page that describes it in the same ch
 |---|---|
 | A new or changed setting | `core/config.py` (with its `help`; `core/schema.py` for a key a parser reads by hand), then [docs/configuration.md](custom_components/vigie_alarm/docs/configuration.md) |
 | What an event does, a delay, a notification | [docs/how-it-works.md](custom_components/vigie_alarm/docs/how-it-works.md); the README's "How it works" block if it shows it |
+| What Vigie does with Frigate (`camera.frigate`) | [docs/frigate.md](custom_components/vigie_alarm/docs/frigate.md) |
 | A mode, visits, the rehearsal | [docs/modes.md](custom_components/vigie_alarm/docs/modes.md) |
 | A service, an entity, a card, the panel | [docs/panel.md](custom_components/vigie_alarm/docs/panel.md); [docs/automations.md](custom_components/vigie_alarm/docs/automations.md) if automations use it |
 | A public event or a field of one | `core/events.py` (`EVENT_TYPES`), [docs/automations.md](custom_components/vigie_alarm/docs/automations.md) |

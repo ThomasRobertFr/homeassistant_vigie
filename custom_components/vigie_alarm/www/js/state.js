@@ -10,7 +10,7 @@ const viewOf = (room) => view[room] || (view[room] = { t: 0, img: 0 });
 const ALARM = {  // label, colour, icon
   disarmed: ["Disarmed", "ok", "shield-off-outline"], arming: ["Arming", "warn", "shield-sync-outline"], armed_away: ["Away", "info", "walk"],
   armed_home: ["Night", "info", "weather-night"], armed_night: ["Night", "info", "weather-night"], armed_vacation: ["Vacation", "info", "beach"],
-  pending: ["Countdown", "warn", "timer-sand"], triggered: ["ALARM", "bad", "alarm-light"],
+  armed_custom_bypass: ["Visit", "warn", "account"], pending: ["Countdown", "warn", "timer-sand"], triggered: ["ALARM", "bad", "alarm-light"],
 };
 const LEVEL = { 0: ["quiet", ""], 1: ["courtesy", "warn"], 2: ["garden deterrence", "warn"], 3: ["alarm", "bad"] };
 // A zone's name, icon and place come from the configuration (zones.<key>: name, icon; its order), sent as
@@ -40,8 +40,9 @@ function label(entity) {
 function armedMode() {
   // "away" / "night" while the alarm is armed and waiting for something to happen; null otherwise
   // (disarmed, arming, countdown and alarm: see incidentState).
-  const st = S.alarm?.state;
-  if (st === "armed_away" || st === "armed_vacation" || st === "armed_custom_bypass") return "away";
+  // During a visit the alarm's state is armed_custom_bypass: the mode is the engine's.
+  const st = S.alarm?.state === "armed_custom_bypass" ? S.engine.arm_mode : S.alarm?.state;
+  if (st === "armed_away" || st === "armed_vacation") return "away";
   if (st === "armed_home" || st === "armed_night") return "night";
   return null;
 }
@@ -51,18 +52,8 @@ function incidentState() {
   const st = S.alarm?.state;
   return st === "pending" || st === "triggered" ? st : null;
 }
-function contactTrigger(d) {
-  // What opening this contact does now (text), or null when it can't do anything.
-  const m = armedMode();
-  if (m) {
-    if (S.alarm?.bypassed_sensors && d.entity in S.alarm.bypassed_sensors) return null;
-    if (m === "night") return "Armed: opening it → countdown, then the alarm";
-    return `Armed: opening it → ${d.main ? "countdown, then the alarm" : "alarm at once"}`;
-  }
-  // Alarm going off (away): an opening is a human sign (engine.sign), it keeps or puts back the sirens.
-  if (incidentState() === "triggered" && !S.engine.incident_night) return "Alarm: opening it → a human sign, keeps the sirens on";
-  return null;  // countdown: already running, an opening changes nothing
-}
+// Opening this contact would do something now: the engine says so (Engine.contacts_watched).
+const contactTrigger = (d) => (S.engine.contacts_watched || []).includes(d.entity);
 function cameraTrigger(c) {
   // What the camera watches now (text), or null: garden watch (away or night), LLM check on a detection
   // (away); during the countdown and the alarm, its own person detection (trusted, the garden's too; a human
@@ -89,7 +80,7 @@ function recentOf(kind, key) {
   // Incidents of the last 5 min in the arm session (server side: kept across restarts), newest first.
   return (S.recent && S.recent[kind] && S.recent[kind][key]) || [];
 }
-const isBypassed = (d) => !!(S.alarm?.bypassed_sensors && d.entity in S.alarm.bypassed_sensors);
+const isBypassed = (d) => (S.alarm?.bypassed_sensors || []).includes(d.entity);  // a list
 
 function checkText(c) {  // checkSummary, as plain text (tooltips)
   const entries = Object.entries(c.rooms || {});

@@ -15,7 +15,7 @@
 
 - **A Home Assistant alarm setup ends up as a pile of automations** that nobody wants to touch again. In Vigie the logic is built in and tested; you only describe your house in one YAML file.
 - **Handling false alarms was a mess too:** virtual sensors, more automations, extra integrations. Vigie handles them itself: each sensor is trusted, only recorded, or confirmed by a vision model.
-- **Frigate was too demanding for my cheap cameras.** Vigie works from still images and the cameras' own detection, so it runs on the cameras you already have. If you're lucky to have Frigate you can build on top of it.
+- **Frigate was too demanding for my cheap cameras.** Vigie works from still images and the cameras' own detection, so it runs on the cameras you already have. If you're lucky to have Frigate you can [build on top of it](custom_components/vigie_alarm/docs/frigate.md).
 - **I started accumulating integrations to make it work**: Alarmo, Frigate, LLM Vision, Google Drive Uploader, WhatsApp.
 
 The result is one integration centralizing everything.
@@ -281,6 +281,7 @@ The full documentation is on [www.thomas-robert.fr/ha/vigie](https://www.thomas-
 1. [Configuration](custom_components/vigie_alarm/docs/configuration.md): zones, cameras, presence sensors, sirens, notifications, disk use.
 2. [Modes, visits and rehearsals](custom_components/vigie_alarm/docs/modes.md): the sounds start off, how a cleaner or a guest comes in, and the rehearsal that tests everything. Read it before relying on the alarm.
 3. [External services](custom_components/vigie_alarm/docs/setup.md): the vision model, Google Drive, WhatsApp, Google Assistant.
+4. [Vigie with Frigate](custom_components/vigie_alarm/docs/frigate.md), if you have it or want it: footage in the panel, incident video, detections.
 
 **Using it:**
 - [The panel and the cards](custom_components/vigie_alarm/docs/panel.md): what each page shows, the dashboard cards, entities and services.

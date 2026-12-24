@@ -21,9 +21,9 @@ The rules are core/frigate.py's. Here:
   its events (core/frigate.py's `review_event`), with Frigate's thumbnail copied under `<storage.root>/frigate/`;
   those of the last REVIEW_BACKFILL s at startup. Like a camera's own recording, one this recent belongs to the arm
   session in progress, and goes to the incident's Drive folder while an incident runs.
-- Missing footage: every FOOTAGE_POLL s, the segments each Frigate camera has of the minutes not measured yet (those over
-  for FOOTAGE_SETTLE s) are read, and what is missing goes to the cameras' health (health.py). While Frigate doesn't
-  answer, nothing is written and the minutes wait (at most FOOTAGE_CATCH_UP s of them), `footage_failing` says since when.
+- Missing footage: every FOOTAGE_POLL s, the segments each Frigate camera has since the last measure are read (up to the
+  newest, so less than a minute behind), and what is missing goes to the cameras' health (health.py). While Frigate doesn't
+  answer, nothing is written and that time waits (at most FOOTAGE_CATCH_UP s of them), `footage_failing` says since when.
   Measured from Vigie's start: before it, the pauses aren't known. Its recordings switch says when a camera is paused."""
 
 from __future__ import annotations
@@ -81,7 +81,7 @@ _LOGGER = logging.getLogger(__package__)
 
 FRIGATE = "frigate"  # Frigate's integration's domain
 CLIP_TIMEOUT = 120  # s for one copied clip (5 min of SD footage: ~1-4 s on a LAN)
-FOOTAGE_POLL = 300  # s between two reads of what Frigate recorded (missing footage)
+FOOTAGE_POLL = 20  # s between two reads of what Frigate recorded (missing footage)
 FRIGATE_EVENTS_POLL = 60  # s between two looks at Frigate's review items (frigate.events)
 PRIVACY_CHECK = 300  # s between two looks at whether Frigate records what the shutters allow (frigate.pause_in_privacy)
 PRIVACY_TRIES = 3  # a recordings switch that doesn't answer: tried this many times, PRIVACY_RETRY s apart
@@ -410,15 +410,14 @@ class FrigateHealthMixin(FrigateEventsMixin):
             self._footage_reading = False
 
     async def _footage_read(self, room: str) -> dict[int, list[int]]:
-        """The camera's minutes not measured yet: {minute: [s recorded, s missing]}, or nothing (none yet, no answer)."""
+        """What isn't measured yet of the camera's minutes: {minute: [s recorded, s missing]}, or nothing (no answer)."""
         now = time.time()
-        window = footage_window(self._footage_from[room], now)
-        if window is None:
+        since = max(self._footage_from[room], now - FOOTAGE_CATCH_UP)
+        if since >= now:
             return {}
-        t0, t1 = window
         ref, segs = self.frigate_ref(room), None
         if ref is not None:
-            body = await self.frigate_get(ref, recordings_path(ref.camera, t0 - FOOTAGE_MARGIN, t1 + FOOTAGE_MARGIN))
+            body = await self.frigate_get(ref, recordings_path(ref.camera, since - FOOTAGE_MARGIN, now))
             try:
                 segs = segments(json.loads(body)) if body is not None else None
             except ValueError:
@@ -427,6 +426,10 @@ class FrigateHealthMixin(FrigateEventsMixin):
             self._footage_failing.setdefault(room, now)
             return {}
         self._footage_failing.pop(room, None)
+        window = footage_window(self._footage_from[room], now, segs)
+        if window is None:
+            return {}
+        t0, t1 = window
         self._footage_from[room] = t1
         pauses = self._footage_pauses[room]
         out = footage_minutes(segs, t0, t1, pauses.spans(now))

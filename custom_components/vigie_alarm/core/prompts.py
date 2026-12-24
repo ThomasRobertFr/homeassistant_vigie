@@ -22,7 +22,7 @@ DEFAULT_PERSON_PROMPT = (
 )
 
 DEFAULT_CAMERA_CHECK_PROMPT = (
-    "You check the security camera \"{camera}\" of a house {situation}.{note} {images}\n"
+    "You check the security camera \"{camera}\" of a house {situation}.{note} {household}{images}\n"
     "1. Is a human visible in the latest image? Pets (cats, dogs…) are not humans (report "
     "pet_detected if a pet is visible). Only report a human if you are sure; give your confidence "
     "from 0 to 1.{garden_note}\n"
@@ -164,6 +164,32 @@ ROOM_CHECK_SCHEMA = {
 }
 
 
+def alarm_images(gap: Optional[float], base_hd: bool, before_alarm: bool, strip: int, span: float, latest_hd: bool) -> str:
+    """How an alarm check's images are described: an earlier one to compare with (`gap` s before; None: there is
+    none), then the last `strip` still images tiled into one, over `span` s (0: none), then the latest image."""
+    parts, n = [], 0
+    if gap is not None:
+        n += 1
+        parts.append(f"Image {n}{_res(base_hd)} was taken about {_duration(gap)} earlier"
+                     + (", before the alarm went off: it shows the room as it should be." if before_alarm else "."))
+    recent = []
+    if strip:
+        n += 1
+        recent.append(n)
+        parts.append(f"Image {n} is a grid of {strip} low resolution pictures of the last {max(1, round(span))} seconds, in time order "
+                     "(left to right, then top to bottom): use it to see movement.")
+    n += 1
+    recent.append(n)
+    parts.append(f"Image {n}{_res(latest_hd)} is the latest single picture.")
+    if strip:
+        parts.append(f"Below, \"the latest image\" means images {_ordinals([i - 1 for i in recent])} together: report a human "
+                     "visible in either.")
+    parts.append("Compare them with image 1; a difference in sharpness or resolution is not a change." if gap is not None else
+                 "There is no earlier image to compare with: report burglary_signs only if these images themselves "
+                 "clearly show one (mess, broken objects, forced door).")
+    return " ".join(parts)
+
+
 ALARM_GOING_OFF = "whose alarm is going off"
 GARDEN_WATCH = "whose alarm is armed; someone was just seen in the garden"
 
@@ -175,12 +201,15 @@ def _res(hd: Optional[bool]) -> str:
 def room_check_prompt(room: str, gap: Optional[float], before_alarm: bool = False, garden: bool = False,
                       situation: str = ALARM_GOING_OFF, note: str = "", hd: tuple = (),
                       template: str = DEFAULT_CAMERA_CHECK_PROMPT, garden_note: str = DEFAULT_GARDEN_NOTE,
-                      household: str = "") -> str:
+                      household: str = "", images: Optional[str] = None) -> str:
     """Prompt of one camera's check (alarm going off, or garden watch): the previous image (if any,
     taken `gap` seconds before) then the latest one. `hd`: per image, high resolution or not (each
     image's resolution is then said; when they differ, that it is not a change). `template`:
-    prompts.camera_check; `garden_note` is said for the garden zone's camera."""
-    if gap is None:
+    prompts.camera_check; `garden_note` is said for the garden zone's camera. `images`: the images' description,
+    when they are not these two (alarm_images)."""
+    if images is not None:
+        pass
+    elif gap is None:
         latest = hd[-1] if hd else None
         images = (f"You are given one image, the latest{_res(latest)}. There is no earlier image to compare "
                   "with: report burglary_signs only if this image itself clearly shows one (mess, broken "

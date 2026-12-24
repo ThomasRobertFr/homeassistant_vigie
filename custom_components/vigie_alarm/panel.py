@@ -216,6 +216,7 @@ def ws_state(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
         "captures": {room: vigie.captures_of(room) for room in cfg.cameras},
         "frigate": vigie.frigate_refs(),
         "footage_failing": vigie.footage_failing(),
+        "pings": vigie.camera_pings(),
         "timelines": {room: (vigie.history.get(room, ()), vigie.door_events.get(room, ()), vigie.area_events.get(room, ()))
                       for room in {*cfg.cameras, *cfg.zones}},
     }
@@ -427,6 +428,7 @@ async def ws_setup(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None
         if st and st["state"] != "missing":
             states[e] = {k: v for k, v in st.items() if k != "entity"}
     runtime = {} if vigie is None else {"sounds_on": vigie.sounds_on, "quiet": vigie.quiet.mode,
-                                        "loaded_at": vigie.loaded_at, "wa_chats": vigie.wa_stats.get("chats"),
+                                        "loaded_at": vigie.loaded_at,
+                                        "pings": vigie.camera_pings(), "ping_failing": vigie.ping_failing, "wa_chats": vigie.wa_stats.get("chats"),
                                         "frigate": vigie.frigate_issues(cfg)}
     connection.send_result(msg["id"], {**setup_view(cfg, states, runtime), "saved": saved})

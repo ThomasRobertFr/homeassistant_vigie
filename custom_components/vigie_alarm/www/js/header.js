@@ -25,7 +25,7 @@ function render() {
   const e = S.engine, a = S.alarm || {}, now = Date.now() / 1000;
   const [al, ac, ai] = ALARM[a.state] || [a.state, "", "shield-outline"];
   $("h-alarm").className = "pill ico-only " + ac; $("h-alarm").innerHTML = ic(ai);  // the icon alone, coloured; the words in the tooltip
-  $("h-alarm").dataset.tip = esc(`${al}${a.since ? ` since ${when(a.since)}` : ""}${a.changed_by ? ` · by ${a.changed_by}` : ""}`);
+  $("h-alarm").dataset.tip = esc(`${al}${a.state === "armed_custom_bypass" ? ` (${sessionName({ mode: e.arm_mode })})` : ""}${a.since ? ` since ${when(a.since)}` : ""}${a.changed_by ? ` · by ${a.changed_by}` : ""}`);
   const p = S.person?.state;
   $("h-person").className = "pill ico-only " + (p === "home" ? "ok" : "");
   $("h-person").innerHTML = ic(p === "home" ? "home" : "home-export-outline");
@@ -40,7 +40,7 @@ function render() {
   renderHeaderExtra(e, a, now);
   renderMetrics(e, a);
   renderDrill();
-  if (VIEW === "main") { renderCams(); renderJournal(); } else { renderCamStats(); renderSetup(); }  // hidden cards would still fetch the live images
+  if (VIEW === "main") { renderCams(); renderJournal(); } else { renderMonitor(); renderCamStats(); renderSetup(); }  // hidden cards would still fetch the live images
 }
 
 function renderHeaderExtra(e, a, now) {
@@ -67,7 +67,7 @@ function renderHeaderExtra(e, a, now) {
   }
   const g = e.garden;
   if (g.active) pill("warn", `${ic("tree")} L${g.level}`, `Level ${g.level} · seen ${ago(g.last)}`);
-  const bypass = a.bypassed_sensors ? Object.keys(a.bypassed_sensors) : [];
+  const bypass = a.bypassed_sensors || [];
   if (bypass.length) pill("warn", `${ic("door-open")} ${bypass.length}`, bypass.map(label).join(", "));
   if (e.lost.length) pill("bad", `${ic("cctv-off")} ${e.lost.length}`, e.lost.map(roomName).join(", "));
   const sdown = Object.entries(S.sirens || {}).filter(([, s]) => s.state === "unavailable").map(([k]) => k);

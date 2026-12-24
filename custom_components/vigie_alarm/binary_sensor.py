@@ -47,8 +47,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         EngineSensor(vigie, "vigie_garden_watch", t("entities.garden_watch"), "mdi:tree",
                      BinarySensorDeviceClass.OCCUPANCY, lambda e: e.garden_first is not None),
     ]
-    for room, cam in vigie.cfg.cameras.items():
-        if cam.ping:
+    for room in vigie.cfg.cameras:
+        if room in vigie.engine.watched:
             others.append(EngineSensor(vigie, f"vigie_camera_{room}_unreachable", t("entities.camera_lost", zone=room),
                                        "mdi:cctv-off", BinarySensorDeviceClass.PROBLEM,
                                        lambda e, r=room: r in e.lost))
@@ -190,6 +190,7 @@ class ProblemSensor(VigieEntity, BinarySensorEntity):
     def _read(self) -> None:
         v, e = self._vigie, self._vigie.engine
         issues = [f"camera_lost:{r}" for r in sorted(e.lost)] + [f"siren_lost:{k}" for k in sorted(e.sirens_lost)]
+        issues += [f"contact_lost:{c}" for c in sorted(e.contacts_lost)]
         if e.internet_reported:
             issues.append("internet")
         if v.cfg.whatsapp.enabled and v.wa_stats.get("ok") is False:

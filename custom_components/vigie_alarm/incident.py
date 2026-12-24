@@ -269,6 +269,8 @@ class IncidentMixin(VigieBase):
                 note: str = MODES.get(ev.get("mode", ""), str(ev.get("mode") or ""))
                 if v.get("description"):
                     note += f" (analysis: {str(v['description'])[:120]})"
+                if ev.get("burglary") and v.get("changes"):
+                    note += f" (possible burglary sign: {str(v['changes'])[:120]})"
                 imgs = [*(ev.get("frames") or ())]
                 if ev.get("mode") == "check" and len(imgs) > 1:
                     imgs = imgs[-1:]  # a check's first image is its previous one
@@ -293,10 +295,14 @@ class IncidentMixin(VigieBase):
             elif kind == "alarm" and ev.get("milestone"):
                 out.append(f"{hm} alarm: {ev['milestone']}" + (f" ({ev['reason']})" if ev.get("reason") else ""))
             elif kind == "tamper":
-                where = [ev.get("siren"), ev.get("entity"), ev.get("room"), *(ev.get("sirens") or ev.get("rooms") or ())]
+                where = [ev.get("siren"), ev.get("entity"), ev.get("room"), *(ev.get("contacts") or ev.get("sirens") or ev.get("rooms") or ())]
                 out.append(" ".join([f"{hm} {ev.get('event')}", *dict.fromkeys(str(w) for w in where if w)]))
             elif kind == "garden":
                 out.append(f"{hm} garden watch {ev.get('milestone')}")
+            elif kind == "camera" and ev.get("burglary"):
+                out.append(f"{hm} possible burglary sign on camera {ev.get('room')}: "
+                           + str((ev.get("verdict") or {}).get("changes") or "?")[:120]
+                           + (", a person is there" if ev.get("status") in HUMAN_STATUSES else ""))
             elif (kind == "camera" and ev.get("status") in HUMAN_STATUSES
                   and getattr(self.cfg.cameras.get(ev.get("room") or ""), "summary", False)):
                 out.append(f"{hm} person on camera {ev.get('room')}")

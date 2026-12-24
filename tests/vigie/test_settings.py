@@ -67,7 +67,7 @@ def test_every_setting_has_help_and_a_known_kind():
 def test_the_live_settings_are_the_panel_s_former_ones():
     assert LIVE == {
         "triggered.sustain", "triggered.message_every", "summary.first_after", "summary.every", "summary.max_images",
-        "capture.every", "capture.hd_every", "alarm.entry", "alarm.trigger_time", "arming.leave_after",
+        "capture.every", "capture.hd_every", "alarm.entry", "alarm.entry_no_door", "alarm.entry_night", "alarm.trigger_time", "arming.leave_after",
         "person_check.confirm_threshold", "person_check.escalate_threshold", "person_check.lock", "garden.warn_every",
         "garden.level2_after", "garden.alarm_after", "garden.end_after", "visitors.idle", "visitors.max",
         "tamper.lost_after", "tamper.internet_lost_after", "whatsapp.start_after"}
@@ -398,3 +398,33 @@ def test_apply_live_refuses_a_mix_vigie_would_refuse(monkeypatch):
         raise E.ConfigError("no")
     monkeypatch.setattr("vigie_core.settings._validate", refuse)
     assert E.apply_live(running, saved, {"summary.every"}) is None
+
+
+@pytest.mark.parametrize("before,after,path", [
+    ({"summary": {"every": 120}}, {"summary": {"every": 120, "evry": 90}}, "summary"),  # a typo: refused at the save
+    ({"notify": ["notify.a"]}, {"notify": ["notify.b"]}, "notify"),  # the short form
+    ({"sounds": {"chime": {"siren": {}}}}, {"sounds": {"chime": {"siren": None}}}, "sounds.chime.siren"),
+    ({"zones": {"a": {}, "b": {}}}, {"zones": {"b": {}, "a": {}}}, "zones"),  # the panel's order
+    ({"zones": {"a": {"night": True}}}, {"zones": {"a": {"night": 1}}}, "zones"),
+])
+def test_no_difference_goes_unseen(before, after, path):
+    """An empty answer means "nothing to save": it must never hide a change."""
+    assert any(p == path or p.startswith(path) or path.startswith(p) for p in D.changed_paths(before, after))
+    assert D.changed_paths(before, copy.deepcopy(before)) == set()
+
+
+def test_the_order_of_settings_is_no_change():
+    assert D.changed_paths({"summary": {"every": 1, "first_after": 2}}, {"summary": {"first_after": 2, "every": 1}}) == set()
+
+
+def test_the_stuck_detection_settings_are_dropped():
+    from vigie_core.messages import migrate
+
+    raw = {"person_check": {"lock": 30, "stuck_reset_after": 60},
+           "zones": {"salon": {"sensors": [{"entity": "binary_sensor.a", "check": True, "stuck_reload": True},
+                                           {"entity": "binary_sensor.b"}]}}}
+    out, changed = migrate(raw)
+    assert changed and out == {"person_check": {"lock": 30}, "zones": {"salon": {"sensors": [
+        {"entity": "binary_sensor.a", "check": True}, {"entity": "binary_sensor.b"}]}}}
+    assert migrate(out) == (out, False)
+    assert migrate({"person_check": {"stuck_reset_after": 60}}) == ({}, True)

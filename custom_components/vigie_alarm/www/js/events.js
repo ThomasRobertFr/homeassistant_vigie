@@ -11,6 +11,7 @@ const CAM_STATUS = {
 const WHY_TEXT = {
   // started by a zone sensor (the sensor itself is named before: ev.sensor_name); what was done about it
   sensor_llm: "checked by the LLM",
+  sensor_recheck: "checked by the LLM after the cooldown",
   sensor_trusted: "trusted, no LLM",
   sensor_recorded: "recorded, no LLM",
   sensor_cooldown: "LLM skipped: cooldown",
@@ -50,6 +51,8 @@ function areaMeta(ev) {
     if (e === "siren_lost") return { label: `Siren ${ev.siren} unreachable`, icon: ic("bell-off-outline"), cls: "bad" };
     if (e === "siren_back") return { label: `Siren ${ev.siren} back online`, icon: ic("bell-ring-outline"), cls: "" };
     if (e === "sirens_unreachable_at_arming") return { label: "Siren unreachable at arming", icon: ic("bell-off-outline"), cls: "warn" };
+    if (e === "contacts_lost" || e === "contacts_unreachable_at_arming") return { label: `Contact unreachable: ${(ev.contacts || []).join(", ")}`, icon: ic("alert-outline"), cls: "bad" };
+    if (e === "contacts_back") return { label: `Contact reachable again: ${(ev.contacts || []).join(", ")}`, icon: ic("door-open"), cls: "" };
     if (e === "light_on") return { label: `Light switched on: ${ent}`, icon: ic("lightbulb-on-outline"), cls: "bad" };
     return { label: `Tampering: ${e || ""}`, icon: ic("alert-outline"), cls: "bad" };
   }

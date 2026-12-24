@@ -1,6 +1,7 @@
 """The catalogue of spoken messages and notifications (core/messages.py): their settings, the migration of older
 configurations, and every notification Vigie sends having a kind of the catalogue."""
 
+import re
 import ast
 import copy
 from dataclasses import replace
@@ -327,7 +328,8 @@ def test_its_me_on_a_person_detected_during_the_countdown():
     arm(eng)
     pending(eng, [MAIN])
     n = next(c for c in eng.person_result("living", "trusted", None, 1) if isinstance(c, E.Notify))
-    assert n.data["actions"] == [{"action": E.ACTION_ITS_ME, "title": "It's me / a visitor"}]
+    assert n.data["actions"] == [{"action": E.ACTION_ITS_ME, "title": "It's me / a visitor"},
+                                 {"action": E.ACTION_TRIGGER, "title": "Alarm now"}]
 
 
 # --------------------------------------------------------------------------- the panel's catalogue
@@ -343,3 +345,54 @@ def test_spoken_kinds_name_their_default_speakers():
     for k in M.SPOKEN.values():  # the words (docs) and the panel's value agree
         assert ("night" in k.where) == (k.to in ("night", "entry_night", "all_night")), k.key
         assert ("every zone" in k.where) == (k.to in ("all", "all_night")), k.key
+
+
+def test_no_door_is_pre_generated():
+    assert "about to go off" in cfg_with().fixed_messages()["no_door"]  # said even with the internet cut
+
+
+# ----------------------------------------------------------------------- the levels: one source, the catalogue
+
+ROOT = Path(__file__).resolve().parents[2] / "custom_components" / "vigie_alarm"
+
+
+def _sent():
+    """(kind, its level: a string, None when not said, "?" when computed, where) of every notification in the code whose
+    data is written in the call."""
+    for path in [*ROOT.glob("*.py"), *(ROOT / "core").glob("*.py")]:
+        for call in (n for n in ast.walk(ast.parse(path.read_text())) if isinstance(n, ast.Call)):
+            name = getattr(call.func, "attr", getattr(call.func, "id", ""))
+            if name not in ("Notify", "_notify") or len(call.args) < 4 or not isinstance(call.args[3], ast.Constant):
+                continue
+            data, kind, level = call.args[2], call.args[3].value, None
+            if isinstance(data, ast.Dict):
+                for k, v in zip(data.keys, data.values):
+                    if k is None:  # **data
+                        level = "?"
+                    elif isinstance(k, ast.Constant) and k.value == "level":
+                        level = v.value if isinstance(v, ast.Constant) else "?"
+            elif not isinstance(data, ast.Constant):
+                level = "?"
+            yield kind, level, f"{path.name}:{call.lineno}"
+
+
+def test_notifications_are_sent_at_the_level_the_settings_show():
+    sent = [x for x in _sent() if x[0] in M.NOTIFY]
+    assert len(sent) > 30
+    for kind, level, where in sent:
+        if kind in M.VARYING:
+            assert level is not None, f"{where}: {kind} varies, its level must be said"
+        else:
+            assert level in (None, "?", M.NOTIFY[kind].level), f"{where}: {kind} sent at {level}"
+
+
+def test_a_notification_without_a_level_takes_its_kinds():
+    s, d = E.parse_config(RAW).notifications, ("notify.a",)
+    assert M.apply_notify(s, d, "internet_lost", "t", "m", {"tag": "x"}, {}).data["level"] == "important"
+    assert M.apply_notify(s, d, "disarmed", "t", "m", {"level": "info"}, {}).data["level"] == "info"
+
+
+def test_the_docs_show_the_catalogues_levels():
+    text = (ROOT / "docs" / "configuration.md").read_text().split("\n### Notifications\n")[1]
+    rows = dict(re.findall(r"^\| `(\w+)` \|.*\| (alarm|important|info|low) \|", text, re.M))
+    assert rows == {k: n.level for k, n in M.NOTIFY.items()}

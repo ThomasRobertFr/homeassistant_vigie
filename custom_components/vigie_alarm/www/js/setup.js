@@ -11,9 +11,9 @@ function showTab(tab) {
   document.querySelectorAll("#tabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === tab));
   if (location.hash.slice(1) !== tab) history.replaceState(null, "", "#" + tab);
   if (tab === "overview") loadSetup();
-  if (tab === "monitor") {  // llm_calls.js, vigie_events.js (same script: hoisted)
-    loadCalls(); loadEvents();
-    if (S) renderCamStats();  // health.js: its frame at once, not at the next state refresh (S and HEALTH exist by now)
+  if (tab === "monitor") {  // llm_calls.js, activity.js (same script: hoisted)
+    loadEvents();
+    if (S) { renderMonitor(); renderCamStats(); }  // health.js: its frame at once, not at the next state refresh (S and HEALTH exist by now)
   }
 }
 document.querySelectorAll("#tabs [data-tab]").forEach((b) => b.onclick = () => showTab(b.dataset.tab));
@@ -94,7 +94,8 @@ const ISSUE = {  // core/setup.py's issue codes -> words; {e}: the entity, {z}: 
   unavailable_private: "{e} is unavailable (its camera is in privacy mode)",
   unavailable_since_start: "{e} is unavailable since Home Assistant started: if it only reports detections (some cameras do), it comes back at the first one (set event_only on the sensor to stop the warnings); otherwise check its integration",
   open: "{l} is open: it will be bypassed if you arm now",
-  no_ping: "{z}: the camera has no ping, so its loss can't be noticed (tampering)",
+  no_ping: "{z}: Vigie doesn't know the camera's address, so its loss can't be noticed (tampering): set its host",
+  ping_failing: "Vigie can't send pings: a camera's loss can't be noticed (see Home Assistant's log)",
   no_check: "{z}: no sensor starts the camera's person check: the camera only records",
   zone_silent: "{z}: no siren here (the others still ring)",
   no_main_door: "No main door: every contact sets the alarm off at once, there is never a countdown",
@@ -140,7 +141,7 @@ function renderHouse(h) {
     : ` · WhatsApp ${w.alert} group${w.alert === 1 ? "" : "s"}`;
   const chips = [
     chip("account", "Residents", res, `When the last one leaves for ${secs(h.leave_after)}: armed away. The first one back disarms.`, "arming"),
-    chip("timer-sand", "Delays", `exit ${secs(ex.away ?? 0)} · entry ${secs(h.delays.entry)} · alarm ${secs(h.delays.trigger_time)}`,
+    chip("timer-sand", "Delays", `exit ${secs(ex.away ?? 0)} · entry ${secs(h.delays.entry)}${h.delays.entry_night !== h.delays.entry ? ` (night ${secs(h.delays.entry_night)})` : ""} · alarm ${secs(h.delays.trigger_time)}`,
       `Exit delay: away ${secs(ex.away ?? 0)}, vacation ${secs(ex.vacation ?? 0)}, night ${secs(ex.night ?? 0)}.`, "alarm"),
     chip("weather-night", "Night", h.night.at ? `${esc(h.night.at)} → ${esc(h.night.wake_at || "?")}` : `<span class="muted">by hand</span>`,
       `Night mode arms at this time if someone's home, and disarms in the morning. ${h.night.zone ? `Messages in ${SETUP.zones.find((z) => z.key === h.night.zone)?.name || h.night.zone}` : "No night messages (no night zone): only the phone notifications"}; the night alarm rings ${secs(h.night.sirens_for)}, in the zones with night: full, once.`, "night"),
@@ -173,10 +174,12 @@ function zoneCard(z, mode) {
     cam?.capture ? `<span class="tag">capture</span>` : ""].join("");  // the configuration's flags
   const camRows = !cam ? [] : [
     row(cam, entityName(cam), [], camFx),
-    cam.ping ? row(cam.ping, entityName(cam.ping), ["ping"], "") : "",
+    cam.ping ? row(cam.ping, entityName(cam.ping), ["ping"], "")
+      : cam.pinged ? row({ state: cam.pinged.state === "off" ? "missing" : cam.pinged.state }, esc(cam.pinged.host), ["ping"], "") : "",
+    cam.signal ? row(null, entityName(cam.signal), ["signal"], esc(`${cam.signal.state} dBm`)) : "",
     cam.privacy ? row(cam.privacy, entityName(cam.privacy), ["privacy"], `<span class="pill sm fx">${cam.privacy.state === "on" ? "private now" : "open now"}</span>`) : "",
   ].filter(Boolean);
-  const contactFx = (c) => effectPill(c.effects[mode], c.effects[mode] === "countdown" ? ` ${secs(SETUP.house.delays.entry)}` : "");
+  const contactFx = (c) => effectPill(c.effects[mode], c.effects[mode] === "countdown" ? ` ${secs(mode === "night" ? SETUP.house.delays.entry_night : SETUP.house.delays.entry)}` : "");
   const edit = setupGo(`zones.${z.key}`, "Edit this zone in Settings");
   return `<div class="card zcard" data-zone="${esc(z.key)}">
     <h3>${ic(z.icon) || ic("home")} ${esc(z.name)}<span class="grow"></span>

@@ -2,18 +2,23 @@
 day files and read back in bins for the panel's Camera health card and the camera timelines.
 
 `CamMetrics` holds the minute in progress. The HA layer feeds it (capture.py: each request's outcome and duration,
-each capture slot not taken; listeners.py: the camera pings) and, every minute, takes the finished minutes
-(`take`) and appends them to `<storage.root>/metrics/<YYYY-MM-DD>.jsonl` (local day of the minute), one JSON line
-each: `{"t": minute start (epoch s), "c": {room: bucket}}`. A line is written every minute Vigie runs, even with no
+each capture slot not taken; ping.py: each ping's time, the camera up or down; health.py: its signal) and, every
+minute, takes the finished minutes (`take`) and appends them to `<storage.root>/metrics/<YYYY-MM-DD>.jsonl` (local day of the minute), one JSON line
+each: `{"t": minute start (epoch s), "v": 2, "c": {room: bucket}}`. A line is written every minute Vigie runs, even with no
 camera in it: a minute without a line is a minute Vigie wasn't running ("no data", not a failure).
 What is only known later (Frigate's footage, frigate.py) comes in a second line for the same minute, `{"t": …, "late":
 {room: bucket}}` (`late_lines`): its buckets add to the minute's, and it says nothing about Vigie running.
+
+A line's `v` says which edges its histograms go by: 2, DUR_EDGES; none, DUR_EDGES_1, turned into DUR_EDGES when read
+(each of its edges is one of DUR_EDGES: a count keeps its upper bound).
 
 A bucket (only its non-zero keys):
 - `d`, `h`: direct and HD requests [ok, failed]; `dt`, `ht`: their successful durations, a histogram over
   DUR_EDGES (counts per bucket, trailing zeros dropped);
 - `p`, `s`, `m`: capture slots not taken: private (privacy on, not an error), skipped (backoff, an urgent action,
   an HD frame still running), missed (a slow request ran past them);
+- `g`: Vigie's pings [answered, lost]; `gt`: their times, a histogram over PING_EDGES (ms);
+- `r`: the Wi-Fi signal, {dBm: readings} (one a minute);
 - `x`: minutes the camera's ping said it was down (at any moment of the minute);
 - `e`: failures by class (`error_class`): timeout, empty, hd_busy, else the exception's type;
 - `f`: s of Frigate footage [recorded, missing] (cameras with `frigate`; none where it wasn't measured);
@@ -35,10 +40,15 @@ from bisect import bisect_left
 from datetime import date, datetime, timedelta, tzinfo
 from typing import Any, Iterable, Optional
 
-__all__ = ["CamMetrics", "HealthCache", "DUR_EDGES", "MAX_BINS", "error_class", "merge_bucket", "metrics_file",
+__all__ = ["CamMetrics", "HealthCache", "DUR_EDGES", "DUR_EDGES_1", "PING_EDGES", "LINE_VERSION", "MAX_BINS", "error_class", "merge_bucket", "metrics_file",
            "append_lines", "late_lines", "read_health", "parse_day_file", "METRICS_RE"]
 
-DUR_EDGES = (0.15, 0.25, 0.4, 0.6, 1, 1.5, 2, 2.5, 3, 4, 6, 10)  # s: each histogram bucket's upper edge (last: more)
+# s: each histogram bucket's upper edge (last: more)
+DUR_EDGES = (0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.8, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4, 4.5,
+             5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10, 11, 12, 13, 14, 15, 17.5, 20, 25, 30)
+DUR_EDGES_1 = (0.15, 0.25, 0.4, 0.6, 1, 1.5, 2, 2.5, 3, 4, 6, 10)  # the lines without `v`
+PING_EDGES = (2, 3, 4, 5, 7, 10, 15, 20, 25, 30, 40, 50, 60, 80, 100, 125, 150, 200, 250, 300, 400, 500, 750, 1000, 1500)  # ms
+LINE_VERSION = 2
 MAX_BINS = 1500
 METRICS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.jsonl$")
 _GAP_FILL = 60  # finished minutes written at most at once (HA stalled meanwhile): older ones stay "no data"
@@ -57,8 +67,8 @@ def error_class(err: str) -> str:
     return (err.split(":", 1)[0].strip() or "other")[:40]
 
 
-def _hist_add(hist: list[int], secs: float) -> None:
-    i = bisect_left(DUR_EDGES, secs)
+def _hist_add(hist: list[int], v: float, edges: tuple = DUR_EDGES) -> None:
+    i = bisect_left(edges, v)
     while len(hist) <= i:
         hist.append(0)
     hist[i] += 1
@@ -82,6 +92,26 @@ def merge_bucket(into: Bucket, b: Bucket) -> None:
                 e[c] = e.get(c, 0) + n
         else:
             into[k] = into.get(k, 0) + v
+
+
+def _line(t: int, rooms: dict[str, Bucket]) -> dict:
+    return {"t": t, "v": LINE_VERSION, "c": rooms}
+
+
+_FROM_1 = [*(DUR_EDGES.index(e) for e in DUR_EDGES_1), len(DUR_EDGES) - 1]  # over 10 s: bounded by the timeouts only
+
+
+def _upgrade(b: Bucket) -> Bucket:
+    """A bucket of a line without `v`: its durations over DUR_EDGES."""
+    out = dict(b)
+    for k in ("dt", "ht"):
+        if k in b:
+            hist: list[int] = []
+            for i, n in enumerate(b[k]):
+                if n:
+                    _add_list(hist, [0] * _FROM_1[min(i, len(_FROM_1) - 1)] + [n])
+            out[k] = hist
+    return out
 
 
 class CamMetrics:
@@ -116,6 +146,17 @@ class CamMetrics:
             b, k = self._b(room, now), {"private": "p", "skipped": "s", "missed": "m"}[what]
             b[k] = b.get(k, 0) + n
 
+    def ping_result(self, room: str, ms: Optional[float], now: float) -> None:
+        """One ping: its time, None when it got no answer."""
+        b = self._b(room, now)
+        b.setdefault("g", [0, 0])[0 if ms is not None else 1] += 1
+        if ms is not None:
+            _hist_add(b.setdefault("gt", []), ms, PING_EDGES)
+
+    def signal(self, room: str, dbm: int, now: float) -> None:
+        r = self._b(room, now).setdefault("r", {})
+        r[str(dbm)] = r.get(str(dbm), 0) + 1
+
     def ping(self, room: str, up: bool, now: float) -> None:
         """The camera's ping changed: a minute it is down in at any moment counts as down."""
         self._roll(now)
@@ -129,10 +170,10 @@ class CamMetrics:
         t = int(now // 60 * 60)
         if t <= self.t:
             return
-        self._done.append({"t": self.t, "c": self.cur})
+        self._done.append(_line(self.t, self.cur))
         start = max(self.t + 60, t - _GAP_FILL * 60)
         for m in range(start, t, 60):  # minutes without a call (HA busy): written, with only the pings in them
-            self._done.append({"t": m, "c": {r: {"x": 1} for r in self.down}})
+            self._done.append(_line(m, {r: {"x": 1} for r in self.down}))
         self.t = t
         self.cur = {r: {"x": 1} for r in self.down}
 
@@ -144,7 +185,7 @@ class CamMetrics:
 
     def current(self) -> list[dict]:
         """The minutes not written yet: those finished and not taken, then the one in progress."""
-        return [*self._done, {"t": self.t, "c": self.cur}]
+        return [*self._done, _line(self.t, self.cur)]
 
 
 def late_lines(key: str, minutes: dict[str, dict[int, Any]]) -> list[dict]:
@@ -195,7 +236,8 @@ Record = tuple[float, int, dict[str, Bucket]]  # (start, minutes Vigie ran in it
 
 def _minute_records(lines: Iterable[dict]) -> list[Record]:
     return [(line["t"], 0, line["late"]) if "late" in line
-            else (line["t"], 1, {r: {**b, "n": 1} for r, b in line["c"].items()}) for line in lines]
+            else (line["t"], 1, {r: {**(b if line.get("v") == LINE_VERSION else _upgrade(b)), "n": 1}
+                                 for r, b in line["c"].items()}) for line in lines]
 
 
 def _hourly(lines: Iterable[dict]) -> list[Record]:
@@ -248,7 +290,7 @@ def _days(since: float, until: float, tz: tzinfo) -> list[date]:
 def read_health(root: str, tz: tzinfo, since: float, until: float, step: int, now: float,
                 live: list[dict], cache: Optional[HealthCache] = None) -> dict:
     """Executor: the bins of [since, until) `step` s each (a multiple of 60; at most MAX_BINS of them).
-    `live`: the minutes not written yet (CamMetrics.current). {since, step, edges, run: [minutes Vigie ran per
+    `live`: the minutes not written yet (CamMetrics.current, and late lines). {since, step, edges, ping_edges, run: [minutes Vigie ran per
     bin], rooms: {room: [bucket or None per bin]}, total: {room: bucket}}."""
     if step < 60 or step % 60:
         raise ValueError("step: a multiple of 60 s")
@@ -259,7 +301,7 @@ def read_health(root: str, tz: tzinfo, since: float, until: float, step: int, no
         cache.forget_missing()  # the days purged meanwhile
     hourly = cache is not None and step % 3600 == 0 and since % 3600 == 0
     today = datetime.fromtimestamp(now, tz).date()
-    live_t = {line["t"] for line in live}
+    live_t = {line["t"] for line in live if "late" not in line}
     records: list[Record] = []
     for d in _days(since, until, tz):
         path = os.path.join(root, d.isoformat() + ".jsonl")
@@ -284,4 +326,5 @@ def read_health(root: str, tz: tzinfo, since: float, until: float, step: int, no
                 cell = bins[i] = {}
             merge_bucket(cell, b)
             merge_bucket(total.setdefault(r, {}), b)
-    return {"since": since, "step": step, "edges": list(DUR_EDGES), "run": run, "rooms": rooms, "total": total}
+    return {"since": since, "step": step, "edges": list(DUR_EDGES), "ping_edges": list(PING_EDGES),
+            "run": run, "rooms": rooms, "total": total}

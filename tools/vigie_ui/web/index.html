@@ -83,7 +83,7 @@
   for (const m of list) pick.add(new Option(m.label, m.name));
   const chosen = list.find((m) => m.name === (q.get("moment") || "")) || list[0];
   pick.value = chosen.name;
-  const url = (view, m) => "?" + new URLSearchParams([...(view ? [["view", view]] : []), ...(m ? [["moment", m]] : []), ...(q.has("embed") ? [["embed", "1"]] : [])]);
+  const url = (view, m) => "?" + new URLSearchParams([...(view ? [["view", view]] : []), ...(m ? [["moment", m]] : []), ...(q.has("embed") ? [["embed", "1"]] : []), ...(q.has("cameras") ? [["cameras", q.get("cameras")]] : [])]);
   document.getElementById("nav-panel").href = url("", pick.value);
   document.getElementById("nav-tools").href = url("tools", pick.value);
   pick.onchange = () => { location.href = url(tools ? "tools" : "", pick.value); };

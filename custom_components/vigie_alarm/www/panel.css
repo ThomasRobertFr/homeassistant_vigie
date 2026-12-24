@@ -19,6 +19,8 @@
     --off: color-mix(in srgb, var(--text) 30%, var(--panel));  /* HA's disabled colour inside HA (applyTheme) */
     --ping: #ff6f22;  /* a camera's ping down: HA's deep orange (applyTheme) */
     --tint: color-mix(in srgb, var(--accent) 16%, var(--panel));
+    /* camera health, fine to worst: darker as it gets worse (told apart without the hue) */
+    --h0: color-mix(in srgb, var(--ok) 72%, var(--panel)); --h1: #c9b83a; --h2: #ee9a2e; --h3: #dc4a3c; --h4: #7d1219;
   }
   * { box-sizing: border-box; }
   .mdi { width: 1.2em; height: 1.2em; fill: currentColor; vertical-align: -.25em; flex: none; display: inline-block; }
@@ -177,34 +179,100 @@
   main { padding: 6px 16px 48px; max-width: 1400px; margin: 0 auto; }
   h2 { font-size: 17px; font-weight: 600; margin: 22px 4px 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
-  /* Monitoring: 2 x 3, Engine and Camera health, Cloud today and Storage, Events and LLM calls; the two cards of a row
-     stretch to the same height; the lists scroll inside their card. One column on narrow screens. */
-  .mon-grid { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch;
-    grid-template-areas: "eng health" "cloud storage" "events calls"; }
-  #c-engine { grid-area: eng; } #c-health { grid-area: health; } #c-cloud { grid-area: cloud; } #c-storage { grid-area: storage; }
-  #c-events { grid-area: events; } #c-calls { grid-area: calls; }
-  .mon-grid .mon-reload { margin-left: auto; }
-  .mon-grid .mon-list { max-height: 560px; overflow-y: auto; }
-  @media (max-width: 800px) { .mon-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "health" "eng" "cloud" "storage" "events" "calls"; } }
-  /* Camera health (health.js): a strip per camera (runs of the same state merged), a cursor shared by every strip,
+  /* Monitoring (monitor.js), one column: the verdict and its facts, the cameras, the activity, the storage */
+  .mon { display: grid; gap: 12px; margin-top: 14px; grid-template-columns: minmax(0, 1fr); }
+  .mon-title { display: flex; align-items: center; gap: 10px; font-size: 19px; } .mon-title b { font-weight: 600; }
+  .mon-title .mdi { width: 28px; height: 28px; }
+  .mon-title.ok .mdi { color: var(--ok); } .mon-title.warn .mdi { color: var(--warn); } .mon-title.bad .mdi { color: var(--bad); }
+  .mon-list-now { list-style: none; margin: 4px 0 0 38px; padding: 0; } .mon-list-now li { padding: 1px 0; }
+  .mon-list-now .bad { color: var(--bad); }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 14px; }
+  .fact { background: var(--soft); border-radius: var(--r-inner); padding: 8px 14px; text-align: left; display: block; }
+  .fact b { display: block; font-size: 15px; font-weight: 600; } .fact b.bad { color: var(--bad); } .fact b.warn { color: var(--warn); }
+  .fact[aria-expanded="true"] { background: var(--tint); }
+  .fact-panel { margin-top: 12px; padding: 12px 14px; background: var(--soft); border-radius: var(--r-inner); }
+  .mon-scroll { max-height: 520px; overflow-y: auto; }
+  .bad-text { color: var(--bad); }
+  .act-day { padding: 10px 0 2px; font-weight: 600; }
+  .calls .act > summary { display: grid; grid-template-columns: 40px 22px minmax(0, 1fr); gap: 8px; align-items: baseline; list-style: none; font-size: 14px; }
+  .act > summary::-webkit-details-marker { display: none; }
+  .act-t { color: var(--muted); font-variant-numeric: tabular-nums; } .act-ic { color: var(--muted); }
+  .act-ic.ok { color: var(--ok); } .act-ic.info { color: var(--accent); } .act-ic.warn { color: var(--warn); } .act-ic.bad { color: var(--bad); }
+  .act > :not(summary), .calls .act > .imgs { margin-left: 78px; } .act-note { color: var(--muted); padding: 2px 0; }
+  .st-bar { display: flex; gap: 2px; height: 12px; border-radius: 6px; overflow: hidden; margin: 8px 0; } .st-bar i { min-width: 2px; }
+  .st-key { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 6px; }
+  .st-key i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+  .st-table { border-collapse: collapse; margin: 6px 0; } .st-table td { border: 0; padding: 2px 16px 2px 0; }
+  /* one camera's details stay in sight however many cameras there are: beside the strips where the window is large
+     enough, else docked at its bottom while the card shows. Every camera's table (.all): under the strips. */
+  .h-main:not(.all) .h-block { min-height: 0; padding: 8px 12px; }
+  .h-main:not(.all) .h-big { height: 40px; margin-top: 4px; }
+  @media (max-width: 999px), (max-height: 719px) {
+    .h-main:not(.all) .h-det { position: sticky; bottom: 0; z-index: 4; margin: 10px -16px 0; padding: 8px 16px 10px; background: var(--panel); box-shadow: 0 -10px 24px rgba(0, 0, 0, .22); }
+    .h-main:not(.all) .h-facts { display: flex; flex-wrap: wrap; gap: 2px 26px; min-height: 0; margin-top: 8px; }
+    .h-main:not(.all) .h-facts > div { display: flex; gap: 8px; }
+  }
+  @media (max-width: 700px) {  /* a phone: three narrow columns, without the charts */
+    .h-main:not(.all) .h-blocks { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; } .h-main:not(.all) .h-block { padding: 6px 8px; font-size: 12px; }
+    .h-main:not(.all) .h-usual { font-size: 13px; line-height: 20px; } .h-main:not(.all) .h-block .small { font-size: 11px; line-height: 15px; }
+    .h-main:not(.all) .h-big, .h-main:not(.all) .h-ends { display: none; } .h-main:not(.all) .h-dhead { height: auto; flex-wrap: wrap; }
+  }
+  @media (min-width: 1000px) and (min-height: 720px) {
+    .h-main:not(.all) { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 20px; align-items: start; }
+    .h-main:not(.all) .h-det { position: sticky; top: calc(var(--hdr-h, 64px) + 10px); margin: 0; padding: 0 0 0 18px; border-top: 0; border-left: 1px solid var(--line); }
+    .h-main:not(.all) .h-blocks { grid-template-columns: minmax(0, 1fr); gap: 8px; } .h-main:not(.all) .h-dhead { height: auto; flex-wrap: wrap; white-space: normal; }
+    .h-main:not(.all) .h-facts > div { grid-template-columns: 90px minmax(0, 1fr); }
+    .h-main:not(.all) .h-row { grid-template-columns: minmax(0, 1fr) 150px; } .h-main:not(.all) .h-axisrow { margin-right: 162px; }
+  }
+  .h-big u { display: block; font-size: 9px; line-height: 11px; margin-top: -12px; text-align: center; text-decoration: none; font-style: normal; color: var(--muted); }
+  /* the events for automations (activity.js) */
+  .ev-code { font: 12px/18px ui-monospace, Menlo, monospace; background: var(--soft); border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
+  .ev-tab code { font: 12px ui-monospace, Menlo, monospace; }
+  .calls .act > summary.with-code { grid-template-columns: 40px 22px minmax(0, 1fr) auto; }
+  .ev-one { background: var(--soft); border-radius: var(--r-inner); padding: 10px 14px; margin: 6px 0; }
+  .ev-head { display: flex; align-items: center; gap: 10px; } .ev-head button { margin-left: auto; padding: 3px 12px; }
+  #act-filters { flex-wrap: wrap; }
+  .ev-tab { width: auto; border-collapse: collapse; margin: 6px 0; font-size: 13px; } .ev-tab td { border: 0; padding: 1px 16px 1px 0; vertical-align: top; } .ev-tab td:first-child { color: var(--muted); white-space: nowrap; }
+  .calls .ev-one pre { background: var(--panel); margin: 6px 0; }
+  .dev-types:empty { display: none; }
+  .dev-types { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; } .dev-types button { padding: 2px 10px; font: 12px/20px ui-monospace, Menlo, monospace; } .dev-types button[aria-pressed="true"] { background: var(--tint); color: var(--accent); }
+  .cat > summary { display: grid !important; grid-template-columns: 22px 150px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; list-style: none; } .cat > summary::-webkit-details-marker { display: none; }
+  .cat > :not(summary) { margin-left: 32px; } .cat.never { opacity: .65; }
+  @media (max-width: 800px) { .cat > summary { grid-template-columns: 62px minmax(0, 1fr); } .calls .act > summary.with-code { grid-template-columns: 40px 22px minmax(0, 1fr); } .with-code > .ev-code { grid-column: 3; justify-self: start; } }
+  /* Camera health (health.js): a strip per camera (a lane per measure, runs of the same colour merged), a cursor shared by every strip,
      the moment under it (or pinned) in the panel below, the period's worst moments. Colours: the theme's (HA's success,
      warning, error and disabled colours). */
   .h-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 2px; }
   .h-head h3 { margin: 0; }
   .h-head .hint { margin-left: auto; }
-  .h-row { margin: 10px 0 0; }
-  /* the camera's name on its strip's start (the pointer passes through it) */
-  .h-label { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); color: var(--text);
-    font-size: 11.5px; font-weight: 600; line-height: 16px; white-space: nowrap; pointer-events: none; }
-  /* a strip: its bars (segments, clipped to rounded ends), the ping-down band on top, the hovered and pinned bar's
-     boxes around it (not clipped: they glow), and under it a ruler with a tick between every two bars (--n bars) */
-  .h-strip { position: relative; height: 24px; cursor: crosshair; }
-  .h-bars { position: absolute; inset: 0; display: flex; border-radius: 4px; overflow: hidden; background: var(--soft2); }
-  .h-bars > .h-seg { height: 100%; }
-  .h-down { position: absolute; top: 0; height: 5px; background: var(--ping); pointer-events: none; }
-  /* Frigate's footage missing: along the bottom, its height set by the share missing; its edge shows on an amber bar */
-  .h-nofoot { position: absolute; bottom: 0; background: var(--warn); box-shadow: 0 -1px 0 var(--panel); pointer-events: none; }
-  .h-sw-foot { background: linear-gradient(to top, var(--warn) 45%, var(--soft2) 45%); }
+  .h-row { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 12px; align-items: center; margin: 4px -8px 0; padding: 5px 8px 3px; border-radius: 12px; }
+  .h-row.on { background: var(--soft); }
+  .h-verdict { background: none; border-radius: 8px; padding: 2px 6px; text-align: left; line-height: 18px; display: block; }
+  .h-verdict b { display: block; font-weight: 600; } .h-verdict .small { display: block; }
+  .h-axisrow { margin-right: 202px; }
+  @media (max-width: 800px) { .h-row { grid-template-columns: minmax(0, 1fr); gap: 2px; } .h-axisrow { margin-right: 0; } .h-verdict b { display: inline; margin-right: 6px; } .h-verdict .small { display: inline; } }
+  /* one camera's details: three times side by side, each with its distribution, then a line per other fact */
+  .h-name { font-size: 16px; } .h-right { margin-left: auto; display: flex; gap: 6px; }
+  .h-blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-top: 6px; }
+  .h-block { background: var(--soft); border-radius: var(--r-inner); padding: 10px 14px; min-height: 168px; }
+  .h-bt { font-weight: 600; } .h-usual { font-size: 17px; line-height: 26px; } .h-usual b { font-weight: 600; }
+  .h-big { display: flex; align-items: flex-end; gap: 2px; height: 54px; margin-top: 8px; }
+  .h-big i { flex: 1 1 0; max-width: 22px; background: var(--accent); border-radius: 2px 2px 0 0; }
+  .h-ends { display: flex; justify-content: space-between; font-size: 11px; border-top: 1px solid var(--line); margin-bottom: 4px; }
+  .h-facts { display: grid; gap: 3px; margin-top: 12px; min-height: 84px; align-content: start; }
+  .h-facts > div { display: grid; grid-template-columns: 130px minmax(0, 1fr); }
+  /* a strip: a thin lane per measure (ping, images, footage, signal), each bar coloured by how bad it was (--h0 fine …
+     --h4 worst), the camera's name, the lanes' names and the period's figures over them (the pointer passes through) */
+  .h-strip { position: relative; cursor: crosshair; }
+  .h-lanes { border-radius: 4px; overflow: hidden; display: grid; gap: 1px; }
+  .h-lane { position: relative; display: flex; height: 11px; background: var(--soft2); }
+  .h-lane > i { height: 100%; }
+  .h-label, .h-lane > span { position: absolute; color: var(--text); white-space: nowrap; pointer-events: none;
+    text-shadow: 0 0 2px var(--panel), 0 0 2px var(--panel), 0 0 3px var(--panel); }
+  .h-label { left: 8px; top: 50%; transform: translateY(-50%); font-size: 12px; font-weight: 600; line-height: 16px;
+    max-width: 92px; overflow: hidden; text-overflow: ellipsis; }
+  .h-lane > span { top: 0; font-size: 9px; line-height: 11px; }
+  .h-lane > .l { left: 104px; } .h-lane > .v { right: 6px; font-variant-numeric: tabular-nums; }
   .h-ruler { height: 4px; margin-top: 2px;
     background: repeating-linear-gradient(to right, color-mix(in srgb, var(--text) 35%, transparent) 0 1px, transparent 1px calc(100% / var(--n))); }
   .h-cur, .h-pin { position: absolute; top: -2px; bottom: -2px; border-radius: 3px; pointer-events: none; }
@@ -212,7 +280,6 @@
   .h-cur { box-shadow: 0 0 0 2px var(--accent), 0 0 10px 3px color-mix(in srgb, var(--accent) 60%, transparent);
     background: color-mix(in srgb, var(--panel) 15%, transparent); }
   .h-axis { position: relative; height: 15px; margin-top: 3px; }
-  .h-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
   .h-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
   .h-ok { background: var(--ok); } .h-warn { background: var(--warn); } .h-off { background: var(--off); }
   /* failed requests: the error colour lightened, as is, darkened, by their share; the same hue in either theme */
@@ -222,24 +289,24 @@
   .h-ping { background: var(--ping); }
   .h-nd { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 30%, transparent) 0 2px, transparent 2px 7px); }
   .h-idle { background: var(--soft2); }
-  /* the details: one row per camera always there, each two lines high, the header one line high with its buttons
-     kept in place (hidden, not removed): its height never changes as the pointer moves */
+  /* the details: per camera, always the same one-line rows (one per measure), the header one line high with its
+     buttons kept in place (hidden, not removed): its height never changes as the pointer moves */
   .h-det, .h-worst { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
-  .h-det table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  .h-det td { padding: 3px 4px; vertical-align: top; color: var(--muted); line-height: 20px; }
-  .h-det td > div { height: 40px; overflow: hidden; }  /* two lines, filled or not */
-  @media (max-width: 800px) {  /* narrow: every line shown (a touch doesn't hover: no height to keep) */
-    .h-det td > div { height: auto; min-height: 40px; }
-    .h-det td .nw { white-space: normal; }
-    .h-det td .pill.sm { padding: 1px 4px; }
-  }
-  .h-det td:first-child { color: var(--text); }
+  .h-det table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
+  .h-det th { padding: 0 4px 2px; text-align: left; font-weight: 400; color: var(--muted); }
+  .h-det td { padding: 0 4px; border: 0; height: 18px; line-height: 18px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+  .h-det td > div { overflow: hidden; text-overflow: ellipsis; }
+  .h-det tbody tr:first-child td { padding-top: 5px; height: 23px; border-top: 1px solid var(--line); }
+  .h-det td.nm { color: var(--text); vertical-align: top; white-space: normal; }
+  /* a distribution: a bar per bucket, from the first to the last used (square root of the counts: the tail shows) */
+  .h-dist { display: flex; align-items: flex-end; justify-content: flex-end; height: 15px; gap: 1px; }
+  .h-dist i { flex: 0 1 4px; background: var(--accent); min-height: 1px; }
+  @media (max-width: 800px) { .h-det { overflow-x: auto; } .h-det table { min-width: 480px; } }
   .h-det .bad { color: var(--bad); }
-  .h-det .nw { white-space: nowrap; }
   .h-det .pill.sm { display: inline-block; height: 18px; box-sizing: border-box; font-size: 11px; line-height: 16px;
     padding: 1px 8px; vertical-align: middle; }  /* fits its 20 px line, whatever the font */
   .h-dhead { display: flex; align-items: center; gap: 8px; height: 28px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; }
-  .h-dhead .h-btns { margin-left: auto; display: flex; gap: 6px; }
+  .h-dhead .h-btns { display: flex; gap: 6px; }
   .h-dhead .h-btns[hidden] { display: flex; visibility: hidden; }
   .h-dhead button { padding: 2px 10px; }
   .h-wm { display: flex; gap: 8px; align-items: baseline; padding: 5px 6px; border-radius: 6px; cursor: pointer; }

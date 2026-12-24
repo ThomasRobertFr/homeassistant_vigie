@@ -24,7 +24,7 @@ from .config import ConfigError
 from .schema import SCHEMA, Node, entry_of, node_at
 
 __all__ = ["SECRET", "OFF", "secret", "secret_key", "load", "resolve", "dump", "render", "get", "with_changes",
-           "changed_paths", "secret_keys", "form_value", "from_form"]
+           "changed_paths", "same", "secret_keys", "form_value", "from_form"]
 
 SECRET = "!secret"
 
@@ -183,9 +183,20 @@ def with_changes(doc: dict, changes: dict[str, Any]) -> dict:
     return out
 
 
+def same(a: Any, b: Any) -> bool:
+    """The same document (or part of one), whatever the order of its keys. Stricter than ==: true isn't 1."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(same(v, b[k]) for k, v in a.items())
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(map(same, a, b))
+    return type(a) is type(b) and a == b
+
+
 def changed_paths(old: Any, new: Any) -> set[str]:
     """The settings whose value differs: leaf paths of the layout, an optional or nullable section's path when
-    it is turned on or off, and a top-level key unknown to the layout."""
+    it is turned on or off, and a top-level key unknown to the layout. A difference the layout has no path for (a
+    section in its short form, a key it doesn't know) is its section's path: empty only when nothing changed.
+    The order counts for a collection by key (the zones: the panel's order)."""
     out: set[str] = set()
 
     def walk(nodes: tuple) -> None:
@@ -194,14 +205,17 @@ def changed_paths(old: Any, new: Any) -> set[str]:
             if n.kind == "section":
                 if (n.optional and (a is _MISSING) != (b is _MISSING)) or (n.nullable and (a is None) != (b is None)):
                     out.add(n.path)
+                before = len(out)
                 walk(n.children)
-            elif a != b:
+                if len(out) == before and n.path not in out and not same(a, b):
+                    out.add(n.path)
+            elif not same(a, b) or (n.widget == "keyed" and isinstance(a, dict) and list(a) != list(b)):
                 out.add(n.path)
 
     walk(SCHEMA)
     known = {n.key for n in SCHEMA}
     for key in set(old or {}) | set(new or {}):
-        if key not in known and (old or {}).get(key, _MISSING) != (new or {}).get(key, _MISSING):
+        if key not in known and not same((old or {}).get(key, _MISSING), (new or {}).get(key, _MISSING)):
             out.add(str(key))
     return out
 

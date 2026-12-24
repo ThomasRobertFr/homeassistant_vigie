@@ -160,6 +160,18 @@ const bubbleButton = (name, icon, color, onClick, opts = {}) => {
   return el;
 };
 
+// The digits typed on a keypad and left there: gone CODE_IDLE ms after the last key, and once disarmed. Else a stray
+// digit would spoil the next code (in a countdown), and a code typed without OK would disarm for whoever comes next.
+const CODE_IDLE = 15000;
+function clearCode(card) {
+  if (!card._code) return;
+  card._code = "";
+  card._updateDots();
+}
+function expireCode(card) {
+  if (card._code && Date.now() - card._typedAt >= CODE_IDLE) clearCode(card);
+}
+
 // The keypad, built from Bubble Card pieces when it is installed (otherwise VigiePlainKeypad): the header is a vigie-alarm-row-card (a
 // bubble-card: the state, its tint, the delays' fill, the detail line), the mode and action buttons are
 // Bubble buttons; the countdown and the keys, which Bubble has no card for, take its look (the theme's
@@ -211,6 +223,7 @@ class VigieKeypadCard extends HTMLElement {
     }
     const { s, a } = this._state();
     if (s !== "arming") this._cancelling = false;
+    if (s === "disarmed") clearCode(this);
     // The layout (which pieces show) changes with the state; the rest updates in place.
     const layout = JSON.stringify([s, a.arm_mode, this._cancelling, lang(hass) === TEXT.fr, useBubble(this._config)]);
     if (layout !== this._layout) {
@@ -223,11 +236,15 @@ class VigieKeypadCard extends HTMLElement {
   }
 
   connectedCallback() {
-    this._tick = setInterval(() => this._updateClock(), 500);
+    this._tick = setInterval(() => {
+      expireCode(this);
+      this._updateClock();
+    }, 500);
   }
 
   disconnectedCallback() {
     clearInterval(this._tick);
+    this._code = "";
   }
 
   getCardSize() {
@@ -351,6 +368,8 @@ class VigieKeypadCard extends HTMLElement {
 
   _key(k) {
     fire(this, "haptic", "light");
+    expireCode(this);  // the tick may have slept (a tablet's screen off)
+    this._typedAt = Date.now();
     if (k === "back") this._code = this._code.slice(0, -1);
     else if (k === "ok") return this._disarm();
     else if (this._code.length < 8) this._code += k;
@@ -451,6 +470,7 @@ class VigiePlainKeypad extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     const st = hass.states[this._config.entity];
+    if (st?.state === "disarmed") clearCode(this);
     const silent = hass.states[SILENT];
     const open = hass.states[CONTACTS]?.attributes?.labels || [];
     const sig = JSON.stringify([st?.state, st?.attributes, silent?.state, open, this._error, this._busy, lang(hass) === TEXT.fr]);
@@ -461,11 +481,15 @@ class VigiePlainKeypad extends HTMLElement {
   }
 
   connectedCallback() {
-    this._tick = setInterval(() => this._updateClock(), 500);
+    this._tick = setInterval(() => {
+      expireCode(this);
+      this._updateClock();
+    }, 500);
   }
 
   disconnectedCallback() {
     clearInterval(this._tick);
+    this._code = "";
   }
 
   getCardSize() {
@@ -613,6 +637,8 @@ class VigiePlainKeypad extends HTMLElement {
 
   _key(k) {
     fire(this, "haptic", "light");
+    expireCode(this);  // the tick may have slept (a tablet's screen off)
+    this._typedAt = Date.now();
     if (k === "back") this._code = this._code.slice(0, -1);
     else if (k === "ok") return this._disarm();
     else if (this._code.length < 8) this._code += k;

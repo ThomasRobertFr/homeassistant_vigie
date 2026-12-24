@@ -10,7 +10,7 @@ uv run --no-project --python 3.14 --with pytest --with pyyaml pytest -p no:cache
 echo "== ruff"
 uv run --no-project --python 3.14 --with ruff ruff check custom_components/vigie_alarm --select F,E9
 echo "== pyright"
-uv run --no-project --python 3.14 --with homeassistant --with pyright pyright
+uv run --no-project --python 3.14 --with homeassistant --with icmplib --with pyright pyright
 echo "== panel scripts (syntax)"
 if command -v node >/dev/null; then
   for f in custom_components/vigie_alarm/www/js/*.js custom_components/vigie_alarm/cards/*.js; do node --check "$f"; done

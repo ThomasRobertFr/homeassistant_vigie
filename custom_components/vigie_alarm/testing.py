@@ -10,6 +10,7 @@ from homeassistant.exceptions import ServiceValidationError
 
 from .util import media_url
 from .base import VigieBase
+from .core import ARMED_NIGHT
 from .core.samples import WITH_PICTURE, notification_sample
 from .core.service_options import ROOM_SCENARIOS, SIREN_SCENARIOS
 
@@ -78,7 +79,7 @@ class TestingMixin(VigieBase):
         with buttons nothing reacts to."""
         room = next(iter(self.cfg.cameras), None) or next(iter(self.cfg.zones), None)  # as the real ones: a zone key
         label = next(iter(self.cfg.main_doors.values()), self.cfg.t("journal.door_fallback"))
-        countdown = self.engine._countdown_notify([label], self.cfg.alarm.entry, night=True)
+        countdown = self.engine._countdown_notify([label], self.cfg.alarm.entry_for(ARMED_NIGHT), night=True)
         n = notification_sample(kind, countdown, room, label, lang=self.cfg.language)
         data = dict(n.data)
         if kind in WITH_PICTURE and (pic := self._latest_picture()):
@@ -100,13 +101,13 @@ class TestingMixin(VigieBase):
             if kind == "chime" and key in self.cfg.sirens:
                 await self._log(f"🧪 test chime {key}")
                 async with self._siren_lock:
-                    await self._siren_sound(key, "chime")
+                    await self._each("chime", {key: self._siren_sound(key, "chime")})
                 await asyncio.sleep(3)
             elif kind == "alarm" and key in self.cfg.zones and self.cfg.zones[key].sound_speakers:
                 await self._log(f"🧪 test alarm sound {key}: 10 s of {self.sound_url()}")
                 async with self._siren_lock:
-                    for ent in self.cfg.zones[key].sound_speakers:  # stopped by their own timers, as the garden escalation's
-                        await self._sound_on(ent, 10)
+                    await self._each("alarm sound", {ent: self._sound_on(ent, 10)  # stopped by their own timers, as the garden's
+                                                     for ent in self.cfg.zones[key].sound_speakers})
                 await asyncio.sleep(12)
             elif kind == "say" and self.cfg.speakers_of(key):
                 await self._log(f"🧪 test message {key}")

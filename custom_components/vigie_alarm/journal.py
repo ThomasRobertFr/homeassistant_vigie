@@ -76,10 +76,15 @@ class JournalMixin(VigieBase):
             ev["rooms"] = [r for r in rooms if r]
         self.sessions.record_event(ev)
         self._save()
-        await self.hass.services.async_call("logbook", "log", {"name": LOGBOOK_NAME, "message": message})
+        try:  # callers log before they act: this never raises (no logbook, one not loaded yet)
+            await self.hass.services.async_call("logbook", "log", {"name": LOGBOOK_NAME, "message": message})
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("vigie_alarm: not in the logbook: %s", err)
 
     async def load_journal(self) -> None:
         data = await self._store.async_load() or {}
+        saved_at = data.get("saved_at")
+        self._last_alive = float(saved_at) if isinstance(saved_at, (int, float)) else None
         confirm = self.cfg.person_check.confirm
         self.sessions.load(data, confirm)
         if isinstance(data.get("llm_calls"), list):
@@ -241,6 +246,7 @@ class JournalMixin(VigieBase):
             "incident": None if self.drill is not None else self.engine.incident_state(),  # a drill isn't resumed
             "drill": self.drill_state(),
             "alarm": self._alarm_to_save(),
+            "saved_at": time.time(),  # a daily time passed since, while stopped, is caught up (core.missed)
         }
 
     def _alarm_to_save(self) -> dict:
@@ -316,6 +322,35 @@ class JournalMixin(VigieBase):
         self._save(1)
         self._schedule_silent_end()
         self._visitors_mode_changed(by_wifi)
+        try:  # the engine already changed: whatever happens to the words, its commands (the sirens off) run below
+            await self._quiet_told(on, visitor, was, was_visitor, exit_delay, started, now, source)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("vigie_alarm: %s not announced", mode)
+        if visitor and not was_visitor:
+            self._emit("visit_started", {"source": source or None, "until": until,
+                                         "stopped_alarm": alarm_before in (PENDING, TRIGGERED)})
+        elif was_visitor and not visitor:
+            self._emit("visit_ended", {"reason": source or None, "exit_delay": exit_delay,
+                                       "minutes": round((now - started) / 60) if started else None})
+        if on and not was and self.engine.sirens_on:  # silenced during the alarm: the sirens stop now
+            cmds.append(SirensOff())
+        if not on:
+            # What silent alarm held back while the engine says it should run (an alarm going on):
+            # now, rather than at the next siren refresh. The mute switch still applies.
+            e = self.engine
+            if e.sirens_on:
+                cmds.append(SirensOn(FULL_NIGHT if e.incident_night else FULL_AWAY))
+            if e.leds:
+                cmds.append(CameraLeds(True))
+        self.refresh()
+        if cmds:
+            await self.handle(cmds)
+        return True
+
+    async def _quiet_told(self, on: bool, visitor: bool, was: bool, was_visitor: bool, exit_delay: bool,
+                          started: Optional[float], now: float, source: str) -> None:
+        """A change of `set_quiet` in the journal, on the owner's phone and, for a visit, in the house."""
+        asked, until, ceiling = self.quiet.asked, self.quiet.until, self.quiet.ceiling
         name = "visit" if visitor else "silent alarm"
         t = self.cfg.t
         if on and was and visitor == was_visitor:
@@ -360,26 +395,6 @@ class JournalMixin(VigieBase):
             self._spawn(self._say_to_visitor(self.cfg.say("visit_start", entry, who=source or "")), "visit message")
         elif was_visitor and not visitor and self.engine.state in (ARMING, *ARMED_STATES):
             self._spawn(self._say_to_visitor(self.cfg.say("visit_over", entry)), "visit message")
-        if visitor and not was_visitor:
-            self._emit("visit_started", {"source": source or None, "until": until,
-                                         "stopped_alarm": alarm_before in (PENDING, TRIGGERED)})
-        elif was_visitor and not visitor:
-            self._emit("visit_ended", {"reason": source or None, "exit_delay": exit_delay,
-                                       "minutes": round((now - started) / 60) if started else None})
-        if on and not was and self.engine.sirens_on:  # silenced during the alarm: the sirens stop now
-            cmds.append(SirensOff())
-        if not on:
-            # What silent alarm held back while the engine says it should run (an alarm going on):
-            # now, rather than at the next siren refresh. The mute switch still applies.
-            e = self.engine
-            if e.sirens_on:
-                cmds.append(SirensOn(FULL_NIGHT if e.incident_night else FULL_AWAY))
-            if e.leds:
-                cmds.append(CameraLeds(True))
-        self.refresh()
-        if cmds:
-            await self.handle(cmds)
-        return True
 
     def _visit_end_text(self, asked: Optional[float], until: Optional[float]) -> str:
         """The owner's 'until …' for a visit: no end, as long as someone moves, or a time at the earliest."""

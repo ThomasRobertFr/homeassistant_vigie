@@ -88,16 +88,18 @@ zones:
     camera:
       image: camera.living_room_snapshot        # a fast still image: any camera.* entity
       hd: camera.living_room_hd                 # optional: one HD frame from the stream
-      ping: binary_sensor.ping_living_room_cam  # optional: notices the camera going offline
+      signal: sensor.living_room_cam_rssi       # optional: its Wi-Fi signal (dBm), shown in its health
 ```
 
 - Only `image` is required. Without `hd`, the checks and the evidence use the still images.
+- **Its address:** Vigie pings each camera every 5 s, to notice it going offline ([Tampering](how-it-works.md#tampering)) and to measure its network. It takes the address from the camera's own integration. Set `host: 192.168.1.40` when there is none to take: a camera behind a video recorder, or an integration without an address. Vigie's settings page notes the cameras it can't ping.
+- **Another liveness sensor:** `ping: binary_sensor.…` decides whether the camera is reachable, instead of Vigie's ping (which still measures the times).
 - **Slow or fast camera:** the timeouts suit Tapo cameras (a still image in about 0.2 s, an HD frame in about 2.5 s). Change them with `timeouts: {direct, hd, hd_hold}`, in seconds.
 - **A camera captured more or less often than the others:** `every` and `hd_every` (seconds) replace the global `capture.every` and `capture.hd_every` for that camera. `every` is at most 30 s, and `hd_every` at least `every`: when you raise `every` above the global `capture.hd_every`, set `hd_every` too. They apply at the next restart.
 - **Still images that don't come from the camera itself** (e.g. a video recorder's latest frame, while `hd` still reads the camera): `separate_queues: true`. By default a camera serves one request at a time, so a still image waits behind a slow HD frame and the capture skips its slots meanwhile. With separate queues, still images and HD frames each have their own queue: the capture keeps the same rhythm (an image every `capture.every`, an HD frame in place of one every `capture.hd_every`), but a still image no longer waits for an HD frame being taken. Leave it off when both come from the camera: most cameras can't take two requests at once.
 - **A live video in the panel** instead of Vigie's images: `live: image` plays the video of the `image` entity (e.g. a video recorder's restream), `live: hd` that of the `hd` entity. The panel opens it through Home Assistant's camera API (WebRTC, else HLS), only while the camera is on screen; Vigie's images go on underneath and show whenever the video is down. `hd` opens one more stream on the camera for as long as it is watched, which may slow its HD frames. `captures` (the default), or a `live` naming an entity the camera doesn't have: Vigie's images only. Details: [the panel](panel.md#vigie-watching-the-house).
 - **A camera that uploads its own clips by FTP** (a doorbell): `recordings: /media/doorbell` reads a Reolink layout; `recordings: {path, folders, time}` describes another one.
-- **A camera recorded all the time by [Frigate](https://frigate.video)** (through Frigate's Home Assistant integration): `frigate: true`, or `frigate: {camera: living_room}` to name its Frigate camera. With `true` (or `{}`), the name is that of the `image` entity when that entity is Frigate's; otherwise the Overview tab says what is missing. Absent, empty or `false`: off.
+- **A camera recorded all the time by [Frigate](https://frigate.video)** (through Frigate's Home Assistant integration): `frigate: true`, or `frigate: {camera: living_room}` to name its Frigate camera. The whole setup, step by step: [Vigie with Frigate](frigate.md). With `true` (or `{}`), the name is that of the `image` entity when that entity is Frigate's; otherwise the Overview tab says what is missing. Absent, empty or `false`: off.
   - When an incident ends, Vigie copies each such camera's footage of it, from `before` (60 s) before its start to its end, at most `max` (30 min), into its own storage (`<storage.root>/footage/<incident>/`, about 1.3 MB a minute for a sub-stream) and the incident's Drive folder. The copy is kept and deleted with the incident (`retention.keep`), whatever Frigate's own retention. `copy: false`: no copy.
   - `events: true` (off by default, needs detection on in Frigate): Frigate's detections (its review items) become the camera's events, as traces like a doorbell's clips: on its timeline with Frigate's thumbnail (copied, kept `retention.recordings`), ▶ playing the footage.
   - `pause_in_privacy` (on by default): Frigate stops recording the camera while it is private and records again when it leaves privacy (see [Camera privacy](#camera-privacy)). Vigie then owns the camera's Frigate recordings switch: it keeps it on whenever the camera isn't private. `false`: Vigie leaves it alone.
@@ -243,6 +245,7 @@ notifications:
 | Kind | When | Where by default | Placeholders | Default |
 |---|---|---|---|---|
 | `welcome` | A countdown starts while away. | the entry zone | `{seconds_left}` | on |
+| `no_door` | Instead of the welcome: someone is indoors while away though no main door opened (`alarm.entry_no_door`). | every zone's speakers | `{seconds_left}` | on |
 | `entry_warning` | Before the end of an away countdown, with the entry chime. Timed: `before` [60, 30] s by default. | the entry zone | `{seconds_left}`, `{minutes_left}` | on |
 | `disarmed` | Disarmed after a countdown or an alarm while away. | the entry zone | `{who}` | on |
 | `night_door` | A contact opens at night (the countdown). | the night zone | `{label}` | on |
@@ -264,17 +267,18 @@ notifications:
 
 ### Notifications
 
-The level shown is the one Vigie gives; some kinds vary (a summary is `alarm` from a 40 % likelihood, else `important`).
+The level shown is the one Vigie gives. Four kinds vary, their highest is shown: `summary` (`alarm` from a 40 % likelihood, else `important`), `person_detected` (`info` from a sensor with `check: record`), `disarmed` (`important` after a countdown or an alarm, else `info`) and `whatsapp_visit` (`important` when the end is postponed, else `info`).
 
 | Kind | When | Level | Placeholders | Default |
 |---|---|---|---|---|
-| `countdown` | A countdown starts, with its Disarm (and at night I'm leaving) buttons. | alarm | `{labels}`, `{seconds}` | on |
+| `countdown` | A countdown starts, with its Disarm, Alarm now (and at night I'm leaving) buttons. | alarm | `{labels}`, `{seconds}` | on |
 | `triggered` | The alarm goes off. | alarm | `{reason}` | on |
+| `home_during_alarm` | A resident comes home while the alarm goes off: it is not disarmed. | alarm | – | on |
 | `resume` | Home Assistant restarted during an alarm. | alarm | – | on |
 | `person_detected` | The person check (or a trusted sensor) confirms someone. | alarm | `{zone}` | on |
 | `person_seen` | A camera check round sees someone during the alarm. | alarm | `{zone}`, `{description}` | on |
-| `no_image` | A detection the camera gave no image for: not checked. | important | `{zone}`, `{state}` | on |
-| `llm_unavailable` | A detection the vision model couldn't check. | important | `{zone}`, `{state}` | on |
+| `no_image` | A detection the camera gave no image for: not checked. | alarm | `{zone}`, `{state}` | on |
+| `llm_unavailable` | A detection the vision model couldn't check. | alarm | `{zone}`, `{state}` | on |
 | `armed_quiet` | Armed away or vacation while the sirens won't sound: sounds off, silent alarm or a visit. | important | `{why}` | on |
 | `camera_lost` | A watched camera stops answering. | important | `{name}`, `{seconds}` | on |
 | `siren_lost` | A watched siren becomes unreachable. | important | `{name}`, `{seconds}` | on |
@@ -283,19 +287,21 @@ The level shown is the one Vigie gives; some kinds vary (a summary is `alarm` fr
 | `siren_back` | A lost siren is reachable again. | info | `{name}` | on |
 | `cameras_down` | Cameras unreachable at arming. | info | `{zones}` | on |
 | `sirens_down` | Sirens unreachable at arming. | info | `{sirens}` | on |
-| `changes_seen` | A camera check sees signs of a burglary. | info | `{zones}`, `{changes}` | on |
+| `contacts_lost` | Door or window contacts unreachable, while armed or at arming. | important | `{labels}` | on |
+| `contacts_back` | Every lost contact is reachable again. | info |  | on |
+| `changes_seen` | A camera check sees signs of a burglary. | alarm | `{zones}`, `{changes}` | on |
 | `summary` | The incident summary, with its likelihood. | alarm | `{label}`, `{likelihood}`, `{text}` | on |
 | `sirens_stopped` | The sirens stop: no sign of anyone for a while. | info | `{minutes}` | on |
 | `sirens_restarted` | A sign turns the sirens back on. | alarm | `{what}` | on |
 | `incident_over` | The trigger time is over: back to armed, with what was seen and the Drive link. | important | `{minutes}`, `{zones}`, `{label}`, `{likelihood}`, `{folder}` | on |
 | `armed` | Armed: the mode, and what was bypassed. | low | `{mode}`, `{labels}` | off |
-| `bypassed` | Armed with contacts open: ignored until disarmed. | info | `{labels}` | on |
+| `bypassed` | Armed with contacts open: ignored until disarmed. | important | `{labels}` | on |
 | `leaving` | The countdown's I'm leaving button: armed away. | info | `{seconds}` | on |
-| `disarmed` | Disarmed from away or vacation: who and how. | info | `{who}`, `{how}` | on |
+| `disarmed` | Disarmed from away or vacation: who and how. | important | `{who}`, `{how}` | on |
 | `code_refused` | A wrong alarm code (and the lock after too many). | important | `{what}` | on |
 | `muted` | Sounds off: a siren that would have sounded. | low | `{what}` | on |
 | `visit_started` | A visit starts. | info | `{end}`, `{source}` | on |
-| `visit_person` | Someone seen during a visit (recorded, no alert). | info | `{zone}` | off |
+| `visit_person` | Someone seen during a visit (recorded, no alert). | important | `{zone}` | off |
 | `visit_ending` | A visit ends soon. Timed: `before` [300] s by default (5 min). | info | `{seconds_left}`, `{minutes_left}`, `{until}` | off |
 | `visit_over` | A visit is over. | info | `{duration}` | on |
 | `silent_started` | The silent alarm is turned on. | info | `{end}`, `{source}` | on |
@@ -307,7 +313,7 @@ The level shown is the one Vigie gives; some kinds vary (a summary is `alarm` fr
 | `whatsapp_up` | Vigie's WhatsApp is back. | info | – | on |
 | `whatsapp_keepalive` | The weekly reminder to open WhatsApp Business. | info | – | on |
 | `whatsapp_disarm_failed` | A disarm asked from WhatsApp failed. | important | `{name}` | on |
-| `whatsapp_visit` | A visit or silent alarm ended or extended from WhatsApp. | info | `{name}` | on |
+| `whatsapp_visit` | A visit or silent alarm ended or extended from WhatsApp. | important | `{name}` | on |
 
 Tests, rehearsals and the Tests tab's notifications have no kind: they are always sent.
 

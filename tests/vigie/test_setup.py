@@ -69,7 +69,7 @@ def test_contacts_main_door_counts_down_and_a_window_alarms_at_once():
 def test_sensors_as_the_engine_answers():
     v = view()
     person, motion = zone(v, "living")["sensors"]
-    assert person["effects"] == {"away": "check", "countdown": "believed", "night": "trace"}
+    assert person["effects"] == {"away": "check", "countdown": "check", "night": "trace"}
     assert set(motion["effects"].values()) == {"trace"}  # no `check`: a mark only
     assert zone(v, "bedroom")["sensors"][0]["effects"]["countdown"] == "check"  # motion: the model looks again
     garden = zone(v, "garden")["sensors"][0]["effects"]  # check: trust, watched at night too

@@ -1,4 +1,4 @@
-// ---- Metrics & monitoring (Vigie tools): the engine, cloud today, each camera's image requests, storage, WhatsApp.
+// ---- The details behind Monitoring's key facts (monitor.js): the engine, cloud today, WhatsApp; and the storage card.
 // ---- engine (Vigie tools): its level, then one line per stage, always there. A running stage shows what the
 // engine's snapshot says, as it says it (no engine rule is worked out here); an idle one says what the line will
 // show and the settings it goes by (config.engine: values only), so a quiet card still tells what to expect.
@@ -83,19 +83,16 @@ function renderStorage() {
     other: ["Other pictures", `checks, doors, snapshots`],
     temporary: ["Backfill archives", "while uploading"],
   };
-  const max = Math.max(1, ...Object.values(T.by).map((v) => v[1]));
-  const rows = Object.entries(LABELS).map(([k, [name, rule]]) => {
-    const [n, b] = T.by[k] || [0, 0];
-    return `<div class="small" title="${esc(rule)} · ${n.toLocaleString()} files"><div style="display:flex;justify-content:space-between;gap:8px">`
-      + `<span>${esc(name)} <span class="muted">· ${esc(rule)}</span></span><b>${size(b)}</b></div>`
-      + `<div style="height:4px;border-radius:2px;background:var(--soft2);margin:2px 0 5px"><div style="height:100%;width:${(100 * b / max).toFixed(1)}%;border-radius:2px;background:var(--accent)"></div></div></div>`;
-  }).join("");
-  const [total, used, free] = T.disk || [];
-  el.innerHTML = rows
-    + `<div class="small"><b>Total ${size(T.bytes)}</b> <span class="muted">· ${T.files.toLocaleString()} files</span>`
-    + `${T.journal != null ? ` · journal ${size(T.journal)}` : ""}</div>`
-    + (total ? `<div class="small muted">disk ${size(used)} used of ${size(total)} · ${size(free)} free</div>` : "")
-    + `<div class="small muted">measured ${ago(T.at)} (${T.took} s)</div>`;
+  const [total, used, free] = T.disk || [], by = (k) => (T.by[k] || [0, 0])[1];
+  const parts = [["Images", by("capture_full") + by("capture_thinned") + by("capture_old"), "--accent"], ["Camera recordings", by("recordings"), "--ok"],
+    ["Other", by("metrics") + by("other") + by("temporary"), "--warn"]].filter(([, b]) => b);
+  const open = el.querySelector("details")?.open;  // drawn again at each state: stays as it was
+  el.innerHTML = `<div class="st-line"><b>${size(T.bytes)}</b> used by Vigie${total ? ` · ${size(free)} free of ${size(total)}` : ""}</div>`
+    + `<div class="st-bar">${parts.map(([, b, c]) => `<i style="flex:${b};background:var(${c})"></i>`).join("")}</div>`
+    + `<div class="st-key">${parts.map(([name, b, c]) => `<span><i style="background:var(${c})"></i>${name} <b>${size(b)}</b></span>`).join("")}</div>`
+    + `<details class="small"${open ? " open" : ""}><summary class="muted">What is kept, and for how long</summary><table class="st-table">`
+    + Object.entries(LABELS).map(([k, [name, rule]]) => `<tr><td>${esc(name)}</td><td class="muted">${esc(rule)}</td><td class="muted">${(T.by[k] || [0])[0].toLocaleString()} files</td><td><b>${size(by(k))}</b></td></tr>`).join("")
+    + `</table><div class="muted">measured ${ago(T.at)} (${T.took} s)${T.journal != null ? ` · journal ${size(T.journal)}` : ""}${total ? ` · disk ${size(used)} used` : ""}</div></details>`;
 }
 
 // A configured chat's name, as WhatsApp gave it, else what it is ("Alert group …2198")

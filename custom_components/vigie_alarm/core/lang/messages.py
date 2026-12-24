@@ -4,6 +4,7 @@ entry warnings' one minute and thirty seconds); any other time uses the kind's t
 
 FR: dict[str, str] = {
     "welcome": "Bonjour, l'alarme est activée. Vous avez {seconds_left} secondes pour la désactiver.",
+    "no_door": "Présence détectée, l'alarme va se déclencher. Vous êtes filmé. Désactivez-la ou quittez les lieux.",
     "entry_warning": "{seconds_left} secondes avant la sirène.",
     "entry_warning.60": "Une minute avant la sirène.",
     "entry_warning.30": "Trente secondes avant la sirène.",
@@ -28,6 +29,7 @@ FR: dict[str, str] = {
 
 EN: dict[str, str] = {
     "welcome": "Hello, the alarm is on. You have {seconds_left} seconds to turn it off.",
+    "no_door": "Someone is here, the alarm is about to go off. You are being filmed. Turn it off or leave.",
     "entry_warning": "{seconds_left} seconds left before the siren.",
     "entry_warning.60": "One minute left before the siren.",
     "entry_warning.30": "Thirty seconds left before the siren.",

@@ -110,7 +110,10 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
             "timing": {"every": cfg.capture_pace(room)[0], "hd_every": cfg.capture_pace(room)[1],
                        "direct": cam.direct_timeout, "hd": cam.hd_timeout, "separate": cam.separate_queues},
             "images": run["images"].get(room, {}),  # requests now (failures in a row, backoff, last error), latest image; `captured`: live images pushed, never asked
-            "ping": state_of(cam.ping),
+            # up or down, since when: its `ping` entity's, else Vigie's own (None: not pinged, or not known yet)
+            "ping": state_of(cam.ping) if cam.ping else ping if (ping := run.get("pings", {}).get(room, {})).get("state") else None,
+            "pinged": room in run.get("pings", {}),  # by Vigie: its times are measured
+            "signal": state_of(cam.signal),
             "person": check_state(cfg, state_of, room),
             "sensors": zone_sensors(cfg, state_of, room),
             "presence": state_of(f"binary_sensor.vigie_presence_{room}") if room in run["presence"] else None,

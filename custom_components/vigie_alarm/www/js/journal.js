@@ -93,6 +93,8 @@ function nonCamEventHtml(ev) {
     if (e === "siren_lost") return `${ic("bell-off-outline")} <b style="color:var(--bad)">Siren ${esc(ev.siren)} unreachable</b>`;
     if (e === "siren_back") return `${ic("bell-ring-outline")} Siren ${esc(ev.siren)} back online`;
     if (e === "sirens_unreachable_at_arming") return `${ic("bell-off-outline")} <b style="color:var(--warn)">Sirens unreachable at arming:</b> ${esc((ev.sirens || []).join(", "))}`;
+    if (e === "contacts_lost" || e === "contacts_unreachable_at_arming") return `${ic("alert-outline")} <b style="color:var(--bad)">Contacts unreachable${e === "contacts_lost" ? "" : " at arming"}:</b> ${esc((ev.contacts || []).join(", "))}`;
+    if (e === "contacts_back") return `${ic("door-open")} Contacts reachable again: ${esc((ev.contacts || []).join(", "))}`;
     if (e === "internet_lost") return `${ic("web-off")} <b style="color:var(--bad)">Internet connection lost</b>`;
     if (e === "internet_back") return `${ic("web")} Internet connection restored`;
     if (e === "light_on") return `${ic("lightbulb-on-outline")} Light switched on during alarm: ${esc(ev.entity)}`;

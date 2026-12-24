@@ -44,6 +44,7 @@ from homeassistant.helpers.event import (
     async_track_time_change,
 )
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .bus import EventsMixin
 from .cameras import CamerasMixin
@@ -120,9 +121,11 @@ from .core import (
     UploadRecent,
     WelcomeLight,
     light_watched,
+    missed,
     split_silent,
     split_muted,
 )
+from .core.cam_ping import PingWatch
 from .core.clients import Drive, VisionClient
 from .core.messages import all_targets, apply_notify
 from .core.notify import armed_quiet, incident_over, platform_data
@@ -139,6 +142,7 @@ from .sirens import SirensMixin
 from .testing import TestingMixin
 from .doors import DoorsMixin
 from .health import HealthMixin
+from .ping import PingMixin
 from .tts import TtsMixin
 from .util import _is_light_event, _read_json
 from .whatsapp import WhatsAppMixin
@@ -150,7 +154,7 @@ from .vacation import VacationMixin
 _LOGGER = logging.getLogger(__package__)
 
 
-class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, HealthMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,
+class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, HealthMixin, PingMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,
             CloudMixin, IncidentMixin, PrivacyMixin, TtsMixin, TestingMixin, WhatsAppMixin, DrillMixin,
             CardMixin, HouseholdMixin, VacationMixin, EventsMixin, FrigateMixin, FrigateHealthMixin):
     """Runtime: feeds the engine and executes its commands."""
@@ -234,8 +238,11 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
         # Today's Gemini use and Drive uploads (panel); reset at the first call of a new day.
         self.llm_stats: dict = {"day": "", "models": {}, "last_error": None}
         self.uploads: dict = {"day": "", "ok": 0, "failed": 0, "bytes": 0, "last_ok": None, "last_error": None}
-        self._stuck: dict[str, Callable[[], None]] = {}
         self._ping_rooms: dict[str, str] = {}  # ping entity -> room
+        self.ping_hosts: dict[str, str] = {}  # room -> the address Vigie pings (ping.py)
+        self.ping_watch = PingWatch(())
+        self.ping_failing: Optional[str] = None  # why no ping can be sent (None: they are)
+        self._pinging = False  # a round is running
         self._siren_keys: dict[str, str] = {}  # a siren's entity (NEO alarm switch, siren.*) -> siren key
         self._person_rooms: dict[str, str] = {}  # zone sensor with `check` -> its zone
         self._privacy_tasks: dict[str, asyncio.Task] = {}  # per camera: its sequence running or run last
@@ -256,6 +263,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
         self._saves_stopped = False  # unloaded: this Vigie writes nothing more (journal.async_flush)
         self._stop_listener: Optional[Callable[[], None]] = None  # HA stopping -> stop(); removed at unload
         self._save_at = 0.0  # monotonic: when it is due
+        self._last_alive: Optional[float] = None  # epoch of the Store's last write before this start
         self._tasks: set[asyncio.Task] = set()  # background tasks (_spawn), cancelled when HA stops
         self._checking_rooms: set[str] = set()  # cameras whose check is running (cameras.py)
 
@@ -267,7 +275,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
         if self._stop_listener is not None:
             self._stop_listener()
             self._stop_listener = None
-        for unsub in [*self._unsubs, *self._timers.values(), *self._stuck.values(), *self._sound_timers.values()]:
+        for unsub in [*self._unsubs, *self._timers.values(), *self._sound_timers.values()]:
             unsub()
         self._sound_timers.clear()
         self._sounding.clear()  # the sound itself ends with HA (it streams it)
@@ -280,7 +288,6 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
             task.cancel()
         self._unsubs.clear()
         self._timers.clear()
-        self._stuck.clear()
         self.save_final()
 
     async def setup_clients(self) -> None:
@@ -298,6 +305,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
     def start(self) -> None:
         hass, cfg = self.hass, self.cfg
         # pings first: resume() monitors the cameras that answer
+        self._find_hosts()
         self._ping_rooms = {c.ping: room for room, c in cfg.cameras.items() if c.ping}
         for ent, room in self._ping_rooms.items():
             pst = hass.states.get(ent)
@@ -313,8 +321,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
         # state saved in the Store, its delay going on; an alarm going off when HA stopped is picked up again.
         for ent in [*cfg.main_doors, *cfg.other_contacts]:
             cst = hass.states.get(ent)
-            if cst is not None:
-                self.engine.contact_changed(ent, None, cst.state)
+            self.engine.contact_changed(ent, None, cst.state if cst is not None else None)
         resume_cmds: list[Command] = self.engine.restore_alarm(self._saved_alarm)
         resume_cmds += self.engine.resume_visit(self._saved_visit)  # its capture goes on into the same record
         self._on_session_alarm(None, self.engine.state, self.engine.alarm_attributes(), startup=True,
@@ -332,6 +339,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
         self._start_capture_index()
         self._start_purge()
         self._start_health()
+        self._start_pings()
         self._start_frigate_health()
         self._start_whatsapp()
         self._start_drill()
@@ -363,11 +371,15 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
             self._unsubs.append(async_track_state_change_event(hass, list(self._person_rooms), self._on_person))
         # automatic arming (the residents) and visitor mode (the visitors' devices)
         self._household_listen()
+        resume_cmds += self.engine.resume_leave()  # a restart during the leave delay
         self._vacation_start()  # the presence simulation while away (vacation.py)
+        late: list[Callable[[Any], None]] = []  # daily times passed while stopped
         for at, fn in ((cfg.night.at, self.engine.night_time), (cfg.night.wake_at, self.engine.wake_time)):
             if at:
                 h, m = (int(x) for x in at.split(":"))
                 self._unsubs.append(async_track_time_change(hass, self._time_cb(fn), hour=h, minute=m, second=0))
+                if missed(at, self._last_alive, dt_util.now()):
+                    late.append(self._time_cb(fn))
         # Daily Drive test upload: a broken token is found before an incident needs it.
         if self.drive:
             @callback
@@ -400,6 +412,8 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
                                     if self.engine.incident else "♻️ countdown in progress after a restart: capture started",
                                     detail=False)
                 await self.handle(resume_cmds)
+            for catch_up in late:
+                catch_up(None)
             await self._precache_tts()
             self.visitors_sync()  # after the Store and the alarm's state: a restart mid-visit changes nothing
 
@@ -567,7 +581,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
             await self._log(f"🔔 chime {cmd.siren}",
                             rooms=[s.zone if (s := self.cfg.sirens.get(cmd.siren)) else None])
             async with self._siren_lock:
-                await self._siren_sound(cmd.siren, "chime")
+                await self._each("chime", {cmd.siren: self._siren_sound(cmd.siren, "chime")})
         elif isinstance(cmd, SirensOff):
             async with self._siren_lock:
                 await self._sirens_off()
@@ -635,7 +649,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
             self.sessions.record_event(dict(cmd.event))
         elif isinstance(cmd, PersonCheck):
             # A crash must fail visibly: the "LLM unavailable" notification, as when Gemini is down.
-            self._spawn(self._person_check(cmd.room, cmd.mode, sensor=cmd.sensor), f"person check {cmd.room}",
+            self._spawn(self._person_check(cmd.room, cmd.mode, sensor=cmd.sensor, at=cmd.at), f"person check {cmd.room}",
                         on_error=lambda c=cmd: self.handle(self.engine.person_result(c.room, c.mode, None, 1)))
         elif isinstance(cmd, Presence):
             sensor = self.presence.get(cmd.room)
@@ -725,7 +739,15 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
 
     async def _notify(self, title: str, message: str, data: Optional[dict] = None, kind: str = "",
                       fields: Optional[dict] = None) -> None:
-        """To the targets, after its kind's settings (notifications.<kind>: off, its texts, targets, level)."""
+        """To the targets, after its kind's settings (notifications.<kind>: off, its texts, targets, level). Never
+        raises: callers notify before they act, and a phone that is gone must not stop the others."""
+        try:
+            await self._notify_all(title, message, data, kind, fields)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("vigie_alarm: notification %s not sent: %s", kind or "?", title)
+
+    async def _notify_all(self, title: str, message: str, data: Optional[dict], kind: str,
+                          fields: Optional[dict]) -> None:
         cfg = self.cfg
         if not title and message == "clear_notification":  # clearing a tag: wherever it may have gone
             targets = all_targets(cfg.notifications, cfg.notify.targets)
@@ -742,4 +764,7 @@ class Vigie(ListenersMixin, JournalMixin, SirensMixin, LedsMixin, PurgeMixin, He
                    "data": platform_data(data or {}, cfg.notify.critical)}  # Android + iOS (core/notify.py)
         for target in targets:
             domain, name = target.split(".", 1)
-            await self.hass.services.async_call(domain, name, payload, blocking=False)
+            try:
+                await self.hass.services.async_call(domain, name, payload, blocking=False)
+            except Exception as err:  # noqa: BLE001 - the others still get it
+                _LOGGER.error("vigie_alarm: notification to %s failed: %s", target, err)

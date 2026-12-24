@@ -451,3 +451,71 @@ def test_night_to_away_announces_both_steps(eng):
 
 def test_rehearsal_changes_are_not_announced(eng):
     assert changes(drill(eng)) == []
+
+
+# --------------------------------------------------------------------------- someone inside, no door opened
+
+V = E.Verdict(True, 0.9, False, "someone", "m")
+
+
+@pytest.fixture
+def away(clk):
+    raw = raw_vigie()
+    raw["zones"]["living"]["camera"] = {"image": "camera.living"}
+    e = E.Engine(E.parse_config(raw), clock=clk)
+    e.restore_alarm(None)
+    return e
+
+
+def arm_away(eng):
+    run(eng, eng.arm(E.ARMED_AWAY))
+    run(eng, eng.timer_fired(E.T_EXIT))
+    assert eng.state == E.ARMED_AWAY
+
+
+def said(cmds):
+    return [c.text for c in cmds if isinstance(c, E.Say)]
+
+
+def test_presence_without_a_door_gets_a_short_countdown(away):
+    arm_away(away)
+    out = run(away, away.person_result("living", "llm", V, 4))
+    assert away.state == E.PENDING and away.delay == 20
+    assert said(out) and all("about to go off" in t for t in said(out))
+    n = next(c for c in out if isinstance(c, E.Notify) and c.kind == "countdown")
+    assert n.message == "Someone indoors (Living), no door opened. Siren in 20 s unless disarmed."
+
+
+def test_presence_with_a_door_left_open_gets_the_full_delay(away):
+    away.contact_changed(MAIN, "off", "on")
+    arm_away(away)
+    out = run(away, away.person_result("living", "llm", V, 4))
+    assert away.delay == 120 and any(t.startswith("Hello") for t in said(out))
+
+
+def test_main_door_keeps_the_full_delay(away):
+    arm_away(away)
+    run(away, away.contact_changed(MAIN, "off", "on"))
+    assert away.delay == 120
+
+
+def test_alarm_now_button_only_during_the_countdown(away):
+    arm_away(away)
+    assert away.notification_action(E.ACTION_TRIGGER) == []
+    run(away, away.contact_changed(MAIN, "off", "on"))
+    run(away, away.notification_action(E.ACTION_TRIGGER))
+    assert away.state == E.TRIGGERED
+    assert away.notification_action(E.ACTION_TRIGGER) == []
+
+
+@pytest.mark.parametrize("alarm, night", [({"entry": 50, "entry_night": 90}, 90), ({"entry": 50}, 50)])
+def test_night_entry_delay(clk, alarm, night):
+    e = E.Engine(E.parse_config(raw_vigie(**alarm)), clock=clk)
+    e.restore_alarm(None)
+    run(e, e.arm(E.ARMED_NIGHT))
+    run(e, e.contact_changed(WINDOW, "off", "on"))
+    assert e.state == E.PENDING and e.delay == night
+    run(e, e.disarm())
+    arm_away(e)
+    run(e, e.contact_changed(MAIN, "off", "on"))
+    assert e.delay == 50

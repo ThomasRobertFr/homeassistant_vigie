@@ -36,8 +36,9 @@ def test_one_minute():
     m.slot("office", "missed", t0 + 40, n=0)  # nothing
     assert m.take(t0 + 50) == []
     lines = m.take(t0 + 60)
-    assert lines == [{"t": int(at(16, 10)), "c": {
-        "living": {"d": [2, 1], "dt": [0, 2], "e": {"timeout": 1}, "h": [1, 0], "ht": [0, 0, 0, 0, 0, 0, 0, 1], "s": 1},
+    assert lines == [{"t": int(at(16, 10)), "v": 2, "c": {
+        "living": {"d": [2, 1], "dt": [0, 0, 0, 1, 1], "e": {"timeout": 1}, "h": [1, 0],
+                   "ht": [0] * E.DUR_EDGES.index(2.5) + [1], "s": 1},
         "office": {"p": 1}}}]
     assert m.take(t0 + 61) == []  # taken once
 
@@ -52,8 +53,8 @@ def test_quiet_minutes_and_pings():
     assert all(ln["c"] == {"garden": {"x": 1}} for ln in lines)
     m.ping("garden", True, t0 + 200)
     lines = m.take(t0 + 300)
-    assert lines == [{"t": t0 + 180, "c": {"garden": {"x": 1}}}, {"t": t0 + 240, "c": {}}]  # down at its start, then up
-    assert m.current() == [{"t": t0 + 300, "c": {}}]
+    assert lines == [{"t": t0 + 180, "v": 2, "c": {"garden": {"x": 1}}}, {"t": t0 + 240, "v": 2, "c": {}}]  # down at its start, then up
+    assert m.current() == [{"t": t0 + 300, "v": 2, "c": {}}]
 
 
 def test_files_and_bins(tmp_path):
@@ -69,8 +70,8 @@ def test_files_and_bins(tmp_path):
     res = E.read_health(root, TZ, at(15, 23, 58), at(16, 0, 4), 120, at(16, 0, 2, 30), m.current())
     assert res["run"] == [2, 2, 1]  # the minute in progress (00:02) counts
     living = res["rooms"]["living"]
-    assert living[0] == {"d": [1, 1], "dt": [0, 1], "e": {"timeout": 1}, "n": 2}
-    assert living[1] == {"d": [2, 0], "dt": [0, 2], "n": 2}
+    assert living[0] == {"d": [1, 1], "dt": [0, 0, 0, 1], "e": {"timeout": 1}, "n": 2}
+    assert living[1] == {"d": [2, 0], "dt": [0, 0, 0, 2], "n": 2}
     assert living[2] is None  # Vigie ran, the camera had nothing
     assert res["total"]["living"]["d"] == [3, 1]
     assert res["edges"] == list(E.DUR_EDGES)
@@ -152,3 +153,38 @@ def test_late_lines_of_a_live_minute(tmp_path):
     E.append_lines(root, E.late_lines("f", {"living": {t: [50, 10]}}), TZ)
     res = E.read_health(root, TZ, t, t + 60, 60, t + 61, [{"t": t, "c": {"living": {"d": [5, 0]}}}])
     assert res["run"] == [1] and res["rooms"]["living"][0] == {"d": [5, 0], "n": 1, "f": [50, 10]}
+
+
+def test_pings_and_signal():
+    t0 = at(16, 10)
+    m = E.CamMetrics(t0)
+    for k, ms in enumerate((8.2, 9.9, None, 120.0)):
+        m.ping_result("living", ms, t0 + 5 * k)
+    m.signal("living", -61, t0 + 2)
+    m.signal("living", -61, t0 + 3)
+    [line] = m.take(t0 + 60)
+    b = line["c"]["living"]
+    assert b["g"] == [3, 1] and b["r"] == {"-61": 2}
+    assert {E.PING_EDGES[i]: n for i, n in enumerate(b["gt"]) if n} == {10: 2, 125: 1}
+
+
+def test_lines_of_the_first_edges(tmp_path):
+    """Lines without `v`: each count keeps its upper bound; over 10 s, the last edge."""
+    root, t = str(tmp_path), int(at(14, 9))
+    E.append_lines(root, [{"t": t, "c": {"living": {"h": [6, 0], "ht": [0] * 9 + [1, 2, 0, 3]}}}], TZ)
+    m = E.CamMetrics(t + 60)
+    m.request("living", "hd", 4.7, None, t + 60)
+    E.append_lines(root, m.take(t + 120), TZ)
+    for cache, step in ((None, 3600), (E.HealthCache(), 3600)):
+        res = E.read_health(root, TZ, at(14, 9), at(14, 10), step, at(16, 12), [], cache)
+        hist = res["total"]["living"]["ht"]
+        assert {res["edges"][i]: n for i, n in enumerate(hist) if n} == {4: 1, 5: 1, 6: 2, 30: 3}
+    assert set(E.DUR_EDGES_1) <= set(E.DUR_EDGES) and list(E.DUR_EDGES) == sorted(set(E.DUR_EDGES))
+
+
+def test_late_lines_not_written_yet(tmp_path):
+    """A late line in memory adds to its minute's, already in the file."""
+    root, t = str(tmp_path), int(at(16, 9))
+    E.append_lines(root, [{"t": t, "v": 2, "c": {"living": {"d": [5, 0]}}}], TZ)
+    res = E.read_health(root, TZ, t, t + 60, 60, t + 90, E.late_lines("f", {"living": {t: [40, 0]}}))
+    assert res["run"] == [1] and res["rooms"]["living"][0] == {"d": [5, 0], "n": 1, "f": [40, 0]}

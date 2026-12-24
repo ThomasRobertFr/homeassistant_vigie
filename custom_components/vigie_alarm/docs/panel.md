@@ -23,29 +23,83 @@ Vigie adds two pages to the sidebar, for admins only:
 |---|---|
 | **Top bar** | The alarm state, who is home, the internet. While they apply: the countdown, the alarm and its time left, tampering, the silent alarm, the latest burglary likelihood, the garden watch, bypassed contacts. **?** opens this documentation |
 | **Period bar** | The time shown: live by default (the last `panel.timeline_hours`) |
-| **Cameras** | One card per zone: the live picture, the zone's sirens and contacts, and a timeline of its events (person checks coloured by verdict, doors, presence sensors, tampering, Vigie's actions). Over the picture, top left: its time (or the live dot) and what Vigie made of the camera (the event's status; live: "Checking…" while a person check runs, then its verdict for a minute; nothing while disarmed, when no check runs); bottom right: the event's LLM check, images and clip, or "not answering". An event without a picture of its own (a camera back online) shows the capture image nearest it. A zone without a camera shows its timeline only |
+| **Cameras** | One card per zone: its picture, its sirens and contacts, and a timeline of its events. A zone without a camera has its timeline only |
 | **Journal** | One entry per arm session (its mode, times and counts), each followed by its parts: a countdown, the alarm, the garden watch, a visit |
 
-On the period bar and every timeline, an arm session is a band. Where something happened in it, that part of the band takes its colour, icon and name.
+#### On a camera's picture
 
-Along the bottom of a camera's timeline, a thin line marks where its image requests failed (red, also while its ping was down) or capture slots were skipped (amber); hover it for the details. Where the capture has no image (hatched), it tells a camera failing from privacy or Vigie not running. The whole history: [Camera health](#monitoring).
+- **Top left:** the picture's time, or a glowing dot when it is live. Next to it, what Vigie made of the camera:
+  - live, "Checking…" while a person check runs, then its verdict for a minute. Nothing while disarmed, when no check runs;
+  - on a past event, that event's status.
+- **Bottom right:** the event's LLM check, images and clip, or "not answering".
 
-For a camera recorded by Frigate (`camera.frigate`), its timeline and the viewer's bar are plain where there is a capture image or Frigate's footage, hatched only where there is neither, and every gap in Frigate's footage, however short, except while the camera is private (Frigate doesn't record then, `frigate.pause_in_privacy`), is an amber mark along the bottom, with the camera's health (hover it for the times; Frigate's newest 10 minutes are read again every minute). A click shows the capture's image of that moment, or, where the capture has none near and Frigate has footage, Frigate's frame of that second (the cursor is at the moment clicked either way); where Frigate has no footage, the nearest capture image. Dragging along a timeline shows the moments under the pointer; hovering it shows the time. In the viewer, the bar does the same, with the camera's health and footage gaps (Frigate's frame where the capture has none, ← → by 10 s; "no footage or capture image" where there is nothing). Opening an alarm in the journal puts these cameras on its start. With `frigate.events`, Frigate's detections are on the timeline too ("Frigate · person").
+An event without a picture of its own (a camera back online) shows the nearest capture image.
 
-**Live video** (`camera.live: image` or `hd`): the card's live view plays that camera entity's video instead of Vigie's images (the glowing live dot, without an age), and a click opens it in the viewer. The panel opens it itself, through Home Assistant's camera API (WebRTC, else HLS), only while the page is visible and the card on screen (or open in the viewer), and closes it at once when the camera goes private (the grey eye-off box) or the card shows a past moment. Vigie's images go on underneath: while the video connects, or when it fails ("no live video", hover it for why; it tries again after 10 s, then longer), the card shows them, so a camera is never blank because of it. The HD button changes the images under it, not the video.
+#### Timelines
 
-**Playing:** a card showing a past moment (a capture image, Frigate's frame, an event) has ▶, its speed and, while playing, ■ at the bottom left; **Space** plays or pauses the card last used. With **Keep cursors in sync** on, every camera plays together on the same clock. The speed menu has two groups: **Footage** (1× with sound, 2×, 4×, 8×) plays Frigate's video where the camera has footage; **Images** (15× to 240×) steps through the capture's images. A camera without footage at that moment shows its capture images at any speed; in a gap in its footage, its latest capture image shows, tagged "no footage", while the clock goes on, and the video comes back after the gap. Stretches where no camera playing has anything are skipped. ❚❚ (or a click on the video in the viewer) holds the picture; ■ goes back to the capture's still of that moment. A click on a timeline while playing goes on playing from there. A click on a playing card opens the viewer, which follows it with the same controls (bottom left; the time is in its title); there the period bar is where you move, by a click or a drag. ■ in the viewer leaves the capture's image of that moment on screen; the bar's live button takes the viewer back to the live view. The playing picture zooms like the others, in the card and in the viewer.
+A timeline shows the zone's events: person checks coloured by verdict, doors, presence sensors, tampering, Vigie's actions. Hover it for the time; drag along it to see the moments under the pointer.
+
+An arm session is a band, on the period bar and on every timeline. Where something happened in it, that part of the band takes its colour, icon and name.
+
+| Mark on a camera's timeline | Means |
+|---|---|
+| Hatched | No capture image, and no Frigate footage either |
+| Red line along the bottom | Image requests failed, or the camera's ping was down |
+| Amber line along the bottom | Capture slots were skipped, or Frigate's footage is missing |
+
+Hover a line for the details. Under a hatched part, a line means the camera was failing; without one, it was private or Vigie wasn't running. The whole history is in [Camera health](#camera-health).
 
 **Clicking:**
 
 | Click on | Shows |
 |---|---|
-| A timeline | The capture at that moment (Frigate's frame where the capture has none) |
+| A timeline | The capture at that moment |
 | A camera's picture | The viewer: the event's pictures, its clip and the vision model's answer |
 | A session's band, or its journal entry | The whole session: its events, and every timeline set to it |
 | A part of a band (a countdown, the alarm…), or its journal entry | That part alone |
 
-**Zooming into a picture,** in the viewer or on a camera card:
+#### Cameras recorded by Frigate
+
+With `camera.frigate` set ([Vigie with Frigate](frigate.md)), Frigate's footage fills in for the capture, on the card's timeline and on the viewer's bar:
+
+- **A click** shows the capture image of that moment. If there is none near, it shows Frigate's frame of that second; without footage either, the nearest capture image.
+- **Gaps in the footage** are marked in amber, however short. Time spent private isn't a gap: Frigate doesn't record then (`frigate.pause_in_privacy`).
+- **The newest 10 minutes** are read again every minute, so recent footage takes a moment to show.
+- **Opening an alarm** in the journal puts these cameras on its start.
+- **Frigate's detections** are on the timeline too with `frigate.events` ("Frigate · person").
+
+In the viewer, ← → move by 10 s through Frigate's frames.
+
+#### Playing a past moment
+
+A card showing a past moment has its controls at the bottom left:
+
+| Control | Does |
+|---|---|
+| ▶ / ❚❚ | Plays, or holds the picture. **Space** does the same on the card last used |
+| Speed | **Footage** (1× with sound, 2×, 4×, 8×) plays Frigate's video. **Images** (15× to 240×) steps through the capture's images |
+| ■ | Stops, back on the capture image of that moment |
+
+- **Every camera together:** with **Keep cursors in sync** on, they all play on the same clock.
+- **To move while playing,** click a timeline: it goes on from there.
+- **Without footage,** a camera shows its capture images, at any speed. In a gap, its latest one stays, tagged "no footage", until the video comes back.
+- **Empty stretches,** where no camera playing has anything, are skipped.
+
+**In the viewer:** a click on a playing card opens it there, still playing, with the same controls. Click or drag the period bar to move, click the video to pause, and use the bar's live button to go back to live.
+
+#### Live video
+
+With `camera.live: image` or `hd`, the card plays that camera entity's video instead of Vigie's images. A click opens it in the viewer.
+
+- **Only while you watch:** the video runs while its card is on screen or open in the viewer. It stops when the card shows a past moment, and at once when the camera goes private.
+- **Never blank:** while the video connects or is down, the card shows Vigie's images. "No live video" says why when you hover it, and the panel keeps trying.
+- **The HD button** changes Vigie's images, not the video.
+
+The panel reads the video through Home Assistant's camera API (WebRTC, else HLS).
+
+#### Zooming into a picture
+
+In the viewer or on a camera card, also while it plays:
 
 | | Touch | Mouse |
 |---|---|---|
@@ -55,7 +109,9 @@ For a camera recorded by Frigate (`camera.frigate`), its timeline and the viewer
 
 The zoom stays on the same spot while you step through a camera's pictures. While a picture is zoomed, a swipe moves it; the arrow buttons still step.
 
-**The glow** on each camera, contact and siren:
+#### The glow
+
+On each camera, contact and siren:
 
 | Glow | When |
 |---|---|
@@ -93,14 +149,44 @@ Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name o
 
 #### Monitoring
 
-- Six cards, two by two: **the engine** and **camera health**, **today's use** and **disk use**, **the last events** and **the vision-model calls** (these two lists scroll in their card).
-- **The engine:** its level, then one line per stage (the countdown, the garden watch, the alarm, the vision-model checks, the capture). A stage that isn't running says what starts it.
-- **Today's use** of the vision model and Drive.
-- **Camera health:** a strip per camera captured, or recorded by Frigate, over 6 h, 24 h, 7 d or 30 d, about 100 bars (3 min to 6 h each). Green, all requests worked; red, some failed (light red under 5 %, red under 25 %, dark red beyond); amber, capture slots skipped (the camera paused after failures) or missed (a slow request ran past them); grey, privacy on; hatched, no data (Vigie wasn't running); an orange band along the top, the camera's ping said down; an amber band along the bottom, footage missing in Frigate (for a camera recorded by it; the higher the band, the more is missing: under 5 %, under 25 %, beyond). Vigie measures the footage about 10 min later and keeps the result, so it covers the whole period even when Frigate keeps its own footage for less. Not counted: the time the camera's Frigate recording was off (privacy, or by hand), gaps of up to 3 s between two segments, and the 10 min or so before a restart of Home Assistant. While Frigate doesn't answer, the camera says so and its footage is measured once it does (the last 6 h at most). A ruler under each strip marks every bar. The colours are the Home Assistant theme's. Point anywhere on a strip: that bar glows on every camera and the panel below gives each one's success rate, durations (median, p95) and what went wrong; a click pins it, **Zoom in** looks closer. Each camera's name sits at the start of its strip. With nothing pointed at or pinned, the panel shows the whole period: each camera's success rate, share of footage recorded, durations and problems, and under its name what it is doing now when something is wrong (lost, paused after failures, failures in a row; hover it for the last error). **Worst moments** lists the period's three worst stretches (a camera failing, a tenth or more of its footage missing, or Vigie not running); a click zooms on one. Kept `retention.metrics`.
-- **Disk use** by category.
-- **WhatsApp:** its state.
-- **The last events** fired for automations ([Automations](automations.md)): their type, fields and context; open one for all of it.
-- **The last 60 vision-model calls:** open one for its prompt, pictures and answer.
+From the answer to the details:
+
+- **Is everything working?** What is wrong now, if anything, and the cameras to watch over the period shown. Under it, the key facts: cameras online, the alarm engine, the vision model's checks, Drive, WhatsApp, the disk. Click one for its details (the engine's stages, the models' calls and tokens, WhatsApp's chats).
+- **Camera health:** [below](#camera-health).
+- **Activity:** what happened, in plain words, newest first, each row with the type of its [events](automations.md#events). Open a row for its picture, what the vision model saw, and each event as automations get it: its fields, the context, and a trigger to copy.
+  - **AI requests:** the last 60 calls to the vision model. Open one for its pictures, prompt and answer.
+  - **By type:** the same rows, of one event type.
+  - **Event types:** every type Vigie fires, when, and the last one as an example. The place to start an automation from.
+- **Storage:** what Vigie keeps on the disk, by category, and for how long.
+
+##### Camera health
+
+One strip per camera, over 1 h, 3 h, 6 h, 24 h, 7 d or 30 d. Each strip has 60 to 120 bars, of 1 min to 6 h each, and a thin lane per thing measured, with the period's figure at its end:
+
+| Lane | Measures | Green | Darkest red |
+|---|---|---|---|
+| ping | The answer time of Vigie's pings (median), the pings lost | up to 25 ms, none lost | 500 ms, or no answer |
+| images | The image requests failed, the capture slots skipped or missed | none | 30 % failed |
+| footage | What is missing in Frigate (cameras recorded by it) | none | 30 % missing |
+| signal | The Wi-Fi signal (cameras with a `signal` sensor) | -55 dBm or better | -85 dBm |
+
+The colour goes from green to dark red through amber, the same in every lane. A single failed image already shows. Grey: private. Hatched: not measured (Vigie wasn't running, or the measure didn't exist yet).
+
+**At the end of each strip,** the camera in two words, over the period: Good, Some gaps (1 % of the images failed or of the footage missing, or 3 % of the pings lost), Unreliable (10 %), Weak signal (under -75 dBm), Slow (a usual ping over 100 ms); or, right now, Offline, Private, No images.
+
+**Beside the strips** (at the bottom of a narrower window), the camera pointed at or clicked: how long its pings, still images and HD images usually take, how long 95 % of them stay within, the longest, and the distribution; then its footage, signal and problems. **Compare all** shows every camera in one table, under the strips.
+
+- **By default,** for the whole period. Under a camera's name, what is wrong with it now, if anything (lost, paused, failing); hover it for the last error.
+- **Point at a bar** for that moment, on every camera. A click pins it (then hover its distributions), and **Zoom in** looks closer.
+- **What went wrong** lists the period's three worst stretches: a camera failing or losing its pings, a tenth or more of its footage missing, or Vigie not running. A click zooms in on one.
+
+**How Frigate's footage is measured:**
+
+- Vigie measures it less than a minute later and keeps the result, so the strip covers the whole period even when Frigate keeps its footage for less.
+- **Not counted as missing:** the time Frigate's recording was off (privacy, or by hand), gaps of up to 3 s, and the minute before a restart of Home Assistant.
+- While Frigate doesn't answer, the camera says so. Its footage is measured once Frigate is back, for the last 6 h at most.
+
+The measurements are kept for `retention.metrics`.
 
 #### Tests
 
@@ -132,7 +218,7 @@ What to check before relying on the alarm, by question:
 |---|---|
 | Disarmed | The mode buttons, one tap each, no code. The open contacts, which will be bypassed |
 | Arming | The exit delay's countdown, **Skip delay** (armed at once) and **Cancel** (the keypad, to disarm) |
-| Armed | The keypad, to disarm. The bypassed contacts |
+| Armed | The keypad, to disarm. The bypassed contacts. Digits typed and left are forgotten after 15 s, and once disarmed |
 | Visit | **Arm again** (through the exit delay, as the visitor leaves), and when the visit ends |
 | Countdown, alarm | Red, the countdown, the keypad |
 

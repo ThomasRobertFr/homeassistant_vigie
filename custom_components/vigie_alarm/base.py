@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
     from .capture import CamState
     from .core import CamMetrics, HealthCache, CaptureIndex, CodeCheck, LiveHub, Command, GroupGate, Config, Engine, Quiet, RoomCheck, SessionManager, Verdict, VisitorWatch
+    from .core.cam_ping import PingWatch
     from .core.clients import Drive, VisionClient
     from .core.frigate import FrigateRef
     from .core.whatsapp import Waha
@@ -38,6 +39,7 @@ class VigieBase:
     _save_handle: Optional[Callable[[], None]]
     _save_at: float
     _saves_stopped: bool
+    _last_alive: Optional[float]
     _checking_garden: bool
     _automation_ctx: dict[str, str]
     sessions: SessionManager
@@ -76,8 +78,11 @@ class VigieBase:
     _sound_played: dict[str, float]
     llm_stats: dict
     uploads: dict
-    _stuck: dict[str, Callable[[], None]]
     _ping_rooms: dict[str, str]
+    ping_hosts: dict[str, str]
+    ping_watch: PingWatch
+    ping_failing: Optional[str]
+    _pinging: bool
     _siren_keys: dict[str, str]
     _person_rooms: dict[str, str]
     _privacy_tasks: dict[str, asyncio.Task]
@@ -170,7 +175,7 @@ class VigieBase:
             ...
 
         async def _room_check(self, room: str, paths: list[str], gap: Optional[float], before_alarm: bool,
-                              situation: str, ctx: Optional[dict]=None, budget: float=75) -> Optional[RoomCheck]:
+                              situation: str, ctx: Optional[dict]=None, budget: float=75, images: Optional[str]=None) -> Optional[RoomCheck]:
             ...
 
         def _history_add(self, room: str, entry: dict, *, record_session: bool=True) -> dict:

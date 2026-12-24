@@ -19,6 +19,7 @@ zones:
       frigate: {camera: living_room}   # recorded all the time by a Frigate video recorder (fake footage in the demo)
       # live: image                    # its live view as a video: the fake footage (daytime colour, so off for the screenshots)
       ping: binary_sensor.living_room_camera_ping
+      signal: sensor.living_room_camera_signal
       led: switch.living_room_camera_led
       privacy:
         switch: switch.living_room_camera_privacy
@@ -29,7 +30,6 @@ zones:
         event_only: true
         kind: person
         check: true
-        stuck_reload: true
       - entity: binary_sensor.living_room_camera_motion
         event_only: true
       - entity: binary_sensor.living_room_motion
@@ -57,6 +57,7 @@ zones:
       image: camera.kitchen_direct
       hd: camera.kitchen
       ping: binary_sensor.kitchen_camera_ping
+      signal: sensor.kitchen_camera_signal
       led: switch.kitchen_camera_led
       privacy:
         switch: switch.kitchen_camera_privacy
@@ -67,7 +68,6 @@ zones:
         event_only: true
         kind: person
         check: true
-        stuck_reload: true
       - entity: binary_sensor.kitchen_camera_motion
         event_only: true
     contacts:
@@ -101,7 +101,6 @@ zones:
         event_only: true
         kind: person
         check: true
-        stuck_reload: true
       - entity: binary_sensor.garden_camera_motion
         event_only: true
     sirens:
