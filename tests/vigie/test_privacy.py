@@ -102,6 +102,7 @@ def test_watch_situation_and_watches():
     assert ws(E.DISARMED, E.ARMED_AWAY, False) == "disarmed" and ws(None, None, False) == "disarmed"
     assert ws(E.ARMING, E.ARMED_NIGHT, False) == "night" and ws(E.ARMING, E.ARMED_AWAY, False) == "away"
     assert ws(E.ARMED_VACATION, E.ARMED_VACATION, False) == "vacation"
+    assert ws(E.ARMED_HOME, E.ARMED_HOME, False) == ws(E.PENDING, E.ARMED_HOME, False) == "night"  # someone is home
     assert ws(E.PENDING, E.ARMED_NIGHT, False) == "night"  # the entry countdown: the armed mode
     assert ws(E.ARMED_AWAY, E.ARMED_AWAY, True) == "visit" and ws("armed_custom_bypass", E.ARMED_AWAY, False) == "visit"
     assert ws(E.TRIGGERED, E.ARMED_NIGHT, True) == "triggered"  # wins over a visit and the mode

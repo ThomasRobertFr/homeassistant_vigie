@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import AsyncContextManager, Awaitable, Callable, Iterable, Optional
 
 from .camcommand import send_with_tries
-from .const import ARMED_NIGHT, ARMED_VACATION, ARMING, DISARMED, PENDING, TRIGGERED
+from .const import ARMED_VACATION, ARMING, DISARMED, NIGHT_MODES, PENDING, TRIGGERED
 
 __all__ = ["SHUTTER_WAIT", "open_steps", "move_preset", "watch_situation", "watches", "privacy_plan"]
 
@@ -35,7 +35,9 @@ def watch_situation(state: Optional[str], arm_mode: Optional[str], visitor: bool
     if visitor or state == _VISIT_STATE:
         return "visit"
     mode = arm_mode if state in (ARMING, PENDING) else state
-    return {ARMED_NIGHT: "night", ARMED_VACATION: "vacation"}.get(mode or "", "away")
+    if mode in NIGHT_MODES:
+        return "night"
+    return "vacation" if mode == ARMED_VACATION else "away"
 
 
 def watches(watch_during: Iterable[str], situation: str, house_privacy: bool) -> bool:

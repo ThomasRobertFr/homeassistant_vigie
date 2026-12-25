@@ -338,6 +338,18 @@ def test_night_arming_says_what_is_open_in_the_night_zone():
         ("bedroom", "Night alarm on.")]
 
 
+def test_home_mode_speaks_in_the_entry_zone_without_the_night():
+    eng = E.Engine(cfg_with(messages={"armed": {"enabled": True}, "night_armed": {"enabled": True}}))
+    entry = eng.cfg.entry.zone
+    eng.contacts_on = {WINDOW}
+    assert says(eng.arm(E.ARMED_HOME)) == [
+        (entry, "Warning: Kitchen window open. It will be ignored until the alarm is turned off."), (entry, "Alarm on.")]
+    eng.contact_changed(WINDOW, "on", "off")
+    out = eng.contact_changed(WINDOW, "off", "on")
+    assert says(out) == [(entry, "Kitchen window open, the alarm is about to go off.")]
+    assert says(eng.timer_fired(E.T_ENTRY)) == [(entry, "Intrusion: alarm triggered.")]
+
+
 def test_arming_message_turned_off():
     eng = E.Engine(cfg_with(messages={"arming": {"enabled": False, "before": [30]}}))
     out = eng.arm(E.ARMED_AWAY)

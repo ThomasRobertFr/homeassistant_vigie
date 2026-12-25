@@ -78,9 +78,11 @@ SPOKEN: dict[str, SpokenKind] = {k.key: k for k in (
                placeholders=("who",)),
     SpokenKind("night_door", "the night zone", "A contact opens at night (the countdown).", "night",
                placeholders=("label",)),
+    SpokenKind("home_door", "the entry zone", "A contact opens in home mode (the countdown).", placeholders=("label",)),
     SpokenKind("intrusion", "every zone's speakers", "The alarm going off while away, again every "
                "triggered.message_every.", "all"),
-    SpokenKind("night_intrusion", "the night zone", "The alarm going off at night, once.", "night"),
+    SpokenKind("night_intrusion", "the night zone, or the entry zone in home mode",
+               "The alarm going off at night or in home mode, once.", "night"),
     SpokenKind("lights_off", "every zone's speakers", "A light switched on during an away alarm (turned off again).",
                "all"),
     SpokenKind("garden_warning", "the garden's speakers", "The garden watch's first level.", "garden"),
@@ -89,7 +91,7 @@ SPOKEN: dict[str, SpokenKind] = {k.key: k for k in (
                placeholders=_LEFT, timed=True),
     SpokenKind("open_at_arming", "the entry zone, or the night zone at night",
                "Arming with contacts open: they are ignored until disarmed.", "entry_night", placeholders=("labels",)),
-    SpokenKind("armed", "the entry zone", "The exit delay is over: armed away.", enabled=False),
+    SpokenKind("armed", "the entry zone", "The exit delay is over: armed away. Home mode armed.", enabled=False),
     SpokenKind("night_armed", "the night zone", "Night mode armed.", "night", enabled=False),
     SpokenKind("visit_start", "the entry zone", "A visit starts.", placeholders=("who",)),
     SpokenKind("visit_ending", "the entry zone", "Before the end of a visit that has an end.",
@@ -104,7 +106,7 @@ SPOKEN: dict[str, SpokenKind] = {k.key: k for k in (
 
 NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
     # the alarm itself
-    NotifyKind("countdown", "A countdown starts, with its Disarm, Alarm now (and at night I'm leaving) buttons.", "alarm",
+    NotifyKind("countdown", "A countdown starts, with its Disarm, Alarm now (and at night or in home mode I'm leaving) buttons.", "alarm",
                placeholders=("labels", "seconds")),
     NotifyKind("triggered", "The alarm goes off.", "alarm", placeholders=("reason",)),
     NotifyKind("home_during_alarm", "A resident comes home while the alarm goes off: it is not disarmed.", "alarm"),
@@ -189,7 +191,7 @@ VARYING = ("person_detected", "summary", "disarmed", "whatsapp_visit")
 # The kinds by subject, in the order the panel lists them (each kind in one group).
 SPOKEN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Arming and the countdown", ("arming", "open_at_arming", "armed", "welcome", "no_door", "entry_warning", "disarmed")),
-    ("Night", ("night_armed", "night_door", "night_intrusion")),
+    ("Night and home", ("night_armed", "night_door", "home_door", "night_intrusion")),
     ("The alarm going off", ("intrusion", "person_seen", "lights_off", "tamper")),
     ("Visits", ("visit_start", "visit_ending", "visit_over")),
     ("Garden", ("garden_warning", "garden_night")),

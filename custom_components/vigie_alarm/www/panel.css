@@ -947,6 +947,7 @@
   .hchip > div { min-width: 0; overflow-wrap: anywhere; } .hchip > .grow { flex: 1; }
   .zones { grid-template-columns: repeat(auto-fill, minmax(min(550px, 100%), 1fr)); align-items: start; }
   @media (max-width: 560px) { .zones { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 460px) { #setup-mode { width: 100%; box-sizing: border-box; } #setup-mode button { flex: auto; justify-content: center; padding-inline: 6px; gap: 4px; } }
   .zcard h3 { flex-wrap: wrap; font-size: 16px; }
   .setup-go { padding: 2px 6px; margin-left: auto; align-self: start; } .setup-go .mdi { width: 16px; height: 16px; }
   .zadd { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 80px; cursor: pointer;

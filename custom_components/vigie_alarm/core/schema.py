@@ -167,7 +167,7 @@ _SOUNDS = (
 )
 
 _EXIT = tuple(_node(f"alarm.exit.{k}", "int", f"Exit delay when arming {k}.", default=d, unit="s",
-                    info={"lo": 0, "hi": 600}) for k, d in (("away", 90), ("night", 0), ("vacation", 90)))
+                    info={"lo": 0, "hi": 600}) for k, d in (("away", 90), ("home", 0), ("night", 0), ("vacation", 90)))
 
 
 def _vision(provider: str) -> Node:

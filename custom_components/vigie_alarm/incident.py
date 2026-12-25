@@ -30,8 +30,10 @@ from homeassistant.util import dt as dt_util
 
 from .base import VigieBase
 from .core import (
+    ARMED_NIGHT,
     FAILED,
     HELD,
+    NIGHT_MODES,
     PENDING,
     SENT,
     GroupPost,
@@ -347,8 +349,8 @@ class IncidentMixin(VigieBase):
         state = self.engine.state
         situation = (alarm_for(self.engine.clock() - self.engine.incident_started) if state == TRIGGERED else
                      "an entry countdown is running (the alarm goes off unless disarmed)" if state == PENDING
-                     else f"the alarm is {state}") + (" — night mode, the owner is inside" if self.engine.incident_night
-                                                      or self.engine.arm_mode == "armed_night" else "")
+                     else f"the alarm is {state}") + (f" — {'night mode, ' if self.engine.arm_mode == ARMED_NIGHT else ''}the owner is inside" if self.engine.incident_night
+                                                      or self.engine.arm_mode in NIGHT_MODES else "")
         notes = {r: c.note for r, c in self.cfg.cameras.items() if c.note and c.summary}
         prompt = summary_prompt(picked, situation, self._summary_events(since),
                                 prev.get("text", "") if same else "", notes, template=self.cfg.prompts.summary,

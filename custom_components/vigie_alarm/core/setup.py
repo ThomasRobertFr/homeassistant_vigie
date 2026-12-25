@@ -9,7 +9,8 @@ What a contact or a sensor does is not restated here: a throwaway Engine is put 
 event, and its answer is read (`_ask_engine`). The sirens use the engine's own `cfg.sirens_for` and
 `cfg.entry_sirens`. So a change to the engine's rules shows here by itself.
 
-Modes (MODES): "away" (armed away or vacation), "countdown" (an away entry countdown running), "night".
+Modes (MODES): "away" (armed away or vacation), "countdown" (an away entry countdown running), "night",
+"home".
 
 Effect codes (EFFECTS):
 - contacts: "countdown" (starts the entry countdown), "alarm" (the alarm at once), "none" (nothing new);
@@ -25,12 +26,12 @@ from __future__ import annotations
 from typing import Any, Mapping, Optional
 
 from .commands import PersonCheck
-from .const import ARMED_AWAY, ARMED_NIGHT, FULL_NIGHT, PENDING, PRESENCE_PREFIX, T_EXIT, TRIGGERED
+from .const import ARMED_AWAY, ARMED_HOME, ARMED_NIGHT, FULL_NIGHT, PENDING, PRESENCE_PREFIX, T_EXIT, TRIGGERED
 from .engine import Engine
 
 __all__ = ["setup_view", "entities", "ISSUE_LEVELS", "MODES", "EFFECTS", "ISSUES"]
 
-MODES = ("away", "countdown", "night")
+MODES = ("away", "countdown", "night", "home")
 EFFECTS = ("countdown", "alarm", "none", "check", "check_garden", "believed", "record", "pictures", "trace",
            "rings", "silent", "chime")
 ISSUES = ("missing", "unavailable", "unavailable_private", "unavailable_since_start", "open", "no_ping", "no_check",
@@ -68,9 +69,9 @@ def _st(states: Mapping[str, Mapping[str, Any]], entity: Optional[str]) -> Optio
 
 
 def _engine_in(cfg: Any, mode: str) -> Engine:
-    """A throwaway Engine armed away (and in its entry countdown for "countdown") or armed night."""
+    """A throwaway Engine armed away (and in its entry countdown for "countdown"), armed night or home."""
     eng = Engine(cfg, clock=lambda: 1e9)
-    arm = ARMED_NIGHT if mode == "night" else ARMED_AWAY
+    arm = {"night": ARMED_NIGHT, "home": ARMED_HOME}.get(mode, ARMED_AWAY)
     eng.arm(arm)
     eng.timer_fired(T_EXIT)
     if mode == "countdown":
@@ -124,9 +125,10 @@ def _zone(cfg: Any, key: str, states: Mapping[str, Mapping[str, Any]], asked: di
     chimes = cfg.entry_sirens()
     sirens = [{**(_st(states, cfg.sirens[k].entity) or {}), "kind": cfg.sirens[k].kind,
                "effects": {"away": "rings", "countdown": "chime" if k in chimes else "none",
-                           "night": "rings" if k in night_keys else "silent"}} for k in z.sirens]
+                           "night": "rings" if k in night_keys else "silent", "home": "rings"}} for k in z.sirens]
     sirens += [{**(_st(states, e) or {}), "kind": "speaker",
-                "effects": {"away": "rings", "countdown": "none", "night": "rings" if e in night_speakers else "silent"}}
+                "effects": {"away": "rings", "countdown": "none", "night": "rings" if e in night_speakers else "silent",
+                            "home": "rings"}}
                for e in z.sound_speakers]
     return {
         "key": key, "name": z.name, "icon": z.icon, "area": z.area, "roles": roles, "night": z.night,

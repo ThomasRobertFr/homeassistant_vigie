@@ -6,7 +6,7 @@
 //
 //   type: custom:vigie-alarm-keypad-card
 //   entity: alarm_control_panel.vigie        # optional (default)
-//   modes: [armed_night, armed_away, armed_vacation]   # optional: the arm buttons, in this order
+//   modes: [armed_night, armed_away, armed_vacation]   # optional: the arm buttons, in this order (also: armed_home)
 //
 //   type: custom:vigie-alarm-row-card              # the alarm in one line (options: see VigieRowCard)
 //
@@ -22,12 +22,15 @@ const ALARM = "alarm_control_panel.vigie";
 const CONTACTS = "binary_sensor.vigie_contacts_open";
 const SILENT = "binary_sensor.vigie_silent_alarm";
 const LEVEL = "sensor.vigie_level";
+// The keypad's default buttons; a card's `modes` takes any of ARM_SERVICE's.
 const MODES = ["armed_night", "armed_away", "armed_vacation"];
-const ARM_SERVICE = { armed_night: "alarm_arm_night", armed_away: "alarm_arm_away", armed_vacation: "alarm_arm_vacation" };
+const ROW_MODES = ["armed_night", "armed_away"];  // the row's
+const ARM_SERVICE = { armed_home: "alarm_arm_home", armed_night: "alarm_arm_night", armed_away: "alarm_arm_away", armed_vacation: "alarm_arm_vacation" };
 
 const TEXT = {
   fr: {
-    disarmed: "Désactivée", arming: "Activation", armed_night: "Nuit", armed_away: "Absent",
+    modes: "Modes proposés", modes_help: "Les boutons d'activation, dans cet ordre. Si rien n'a été choisi :",
+    disarmed: "Désactivée", arming: "Activation", armed_home: "Présent", armed_night: "Nuit", armed_away: "Absent",
     armed_vacation: "Vacances", armed_custom_bypass: "Visite", pending: "Intrusion détectée",
     triggered: "ALARME", unavailable: "Indisponible",
     arm_in: "Activation dans", now: "Sans délai", cancel: "Annuler", back: "Retour",
@@ -49,7 +52,8 @@ const TEXT = {
     err_lost: "Connexion perdue : vérifiez l'état de l'alarme", err_failed: "Échec : vérifiez l'état de l'alarme",
   },
   en: {
-    disarmed: "Disarmed", arming: "Arming", armed_night: "Night", armed_away: "Away",
+    modes: "Modes shown", modes_help: "The arm buttons, in this order. If never set:",
+    disarmed: "Disarmed", arming: "Arming", armed_home: "Home", armed_night: "Night", armed_away: "Away",
     armed_vacation: "Vacation", armed_custom_bypass: "Visit", pending: "Intrusion detected",
     triggered: "ALARM", unavailable: "Unavailable",
     arm_in: "Arming in", now: "Skip delay", cancel: "Cancel", back: "Back",
@@ -73,13 +77,13 @@ const TEXT = {
 };
 
 const ICON = {
-  disarmed: "mdi:shield-off-outline", arming: "mdi:shield-sync-outline", armed_night: "mdi:weather-night",
+  disarmed: "mdi:shield-off-outline", arming: "mdi:shield-sync-outline", armed_home: "mdi:shield-home", armed_night: "mdi:weather-night",
   armed_away: "mdi:shield-lock", armed_vacation: "mdi:airplane", armed_custom_bypass: "mdi:account-key",
   pending: "mdi:shield-alert", triggered: "mdi:alarm-light", unavailable: "mdi:shield-remove-outline",
 };
 const COLOR = {
   disarmed: "var(--disabled-color, #9e9e9e)", arming: "var(--amber-color, #ffc107)",
-  armed_night: "var(--light-green-color, #8bc34a)", armed_away: "var(--amber-color, #ffc107)",
+  armed_home: "var(--green-color, #4caf50)", armed_night: "var(--light-green-color, #8bc34a)", armed_away: "var(--amber-color, #ffc107)",
   armed_vacation: "var(--orange-color, #ff9800)", armed_custom_bypass: "var(--blue-color, #2196f3)",
   pending: "var(--deep-orange-color, #ff5722)", triggered: "var(--error-color, #db4437)",
   unavailable: "var(--disabled-color, #9e9e9e)",
@@ -89,6 +93,17 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const lang = (hass) => {
   LOCALE = String(hass?.locale?.language || hass?.language || "fr");
   return LOCALE.startsWith("fr") ? TEXT.fr : TEXT.en;
+};
+// The card's visual editor, drawn by Home Assistant: the modes to offer, picked and dragged in order. The other options
+// stay as they are in the YAML. `defaults`: the buttons of a card that doesn't say.
+const modesForm = (defaults) => {
+  const t = lang(document.querySelector("home-assistant")?.hass);
+  return {
+    schema: [{ name: "modes", selector: { select: { multiple: true, reorder: true,
+      options: Object.keys(ARM_SERVICE).map((m) => ({ value: m, label: t[m] })) } } }],
+    computeLabel: () => t.modes,
+    computeHelper: () => `${t.modes_help} ${defaults.map((m) => t[m]).join(", ")}.`,
+  };
 };
 // Vigie's times are epoch seconds (expires_at, visit_until, visit_limit); accept ISO strings too.
 const toMs = (v) => (v == null || v === "" ? null : typeof v === "number" ? v * 1000 : Date.parse(v) || null);
@@ -189,13 +204,17 @@ const KEYS = `${["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => `<butto
 const CODE_IDLE = 15000;
 class VigieKeypad extends HTMLElement {
   static getStubConfig() {
-    return {};
+    return { modes: [...MODES] };  // written, so the editor shows them
+  }
+
+  static getConfigForm() {
+    return modesForm(MODES);
   }
 
   setConfig(config) {
     const modes = config.modes || MODES;
     if (!Array.isArray(modes) || modes.some((m) => !ARM_SERVICE[m])) {
-      throw new Error(`vigie-alarm-keypad-card: modes must be among ${MODES.join(", ")}`);
+      throw new Error(`vigie-alarm-keypad-card: modes must be among ${Object.keys(ARM_SERVICE).join(", ")}`);
     }
     this._config = { entity: ALARM, ...config, modes };
     this._code = "";
@@ -378,7 +397,7 @@ class VigieKeypadCard extends VigieKeypad {
     const { s, a } = this._state();
     const mode = a.arm_mode && ARM_SERVICE[a.arm_mode] ? a.arm_mode : null;
     const color = (s === "arming" && mode ? COLOR[mode] : COLOR[s]) || COLOR.unavailable;
-    const pad = ["pending", "triggered", "armed_night", "armed_away", "armed_vacation"].includes(s)
+    const pad = ["pending", "triggered", "armed_home", "armed_night", "armed_away", "armed_vacation"].includes(s)
       || (s === "arming" && this._cancelling);
     const clock = s === "arming" || s === "pending" || s === "armed_custom_bypass";
 
@@ -474,7 +493,7 @@ const KEYPAD_CSS = `
     color: var(--primary-text-color); font-size: 22px; font-weight: 600; display: grid; place-items: center; --mdc-icon-size: 24px; }
   .key.fn { background: transparent; color: var(--secondary-text-color); }
   .key.ok { background: var(--c); color: var(--text-primary-color, #fff); }
-  .s-armed_night .key.ok, .s-armed_away .key.ok, .s-armed_vacation .key.ok, .s-arming .key.ok, .s-disarmed .key.ok {
+  .s-armed_night .key.ok, .s-armed_away .key.ok, .s-armed_vacation .key.ok, .s-armed_home .key.ok, .s-arming .key.ok, .s-disarmed .key.ok {
     background: var(--bubble-accent-color, var(--primary-color)); }
   .shake { animation: shake 0.35s; }
   @keyframes shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
@@ -507,7 +526,7 @@ class VigiePlainKeypad extends VigieKeypad {
     const color = COLOR[s] || COLOR.unavailable;
     const mode = a.arm_mode && ARM_SERVICE[a.arm_mode] ? a.arm_mode : null;
     const silent = this._hass.states[SILENT];
-    const keypad = ["arming", "pending", "triggered", "armed_night", "armed_away", "armed_vacation"].includes(s);
+    const keypad = ["arming", "pending", "triggered", "armed_home", "armed_night", "armed_away", "armed_vacation"].includes(s);
     const showPad = keypad && (s !== "arming" || this._cancelling);
 
     let title = t[s] || s;
@@ -639,7 +658,7 @@ const PLAIN_KEYPAD_CSS = `
     display: grid; place-items: center; --mdc-icon-size: 24px; }
   .key.fn { background: transparent; color: var(--secondary-text-color); }
   .key.ok { background: var(--c); color: var(--text-primary-color, #fff); }
-  .s-armed_night .key.ok, .s-armed_away .key.ok, .s-armed_vacation .key.ok, .s-arming .key.ok { background: var(--primary-color); }
+  .s-armed_night .key.ok, .s-armed_away .key.ok, .s-armed_vacation .key.ok, .s-armed_home .key.ok, .s-arming .key.ok { background: var(--primary-color); }
   .shake { animation: shake 0.35s; }
   @keyframes shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
 `;
@@ -928,13 +947,17 @@ const SENSORS_CSS = `
 //   large: true                         # optional: a taller line with a bigger title (a panel's header)
 class VigieRowCard extends HTMLElement {
   static getStubConfig() {
-    return {};
+    return { modes: [...ROW_MODES] };  // written, so the editor shows them
+  }
+
+  static getConfigForm() {
+    return modesForm(ROW_MODES);
   }
 
   setConfig(config) {
-    const modes = config.modes || ["armed_night", "armed_away"];
+    const modes = config.modes || ROW_MODES;
     if (!Array.isArray(modes) || modes.some((m) => !ARM_SERVICE[m])) {
-      throw new Error(`vigie-alarm-row-card: modes must be among ${MODES.join(", ")}`);
+      throw new Error(`vigie-alarm-row-card: modes must be among ${Object.keys(ARM_SERVICE).join(", ")}`);
     }
     this._config = { entity: ALARM, privacy: "switch.vigie_privacy", tap: "#alarme", ...config, modes };
     this._sig = "";

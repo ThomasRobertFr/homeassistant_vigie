@@ -61,19 +61,19 @@ def zone(v, key):
 def test_contacts_main_door_counts_down_and_a_window_alarms_at_once():
     living = zone(view(), "living")
     door, window = living["contacts"]
-    assert door["main"] and door["effects"] == {"away": "countdown", "countdown": "none", "night": "countdown"}
-    assert window["effects"] == {"away": "alarm", "countdown": "alarm", "night": "countdown"}
+    assert door["main"] and door["effects"] == {"away": "countdown", "countdown": "none", "night": "countdown", "home": "countdown"}
+    assert window["effects"] == {"away": "alarm", "countdown": "alarm", "night": "countdown", "home": "countdown"}
     assert living["roles"] == ["entry"]
 
 
 def test_sensors_as_the_engine_answers():
     v = view()
     person, motion = zone(v, "living")["sensors"]
-    assert person["effects"] == {"away": "check", "countdown": "check", "night": "trace"}
+    assert person["effects"] == {"away": "check", "countdown": "check", "night": "trace", "home": "trace"}
     assert set(motion["effects"].values()) == {"trace"}  # no `check`: a mark only
     assert zone(v, "bedroom")["sensors"][0]["effects"]["countdown"] == "check"  # motion: the model looks again
     garden = zone(v, "garden")["sensors"][0]["effects"]  # check: trust, watched at night too
-    assert garden == {"away": "believed", "countdown": "believed", "night": "believed"}
+    assert garden == {"away": "believed", "countdown": "believed", "night": "believed", "home": "trace"}
 
 
 def test_sirens_per_mode():
@@ -82,6 +82,7 @@ def test_sirens_per_mode():
     assert [s["effects"]["night"] for s in living["sirens"]] == ["rings", "rings"]
     assert [s["effects"]["countdown"] for s in living["sirens"]] == ["chime", "none"]  # the zigbee one chimes
     assert zone(v, "bedroom")["sirens"][0]["effects"]["night"] == "silent"
+    assert zone(v, "bedroom")["sirens"][0]["effects"]["home"] == "rings"  # nobody is asleep
     assert v["house"]["night"]["ringing"] == ["living"]
     assert v["house"]["delays"]["warnings"] == [60, 30]
 

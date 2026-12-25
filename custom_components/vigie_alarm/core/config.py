@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, fields, replace
 from typing import Any, Callable, Literal, Optional, TypeVar, Union, cast
 
 from .clients import OPENAI_URL
-from .const import ARMED_AWAY, ARMED_NIGHT, ARMED_VACATION, FULL_NIGHT, GARDEN_SPEAKER, NIGHT_MODES
+from .const import ARMED_AWAY, ARMED_HOME, ARMED_NIGHT, ARMED_VACATION, FULL_NIGHT, GARDEN_SPEAKER, NIGHT_MODES
 
 # The alarm sound files shipped in the component (sounds/, served at SOUNDS_URL by panel.py): 5 min, 8 kHz mono
 # (what a typical camera speaker gets).
@@ -866,7 +866,7 @@ class SummaryCfg:
                                  "answered by then).")
 
 
-EXIT_KEYS = {"away": ARMED_AWAY, "night": ARMED_NIGHT, "vacation": ARMED_VACATION}  # alarm.exit's keys
+EXIT_KEYS = {"away": ARMED_AWAY, "home": ARMED_HOME, "night": ARMED_NIGHT, "vacation": ARMED_VACATION}  # alarm.exit's keys
 
 
 def _code_visitor(v: Any, where: str) -> Optional[int]:
@@ -913,7 +913,7 @@ _CODE_RE = re.compile(r"\d{4,8}")
 
 
 def _exit(v: Any, where: str) -> dict:
-    """alarm.exit: {away, night, vacation} -> seconds, by armed state; each defaults to AlarmCore's."""
+    """alarm.exit: {away, home, night, vacation} -> seconds, by armed state; each defaults to AlarmCore's."""
     ex = _mapping(v, where, EXIT_KEYS)
     d = AlarmCore().exit
     return {state: _num(ex[key], f"{where}.{key}", lo=0, hi=600) if key in ex else d[state]
@@ -948,9 +948,9 @@ def _codes(v: Any, where: str) -> tuple:
 @dataclass(frozen=True)
 class AlarmCore:
     """alarm: Vigie is the alarm (engine.arm / disarm / trigger; alarm_control_panel.vigie). Durations in s."""
-    exit: dict = field(default_factory=lambda: {ARMED_AWAY: 90, ARMED_NIGHT: 0, ARMED_VACATION: 90},
-                       metadata=_m(_exit, help="Exit delay by armed mode: {away, night, vacation} in seconds "
-                                               "(90, 0, 90)."))
+    exit: dict = field(default_factory=lambda: {ARMED_AWAY: 90, ARMED_HOME: 0, ARMED_NIGHT: 0, ARMED_VACATION: 90},
+                       metadata=_m(_exit, help="Exit delay by armed mode: {away, home, night, vacation} in seconds "
+                                               "(90, 0, 0, 90)."))
     entry: int = _opt(120, _n(lo=0, hi=600), unit="s", apply="live",
                       help="A main door while away, any contact at night: the time to disarm before the alarm goes "
                            "off.")

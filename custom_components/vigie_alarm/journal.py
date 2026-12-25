@@ -41,9 +41,7 @@ from .core import (
     ARMED_STATES,
     ARMING,
     DISARMED,
-    FULL_AWAY,
     PENDING,
-    FULL_NIGHT,
     CameraLeds,
     SirensOff,
     SirensOn,
@@ -338,7 +336,7 @@ class JournalMixin(VigieBase):
             # now, rather than at the next siren refresh. The mute switch still applies.
             e = self.engine
             if e.sirens_on:
-                cmds.append(SirensOn(FULL_NIGHT if e.incident_night else FULL_AWAY))
+                cmds.append(SirensOn(e.siren_group()))
             if e.leds:
                 cmds.append(CameraLeds(True))
         self.refresh()

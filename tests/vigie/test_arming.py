@@ -87,7 +87,7 @@ def test_alarm_section_is_required():
 def test_mapping_form():
     cfg = E.parse_config(raw_vigie(exit={"away": 60}, entry=90, trigger_time=600))
     core = cfg.alarm
-    assert core.exit == {E.ARMED_AWAY: 60, E.ARMED_NIGHT: 0, E.ARMED_VACATION: 90}
+    assert core.exit == {E.ARMED_AWAY: 60, E.ARMED_HOME: 0, E.ARMED_NIGHT: 0, E.ARMED_VACATION: 90}
     assert (core.entry, core.trigger_time) == (90, 600)
     assert [c.name for c in core.keypad_codes()] == ["Alice", "Guest"]
     assert core.google_code().name == "Google"
@@ -102,7 +102,7 @@ def test_mapping_form():
     ({"codes": [{"name": "T", "code": "1234"}, {"name": "U", "code": "1234"}]}, "same code"),
     ({"codes": [{"name": "G", "google": True}]}, "at least one resident's keypad code"),
     ({"codes": [{"name": "T", "code": "1234", "pin": 1}]}, "unknown key"),
-    ({"exit": {"home": 0}}, "unknown key"),  # not a key of the exit section
+    ({"exit": {"elsewhere": 0}}, "unknown key"),  # not a key of the exit section
     ({"exit": {"away": 900}}, "between 0 and 600"),
     ({"trigger_time": 0}, "between 60 and 3600"),
     ({"mode": "vigie"}, "unknown key"),
@@ -130,6 +130,50 @@ def test_arm_away_runs_the_exit_delay(eng, clk):
 def test_arm_night_has_no_exit_delay(eng):
     out = eng.arm(E.ARMED_NIGHT, by="Alice")
     assert eng.state == E.ARMED_NIGHT and E.T_EXIT not in timers(out)
+
+
+def test_home_mode_the_nights_rules_for_people_awake(eng, clk):
+    """armed_home: every contact counts down, nobody indoors does, every siren rings, no schedule."""
+    eng.person_changed("home")
+    out = eng.arm(E.ARMED_HOME, by="Alice")
+    assert eng.state == E.ARMED_HOME and E.T_EXIT not in timers(out)
+    assert eng.night_time() == [] and eng.wake_time() == []
+    run(eng, eng._presence("living", "test"))  # someone indoors: a resident
+    assert eng.state == E.ARMED_HOME
+    out = run(eng, eng.contact_changed(WINDOW, "off", "on"))  # a window: the countdown, not the alarm at once
+    assert eng.state == E.PENDING
+    note = next(c for c in out if isinstance(c, E.Notify) and c.kind == "countdown")
+    assert "ALARM_ARM_AWAY" in [a["action"] for a in note.data["actions"]]  # "I'm leaving"
+    out = fire(eng, E.T_ENTRY)
+    assert eng.state == E.TRIGGERED and eng.incident_night
+    assert E.SirensOn(E.FULL_AWAY) in out and not any(isinstance(c, E.AllLightsOff) for c in out)
+    assert eng.group_incident is None  # the WhatsApp alert groups: away only
+    clk.t += 1800
+    fire(eng, E.T_TRIGGER_END)
+    assert eng.state == E.ARMED_HOME
+
+
+def test_wake_time_disarms_the_night_mode(eng):
+    eng.arm(E.ARMED_NIGHT)
+    assert eng.wake_time() == [E.Disarm()]
+
+
+def test_leaving_from_home_mode_arms_away(eng):
+    eng.person_changed("home")
+    eng.arm(E.ARMED_HOME)
+    eng.person_changed("not_home")
+    run(eng, eng.timer_fired(E.T_LEAVE))
+    assert eng.state == E.ARMING and eng.arm_mode == E.ARMED_AWAY
+
+
+def test_home_mode_survives_a_restart(clk):
+    e = E.Engine(E.parse_config(raw_vigie()), clock=clk)
+    e.restore_alarm({"state": "armed_home", "arm_mode": "armed_home"})
+    assert e.state == e.arm_mode == E.ARMED_HOME
+
+
+def test_the_exit_delay_of_home_mode():
+    assert E.parse_config(raw_vigie(exit={"home": 30})).alarm.exit[E.ARMED_HOME] == 30
 
 
 def test_same_mode_again_does_nothing(eng):
@@ -308,7 +352,7 @@ def saved_state(eng, clk, after):
 
 def test_restore_nothing_is_disarmed(clk):
     e = E.Engine(E.parse_config(raw_vigie()), clock=clk)
-    for state, mode in (("armed_custom_bypass", "x"), ("armed_home", "armed_home"), (["armed_away"], {})):
+    for state, mode in (("armed_custom_bypass", "x"), ("armed_elsewhere", "armed_elsewhere"), (["armed_away"], {})):
         e.restore_alarm({"state": state, "arm_mode": mode})
         assert e.state == E.DISARMED
 

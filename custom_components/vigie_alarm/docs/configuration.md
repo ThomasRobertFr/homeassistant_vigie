@@ -255,7 +255,7 @@ notifications:
 | `volume` | 0 to 1, instead of each speaker's | – |
 | `before` | timed kinds: when, in seconds before the end | the same |
 
-- **Every kind can be turned off**, the alarm's own ones too. Turning off `welcome` or `night_door` leaves a resident walking in with no spoken warning before the siren; turning off `countdown` or `triggered` leaves you without the alarm's notifications and their buttons.
+- **Every kind can be turned off**, the alarm's own ones too. Turning off `welcome`, `night_door` or `home_door` leaves a resident walking in with no spoken warning before the siren; turning off `countdown` or `triggered` leaves you without the alarm's notifications and their buttons.
 - **Placeholders:** each kind lists its own; any other is refused. A literal brace is doubled: `{{`. A spoken message takes the name alone (`{seconds_left}`); a notification's `title` or `message` may format it (`{likelihood:.0%}`).
 - **Timed kinds** (`entry_warning`, `arming`, `visit_ending`) take `before`: a list of seconds, or of `{before, text}` for a text of its own. A time that doesn't fit (a 60 s warning in a 45 s countdown) is skipped. For none at all, turn the kind off (`enabled: false`).
 - **Without internet:** the messages whose words are known in advance are generated at startup, and again when a setting that applies at once changes them (`alarm.entry`), so a cloud voice still says them.
@@ -272,13 +272,14 @@ notifications:
 | `disarmed` | Disarmed after a countdown or an alarm while away. | the entry zone | `{who}` | on |
 | `night_door` | A contact opens at night (the countdown). | the night zone | `{label}` | on |
 | `intrusion` | The alarm going off while away, again every triggered.message_every. | every zone's speakers | – | on |
-| `night_intrusion` | The alarm going off at night, once. | the night zone | – | on |
+| `home_door` | A contact opens in home mode (the countdown). | the entry zone | `{label}` | on |
+| `night_intrusion` | The alarm going off at night or in home mode, once. | the night zone, or the entry zone in home mode | – | on |
 | `lights_off` | A light switched on during an away alarm (turned off again). | every zone's speakers | – | on |
 | `garden_warning` | The garden watch's first level. | the garden's speakers | – | on |
 | `garden_night` | Someone still in the garden at night. | the night zone | – | on |
 | `arming` | The exit delay starts; with `before`, also again before its end. Timed: no `before` by default. | the entry zone | `{seconds_left}`, `{minutes_left}` | on |
 | `open_at_arming` | Arming with contacts open: they are ignored until disarmed. | the entry zone, or the night zone at night | `{labels}` | on |
-| `armed` | The exit delay is over: armed away. | the entry zone | – | off |
+| `armed` | The exit delay is over: armed away. Home mode armed. | the entry zone | – | off |
 | `night_armed` | Night mode armed. | the night zone | – | off |
 | `visit_start` | A visit starts. | the entry zone | `{who}` | on |
 | `visit_ending` | Before the end of a visit that has an end. Timed: `before` [300, 120] s by default. | the entry zone | `{seconds_left}`, `{minutes_left}` | on |
@@ -293,7 +294,7 @@ The level shown is the one Vigie gives. Four kinds vary, their highest is shown:
 
 | Kind | When | Level | Placeholders | Default |
 |---|---|---|---|---|
-| `countdown` | A countdown starts, with its Disarm, Alarm now (and at night I'm leaving) buttons. | alarm | `{labels}`, `{seconds}` | on |
+| `countdown` | A countdown starts, with its Disarm, Alarm now (and at night or in home mode I'm leaving) buttons. | alarm | `{labels}`, `{seconds}` | on |
 | `triggered` | The alarm goes off. | alarm | `{reason}` | on |
 | `home_during_alarm` | A resident comes home while the alarm goes off: it is not disarmed. | alarm | – | on |
 | `resume` | Home Assistant restarted during an alarm. | alarm | – | on |
@@ -357,6 +358,7 @@ At night every contact starts the countdown, since you may be the one opening a 
 
 - **`night.zone`** is where the night messages are said ("Kitchen window open, night alarm"), on its speakers. Without one, nobody hears a warning at night: the phones still get the countdown notification.
 - **A zone's `night`** decides whether its sirens ring at night: `"off"` where someone sleeps.
+- **Home mode** (`armed_home`) uses `alarm.entry_night` and `night.sirens_for`, but not the times, the zone nor the zones' `night: "off"` for the sirens. See [how it works](how-it-works.md#alarm-states).
 
 ## Disk use
 

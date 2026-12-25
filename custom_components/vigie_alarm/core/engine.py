@@ -71,6 +71,7 @@ from .const import (
     ACTION_TRIGGER,
     ARM_MODES,
     ARMED_AWAY,
+    ARMED_HOME,
     ARMED_NIGHT,
     ARMED_STATES,
     ARMING,
@@ -228,6 +229,19 @@ class Engine:
     def _night(self) -> bool:
         return self.arm_mode in NIGHT_MODES
 
+    def _awake(self) -> bool:
+        """Home mode: the night's rules for people who are up. Every siren rings, what is said is said in the entry
+        zone, the garden isn't watched (it may be them), and night.at / wake_at leave it alone."""
+        return self.arm_mode == ARMED_HOME
+
+    def _home_zone(self) -> str:
+        """Where the people at home are told: the entry zone, the night zone at night."""
+        return self.cfg.entry.zone if self._awake() else self.cfg.night.zone
+
+    def siren_group(self) -> str:
+        """The full alarm's sirens: every zone's, or at night those with `night: full`."""
+        return FULL_NIGHT if self.incident_night and not self._awake() else FULL_AWAY
+
     def _counting(self) -> bool:
         """The entry countdown runs."""
         return self.state == PENDING
@@ -258,7 +272,7 @@ class Engine:
         if reason:
             self.sirens_reason = reason
         self.sirens_sent_at = now
-        return [SirensOn(FULL_NIGHT if self.incident_night else FULL_AWAY)]
+        return [SirensOn(self.siren_group())]
 
     def _sustained(self, now: float) -> bool:
         return now - self.last_sign < self.cfg.triggered.sustain or now < self.strong_until
@@ -383,7 +397,7 @@ class Engine:
             out.append(CloseBlinds())
         if self.incident_night:
             if not resumed:
-                out += cfg.say("night_intrusion", [cfg.night.zone])
+                out += cfg.say("night_intrusion", [self._home_zone()])
             if night_left > 0:
                 out.append(StartTimer(T_NIGHT_STOP, night_left))
         else:
@@ -1025,7 +1039,7 @@ class Engine:
         return []
 
     def wake_time(self) -> list[Command]:
-        if self.state in NIGHT_MODES:
+        if self.state == ARMED_NIGHT:  # never armed_home: armed by hand, disarmed by hand
             return [Disarm()]
         return []
 
@@ -1062,8 +1076,9 @@ class Engine:
             if check != "llm":
                 return [*light, PersonCheck(room, "evidence", sensor)]
             return [*light, *self._locked_check(room, kind, sensor, ALERT_LOCK)]
-        # Watched while armed: away, and the garden at night (indoors at night: nothing, the occupants are home).
-        if not (state in AWAY_MODES or (state in NIGHT_MODES and room == cfg.garden.zone)):
+        # Watched while armed: away, and the garden at night (indoors at night, and home mode: nothing, the occupants
+        # are home).
+        if not (state in AWAY_MODES or (state == ARMED_NIGHT and room == cfg.garden.zone)):
             return []
         if self.visitor:  # recorded, trusted, never sent to Gemini
             return [*light, PersonCheck(room, "visit", sensor)]
@@ -1101,7 +1116,7 @@ class Engine:
         room = name[len(T_RECHECK_PREFIX):]
         missed = self.pc_missed.pop(room, None)
         garden = room == self.cfg.garden.zone
-        watched = self.state in (*AWAY_MODES, PENDING, TRIGGERED) or (self.state in NIGHT_MODES and garden)
+        watched = self.state in (*AWAY_MODES, PENDING, TRIGGERED) or (self.state == ARMED_NIGHT and garden)
         if missed is None or not watched or self.visitor or (garden and self.garden_first):
             return []
         at, kind, sensor = missed
@@ -1256,8 +1271,8 @@ class Engine:
     def garden_human(self) -> list[Command]:
         """A person confirmed in the garden (person check or garden watch)."""
         cfg = self.cfg
-        if self.state not in ARMED_STATES or self.visitor:
-            return []  # disarmed, or pending/triggered: the main logic handles it; visitor mode: no watch
+        if self.state not in ARMED_STATES or self.visitor or self._awake():
+            return []  # home mode: it may be them; disarmed, or pending/triggered: the main logic handles it; visitor mode: no watch
         now = self.clock()
         if self.garden_first is None:
             # It may well be an occupant or a visitor coming home: a warning, light, no siren yet.
@@ -1439,7 +1454,7 @@ class Engine:
                        {"tag": TAMPER_TAGS[kind] + key, "level": "important"}, f"{kind}_lost", {"name": key, "seconds": s})
         said: list[Command] = []
         if self.state == TRIGGERED and self.incident is not None:  # told to whoever is inside
-            said = self.cfg.say("tamper", [self.cfg.night.zone] if self.incident_night else list(self.cfg.speakers),
+            said = self.cfg.say("tamper", [self.cfg.night.zone] if self.incident_night and not self._awake() else list(self.cfg.speakers),
                                 name=key)
         return [self._tamper_event(kind, key, "lost"), *self._emit("tamper", {"what": kind, "key": key, "lost": True}), alert,
                 *said, *self.sign(t(f"engine.sign_{kind}_lost", name=key), strong=True, kind="tamper",
@@ -1621,7 +1636,7 @@ class Engine:
             out.append(self._countdown_notify(labels, delay, night=self._night()))
             if self._night() and (mains or others):
                 label = cfg.label((mains or others)[0])
-                out += cfg.say("night_door", [cfg.night.zone], label=label)
+                out += cfg.say("home_door" if self._awake() else "night_door", [self._home_zone()], label=label)
             return out
 
         if new == TRIGGERED:
@@ -1783,7 +1798,7 @@ class Engine:
                 if delay - t.before > 0:
                     out.append(StartTimer(f"{T_ARMING_PREFIX}{i}", delay - t.before))
         elif new in ARMED_STATES and old in (DISARMED, ARMING):
-            night = new in NIGHT_MODES
+            night = new == ARMED_NIGHT
             zone = cfg.night.zone if night else cfg.entry.zone
             if old == DISARMED and self.bypassed:  # armed at once: what is open was not said yet
                 out += cfg.say("open_at_arming", [zone], labels=", ".join(cfg.label(e) for e in self.bypassed))

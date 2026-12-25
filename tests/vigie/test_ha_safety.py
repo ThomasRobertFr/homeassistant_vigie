@@ -777,6 +777,30 @@ async def test_at_night_only_the_night_zones_sirens(hass, loud):
     assert dev.of("switch.turn_on", "siren.turn_on", "media_player.play_media") == [ZIGBEE[0]]
 
 
+async def test_home_mode_from_home_assistant(hass, loud):
+    """alarm_arm_home: declared, no code from disarmed, a code back from away (as for the night), every zone's sirens."""
+    v, dev = loud
+    alarm = {"entity_id": "alarm_control_panel.vigie"}
+
+    async def call(service):
+        await hass.services.async_call("alarm_control_panel", service, alarm, blocking=True)
+        await hass.async_block_till_done()
+        return hass.states.get("alarm_control_panel.vigie")
+    assert hass.states.get("alarm_control_panel.vigie").attributes["supported_features"] & 1  # ARM_HOME
+    state = await call("alarm_arm_home")
+    assert (state.state, state.attributes["arm_mode"]) == ("armed_home", "armed_home")
+    await call("alarm_trigger")
+    assert v.engine.state == "triggered" and v.engine.incident_night
+    rang = dev.of("switch.turn_on", "siren.turn_on", "media_player.play_media")
+    assert set(ZIGBEE) <= set(rang) and len(rang) > len(ZIGBEE)  # the zones silent at night too
+    await v.alarm_request("disarm", by="Alice")
+    await v.alarm_request("arm", "armed_away", by="Alice")
+    await v.handle(v.engine.timer_fired("alarm_exit"))
+    with pytest.raises(HomeAssistantError):
+        await call("alarm_arm_home")
+    assert v.engine.state == "armed_away"
+
+
 async def test_a_disarm_while_the_sirens_wait_their_turn(hass, loud):
     """The garden's sound holds them: disarmed meanwhile, they must not start after their stop."""
     v, dev = loud

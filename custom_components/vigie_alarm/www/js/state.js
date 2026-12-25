@@ -9,7 +9,7 @@ const viewOf = (room) => view[room] || (view[room] = { t: 0, img: 0 });
 
 const ALARM = {  // label, colour, icon
   disarmed: ["Disarmed", "ok", "shield-off-outline"], arming: ["Arming", "warn", "shield-sync-outline"], armed_away: ["Away", "info", "walk"],
-  armed_night: ["Night", "info", "weather-night"], armed_vacation: ["Vacation", "info", "beach"],
+  armed_home: ["Home", "info", "home"], armed_night: ["Night", "info", "weather-night"], armed_vacation: ["Vacation", "info", "beach"],
   armed_custom_bypass: ["Visit", "warn", "account"], pending: ["Countdown", "warn", "timer-sand"], triggered: ["ALARM", "bad", "alarm-light"],
 };
 const LEVEL = { 0: ["quiet", ""], 1: ["courtesy", "warn"], 2: ["garden deterrence", "warn"], 3: ["alarm", "bad"] };
@@ -17,11 +17,12 @@ const LEVEL = { 0: ["quiet", ""], 1: ["courtesy", "warn"], 2: ["garden deterrenc
 // S.zone_info.
 const zoneInfo = (r) => (S && S.zone_info || []).find((z) => z.key === r);
 const roomIcon = (r, dflt = "home") => { const z = zoneInfo(r); return ic(z && z.icon) || ic(dflt); };  // an icon outside MDI: the default
-const SESSION_ICONS = { armed_away: "walk", armed_vacation: "beach", armed_night: "weather-night", arming: "shield-sync-outline" };
+const SESSION_ICONS = { armed_away: "walk", armed_vacation: "beach", armed_home: "home", armed_night: "weather-night", arming: "shield-sync-outline" };
 const modeIcon = (mode) => ic(SESSION_ICONS[mode] || "shield-check-outline");
 const SESSION_MODES = {
   armed_away: "Away",
   armed_vacation: "Vacation",
+  armed_home: "Home",
   armed_night: "Night",
   arming: "Arming",
 };
@@ -37,14 +38,17 @@ function label(entity) {
 }
 
 function armedMode() {
-  // "away" / "night" while the alarm is armed and waiting for something to happen; null otherwise
+  // "away" / "night" / "home" while the alarm is armed and waiting for something to happen; null otherwise
   // (disarmed, arming, countdown and alarm: see incidentState).
   // During a visit the alarm's state is armed_custom_bypass: the mode is the engine's.
   const st = S.alarm?.state === "armed_custom_bypass" ? S.engine.arm_mode : S.alarm?.state;
   if (st === "armed_away" || st === "armed_vacation") return "away";
   if (st === "armed_night") return "night";
+  if (st === "armed_home") return "home";
   return null;
 }
+// An incident's mode, in a word (e: S.engine).
+const incidentMode = (e) => e.arm_mode === "armed_home" ? "home" : e.incident_night ? "night" : "away";
 function incidentState() {
   // "pending" (countdown) / "triggered" (alarm going off): Vigie still watches (engine.person_detected,
   // check rounds, sign), the alarm has nothing new to trigger.
@@ -60,8 +64,8 @@ function cameraTrigger(c) {
   if (c.privacy?.state === "on" || S.engine.lost.includes(c.room)) return null;
   const m = armedMode(), visitor = S.engine.visitor;
   if (m) {
-    if (visitor) return c.person && (c.garden || m === "away") ? "detection recorded (visitor mode)" : null;
-    if (c.garden) return "garden watch";
+    if (visitor) return c.person && (m === "away" || (c.garden && m === "night")) ? "detection recorded (visitor mode)" : null;
+    if (c.garden) return m === "home" ? null : "garden watch";  // at home, it may be you
     return m === "away" && c.person ? "detection → LLM check" : null;
   }
   const inc = incidentState();

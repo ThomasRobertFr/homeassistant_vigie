@@ -141,7 +141,7 @@ The configuration shown as the house it describes, to check it before relying on
 
 - **Health:** what is wrong now (an entity missing or unavailable, a contact open, the sounds off, the silent alarm or a visit on), and what the configuration leaves out (a camera without a ping, a zone without a siren, no main door, no residents…).
 - **The house:** residents and whether they're home, the delays, the night times, the entry and garden zones, the vision model, notifications, WhatsApp, Drive, the codes (by name), the presence simulation.
-- **A card per zone:** its camera, contacts, presence sensors, sirens and speakers, each with its live state. Pick a mode (away, a countdown, night): each part then says what it would do, a door starting the countdown, a window ringing at once, a sensor asking the vision model. The answer comes from Vigie's own rules, so it can't be wrong about them.
+- **A card per zone:** its camera, contacts, presence sensors, sirens and speakers, each with its live state. Pick a mode (away, a countdown, night, home): each part then says what it would do, a door starting the countdown, a window ringing at once, a sensor asking the vision model. The answer comes from Vigie's own rules, so it can't be wrong about them.
 
 Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name opens the entity in Home Assistant.
 
@@ -240,6 +240,7 @@ What to check before relying on the alarm, by question:
 - **For everyone:** they only read states and call `alarm_control_panel.*`, so they work for non-admin users, such as a wall tablet.
 - **Their look:** Bubble Card's when it's installed, else a lookalike of their own (`bubble: false` forces it).
 - **Their language:** French or English, from the user's.
+- **The arm buttons** of the keypad and the row are yours to choose: edit the card, then pick the modes and drag them in order (`modes` in YAML). The other options are in YAML only.
 
 <img src="images/cards.png" width="560" alt="The three cards without Bubble Card: the keypad, armed away, with a kitchen window bypassed; the alarm in one row; the sensors card, a row of icons for each zone's doors and windows, the kitchen window open, then the cameras, sirens and internet all working">
 
@@ -260,7 +261,7 @@ Any request that fails shows why under the dots, with a shake: a wrong code, a l
 | Option | Default |
 |---|---|
 | `entity` | `alarm_control_panel.vigie` |
-| `modes` | `[armed_night, armed_away, armed_vacation]` |
+| `modes` | `[armed_night, armed_away, armed_vacation]`; also `armed_home` |
 
 ### Row
 
@@ -269,7 +270,7 @@ Any request that fails shows why under the dots, with a shake: a wrong code, a l
 | Option | Default |
 |---|---|
 | `entity` | `alarm_control_panel.vigie` |
-| `modes` | `[armed_night, armed_away]` |
+| `modes` | `[armed_night, armed_away]`; also `armed_home`, `armed_vacation` |
 | `privacy` | `switch.vigie_privacy` (`false`: no privacy button) |
 | `tap` | `#alarme`: the pop-up a tap opens |
 

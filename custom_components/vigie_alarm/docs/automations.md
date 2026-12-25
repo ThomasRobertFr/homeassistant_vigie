@@ -22,8 +22,8 @@ Its `type`, its own fields (below), then the **context**, the same on every even
 
 | Field | Value |
 |---|---|
-| `state` | The alarm's state: `disarmed`, `arming`, `armed_away`, `armed_night`, `armed_vacation`, `pending` (the countdown) or `triggered`. A visit keeps the armed state: see `visit` |
-| `arm_mode` | `armed_away`, `armed_night` or `armed_vacation`; null when disarmed |
+| `state` | The alarm's state: `disarmed`, `arming`, `armed_away`, `armed_home`, `armed_night`, `armed_vacation`, `pending` (the countdown) or `triggered`. A visit keeps the armed state: see `visit` |
+| `arm_mode` | `armed_away`, `armed_home`, `armed_night` or `armed_vacation`; null when disarmed |
 | `visit` | A visit is going on |
 | `visit_source` | Who started it (a code's name, the visitor card, a WhatsApp sender…); null without a visit |
 | `silent` | The silent alarm is on. Never true during a visit |

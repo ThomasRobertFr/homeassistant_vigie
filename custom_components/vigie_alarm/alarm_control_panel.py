@@ -6,7 +6,7 @@ open_sensors, bypassed_sensors, changed_by, expires_at), shown `disarmed` during
 `visit_until`, `visit_limit`; `arm_mode` still says which). Arming needs no code (the same mode again during
 its exit delay skips the delay: Engine.arm)
 (a code, if typed and right, names who did it), nor going from night to away or vacation; disarming, going
-back to night and changing mode during a delay, a countdown or the alarm do. The codes are the configuration's
+back to night or home and changing mode during a delay, a countdown or the alarm do. The codes are the configuration's
 `alarm.codes` (core/codes.py, with its lockout); a wrong one is journalled and notified. Who did it otherwise:
 the HA user of the call. A **visitor's code** never disarms: 'disarm' with it starts a visit (or, during the
 countdown or the alarm it set off, stops that and starts one); arming in the mode already on with it ends the
@@ -54,7 +54,7 @@ from homeassistant.util.yaml import load_yaml
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DATA_CONFIG, DOMAIN, SIGNAL_UPDATE
-from .core import (QUIET_OFF, ARM_MODES, ARMED_AWAY, ARMED_NIGHT, ARMED_STATES, ARMED_VACATION, AWAY_MODES, DISARMED, LOCKOUT,
+from .core import (QUIET_OFF, ARM_MODES, ARMED_AWAY, ARMED_HOME, ARMED_NIGHT, ARMED_STATES, ARMED_VACATION, AWAY_MODES, DISARMED, LOCKOUT,
                    MAX_FAILURES, VIGIE_ALARM, CodeResult)
 from .core.google_mirror import GOOGLE_ARMED, check_pin, mirror_state, pin_matches, pin_warning
 
@@ -128,7 +128,8 @@ class VigieAlarm(AlarmControlPanelEntity):
     _attr_should_poll = False
     _attr_code_format = CodeFormat.NUMBER
     _attr_code_arm_required = False
-    _attr_supported_features = (AlarmControlPanelEntityFeature.ARM_NIGHT | AlarmControlPanelEntityFeature.ARM_AWAY
+    _attr_supported_features = (AlarmControlPanelEntityFeature.ARM_HOME | AlarmControlPanelEntityFeature.ARM_NIGHT
+                                | AlarmControlPanelEntityFeature.ARM_AWAY
                                 | AlarmControlPanelEntityFeature.ARM_VACATION | AlarmControlPanelEntityFeature.TRIGGER)
 
     def __init__(self, vigie: "Vigie") -> None:
@@ -202,7 +203,7 @@ class VigieAlarm(AlarmControlPanelEntity):
 
     async def _arm(self, mode: str, code: str | None) -> None:
         """A code is needed to change mode, except from a steady armed state to away or vacation (more
-        protective). Back to night, or any change during the exit delay, a countdown or the alarm (it would
+        protective). To night or home, or any change during the exit delay, a countdown or the alarm (it would
         end it): a code."""
         v, e = self._vigie, self._vigie.engine
         if v.quiet.visit and e.arm_mode == mode and e.state in ARMED_STATES:
@@ -213,6 +214,9 @@ class VigieAlarm(AlarmControlPanelEntity):
         required = not (v.drill is not None or e.state in (DISARMED, None) or e.arm_mode == mode
                         or (mode in AWAY_MODES and e.state in ARM_MODES))
         await v.alarm_request("arm", mode, by=await self._who(code, mode, required=required))
+
+    async def async_alarm_arm_home(self, code: str | None = None) -> None:
+        await self._arm(ARMED_HOME, code)
 
     async def async_alarm_arm_night(self, code: str | None = None) -> None:
         await self._arm(ARMED_NIGHT, code)

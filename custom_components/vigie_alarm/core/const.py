@@ -5,11 +5,12 @@ ARMING = "arming"
 PENDING = "pending"
 TRIGGERED = "triggered"
 ARMED_AWAY = "armed_away"
+ARMED_HOME = "armed_home"
 ARMED_NIGHT = "armed_night"
 ARMED_VACATION = "armed_vacation"
-ARMED_STATES = (ARMED_AWAY, ARMED_NIGHT, ARMED_VACATION, "armed_custom_bypass")  # the last: the panel's visit
+ARMED_STATES = (ARMED_AWAY, ARMED_HOME, ARMED_NIGHT, ARMED_VACATION, "armed_custom_bypass")  # the last: the panel's visit
 AWAY_MODES = (ARMED_AWAY, ARMED_VACATION)
-NIGHT_MODES = (ARMED_NIGHT,)  # the night mode: someone is home
+NIGHT_MODES = (ARMED_NIGHT, ARMED_HOME)  # someone is home: asleep, or awake (Engine._awake)
 
 # Timer names
 T_WARNING_PREFIX = "entry_warning_"  # + n: messages.entry_warning.before[n - 1], before the end of an away countdown
@@ -31,7 +32,7 @@ T_SUMMARY = "incident_summary"  # Gemini summary of the incident, while the alar
 T_EXIT = "alarm_exit"  # arming -> armed
 T_ENTRY = "alarm_entry"  # pending -> triggered
 T_TRIGGER_END = "alarm_trigger_end"  # triggered -> back to the armed mode
-ARM_MODES = (ARMED_AWAY, ARMED_NIGHT, ARMED_VACATION)  # the modes Vigie arms in
+ARM_MODES = (ARMED_AWAY, ARMED_HOME, ARMED_NIGHT, ARMED_VACATION)  # the modes Vigie arms in
 VIGIE_ALARM = "alarm_control_panel.vigie"  # Vigie's alarm entity
 PRESENCE_PREFIX = "binary_sensor.vigie_presence_"  # + zone key: a confirmed presence, an alarm sensor when away
 GARDEN_SPEAKER = "@garden"  # message target: the garden zone's speaker sirens (garden.warning_volume); not a zone (no zone key has a @), so no intrusion message outdoors

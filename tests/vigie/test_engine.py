@@ -905,6 +905,25 @@ def test_garden_night_bedroom_message_at_2_min(eng3, clk):
     assert says == [E.Say("bedroom", "Someone has been in the garden for two minutes.")]
 
 
+def test_in_home_mode_the_garden_is_not_watched(eng3):
+    """The person there may be you: no light, no check, no watch. At night, they are watched."""
+    arm(eng3, E.ARMED_HOME)
+    assert eng3.person_detected("garden", "person", "llm", "binary_sensor.garden_person") == []
+    assert eng3.garden_human() == [] and eng3.garden_first is None
+    eng3.disarm()
+    arm(eng3, E.ARMED_NIGHT)
+    assert eng3.person_detected("garden", "person", "llm", "binary_sensor.garden_person")
+
+
+def test_a_garden_detection_waiting_for_its_check_is_dropped_in_home_mode(eng3, clk):
+    arm(eng3, E.ARMED_NIGHT)
+    eng3.pc_missed["garden"] = (clk.t, "person", "")
+    eng3.disarm()
+    arm(eng3, E.ARMED_HOME)
+    eng3.pc_missed["garden"] = (clk.t, "person", "")
+    assert eng3.timer_fired(E.T_RECHECK_PREFIX + "garden") == []
+
+
 def test_garden_watch_ends_after_2_min_without_anyone(eng3, clk):
     arm(eng3)
     eng3.garden_human()

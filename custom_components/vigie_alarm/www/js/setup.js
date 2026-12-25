@@ -39,6 +39,8 @@ const MODE_HELP = {
     return `Away, a main door opened: ${secs(d.entry)} to disarm`
       + (d.warnings.length ? `, with spoken warnings ${d.warnings.map(secs).join(", ")} before the end` : "") + ". What else does meanwhile.";
   },
+  home: () => `Armed by hand while you are in and awake: every door and window starts the countdown, nobody indoors nor in the garden `
+    + `sets anything off. The alarm rings ${secs(SETUP.house.night.sirens_for)}, once, in every zone.`,
   night: () => {
     const n = SETUP.house.night, zn = (k) => SETUP.zones.find((z) => z.key === k)?.name || k;
     return "Someone sleeps here. If the alarm goes off: "
@@ -142,7 +144,7 @@ function renderHouse(h) {
   const chips = [
     chip("account", "Residents", res, `When the last one leaves for ${secs(h.leave_after)}: armed away. The first one back disarms.`, "arming"),
     chip("timer-sand", "Delays", `exit ${secs(ex.away ?? 0)} · entry ${secs(h.delays.entry)}${h.delays.entry_night !== h.delays.entry ? ` (night ${secs(h.delays.entry_night)})` : ""} · alarm ${secs(h.delays.trigger_time)}`,
-      `Exit delay: away ${secs(ex.away ?? 0)}, vacation ${secs(ex.vacation ?? 0)}, night ${secs(ex.night ?? 0)}.`, "alarm"),
+      `Exit delay: away ${secs(ex.away ?? 0)}, vacation ${secs(ex.vacation ?? 0)}, night ${secs(ex.night ?? 0)}, home ${secs(ex.home ?? 0)}.`, "alarm"),
     chip("weather-night", "Night", h.night.at ? `${esc(h.night.at)} → ${esc(h.night.wake_at || "?")}` : `<span class="muted">by hand</span>`,
       `Night mode arms at this time if someone's home, and disarms in the morning. ${h.night.zone ? `Messages in ${SETUP.zones.find((z) => z.key === h.night.zone)?.name || h.night.zone}` : "No night messages (no night zone): only the phone notifications"}; the night alarm rings ${secs(h.night.sirens_for)}, in the zones with night: full, once.`, "night"),
     chip("door", "Entry", zn(h.entry_zone), "Its speakers greet whoever came in and its sirens chime during the countdown.", "entry"),
@@ -180,7 +182,7 @@ function zoneCard(z, mode) {
     cam.signal ? row(null, entityName(cam.signal), ["signal"], esc(`${cam.signal.state} dBm`)) : "",
     cam.privacy ? row(cam.privacy, entityName(cam.privacy), ["privacy"], `<span class="pill sm fx">${cam.privacy.state === "on" ? "private now" : "open now"}</span>`) : "",
   ].filter(Boolean);
-  const contactFx = (c) => effectPill(c.effects[mode], c.effects[mode] === "countdown" ? ` ${secs(mode === "night" ? SETUP.house.delays.entry_night : SETUP.house.delays.entry)}` : "");
+  const contactFx = (c) => effectPill(c.effects[mode], c.effects[mode] === "countdown" ? ` ${secs(mode === "night" || mode === "home" ? SETUP.house.delays.entry_night : SETUP.house.delays.entry)}` : "");
   const edit = setupGo(`zones.${z.key}`, "Edit this zone in Settings");
   return `<div class="card zcard" data-zone="${esc(z.key)}">
     <h3>${ic(z.icon) || ic("home")} ${esc(z.name)}<span class="grow"></span>
@@ -197,7 +199,7 @@ function zoneCard(z, mode) {
 function renderSetup() {
   if (!SETUP) return;
   const st = S?.alarm?.state;  // until a mode is picked: the alarm's own, away when disarmed
-  const mode = setupMode || (st === "armed_night" ? "night" : st === "pending" ? "countdown" : "away");
+  const mode = setupMode || (st === "armed_night" ? "night" : st === "armed_home" ? "home" : st === "pending" ? "countdown" : "away");
   document.querySelectorAll("#setup-mode [data-mode]").forEach((b) => b.setAttribute("aria-checked", b.dataset.mode === mode));
   $("setup-mode-help").textContent = MODE_HELP[mode]();
   renderHealth(SETUP.issues);

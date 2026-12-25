@@ -70,7 +70,7 @@ def test_an_unknown_name_in_the_journal_is_shown_as_it_is():
     """A journal kept from another version may hold a mode or an event the page has no words for."""
     out = page("""
 js("core", "state", "events");
-const s = { mode: "armed_home" };
+const s = { mode: "armed_elsewhere" };
 console.log(JSON.stringify([V("sessionName")(s), V("sessionIcon")(s).length > 0,
   V("WHY_TEXT").contact.length > 0, V("WHY_TEXT").camera_person || "camera_person"]));
 """)
@@ -563,7 +563,7 @@ at("arming", "arming", { arm_mode: "armed_away", expires_at: s + 90 });
 wait(1); out.later = see().clock;
 at("pending", "pending", { arm_mode: "armed_away", expires_at: s + 31 });
 at("triggered", "triggered", { arm_mode: "armed_away" });
-for (const m of ["armed_night", "armed_away", "armed_vacation"]) at(m, m, { arm_mode: m });
+for (const m of ["armed_home", "armed_night", "armed_away", "armed_vacation"]) at(m, m, { arm_mode: m });
 at("visit", "armed_custom_bypass", { arm_mode: "armed_night", visit_limit: s + 3601 });
 at("visit_until", "armed_custom_bypass", { arm_mode: "armed_night", visit_until: s + 61, visit_limit: s + 3601 });
 at("visit_open", "armed_custom_bypass", { arm_mode: "armed_night" });
@@ -574,7 +574,7 @@ language = "fr"; at("fr", "disarmed");
     assert out["arming"] == {**SHOWN, "buttons": ["Skip delay", "Cancel"], "clock": ["Arming in", "1:30", ""]}
     assert out["later"] == ["Arming in", "1:29", ""]
     assert out["pending"] == {**PAD, "clock": ["Sirens in", "0:30", ""]}
-    assert all(out[k] == PAD for k in ("triggered", "armed_night", "armed_away", "armed_vacation"))
+    assert all(out[k] == PAD for k in ("triggered", "armed_home", "armed_night", "armed_away", "armed_vacation"))
     assert out["visit"] == {**SHOWN, "buttons": ["Arm again"], "clock": ["Ends at the latest in", "1:00:00", "extended while someone moves"]}
     label, left, below = out["visit_until"]["clock"]
     assert (label, left) == ("Ends in", "1:00") and below.startswith("extended automatically until ")
@@ -592,15 +592,42 @@ out.calls = [...calls]; out.felt = [...felt];
 make(TAG, { ...CONFIG, modes: ["armed_vacation", "armed_night"], entity: "alarm_control_panel.other" });
 show("disarmed", {}, { "alarm_control_panel.other": { state: "disarmed", attributes: {} } }); out.modes = see().buttons;
 press("Vacation"); out.other = calls.at(-1); await settle();
-out.wrong = [["armed_home"], "armed_away"].map((modes) => { try { make(TAG, { modes }); } catch (e) { return e.message; } });
+make(TAG, { ...CONFIG, modes: ["armed_home"] }); show("disarmed"); press("Home"); out.home = calls.at(-1); await settle();
+out.wrong = [["armed_custom_bypass"], "armed_away"].map((modes) => { try { make(TAG, { modes }); } catch (e) { return e.message; } });
 out.size = [card.getCardSize(), card.getGridOptions(), card.constructor.getStubConfig()];
 """)
     assert out["calls"] == [["alarm_control_panel", f"alarm_arm_{m}", {}, TARGET] for m in ("away", "night", "vacation")]
     assert out["felt"] == ["success"] * 3
     assert out["modes"] == ["Vacation", "Night"]
+    assert out["home"] == ["alarm_control_panel", "alarm_arm_home", {}, TARGET]
     assert out["other"] == ["alarm_control_panel", "alarm_arm_vacation", {}, {"entity_id": "alarm_control_panel.other"}]
-    assert out["wrong"] == ["vigie-alarm-keypad-card: modes must be among armed_night, armed_away, armed_vacation"] * 2
-    assert out["size"] == [6, {"columns": 12, "min_columns": 6, "rows": "auto"}, {}]
+    assert out["wrong"] == ["vigie-alarm-keypad-card: modes must be among armed_home, armed_night, armed_away, armed_vacation"] * 2
+    assert out["size"] == [6, {"columns": 12, "min_columns": 6, "rows": "auto"}, {"modes": ["armed_night", "armed_away", "armed_vacation"]}]
+
+
+@pytest.mark.parametrize("tag, first, shown", [
+    ("vigie-alarm-keypad-card", ["armed_night", "armed_away", "armed_vacation"], "Night, Away, Vacation"),
+    ("vigie-alarm-row-card", ["armed_night", "armed_away"], "Night, Away")])
+def test_the_cards_editor_offers_every_mode(tag, first, shown):
+    """Home Assistant draws it from getConfigForm; a new card starts with its defaults written, and what it offers is taken."""
+    out = node(CARD_DOM + f"""
+load({json.dumps(str(ROOT / "cards" / "vigie-alarm-cards.js"))});
+const C = ctx.classes[{json.dumps(tag)}], out = {{}};
+for (const language of ["en", "fr"]) {{
+  ctx.document.querySelector = (q) => q === "home-assistant" ? {{ hass: {{ language }} }} : null;
+  const f = C.getConfigForm(), select = f.schema[0].selector.select;
+  out[language] = [f.schema[0].name, f.computeLabel(f.schema[0]), select.options.map((o) => o.label), f.computeHelper(f.schema[0])];
+  out.flags = [f.schema.length, select.multiple, select.reorder]; out.values = select.options.map((o) => o.value);
+}}
+out.stub = C.getStubConfig();
+make({json.dumps(tag)}, out.stub); make({json.dumps(tag)}, {{ modes: [...out.values].reverse() }});
+console.log(JSON.stringify(out));
+""")
+    assert out["values"] == ["armed_home", "armed_night", "armed_away", "armed_vacation"] and out["flags"] == [1, True, True]
+    assert out["en"] == ["modes", "Modes shown", ["Home", "Night", "Away", "Vacation"],
+                         f"The arm buttons, in this order. If never set: {shown}."]
+    assert out["fr"][1:3] == ["Modes proposés", ["Présent", "Nuit", "Absent", "Vacances"]]
+    assert out["stub"] == {"modes": first}
 
 
 def test_a_code_typed_on_the_keypad(keypad):

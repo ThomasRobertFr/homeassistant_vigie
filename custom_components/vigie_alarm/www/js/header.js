@@ -50,7 +50,7 @@ function renderHeaderExtra(e, a, now) {
   if (e.incident) {
     pill(e.sirens_on ? "bad" : "info", `${ic(e.incident_night ? "weather-night" : "alarm-light")} ${ic(e.sirens_on ? "volume-high" : "volume-off")}`
       + (e.sustain_until && e.sustain_until > now ? ` ${leftClock(e.sustain_until)}` : ""),
-      `${e.incident_night ? "Night" : "Away"} incident (${e.incident}) · sirens ${e.sirens_on ? "on" : "stopped"}${S.sounds_on ? "" : " (muted)"}`
+      `${{ night: "Night", home: "Home", away: "Away" }[incidentMode(e)]} incident (${e.incident}) · sirens ${e.sirens_on ? "on" : "stopped"}${S.sounds_on ? "" : " (muted)"}`
       + (e.sustain_until && e.sustain_until > now ? ` · sustained, last human sign ${ago(e.last_sign)}` : "")
       + (S.last_check ? `\nLast camera check ${ago(S.last_check.t)}: ${checkText(S.last_check)}` : "")
       + (S.capture ? `\n${captureText()}` : ""));

@@ -15,13 +15,22 @@ What Vigie does for each event, in each alarm state. The [README](../../../READM
 
 ## Alarm states
 
-Vigie is the alarm: `alarm_control_panel.vigie`. "Armed" means away, vacation or night; the mode only changes what each event does.
+Vigie is the alarm: `alarm_control_panel.vigie`. "Armed" means away, vacation, night or home; the mode only changes what each event does.
+
+**Home mode** (`armed_home`) is for arming while you are in and awake, at any hour. What this page says of the night applies to it (every contact starts the countdown, nobody indoors sets anything off, `watch_during: night`), except:
+
+- **No schedule:** `night.at` and `night.wake_at` leave it alone. You arm it and disarm it yourself; changing between home and night takes a code.
+- **The garden isn't watched:** the person there may be you.
+- **Every zone's sirens ring,** `night: "off"` ones too: nobody is asleep. As at night, once, for `night.sirens_for`.
+- **The messages** are said in the entry zone, not the night zone: `home_door` instead of `night_door`, `armed` instead of `night_armed`, `night_intrusion`. `tamper` is said on every zone's speakers.
+
+Every contact counts, in every mode: there is no list of contacts per mode.
 
 ```mermaid
 stateDiagram-v2
   [*] --> disarmed
   disarmed --> arming: arm away or vacation
-  disarmed --> armed: night time, night mode
+  disarmed --> armed: night time, night or home mode
   arming --> armed: exit delay over
   armed --> pending: a main door, any contact at night, or a person (away)
   pending --> triggered: entry delay over, or another contact (away)
@@ -35,7 +44,7 @@ stateDiagram-v2
 
 | Setting | Default |
 |---|---|
-| Exit delay (`alarm.exit`) | 90 s away and vacation, none at night |
+| Exit delay (`alarm.exit`) | 90 s away and vacation, none at night and home |
 | Entry delay (`alarm.entry`; at night `alarm.entry_night` if set) | 120 s |
 | Entry delay when someone is indoors though no main door opened (`alarm.entry_no_door`) | 20 s |
 | Trigger time (`alarm.trigger_time`), then back to armed | 30 min |
@@ -126,13 +135,13 @@ flowchart TD
 
 ## The garden
 
-The garden is not an alarm sensor: the person may be you coming home. Vigie warns first and rings later.
+The garden is not an alarm sensor: the person may be you coming home. Vigie warns first and rings later. In home mode, it isn't watched.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   [*] --> idle
-  idle --> warning: a person confirmed, armed
+  idle --> warning: a person confirmed, armed (not home mode)
   warning --> sound: still seen after level2_after
   sound --> alarm: still seen after alarm_after
   warning --> idle: nobody for end_after, or disarm
@@ -246,10 +255,10 @@ Every notification goes to each `notify.targets` entry, at the level shown ([lev
 
 | Event | Vigie does |
 |---|---|
-| The last of `arming.residents` has been away for `leave_after` (60 s) | arms away, from disarmed or night mode |
+| The last of `arming.residents` has been away for `leave_after` (60 s) | arms away, from disarmed, night or home mode |
 | The first resident comes home | disarms, from armed or a countdown. While the alarm goes off: a notification only (someone may be inside), and disarmed once the alarm is over |
 | `night.at`, someone home, disarmed | arms night |
-| `night.wake_at` | disarms night mode |
+| `night.wake_at` | disarms night mode (never home mode) |
 | Arming again in the same mode during the exit delay | armed at once ("Skip delay" on the keypad card) |
 | A visitor's phone joins the Wi-Fi, armed away | a [visit](modes.md#visits) |
 
@@ -265,7 +274,7 @@ Each camera's privacy is set in `zones.<zone>.camera.privacy` ([Camera privacy](
 | Situation in `watch_during` | When |
 |---|---|
 | `disarmed` | the alarm is disarmed. With it, the camera is never private |
-| `night` | armed night, its exit delay and its entry countdown |
+| `night` | armed night or home, its exit delay and its entry countdown |
 | `away`, `vacation` | armed away or vacation, their exit delay and entry countdown |
 | `visit` | a [visit](modes.md#visits) while armed |
 | `triggered` | the alarm going off, whatever the mode |

@@ -70,8 +70,8 @@ class TtsMixin(VigieBase):
         fixed.pop("test", None)
         if not cfg.garden.speakers:
             fixed.pop("garden_warning", None)
-        # "<contact> ouverte, alarme de nuit.": one per contact, so a night opening plays offline too
-        return [*fixed.values(), *sorted({cfg.message("night_door", label=label)
+        # "<contact> ouverte, alarme de nuit.": one per contact, so an opening at night or in home mode plays offline too
+        return [*fixed.values(), *sorted({cfg.message(kind, label=label) for kind in ("night_door", "home_door")
                                           for label in [*cfg.main_doors.values(), *cfg.other_contacts.values()]})]
 
     async def _precache_tts(self, before: Optional[Config] = None) -> None:

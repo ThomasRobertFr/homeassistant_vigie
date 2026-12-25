@@ -138,7 +138,7 @@ whatsapp_simulate:
 whatsapp_check:
   description: Checks the WhatsApp link (WAHA's session status) and notifies the result to your phone. Also runs at startup and daily at 12:00 (notifying only when it is down or back).
 test_message:
-  description: Plays one of the spoken messages (the configuration's messages) on one speaker at a test volume, whatever the mute and the silent alarm. night_door uses the first main door's name.
+  description: Plays one of the spoken messages (the configuration's messages) on one speaker at a test volume, whatever the mute and the silent alarm. night_door and home_door use the first main door's name.
   fields:
     message:
       description: A key of the configuration's messages.

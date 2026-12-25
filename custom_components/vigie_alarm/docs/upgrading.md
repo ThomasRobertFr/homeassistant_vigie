@@ -148,6 +148,7 @@ Nothing to change in your settings. What behaves differently:
 - **An old image is no longer taken for a live one.** When a camera's `image` is Frigate's, Vigie refuses a still image that stays the same for 5 s, and a check without any live image says "no image", never "nobody". `frozen: false` turns this off for a camera. Give each Frigate camera a [`fallback`](frigate.md#when-frigate-fails), its own still image: Vigie uses it when Frigate fails.
 - **New notifications while armed,** on by default: `frigate_down` and `frigate_back`, `camera_blind` and `camera_sees`. `binary_sensor.vigie_problem` has the matching issues `frigate`, `fallback:<zone>` and `blind:<zone>`: an automation that acts on any problem sees them too.
 - **A detection by Frigate is one event** when its sensor is in the zone's `sensors` and `frigate.events` is on: the check's, with Frigate's thumbnail.
+- **Home mode is new** (`armed_home`): the alarm armed by hand while you are in and awake ([how it works](how-it-works.md#alarm-states)). `alarm_control_panel.vigie` now supports it, so dashboards and voice assistants may offer it. The cards show its button only once you add it to their `modes`.
 
 ## How long old forms are accepted
 
