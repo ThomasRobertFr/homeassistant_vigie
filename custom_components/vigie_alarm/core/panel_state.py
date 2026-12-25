@@ -78,7 +78,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
     """vigie_alarm/state's answer. `msg`: the request (history, browse, hours, since, until, session_id). `run`: Vigie's
     running parts:
     - engine (its snapshot), sounds_on, camera_loud, house_privacy, private_rooms (the cameras Vigie keeps private
-      itself that are private now), quiet {mode, until}, drill, summary, alarm
+      itself that are private now), quiet {mode, until}, drill, hazards, summary, alarm
       ({state, since, delay, bypassed_sensors, changed_by} or None), person (the household), last_check, capture,
       llm_stats, uploads, storage, drive (bool), wa_stats (None: WhatsApp off);
     - per camera: images {room: its requests now}, presence (the rooms with a presence entity), captures
@@ -144,6 +144,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
         "house_privacy": run["house_privacy"],
         "quiet": run["quiet"],
         "drill": run["drill"],
+        "hazards": run["hazards"],  # the fires, leaks… on now (core/hazards.py now)
         "summary": run["summary"],
         "recent": recent_incidents(sessions.active, now),  # the orange glow: incidents of the last 5 min
         "alarm": run["alarm"],

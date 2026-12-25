@@ -128,11 +128,15 @@ class IncidentMixin(VigieBase):
                         + (f" and {len(segments)} of Frigate's files" if segments else "")
                         + f" in {len(chunks)} archives, {len(videos)} videos)")
         ok = files = size_all = late = 0
+        total = len(chunks)
         for name, paths in chunks:
             if name in sent:
                 sent.update(os.path.basename(p) for p in paths)
                 continue
             claimed = [p for p in paths if os.path.basename(p) not in sent]
+            if not claimed:  # the live uploads took them all meanwhile
+                total -= 1
+                continue
             sent.update(os.path.basename(p) for p in claimed)
             sent.add(name)
             outcome, n, size = await self._send_archive(name, claimed, folder)
@@ -155,7 +159,7 @@ class IncidentMixin(VigieBase):
         n_vid = await self._ensure_in_folder(exists, folder)
         dt = time.monotonic() - t0
         await self._log(f"☁️ incident {folder}: past {seconds // 60} min uploaded in {dt / 60:.1f} min: "
-                        f"{ok}/{len(chunks)} archives ({files} files, {size_all / 1e6:.0f} MB), "
+                        f"{ok}/{total} archives ({files} files, {size_all / 1e6:.0f} MB), "
                         f"{n_vid}/{len(exists)} videos" + (f", {late} files waiting for Drive" if late else ""))
 
     # ------------------------------------------------------------------ incident report

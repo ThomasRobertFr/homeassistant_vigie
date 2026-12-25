@@ -368,6 +368,7 @@ function renderSessionDialog() {
 
 function openJournal(id, toggle = false, scroll = true) {
   if (toggle && (id === "system" ? journalTab === "system" : journalTab === "sessions" && selectedSession === id && selectedSpan == null)) return closeJournal();  // a span of it selected: its session card opens the whole session
+  if (id === "system") leavePeriod();
   selectedSpan = null;
   if (id === "system") { journalTab = "system"; selectedSession = null; }
   else {  // a session: the camera timelines cover it (period mode)
@@ -391,9 +392,12 @@ function openSpan(sid, t0, toggle = false, scroll = true) {  // a span's card (o
   renderJournal(); renderCams(); load();
   if (scroll) requestAnimationFrame(() => $("sess-detail").scrollIntoView({ behavior: "smooth", block: "nearest" }));
 }
+function leavePeriod() {  // the open session or span goes: back to the live period, if the period came from it
+  if (selectedSpan != null || (PERIOD.sid && PERIOD.sid === selectedSession)) lastHours({ render: false });
+}
 function closeJournal() {
   if (!selectedSession && journalTab !== "system") return;
-  if (selectedSpan != null || (PERIOD.sid && PERIOD.sid === selectedSession)) lastHours({ render: false });  // the period came from it
+  leavePeriod();
   selectedSession = null; selectedSpan = null; journalTab = "sessions";
   renderJournal(); renderCams(); load();
 }

@@ -52,6 +52,9 @@ function hdOnlySwitched() {  // the HD button toggled: each card shows its last 
     if (hdOnlyCam(room) && L.hd && L.kind !== "hd" && Date.now() - L.hd.t * 1000 < hdFreshMs(room)) showLive(room, L.hd);
   }
 }
+// A camera Vigie knows is gone (its ping fails, or lost while armed) and with no recent picture: said at once, without
+// waiting for its pushes to stop.
+const liveDown = (c) => (c.ping?.state === "off" || S.engine.lost.includes(c.room)) && Date.now() - (liveImg[c.room]?.at || 0) > liveStaleMs(c.room);
 let liveUnsub = null;  // the subscription's unsubscribe; while it is being made, its own {} (a later one's differs)
 let liveWanted = false, liveTried = 0;  // the page is visible; the last subscription asked for (ms)
 const LIVE_RETRY = 15000;

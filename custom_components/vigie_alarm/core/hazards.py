@@ -119,6 +119,13 @@ class Hazards:
         """The hazards going on that nobody has seen, their detectors still on."""
         return [k for k, r in self.runs.items() if self._active(r)]
 
+    def now(self) -> list[dict]:
+        """The hazards with a detector on now, for the panel: {key, name, labels (their detectors), warning}."""
+        warning = self.warning()
+        return [{"key": key, "name": hz.name, "warning": key in warning,
+                 "labels": [d.name for e, d in self.detectors.items() if d.hazard == key and self.known.get(e) == "on"]}
+                for key, hz in self.cfg.hazards.items() if self.on(key)]
+
     def labels(self, run: Run) -> str:
         """Its detectors' names: those on now, else those that went off."""
         return ", ".join(reversed(self._names(run)))

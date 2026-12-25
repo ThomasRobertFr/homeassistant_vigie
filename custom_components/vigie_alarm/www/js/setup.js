@@ -19,12 +19,14 @@ function showTab(tab) {
 document.querySelectorAll("#tabs [data-tab]").forEach((b) => b.onclick = () => showTab(b.dataset.tab));
 addEventListener("hashchange", () => showTab(location.hash.slice(1)));
 
+const setupHtml = {};  // id -> what it shows: written only when it changes, or a click or a tooltip would be lost at each refresh
+function setupPut(id, html) { if (setupHtml[id] !== html) $(id).innerHTML = setupHtml[id] = html; }
 let SETUP = null, setupMode = null, setupLoading = false;
 async function loadSetup() {
   if (setupLoading) return;
   setupLoading = true;
   try { SETUP = await ws({ type: "vigie_alarm/setup" }); renderSetup(); }
-  catch (e) { $("setup-zones").innerHTML = `<span class="err">${esc(errText(e))}</span>`; }
+  catch (e) { setupPut("setup-zones", `<span class="err">${esc(errText(e))}</span>`); }
   finally { setupLoading = false; }
 }
 // Live states: refreshed every 5 s while the tab shows (and a vigie_alarm_event triggers the main poll, not this).
@@ -79,7 +81,7 @@ function entityName(x, label) {
   if (!x) return "";
   const name = label || x.name || haName(x.entity);
   const st = STATE_WORDS[x.state] || x.state;
-  return `<a class="ent" data-entity="${esc(x.entity)}" data-tip-html="${esc(`<b>${esc(name)}</b><div class='muted'>${esc(x.entity)}</div><div>${esc(st)}${x.since ? " · " + esc(ago(x.since)) : ""}</div>`)}">${esc(name)}</a>`;
+  return `<a class="ent" data-entity="${esc(x.entity)}" data-tip-html="${esc(`<b>${esc(name)}</b><div class='muted'>${esc(x.entity)}</div><div>${esc(st)}${x.since ? " · " + agoStable(+x.since) : ""}</div>`)}">${esc(name)}</a>`;
 }
 document.addEventListener("click", (ev) => {
   const a = ev.target.closest?.("a.ent[data-entity]");
@@ -125,10 +127,10 @@ function renderHealth(issues) {
     .replace("{s}", { home: "when someone is home", night: "at night", away: "when nobody is home" }[i.situation] || "");
   const head = n("error") ? [`${n("error")} problem${n("error") > 1 ? "s" : ""}`, "bad"]
     : n("warn") ? [`${n("warn")} warning${n("warn") > 1 ? "s" : ""}`, "warn"] : ["Ready", "ok"];
-  $("setup-health").innerHTML = `<div class="card health h-${head[1]}">
+  setupPut("setup-health", `<div class="card health h-${head[1]}">
     <h3>${ic(head[1] === "ok" ? "check-circle-outline" : "alert-outline")} ${head[0]}
       <span class="muted small">${issues.length ? `${n("info")} note${n("info") === 1 ? "" : "s"}` : "every entity found, nothing to report"}</span></h3>
-    ${issues.length ? `<ul class="issues">${issues.map((i) => `<li class="lv-${i.level}">${ic(ISSUE_IC[i.level])}<span>${text(i)}</span></li>`).join("")}</ul>` : ""}</div>`;
+    ${issues.length ? `<ul class="issues">${issues.map((i) => `<li class="lv-${i.level}">${ic(ISSUE_IC[i.level])}<span>${text(i)}</span></li>`).join("")}</ul>` : ""}</div>`);
 }
 document.addEventListener("click", (ev) => {
   const a = ev.target.closest?.("a.zlink[data-zone]");
@@ -167,7 +169,7 @@ function renderHouse(h) {
     chip("beach", "Presence simulation", h.vacation.length ? h.vacation.map(esc).join(", ") : `<span class="muted">none</span>`,
       h.vacation.length ? "Scenarios run while on vacation." : "", "vacation"),
   ];
-  $("setup-house").innerHTML = `<div class="house">${chips.join("")}</div>`;
+  setupPut("setup-house", `<div class="house">${chips.join("")}</div>`);
 }
 
 const NIGHT_WORDS = { full: "Night: sirens and checks", check: "Night: checks only", off: "Night: off (someone sleeps here)" };
@@ -215,10 +217,10 @@ function renderSetup() {
   $("setup-mode-help").textContent = MODE_HELP[mode]();
   renderHealth(SETUP.issues);
   renderHouse(SETUP.house);
-  $("setup-saved").innerHTML = SETUP.saved ? `<div class="card cfg-saved small">${ic("timer-sand")} Showing the saved configuration `
-    + `(revision ${SETUP.saved}): Vigie runs it after the next restart. <button data-zone-restart="1">${ic("restart")} Restart Home Assistant</button></div>` : "";
+  setupPut("setup-saved", SETUP.saved ? `<div class="card cfg-saved small">${ic("timer-sand")} Showing the saved configuration `
+    + `(revision ${SETUP.saved}): Vigie runs it after the next restart. <button data-zone-restart="1">${ic("restart")} Restart Home Assistant</button></div>` : "");
   const add = `<button class="card zadd" data-goto="zones.+">${ic("plus")} Add a zone</button>`;
-  $("setup-zones").innerHTML = SETUP.zones.map((z) => zoneCard(z, mode)).join("") + add;
+  setupPut("setup-zones", SETUP.zones.map((z) => zoneCard(z, mode)).join("") + add);
   keepTip();
 }
 document.querySelectorAll("#setup-mode [data-mode]").forEach((b) => b.onclick = () => { setupMode = b.dataset.mode; renderSetup(); });

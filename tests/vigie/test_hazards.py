@@ -520,10 +520,21 @@ def test_the_panel_knows_a_detector_is_on():
     raw = conf()
     raw["zones"]["cellar"]["hide_empty"] = True
     cfg = parse_config(raw)
-    run = {k: None for k in ("engine", "sounds_on", "camera_loud", "house_privacy", "quiet", "drill", "summary", "alarm", "person", "last_check",
+    run = {k: None for k in ("engine", "sounds_on", "camera_loud", "house_privacy", "quiet", "drill", "hazards", "summary", "alarm", "person", "last_check",
                              "capture", "llm_stats", "uploads", "storage", "drive")} | {"images": {}, "presence": (), "captures": {}, "timelines": {},
                                                                                        "private_rooms": ()}
     states = {CELLAR: {"entity": CELLAR, "state": "on"}}
     out = panel_state(cfg, lambda e: states.get(e), lambda e: None, SessionManager(), run, {}, 1000.0)
     assert {z["room"]: z["detecting"] for z in out["zones"]} == {"kitchen": False, "cellar": True}
     assert {z["key"]: z["hide_empty"] for z in out["zone_info"]} == {"kitchen": False, "cellar": True}
+
+
+def test_the_hazards_on_now_for_the_panel():
+    h = House()
+    assert h.h.now() == []
+    h.set(LEAK, "on")
+    assert h.h.now() == [{"key": "leak", "name": "Water leak", "labels": ["Sink"], "warning": True}]
+    h.run(h.h.seen("A"))
+    assert [(x["key"], x["warning"]) for x in h.h.now()] == [("leak", False)]
+    h.set(LEAK, "off")
+    assert h.h.now() == []

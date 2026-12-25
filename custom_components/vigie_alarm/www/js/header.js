@@ -34,6 +34,8 @@ function render() {
   $("h-person").dataset.tip = (S.person?.residents || []).map((r) => `${haName(r.entity)}: ${where(r.state)}`).join("\n")
     + ((S.person?.visitors || []).length ? `\nVisitors on the Wi-Fi: ${vis.join(", ") || "none"}${S.person?.visitor_wifi ? " (visitor mode from the Wi-Fi)" : ""}` : "");
   const inet = S.internet?.state;
+  $("h-internet").hidden = !S.internet;  // no internet ping configured: nothing to say
+  $("h-internet").dataset.tip = `Internet ${{ on: "up", off: "down" }[inet] || `unknown (its ping is ${inet})`}${S.internet?.since ? ` since ${when(S.internet.since)}` : ""}`;
   $("h-internet").className = "pill ico-only " + (inet === "on" ? "ok" : "bad");
   $("h-internet").innerHTML = ic(inet === "on" ? "web" : "web-off");
   renderFlags();
@@ -46,6 +48,8 @@ function render() {
 function renderHeaderExtra(e, a, now) {
   // What matters during an incident or a fault, as short pills (the details are in their tooltips).
   const out = [], pill = (cls, html, tip) => out.push(`<span class="pill ${cls}"${tip ? ` data-tipid="pill-${out.length}" data-tip="${esc(tip)}"` : ""}>${html}</span>`);
+  for (const h of S.hazards || []) pill("bad", `${hazardIcon([h.key])} ${esc(h.name)}`,
+    h.labels.join(", ") + (h.warning ? "\nThe house is being warned: \"I've seen it\", on the keypad card, stops it" : ""));
   if (a.state === "pending" && a.delay) pill("warn", `${ic("timer-sand")} ${leftClock(a.since + a.delay)}`);
   if (e.incident) {
     pill(e.sirens_on ? "bad" : "info", `${ic(e.incident_night ? "weather-night" : "alarm-light")} ${ic(e.sirens_on ? "volume-high" : "volume-off")}`
@@ -54,11 +58,12 @@ function renderHeaderExtra(e, a, now) {
       + (e.sustain_until && e.sustain_until > now ? ` · sustained, last human sign ${ago(e.last_sign)}` : "")
       + (S.last_check ? `\nLast camera check ${ago(S.last_check.t)}: ${checkText(S.last_check)}` : "")
       + (S.capture ? `\n${captureText()}` : ""));
-    if (e.strong_until > now) pill("bad", `${ic("alert-outline")} tamper`);
+    if (e.strong_until > now) pill("bad", `${ic("alert-outline")} tamper`, `A camera, a siren or the internet was lost during the alarm: the sirens go on until ${hhmmss(e.strong_until)} at least`);
   }
-  if (S.drill) pill("info", `🧪 ${leftClock(S.drill.until)}`);
-  if (S.quiet?.mode === "visit") pill("warn ico-only", ic("account"));
-  else if (S.quiet?.mode === "silent") pill("warn ico-only", ic("incognito"));
+  if (S.drill) pill("info", `🧪 ${leftClock(S.drill.until)}`, "Rehearsal: not a real alarm");
+  const until = S.quiet?.until ? ` until ${hm(S.quiet.until)}` : "";
+  if (S.quiet?.mode === "visit") pill("warn ico-only", ic("account"), `Visit${until}: doors and people are recorded, nothing sets the alarm off`);
+  else if (S.quiet?.mode === "silent") pill("warn ico-only", ic("incognito"), `Silent alarm${until}: it goes off, records and notifies, without a sound`);
   if (!S.house_privacy) pill("info ico-only", ic("eye-outline"), "House privacy off (Settings): every camera keeps capturing while you're home");
   const sm = S.summary;
   if (sm && e.capture && sm.incident === e.capture) {

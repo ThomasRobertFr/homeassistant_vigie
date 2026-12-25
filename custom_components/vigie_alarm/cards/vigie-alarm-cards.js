@@ -45,7 +45,7 @@ const TEXT = {
     siren_down: (n) => (n > 1 ? `${n} sirènes injoignables` : "1 sirène injoignable"),
     open_warn: (n) => (n > 1 ? `${n} ouvertures ouvertes, ignorées à l'activation :` : "Ouverture ouverte, ignorée à l'activation :"),
     bypassed: "Ignorés :", countdown: "Sirènes dans", ringing: "Sirènes en cours",
-    all_closed: "Tout est fermé", open: "Ouvert :", code: "Code",
+    all_closed: "Tout est fermé", no_answer: "Sans réponse :", open: "Ouvert :", code: "Code",
     cameras: "Caméras joignables", sirens: "Sirènes joignables", internet_up: "Internet OK",
     internet_down: "Internet coupé", muted: "Sons coupés (sirènes muettes)", no_zones: "Aucune ouverture (redémarrez Vigie)",
     err_wrong: "Code incorrect", err_locked: "Trop d'essais, réessayez plus tard",
@@ -69,7 +69,7 @@ const TEXT = {
     siren_down: (n) => (n > 1 ? `${n} sirens unreachable` : "1 siren unreachable"),
     open_warn: (n) => (n > 1 ? `${n} open, bypassed when armed:` : "Open, bypassed when armed:"),
     bypassed: "Bypassed:", countdown: "Sirens in", ringing: "Sirens on",
-    all_closed: "All closed", open: "Open:", code: "Code",
+    all_closed: "All closed", no_answer: "No answer:", open: "Open:", code: "Code",
     cameras: "Cameras reachable", sirens: "Sirens reachable", internet_up: "Internet up",
     internet_down: "Internet down", muted: "Sounds off (sirens muted)", no_zones: "No contacts (restart Vigie)",
     err_wrong: "Wrong code", err_locked: "Too many tries, try again later",
@@ -139,6 +139,10 @@ const contactName = (hass, entity) => {
   }
   return hass.states[entity]?.attributes?.friendly_name || entity;
 };
+// The contacts that say nothing (unavailable, or no state yet), by name: nobody knows whether they are closed.
+const silentState = (state) => state === "unavailable" || state === "unknown";  // undefined: the states are still loading
+const silentContacts = (hass, entity = CONTACTS) => (hass.states[entity]?.attributes?.zones || []).flatMap((z) => z.contacts)
+  .filter((c) => silentState(hass.states[c.entity]?.state)).map((c) => c.name);
 // Draw with Bubble Card: installed, and not turned off by the card's `bubble: false` (every card has it).
 const useBubble = (config) => config?.bubble !== false && !!customElements.get("bubble-card");
 const fire = (node, type, detail) =>
@@ -161,22 +165,28 @@ const failure = (hass, err) => {
   return known ? t[known[0]] : text || t.err_failed;
 };
 
-// A fire, a leak… going on (binary_sensor.vigie_hazard_<key>), above the keypad whatever the alarm's state: a line per
-// hazard whose detectors are on, and "I've seen it" (button.vigie_hazard_seen, no code) while the house is being warned.
+// A fire, a leak… going on (binary_sensor.vigie_hazard_<key>), whatever the alarm's state: on the row, above the sensors,
+// and above the keypad: a line per hazard whose detectors are on, and there "I've seen it" (button.vigie_hazard_seen, no code) while the house is being warned.
 const HAZARD = "binary_sensor.vigie_hazard_";
 const HAZARD_SEEN = "button.vigie_hazard_seen";
 const HAZARD_ICON = { fire: "mdi:fire", leak: "mdi:water-alert" };
 const hazardsOn = (hass) => Object.keys(hass.states).filter((e) => e.startsWith(HAZARD) && hass.states[e].state === "on").sort()
   .map((e) => ({ key: e.slice(HAZARD.length), ...hass.states[e].attributes }));
+const hazardIcon = (h) => HAZARD_ICON[h.key] || "mdi:alert";
+const hazardLines = (on) => on.map((h) => `<div class="hazard"><ha-icon icon="${hazardIcon(h)}"></ha-icon><b>${esc(h.name)}</b><span>${esc((h.labels || []).join(", "))}</span></div>`).join("");
 const hazardsHtml = (hass) => {
   const on = hazardsOn(hass);
-  return on.map((h) => `<div class="hazard"><ha-icon icon="${HAZARD_ICON[h.key] || "mdi:alert"}"></ha-icon><b>${esc(h.name)}</b><span>${esc((h.labels || []).join(", "))}</span></div>`).join("")
+  return hazardLines(on)
     + (on.some((h) => h.warning) ? `<button class="hseen" data-hazard-seen="1"><ha-icon icon="mdi:eye-check"></ha-icon>${esc(lang(hass).hazard_seen)}</button>` : "");
 };
-const hazardsWire = (root, hass) => root.querySelector("[data-hazard-seen]")?.addEventListener("click", (ev) => {
-  ev.currentTarget.disabled = true;
-  hass.callService("button", "press", {}, { entity_id: HAZARD_SEEN }).catch(() => root.querySelector("[data-hazard-seen]")?.removeAttribute("disabled"));
-});
+// `seen`: presses it, true once done (else the button can be pressed again)
+const hazardsWire = (root, seen) => {
+  const b = root.querySelector("[data-hazard-seen]");
+  b?.addEventListener("click", async () => {
+    b.disabled = true;
+    if (!(await seen())) b.disabled = false;
+  });
+};
 const HAZARD_CSS = `
   .hazard { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-radius: 18px; margin-bottom: 8px;
     background: var(--error-color, #db4437); color: #fff; --mdc-icon-size: 24px; }
@@ -229,6 +239,7 @@ const KEYS = `${["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => `<butto
 // What the two keypads share: the code typed, the calls and their refusals, the clock. Each draws the rest its own way
 // (`set hass`), and what a call changes when it starts and when it ends (`_drawCall`: _busy, _error).
 const CODE_IDLE = 15000;
+const PAD_STATES = ["pending", "triggered", "armed_home", "armed_night", "armed_away", "armed_vacation"];  // the keys always show
 class VigieKeypad extends HTMLElement {
   static getStubConfig() {
     return { modes: [...MODES] };  // written, so the editor shows them
@@ -272,9 +283,36 @@ class VigieKeypad extends HTMLElement {
   }
 
   _state() {
-    const st = this._hass?.states[this._config.entity];
+    const st = this._hass?.states?.[this._config.entity];
     const s = !st || st.state === "unavailable" || st.state === "unknown" ? "unavailable" : st.state;
     return { s, a: st?.attributes || {} };
+  }
+
+  // A refusal: said above the keys, or alone where the state shows none (arming, skipping the delay, a visit). That one
+  // goes when the alarm changes state: it was about the state before.
+  _refused(err) {
+    this._error = failure(this._hass, err);
+    this._errorIn = this._state().s;
+    fire(this, "haptic", "failure");
+  }
+
+  _forgetRefusal(s) {
+    if (this._error && !PAD_STATES.includes(this._errorIn) && s !== this._errorIn) this._error = "";
+  }
+
+  async _hazardSeen() {
+    try {
+      await this._hass.callService("button", "press", {}, { entity_id: HAZARD_SEEN });
+      if (this._error) {
+        this._error = "";
+        this._drawCall();
+      }
+      return true;
+    } catch (err) {
+      this._refused(err);
+      this._drawCall();
+      return false;
+    }
   }
 
   // The digits typed and left there: gone CODE_IDLE ms after the last key, and once disarmed. Else a stray digit would
@@ -346,8 +384,7 @@ class VigieKeypad extends HTMLElement {
       fire(this, "haptic", "success");
       return true;
     } catch (err) {
-      this._error = failure(this._hass, err);
-      fire(this, "haptic", "failure");
+      this._refused(err);
       return false;
     } finally {
       this._busy = false;
@@ -408,6 +445,7 @@ class VigieKeypadCard extends VigieKeypad {
     const { s, a } = this._state();
     if (s !== "arming") this._cancelling = false;
     if (s === "disarmed") this._clearCode();
+    this._forgetRefusal(s);
     // The layout (which pieces show) changes with the state; the rest updates in place.
     const layout = JSON.stringify([s, a.arm_mode, this._cancelling, lang(hass) === TEXT.fr, useBubble(this._config)]);
     if (layout !== this._layout) {
@@ -417,7 +455,7 @@ class VigieKeypadCard extends VigieKeypad {
     const hz = hazardsHtml(hass), box = this.shadowRoot?.getElementById?.("hazards");
     if (box && box.dataset.html !== hz) {
       box.dataset.html = box.innerHTML = hz;
-      hazardsWire(box, hass);
+      hazardsWire(box, () => this._hazardSeen());
     }
     if (this._header) this._header.hass = hass;
     for (const b of this._buttons || []) if (b.tagName === "BUBBLE-CARD") b.hass = hass;  // Bubble draws on hass
@@ -429,7 +467,7 @@ class VigieKeypadCard extends VigieKeypad {
     const { s, a } = this._state();
     const mode = a.arm_mode && ARM_SERVICE[a.arm_mode] ? a.arm_mode : null;
     const color = (s === "arming" && mode ? COLOR[mode] : COLOR[s]) || COLOR.unavailable;
-    const pad = ["pending", "triggered", "armed_home", "armed_night", "armed_away", "armed_vacation"].includes(s)
+    const pad = PAD_STATES.includes(s)
       || (s === "arming" && this._cancelling);
     const clock = s === "arming" || s === "pending" || s === "armed_custom_bypass";
 
@@ -448,12 +486,12 @@ class VigieKeypadCard extends VigieKeypad {
           <div class="keys">
             ${KEYS}
             <button class="key ok" data-key="ok" aria-label="${esc(t.disarm)}"><ha-icon icon="mdi:lock-open-variant"></ha-icon></button>
-          </div></div>` : ""}
+          </div></div>` : `<div class="error lone" role="alert"></div>`}
       </div>`;
 
     // the header: the row card, without its buttons nor the delay (shown big below)
     this._header = document.createElement("vigie-alarm-row-card");
-    this._header.setConfig({ entity: this._config.entity, tap: null, buttons: false, countdown: false, privacy: false, large: true,
+    this._header.setConfig({ entity: this._config.entity, tap: null, buttons: false, countdown: false, privacy: false, hazards: false, large: true,
       bubble: this._config.bubble });
     this._header.hass = this._hass;
     root.getElementById("head").append(this._header);
@@ -522,6 +560,8 @@ const KEYPAD_CSS = `
   .dots span { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--secondary-text-color); box-sizing: border-box; }
   .dots span.on { background: var(--primary-text-color); border-color: var(--primary-text-color); }
   .error { min-height: 18px; text-align: center; font-size: 12px; font-weight: 600; color: var(--error-color, #db4437); margin: 4px 0; }
+  .error.lone { font-size: 14px; }
+  .error.lone:empty { display: none; }
   .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-width: 320px; margin: 0 auto; }
   .key { height: 56px; border-radius: 28px; background: var(--bubble-sub-button-background-color, var(--card-background-color));
     color: var(--primary-text-color); font-size: 22px; font-weight: 600; display: grid; place-items: center; --mdc-icon-size: 24px; }
@@ -545,6 +585,7 @@ class VigiePlainKeypad extends VigieKeypad {
     this._hass = hass;
     const st = hass.states[this._config.entity];
     if (st?.state === "disarmed") this._clearCode();
+    this._forgetRefusal(this._state().s);
     const silent = hass.states[SILENT];
     const open = hass.states[CONTACTS]?.attributes?.labels || [];
     const sig = JSON.stringify([st?.state, st?.attributes, silent?.state, open, hazardsOn(hass), this._error, this._busy, lang(hass) === TEXT.fr]);
@@ -560,8 +601,7 @@ class VigiePlainKeypad extends VigieKeypad {
     const color = COLOR[s] || COLOR.unavailable;
     const mode = a.arm_mode && ARM_SERVICE[a.arm_mode] ? a.arm_mode : null;
     const silent = this._hass.states[SILENT];
-    const keypad = ["arming", "pending", "triggered", "armed_home", "armed_night", "armed_away", "armed_vacation"].includes(s);
-    const showPad = keypad && (s !== "arming" || this._cancelling);
+    const showPad = PAD_STATES.includes(s) || (s === "arming" && this._cancelling);
 
     let title = t[s] || s;
     let icon = ICON[s] || ICON.unavailable;
@@ -614,7 +654,7 @@ class VigiePlainKeypad extends VigieKeypad {
           <button class="key fn ok" data-key="ok" aria-label="${esc(t.disarm)}" ${this._busy ? "disabled" : ""}><ha-icon icon="mdi:lock-open-variant"></ha-icon></button>
         </div>
         ${s === "arming" ? `<button class="pill back" data-act="back"><ha-icon icon="mdi:arrow-left"></ha-icon>${esc(t.back)}</button>` : ""}
-      </div>` : "";
+      </div>` : `<div class="error lone" role="alert">${esc(this._error)}</div>`;
 
     this.shadowRoot.innerHTML = `
       <style>${BASE_CSS}${PLAIN_KEYPAD_CSS}${HAZARD_CSS}</style>
@@ -629,7 +669,7 @@ class VigiePlainKeypad extends VigieKeypad {
         </div>
         ${clock}${note}${actions}${pad}
       </ha-card>`;
-    hazardsWire(this.shadowRoot, this._hass);
+    hazardsWire(this.shadowRoot, () => this._hazardSeen());
     this.shadowRoot.querySelectorAll("[data-arm]").forEach((b) => b.addEventListener("click", () => this._arm(b.dataset.arm)));
     this.shadowRoot.querySelectorAll("[data-key]").forEach((b) => b.addEventListener("click", () => this._key(b.dataset.key)));
     this.shadowRoot.querySelector("[data-act=cancel]")?.addEventListener("click", () => {
@@ -689,6 +729,8 @@ const PLAIN_KEYPAD_CSS = `
   .dots span { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--secondary-text-color); box-sizing: border-box; }
   .dots span.on { background: var(--primary-text-color); border-color: var(--primary-text-color); }
   .error { min-height: 20px; text-align: center; font-size: 14px; color: var(--error-color, #db4437); margin: 4px 0; }
+  .error.lone { margin-top: 12px; font-weight: 600; }
+  .error.lone:empty { display: none; }
   .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; max-width: 320px; margin: 0 auto; }
   .key { height: 56px; border-radius: 18px; background: var(--secondary-background-color); font-size: 24px; font-weight: 500;
     display: grid; place-items: center; --mdc-icon-size: 24px; }
@@ -744,7 +786,7 @@ class VigieSensorsCard extends HTMLElement {
     const health = this._config.health ? this._healthIds(hass) : [];
     const sig = JSON.stringify([
       zones, ents.map((e) => hass.states[e]?.state), health.map((e) => [hass.states[e]?.state]),
-      hass.states[LEVEL]?.attributes, hass.states[ALARM]?.attributes?.bypassed_sensors, lang(hass) === TEXT.fr,
+      hass.states[LEVEL]?.attributes, hass.states[ALARM]?.attributes?.bypassed_sensors, hazardsOn(hass), lang(hass) === TEXT.fr,
     ]);
     if (sig !== this._sig) {
       this._sig = sig;
@@ -811,14 +853,17 @@ class VigieSensorsCard extends HTMLElement {
         ...subStyles,
       ].join("\n"),
     } });
+    for (const h of hazardsOn(hass)) row(`hazard:${h.key}`, h.name, hazardIcon(h), HAZARD + h.key, [], "var(--error-color, #db4437)", (h.labels || []).join(", "), true, []);
     for (const z of zones) {
       const opened = [];
+      const mute = [];
       const subStyles = [];
       const sub = z.contacts.map((c, i) => {
         const state = hass.states[c.entity]?.state;
         const open = state === "on";
-        const bad = state === "unavailable" || state === "unknown";
+        const bad = silentState(state);
         if (open) opened.push(c.name);
+        if (bad) mute.push(c.name);
         const sel = `.bubble-sub-button-${i + 1}`;
         if (open) subStyles.push(`${sel} { background-color: var(--warning-color, #ff9800) !important; color: #fff !important; }`);
         if (bad) subStyles.push(`${sel} { color: var(--error-color, #db4437) !important; }`);
@@ -828,8 +873,8 @@ class VigieSensorsCard extends HTMLElement {
       });
       const warn = opened.length > 0;
       row(`zone:${z.key}`, z.name, z.icon || "mdi:home", this._config.entity, sub,
-        warn ? "var(--warning-color, #ff9800)" : null, warn ? `${t.n_open(opened.length)} ${opened.join(", ")}` : t.all_closed,
-        warn, subStyles);
+        warn ? "var(--warning-color, #ff9800)" : null, [warn ? `${t.n_open(opened.length)} ${opened.join(", ")}` : "", mute.length ? `${t.no_answer} ${mute.join(", ")}` : ""].filter(Boolean).join(" · ") || t.all_closed,
+        warn || mute.length > 0, subStyles);
     }
     if (this._config.health) {
       const { chips, issues } = this._health();
@@ -896,7 +941,7 @@ class VigieSensorsCard extends HTMLElement {
       const dots = z.contacts.map((c) => {
         const state = hass.states[c.entity]?.state;
         const open = state === "on";
-        const bad = state === "unavailable" || state === "unknown"; // undefined: the states are still loading
+        const bad = silentState(state);
         if (open) opened.push(c.name);
         const cls = ["c", open ? "open" : "", bad ? "bad" : "", bypassed.has(c.entity) ? "byp" : "", c.main ? "main" : ""].join(" ");
         const icon = bad ? "mdi:help-circle-outline" : contactIcon(c, open);
@@ -926,14 +971,17 @@ class VigieSensorsCard extends HTMLElement {
       </div>`;
     }
 
+    const mute = silentContacts(hass, this._config.entity);
+    const warn = opened.length > 0 || mute.length > 0;
     const summary = !zones.length ? t.no_zones
-      : opened.length ? `${t.open} ${opened.join(", ")}` : t.all_closed;
+      : [opened.length ? `${t.open} ${opened.join(", ")}` : "", mute.length ? `${t.no_answer} ${mute.join(", ")}` : ""].filter(Boolean).join(" · ") || t.all_closed;
     this.shadowRoot.innerHTML = `
-      <style>${BASE_CSS}${SENSORS_CSS}</style>
+      <style>${BASE_CSS}${SENSORS_CSS}${HAZARD_CSS}</style>
       <ha-card>
+        ${hazardLines(hazardsOn(hass))}
         <div class="top"><div class="zones">${groups}</div>${health}</div>
-        <div class="summary ${opened.length ? "warn" : "muted"}">
-          <ha-icon icon="${opened.length ? "mdi:alert-circle-outline" : "mdi:check-circle-outline"}"></ha-icon><span>${esc(summary)}</span>
+        <div class="summary ${warn ? "warn" : "muted"}">
+          <ha-icon icon="${warn ? "mdi:alert-circle-outline" : "mdi:check-circle-outline"}"></ha-icon><span>${esc(summary)}</span>
         </div>
       </ha-card>`;
     this.shadowRoot.querySelectorAll("[data-entity]").forEach((b) =>
@@ -980,6 +1028,7 @@ const SENSORS_CSS = `
 //   tap: "#alarme"                      # optional: where a tap goes (a hash opens a Bubble Card pop-up; null: none)
 //   buttons: false                      # optional: no buttons (the keypad card's header)
 //   countdown: false                    # optional: no delay in the detail line (the keypad card shows it big)
+//   hazards: false                      # optional: no fire or leak on the line (the keypad card has them above it)
 //   large: true                         # optional: a taller line with a bigger title (a panel's header)
 class VigieRowCard extends HTMLElement {
   static getStubConfig() {
@@ -1011,7 +1060,8 @@ class VigieRowCard extends HTMLElement {
     this._hass = hass;
     const st = hass.states[this._config.entity];
     const sig = JSON.stringify([st?.state, st?.attributes, hass.states[CONTACTS]?.attributes?.labels,
-      hass.states[SILENT]?.state, hass.states[SILENT]?.attributes?.visitor, hass.states[this._config.privacy]?.state, hass.states["binary_sensor.vigie_sirens"]?.state, lang(hass) === TEXT.fr]);
+      hass.states[SILENT]?.state, hass.states[SILENT]?.attributes?.visitor, hass.states[this._config.privacy]?.state, hass.states["binary_sensor.vigie_sirens"]?.state,
+      silentContacts(hass), this._hazards(hass), lang(hass) === TEXT.fr]);
     if (sig !== this._sig) {
       this._sig = sig;
       this._render();
@@ -1042,7 +1092,11 @@ class VigieRowCard extends HTMLElement {
     return { s, a: st?.attributes || {} };
   }
 
-  // What the line shows, whoever draws it: {s, title, icon, color, fill, buttons: [{icon, label, arm | privacy, on}]}.
+  _hazards(hass) {
+    return this._config.hazards === false ? [] : hazardsOn(hass);
+  }
+
+  // What the line shows, whoever draws it: {s, title, icon, color, fill, hazard, buttons: [{icon, label, arm | privacy, on}]}.
   _model() {
     const t = lang(this._hass);
     const { s, a } = this._state();
@@ -1051,6 +1105,10 @@ class VigieRowCard extends HTMLElement {
       fill: s === "arming" || s === "pending", buttons: [] };
     if (s === "arming" && mode) {
       Object.assign(m, { title: `${t.arming} · ${t[mode]}`, icon: ICON[mode], color: COLOR[mode] });
+    }
+    const hz = this._hazards(this._hass);
+    if (hz.length && !["arming", "pending", "triggered"].includes(s)) {  // a fire, a leak: its icon, in red
+      Object.assign(m, { hazard: true, icon: hazardIcon(hz[0]), color: "var(--error-color, #db4437)" });
     }
     if (this._config.buttons === false) {
       m.buttons = [];
@@ -1076,8 +1134,9 @@ class VigieRowCard extends HTMLElement {
     let parts = [];  // [text, bold?]
     let warn = false;
     if (s === "disarmed") {
-      warn = open.length > 0;
-      parts = [[warn ? openText : t.all_closed]];
+      const mute = silentContacts(hass);
+      warn = open.length > 0 || mute.length > 0;
+      parts = [[[open.length ? openText : "", mute.length ? `${t.no_answer} ${mute.join(", ")}` : ""].filter(Boolean).join(" · ") || t.all_closed]];
     } else if ((s === "arming" || s === "pending" || s === "armed_custom_bypass") && this._config.countdown === false) {
       parts = [];
     } else if (s === "arming" || s === "pending" || s === "armed_custom_bypass") {
@@ -1093,6 +1152,11 @@ class VigieRowCard extends HTMLElement {
     }
     const silent = hass.states[SILENT];
     if (silent?.state === "on" && !silent.attributes?.visitor) parts.push([`${parts.length ? " · " : ""}${t.silent}`]);
+    const hz = this._hazards(hass).map((h) => [h.name, ...(h.labels?.length ? [h.labels.join(", ")] : [])].join(": ")).join(", ");
+    if (hz) {  // first: the line may be cut
+      parts = [[hz], [parts.some(([x]) => x) ? " · " : ""], ...parts];
+      warn = true;
+    }
     const end = toMs(a.expires_at);
     const total = Number(a.delay) * 1000;
     const fill = (s === "arming" || s === "pending") && end && total > 0
@@ -1113,14 +1177,14 @@ class VigieRowCard extends HTMLElement {
       ? { entity: this._config.privacy, icon: b.icon, show_background: true, state_background: true, tap_action: { action: "toggle" } }
       : { icon: b.icon, name: b.label || b.title, show_name: !!b.label, show_background: true,
           tap_action: { action: "perform-action", perform_action: `alarm_control_panel.${ARM_SERVICE[b.arm]}`, target: { entity_id: E } } });
-    const tinted = m.s !== "disarmed" && m.s !== "unavailable";
+    const tinted = m.hazard || (m.s !== "disarmed" && m.s !== "unavailable");
     const styles = [
       tinted ? `.bubble-button-background { background-color: ${m.color} !important; opacity: 0.5 !important; }
         .bubble-icon { color: ${m.color} !important; }` : "",
       m.fill ? ".bubble-button-background { width: 0; transition: width 0.5s linear; }" : "",
       m.s === "triggered" ? `.bubble-icon-container { animation: vigie-pulse 1s infinite; }
         @keyframes vigie-pulse { 50% { box-shadow: 0 0 0 5px ${m.color}; } }` : "",
-      ".bubble-state.vigie-warn { color: var(--warning-color, #ff9800) !important; opacity: 1 !important; }",
+      `.bubble-state.vigie-warn { color: ${m.hazard ? "var(--primary-text-color)" : "var(--warning-color, #ff9800)"} !important; opacity: 1 !important; }`,
       ".bubble-state { display: block !important; -webkit-line-clamp: unset !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }",
       this._config.large ? `.bubble-button-card-container { height: 72px !important; border-radius: 36px !important; }
         .bubble-icon-container { width: 56px !important; height: 56px !important; min-width: 56px !important; }
@@ -1159,7 +1223,7 @@ class VigieRowCard extends HTMLElement {
         : `<button class="b" data-arm="${b.arm}" title="${esc(b.title)}" style="--bc:${COLOR[b.arm]}"><ha-icon icon="${b.icon}"></ha-icon></button>`).join("");
     this.shadowRoot.innerHTML = `
       <style>${BASE_CSS}${ROW_CSS}</style>
-      <ha-card class="s-${esc(m.s)}${this._config.large ? " large" : ""}" style="--c:${m.color}"><div class="row">
+      <ha-card class="s-${esc(m.s)}${this._config.large ? " large" : ""}${m.hazard ? " hz" : ""}" style="--c:${m.color}"><div class="row">
         <div class="${m.fill ? "fill" : "tint"}" id="fill"></div>
         <div class="main" id="main">
           <div class="ic"><ha-icon icon="${m.icon}"></ha-icon></div>
@@ -1243,6 +1307,8 @@ const ROW_CSS = `
   .ic { width: 40px; height: 40px; flex: 0 0 40px; border-radius: 50%; display: grid; place-items: center;
     background: color-mix(in srgb, var(--c) 30%, transparent); color: var(--c); --mdc-icon-size: 22px; }
   .s-disarmed .ic { color: var(--secondary-text-color); background: var(--secondary-background-color); }
+  .hz .tint { opacity: 0.18; }
+  .hz .ic { color: var(--c); background: color-mix(in srgb, var(--c) 30%, transparent); }
   .s-triggered .ic { animation: pulse 1s infinite; }
   @keyframes pulse { 50% { background: var(--c); color: #fff; } }
   .txt { min-width: 0; }
@@ -1251,6 +1317,7 @@ const ROW_CSS = `
   .s:empty { display: none; }
   .s b { color: var(--c); font-variant-numeric: tabular-nums; }
   .s.warn { color: var(--warning-color, #ff9800); }
+  .hz .s.warn { color: var(--c); font-weight: 600; }
   .btns { position: relative; display: flex; gap: 6px; flex: 0 0 auto; }
   .b { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--secondary-background-color);
     --mdc-icon-size: 20px; }

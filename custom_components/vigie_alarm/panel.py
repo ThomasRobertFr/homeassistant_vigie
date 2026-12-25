@@ -214,6 +214,7 @@ def ws_state(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
         "private_rooms": set(vigie.private_rooms),
         "quiet": {"mode": vigie.quiet.mode, "until": vigie.quiet.until},
         "drill": vigie.drill_state(),
+        "hazards": vigie.hazards.now(),
         "summary": vigie.last_summary,
         "alarm": None if alarm is None else {
             "state": alarm.state, "since": alarm.last_changed.timestamp(),

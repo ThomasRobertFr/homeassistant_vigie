@@ -283,6 +283,30 @@ async def test_frigates_files_go_to_drive_during_the_incident_and_before_it(hass
     assert len(_in_drive(folder)) == 6
 
 
+async def test_no_empty_archive_when_the_live_uploads_take_its_files_first(hass, drive, frigate, monkeypatch):
+    v, d, _, picture = drive
+    now = time.time()
+    frigate(now - 900)
+    frigate(now - 40)
+    segments = v.recent_segments
+
+    send, taken = v._send_archive, []
+
+    async def send_archive(name, paths, folder):  # the live look takes the last file while the pictures' archive goes
+        if not taken:
+            taken.append((await segments(folder, 1800))[-1][1])
+            v._send_to_incident(taken, folder, quiet=True)
+        return await send(name, paths, folder)
+
+    monkeypatch.setattr(v, "_send_archive", send_archive)
+    monkeypatch.setattr(v, "_recent_items", lambda _since: [(now - 5, picture(1)), (now - 40, picture(2))])
+    await v.upload_recent(INCIDENT, 1800)
+    folder = d.files[INCIDENT]
+    await _until(lambda: os.path.basename(taken[0]) in folder)
+    assert all(held != [] for held in folder.values()), folder
+    assert len(_in_drive(folder)) == 4
+
+
 async def test_frigates_files_of_an_outage_come_in_an_archive(hass, drive, frigate, monkeypatch):
     v, d, *_ = drive
     now = time.time()

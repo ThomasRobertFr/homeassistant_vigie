@@ -19,6 +19,8 @@ The live images and Frigate's frames they show are refused to other users too.
 
 **An action that fails** says why at the bottom right, and stays there until you close it. When the connection to Home Assistant is lost, it may or may not have been done: check.
 
+**When Home Assistant doesn't answer,** the top bar says "Alarm state unknown" and dims the rest: it is what was known last.
+
 **When Vigie isn't running,** the page says so and dims what it showed: the alarm is off. If its configuration was refused, **Vigie tools › Settings** says why and still works, to fix it.
 
 ### Vigie: watching the house
@@ -27,7 +29,7 @@ The live images and Frigate's frames they show are refused to other users too.
 
 | Part | Shows |
 |---|---|
-| **Top bar** | The alarm state, who is home, the internet. While they apply: the countdown, the alarm and its time left, tampering, the silent alarm, the latest burglary likelihood, the garden watch, bypassed contacts. **?** opens this documentation |
+| **Top bar** | The alarm state, who is home, the internet (with an internet ping configured). While they apply: a fire or a leak, the countdown, the alarm and its time left, tampering, the silent alarm, the latest burglary likelihood, the garden watch, bypassed contacts. **?** opens this documentation |
 | **Period bar** | The time shown: live by default (the last `panel.timeline_hours`) |
 | **Cameras** | One card per zone: its picture, its sirens and contacts, and a timeline of its events. A zone without a camera has its timeline only. A zone with [`hide_empty`](configuration.md#zones) shows only while it has something to show |
 | **Journal** | One entry per arm session (its mode, times and counts), each followed by its parts: a countdown, the alarm, the garden watch, a visit. A fire or a leak has an entry of its own: the detectors, whether someone has seen it, what didn't shut off |
@@ -37,11 +39,13 @@ The live images and Frigate's frames they show are refused to other users too.
 - **Top left:** the picture's time, or a glowing dot when it is live. Next to it, what Vigie made of the camera:
   - live, "Checking…" while a person check runs, then its verdict for a minute. Nothing while disarmed, when no check runs;
   - on a past event, that event's status.
-- **Bottom right:** the event's LLM check, images and clip, or "not answering", or "backup image" when its usual image fails or is frozen (`camera.fallback`).
+- **Bottom right:** the event's LLM check, images and clip, or "not answering" (at once for a camera whose ping fails; its dot is then grey), or "backup image" when its usual image fails or is frozen (`camera.fallback`).
 
 When every camera Vigie captures falls silent (Vigie or Home Assistant restarted), the page asks for the live images again, every 15 s at most.
 
 An event without a picture of its own (a camera back online) shows the nearest capture image.
+
+The dot of a live picture also makes the camera private, or shows it again. The yellow dot of an open contact marks it closed, for one whose "closed" message was lost. Both ask first.
 
 #### Timelines
 
@@ -162,7 +166,7 @@ Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name o
 
 From the answer to the details:
 
-- **Is everything working?** What is wrong now, if anything, and the cameras to watch over the period shown. Under it, the key facts: cameras online, the alarm engine, the vision model's checks, Drive, WhatsApp, the disk (used and free). Click one for its details: the engine's stages, the models' calls and tokens, WhatsApp's chats, what Vigie keeps on the disk, by category, and for how long.
+- **Is everything working?** What is wrong now, armed or not (a fire or a leak, a camera, siren or contact that doesn't answer, the sounds off…), and the cameras to watch over the period shown. Under it, the key facts: cameras online, the alarm engine, the vision model's checks, Drive, WhatsApp, the disk (used and free). Click one for its details: the engine's stages, the models' calls and tokens, WhatsApp's chats, what Vigie keeps on the disk, by category, and for how long.
 - **Camera health:** [below](#camera-health).
 - **Activity:** what happened, in plain words, newest first, each row with the type of its [events](automations.md#events) (on a narrow screen, once the row is open). Open a row for its picture, what the vision model saw, and each event as automations get it: its fields, the context, and a trigger to copy.
   - **AI requests:** the last 60 calls to the vision model. Open one for its pictures, prompt and answer.
@@ -261,7 +265,7 @@ A fire or a leak shows above it in every state, with **I've seen it** (no code) 
 
 <img src="images/hazard.png" width="280" alt="The keypad card, disarmed, with a leak under the sink on a red line above it, and the button I've seen it">
 
-Any request that fails shows why under the dots, with a shake: a wrong code, a locked code, a visitor's code used for something it can't do, a lost connection.
+Any request that fails shows why, under the dots with a shake, or alone when the keypad isn't shown (arming, "I've seen it"): a wrong code, a locked code, a visitor's code used for something it can't do, a lost connection.
 
 | Option | Default |
 |---|---|
@@ -270,7 +274,7 @@ Any request that fails shows why under the dots, with a shake: a wrong code, a l
 
 ### Row
 
-`custom:vigie-alarm-row-card`: the alarm in one line. Its state, tinted by mode; a line of detail (what is open, the delay left, the visit's end); only the buttons the state allows. A hold opens the alarm's details.
+`custom:vigie-alarm-row-card`: the alarm in one line. Its state, tinted by mode; a line of detail (a fire or a leak first, what is open, the contacts that don't answer, the delay left, the visit's end); only the buttons the state allows. A hold opens the alarm's details.
 
 | Option | Default |
 |---|---|
@@ -281,7 +285,7 @@ Any request that fails shows why under the dots, with a shake: a wrong code, a l
 
 ### Sensors
 
-`custom:vigie-alarm-sensors-card`: a row per zone with an icon per contact, orange when open, dashed when bypassed, red when unavailable (a tap opens it). Then the health: cameras and sirens reachable, the internet, sounds off.
+`custom:vigie-alarm-sensors-card`: a row per zone with an icon per contact, orange when open, dashed when bypassed, red when unavailable (a tap opens it), and in words what is open and what doesn't answer. A fire or a leak shows above. Then the health: cameras and sirens reachable, the internet, sounds off.
 
 | Option | Default |
 |---|---|

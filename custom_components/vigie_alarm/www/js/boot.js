@@ -36,8 +36,8 @@ async function loadOnce() {
     const params = stateParams();
     const res = await ws({ type: "vigie_alarm/state", ...params });
     if (loadAgain && paramsKey(stateParams()) !== paramsKey(params)) return;  // asked for something else meanwhile
-    S = res;
-    setStopped("");
+    S = res; freshAt = Date.now();
+    setStopped(""); setUnsure("");
     showFeatures(S.config || {});
     $("error").textContent = "";
     fillSelects();
@@ -45,7 +45,7 @@ async function loadOnce() {
   } catch (e) {
     // unknown_command: Home Assistant doesn't have Vigie's commands (it is starting, or Vigie isn't set up)
     const off = { not_running: errText(e), unknown_command: "Vigie isn't loaded: the alarm is off. Home Assistant may still be starting" }[errCode(e)];
-    if (off) setStopped(off);
+    if (off) { setUnsure(""); setStopped(off); } else setUnsure(errText(e));
     $("error").textContent = off ? stopped : "Error: " + errText(e);
   }
 }
@@ -57,6 +57,26 @@ function setStopped(why) {  // Vigie isn't running: the alarm is off, whatever t
   $("h-alarm").dataset.tip = why;
   $("h-extra").innerHTML = "";
   $("s-verdict").innerHTML = MON.verdictHtml = `<div class="mon-title bad">${ic("shield-off-outline")}<b>Vigie isn't running: the alarm is off</b></div>`;  // Monitoring's
+}
+
+// Home Assistant doesn't answer: the alarm may have changed since. The top bar says so (dimmed: what was known last)
+// instead of the old state. Also after STALE ms without an answer: during a cut the connection keeps the request waiting.
+const STALE = 15000;
+let freshAt = Date.now(), shownAt = Date.now();  // the last answer; the page visible again (nothing is asked while hidden)
+function setUnsure(why) {
+  if (why && stopped) return;  // already said to be off
+  unsure = why;
+  document.body.classList.toggle("unsure", !!why);
+  if (!why) return;
+  $("h-alarm").className = "pill warn"; $("h-alarm").innerHTML = `${ic("help-circle-outline")} Alarm state unknown`;
+  $("h-alarm").dataset.tip = `${why}. Last answer at ${hhmmss(freshAt / 1000)}`;
+  $("h-extra").innerHTML = "";
+  $("s-verdict").innerHTML = MON.verdictHtml = `<div class="mon-title warn">${ic("alert-outline")}<b>Home Assistant doesn't answer: what follows may be old</b></div>`;
+}
+function checkFresh() {  // every second
+  if (unsure || stopped || Date.now() - Math.max(freshAt, shownAt) < STALE) return;
+  setUnsure("No answer from Home Assistant");
+  $("error").textContent = `No answer from Home Assistant since ${hhmmss(freshAt / 1000)}`;
 }
 
 let eventLoadTimer = null;
@@ -74,8 +94,8 @@ let eventLoadTimer = null;
   } catch (_) {}
   liveSubscribe(!document.hidden);
   addEventListener("pagehide", () => liveSubscribe(false), { once: true });
-  document.addEventListener("visibilitychange", () => liveSubscribe(!document.hidden));
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) shownAt = Date.now(); liveSubscribe(!document.hidden); });
   setInterval(() => { if (!document.hidden) { load(); liveRetry(); } }, 3000);
-  setInterval(() => { if (!document.hidden) tickAgo();
+  setInterval(() => { if (!document.hidden) { tickAgo(); checkFresh(); }
     document.querySelectorAll("[data-left]").forEach((el) => { const x = +el.dataset.left - Date.now() / 1000; el.textContent = el.dataset.fmt === "clock" ? clock(x) : dur(x); }); }, 1000);
 })();

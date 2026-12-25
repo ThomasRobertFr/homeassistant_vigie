@@ -66,6 +66,7 @@ function camRows() {
 // first check after it: "checking…", then its verdict and a "Last result" button opening it in the viewer.
 const asked = {};  // room -> {t: when asked, ev: the result once found}
 function askedCheck(rooms) { const t = Date.now() / 1000 - 2; rooms.forEach((r) => { asked[r] = { t }; }); renderTestResults(); }
+const CHECK_WAIT = 180;  // s without a result: it failed, or nothing was checked
 const isCheck = (ev) => ev.verdict || ev.error || ["llm", "check", "garden"].includes(ev.mode);
 function renderTestResults() {
   for (const [room, a] of Object.entries(asked)) {
@@ -76,6 +77,7 @@ function renderTestResults() {
     const v = a.ev?.verdict, word = !a.ev ? "" : v ? (v.human ? "person" : "nobody") : a.ev.error ? "failed" : "no answer";
     const html = a.ev ? `<span class="pill fx${word === "person" ? " bad" : word === "nobody" ? "" : " quiet"}">${esc(word)}</span>`
       + `<button data-tres="${esc(room)}">${ic("image-multiple-outline")} Last result</button>`
+      : Date.now() / 1000 - a.t > CHECK_WAIT ? `<span class="pill fx quiet">no result: see the journal</span>`
       : `<span class="muted small">checking…</span>`;
     if (el.dataset.k !== html) { el.innerHTML = html; el.dataset.k = html; }
   }
@@ -109,11 +111,12 @@ $("t-cams").addEventListener("click", (ev) => {
   }
   const svc = b.dataset.svc, cams = (S?.cameras || []).map((c) => c.room);
   // (capture phase: before the generic handler in clicks.js, which then calls the service)
+  const ask = { person_check: "Ask the AI to check this camera now (one AI call)?", check_cameras: "Ask the strong model to check every camera now (one AI call per camera)?",
+    garden_check: "Ask the AI to check the garden now (one AI call)? If the garden is being watched, its answer counts.",
+    capture_test: `Capture for 60 s${S?.drive ? ", sent to Drive as during an alarm" : ""}?` }[svc];
+  if (ask && !confirm(ask)) { ev.stopPropagation(); return; }
   if (svc === "person_check") askedCheck([JSON.parse(b.dataset.data).room]);
-  else if (svc === "check_cameras") {
-    if (!confirm("Ask the strong model to check every camera now (one AI call per camera)?")) { ev.stopPropagation(); return; }
-    askedCheck(cams);
-  }
+  else if (svc === "check_cameras") askedCheck(cams);
   else if (svc === "capture_test") {
     if (capAsk) { const old = $(capAsk.slot); if (old) { old.innerHTML = ""; old.dataset.k = ""; } }
     const r = JSON.parse(b.dataset.data).rooms;
@@ -171,7 +174,9 @@ $("t-drill-go").onclick = () => {
   run("Rehearsal", () => svc("drill", { action: "start", minutes: 3, cheap }));
 };
 $("t-drill-stop").onclick = () => run("Rehearsal stopped", () => svc("drill", { action: "stop" }));
-$("t-wa-test").onclick = () => run("WhatsApp test (my chat)", () => svc("whatsapp_test", { chat: "test" }));
+$("t-wa-test").onclick = () => {
+  if (confirm("Send a test message to your own WhatsApp chat?")) run("WhatsApp test (my chat)", () => svc("whatsapp_test", { chat: "test" }));
+};
 $("t-wa-replay").onclick = () => {
   const session = $("t-wa-sess").value;
   if (!confirm(session ? "Replay what the alert groups would have got from this alarm, to your own WhatsApp chat?"

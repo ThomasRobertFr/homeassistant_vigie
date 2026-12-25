@@ -6,7 +6,7 @@ function showTip(el) {
   const html = el.dataset.tipHtml;
   tipEl = el; tip.hidden = false;
   tip.classList.toggle("text", html === undefined);
-  if (html === undefined) tip.textContent = el.dataset.tip; else tip.innerHTML = html;
+  if (html === undefined) tip.textContent = el.dataset.tip; else { tip.innerHTML = html; tickAgo(); }
   const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
   tip.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2)) + "px";
   tip.style.top = (r.bottom + h + 10 < innerHeight ? r.bottom + 8 : Math.max(6, r.top - h - 8)) + "px";
@@ -31,8 +31,10 @@ document.addEventListener("mouseover", (ev) => {
   }
 });
 document.addEventListener("mouseout", (ev) => { if (ev.target.closest?.(TIPS)) hideTip(); });
-function keepTip() {  // the cards are redrawn every 3 s: re-attach (and refresh) the popup to the new element
+let tipX = -1, tipY = -1;  // the pointer
+for (const e of ["mouseover", "mousemove"]) document.addEventListener(e, (ev) => { tipX = ev.clientX; tipY = ev.clientY; }, { passive: true });
+function keepTip() {  // the page was redrawn: the popup goes on with (and as) the element that replaced its own, under the pointer
   if (!tipEl || tipEl.isConnected) return;  // not redrawn (the settings, a card that kept its element): it stays
-  const el = [...document.querySelectorAll("[data-tipid]")].find((x) => x.dataset.tipid === tipEl.dataset.tipid);
-  if (el && el.matches(":hover")) showTip(el); else { tip.hidden = true; tipEl = null; }
+  const el = document.elementFromPoint(tipX, tipY)?.closest(TIPS);
+  if (el && el.dataset.tipid === tipEl.dataset.tipid) showTip(el); else { tip.hidden = true; tipEl = null; }
 }

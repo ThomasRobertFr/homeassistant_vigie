@@ -120,6 +120,7 @@ function failed(msg) {
 }
 // An action asked for on the page. `cuts`: it takes the connection down when it works (a restart).
 let stopped = "";  // why nothing can be done: Vigie isn't running (vigie_alarm/state's `not_running`)
+let unsure = "";  // why what the page shows may be old: Home Assistant doesn't answer (boot.js setUnsure)
 async function run(what, fn, { cuts = false } = {}) {
   if (stopped && !cuts) { failed(`${what}: ${stopped}`); if (S) renderFlags(); return; }  // a switch of an absent entity "works"
   try { toast(what + "…"); await fn(); toast(what + " ✓"); setTimeout(load, 600); }

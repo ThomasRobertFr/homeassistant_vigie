@@ -105,11 +105,12 @@ const click = (t) => Promise.all(on.click.map((f) => f({{ preventDefault() {{}},
   await click({{ dataset: {{ section: "garden", to: "on" }} }});
   const shown = els["cfg-editor"].innerHTML.includes("garden.zone"), before = sent.length;
   ctx.edit("garden.zone", "yard");
-  await click({{ id: "cfg-save", dataset: {{}} }});
-  console.log(JSON.stringify({{ shown, before, open: els.section.open, sent: sent.map((m) => Object.entries(m.changes)) }}));
+  const saving = click({{ id: "cfg-save", dataset: {{}} }}), frozen = els["cfg-editor"].inert;  // nothing typed meanwhile is lost
+  await saving;
+  console.log(JSON.stringify({{ inert: [frozen, els["cfg-editor"].inert], shown, before, open: els.section.open, sent: sent.map((m) => Object.entries(m.changes)) }}));
 }})();
 """)
-    assert out == {"shown": True, "before": 0, "open": True, "sent": [[["garden", {}], ["garden.zone", "yard"]]]}
+    assert out == {"inert": [True, False], "shown": True, "before": 0, "open": True, "sent": [[["garden", {}], ["garden.zone", "yard"]]]}
 
 
 def test_sections_turned_off_wait_for_save_while_something_is_to_fix():
@@ -735,3 +736,127 @@ console.log(JSON.stringify({{
     hidden({{ sensors: [{{}}] }}, {{ motion: [1500] }}), hidden({{}}, {{ lost: ["z"] }})] }}));
 """)
     assert out == {"hidden": [True] * 5, "shown": [False] * 11}
+
+
+def test_the_keypad_says_a_failure_where_it_shows_no_key(keypad):
+    """Arming, skipping the delay, arming again after a visit, "I've seen it": said without the keys, gone once the state changes."""
+    out = keypad("""
+const said = () => deep(card).filter((e) => e.classList.contains("error")).map((e) => e.textContent).join("");
+const LEAK = { "binary_sensor.vigie_hazard_leak": { state: "on", attributes: { name: "Water leak", labels: ["Sink"], warning: true } } };
+answer = async () => { throw 3; };
+out.said = [];
+for (const [state, button, then] of [["disarmed", "Away", "arming"], ["arming", "Skip delay", "armed_away"], ["armed_custom_bypass", "Arm again", "arming"]]) {
+  show(state, { arm_mode: "armed_away" }); press(button); await settle();
+  const now = said(); show(then, { arm_mode: "armed_away" });
+  out.said.push([now, said()]);
+}
+show("disarmed", {}, LEAK);
+const seen = () => deep(card).find((e) => "data-hazard-seen" in e.attrs);
+seen().click(); await settle(); await settle(); out.leak = [said(), !!seen().disabled];
+answer = async () => {}; seen().click(); await settle(); await settle(); out.done = said();
+""")
+    lost = "Connection lost: check the alarm's state"
+    assert out == {"said": [[lost, ""]] * 3, "leak": [lost, False], "done": ""}
+
+
+def test_the_row_and_the_sensors_tell_a_silent_contact_and_a_leak():
+    """A contact that doesn't answer is never "All closed"; a leak is said first."""
+    out = node(CARD_DOM + f"""
+load({json.dumps(str(ROOT / "cards" / "vigie-alarm-cards.js"))});
+const zones = [{{ key: "k", name: "Kitchen", icon: "", contacts: [{{ entity: "b.door", name: "Back door" }}, {{ entity: "b.window", name: "Window" }}] }}];
+const look = (door, window, leak, config = {{}}) => ["vigie-alarm-row-card", "vigie-alarm-sensors-card"].map((tag) => {{
+  make(tag, {{ bubble: false, ...config }});
+  card.hass = {{ language: "en", states: {{ "alarm_control_panel.vigie": {{ state: "disarmed", attributes: {{}} }}, "b.door": {{ state: door }}, "b.window": {{ state: window }},
+    "binary_sensor.vigie_contacts_open": {{ state: "off", attributes: {{ zones, labels: window === "on" ? ["Window"] : [] }} }},
+    ...(leak && {{ "binary_sensor.vigie_hazard_leak": {{ state: "on", attributes: {{ name: "Water leak", labels: ["Sink"] }} }} }}) }} }};
+  const own = card.shadowRoot.getElementById("sub");
+  return own ? own.innerHTMLSet : [...card.shadowRoot.querySelectorAll(".hazard"), card.shadowRoot.querySelector(".summary")].map((e) => e.textContent).join("|");
+}});
+const set = Object.getOwnPropertyDescriptor(Elt.prototype, "innerHTML").set;
+Object.defineProperty(Elt.prototype, "innerHTML", {{ set(v) {{ this.innerHTMLSet = v; set.call(this, v); }}, get() {{ return this.innerHTMLSet; }} }});
+console.log(JSON.stringify([look("off", "off"), look("unavailable", "off"), look("unknown", "on"), look("off", "off", true), look("off", "off", true, {{ hazards: false }})[0]]));
+""")
+    assert out == [["All closed", "All closed"], ["No answer: Back door"] * 2, ["Open: Window · No answer: Back door"] * 2,
+                   ["Water leak: Sink · All closed", "Water leakSink|All closed"], "All closed"]
+
+
+def test_monitoring_tells_what_is_down_while_disarmed():
+    out = page("""
+js("core", "state", "events", "monitor");
+const of = (o) => { V("(x) => { S = x; }")({ cameras: [], contacts: [{ label: "Door", state: "off" }], sirens: { a: { state: "off" }, b: { state: "off" } }, sounds_on: true,
+  zone_info: [{ key: "k", name: "Kitchen", chimes: ["a", "b"] }], ...o }); return ctx.monProblems({ lost: [], sirens_lost: [] }); };
+console.log(JSON.stringify([of({}), of({ contacts: [{ label: "Door", state: "unavailable" }] }), of({ contacts: [{ label: "Door", state: "missing" }, { label: "Bay", state: "unavailable" }] }),
+  of({ sirens: { a: { state: "off" }, b: { state: "unavailable" } } }), of({ sounds_on: false, hazards: [{ key: "leak", name: "Water leak", labels: ["Sink"] }] })]));
+""")
+    assert out == [[], [["bad", "A door or window doesn't answer: opening it wouldn't set the alarm off (Door)"]],
+                   [["bad", "2 doors or windows don't answer: opening them wouldn't set the alarm off (Door, Bay)"]],
+                   [["bad", "The Kitchen siren 2 doesn't answer"]], [["bad", "Water leak: Sink"], ["warn", "Sounds are off: the sirens won't play"]]]
+
+
+def test_an_old_state_is_not_shown_as_the_alarms():
+    """The connection cut (refused, or a request left waiting): "Alarm state unknown", until an answer."""
+    out = page("""
+js("core", "state");
+let send = async () => ({ alarm: { state: "armed_away" } });
+Object.assign(ctx, { showFeatures() {}, fillSelects() {}, render() { ctx.document.getElementById("h-alarm").innerHTML = "armed"; }, periodFetchRange: () => null,
+  journalTab: "", selectedSession: null, liveSubscribe() {}, liveRetry() {}, MON: {},
+  parent: { hassConnection: { conn: { subscribeEvents: async () => () => {}, sendMessagePromise: (m) => send(m) } } } });
+js("boot");
+const seen = () => [!!ctx.document.body.classList.on.unsure, els["h-alarm"].innerHTML.replace(/<.*> /, "")];
+(async () => {
+  await settle(); const out = [seen()];
+  send = async () => { throw 3; }; await ctx.load(); out.push(seen());
+  send = async () => ({}); await ctx.load(); out.push(seen());
+  let answer; send = () => new Promise((ok) => { answer = ok; });
+  const waiting = ctx.load(); now += 14000; ctx.checkFresh(); out.push(seen()); now += 1000; ctx.checkFresh(); out.push(seen());
+  await settle(); answer({}); await waiting; out.push(seen());
+  console.log(JSON.stringify(out));
+})();
+""")
+    ok, unknown = [False, "armed"], [True, "Alarm state unknown"]
+    assert out == [ok, unknown, ok, ok, unknown, ok]
+
+
+def test_the_period_leaves_the_session_with_it():
+    """A session open, then the system journal: back to the live period, as when it is closed; a period dragged elsewhere stays."""
+    out = page("""
+js("core", "state", "events", "journal");
+let back = 0;
+Object.assign(ctx, { lastHours() { back++; ctx.PERIOD.sid = null; }, setPeriod(s, e, o) { ctx.PERIOD.sid = o.sid; }, PERIOD: { sid: null }, nowS: () => 9,
+  renderCams() {}, load() {}, requestAnimationFrame() {} });
+V("renderJournal = () => {}; (x) => { S = x; }")({ sessions: [{ id: "a", started: 1, ended: 5 }] });
+const out = [];
+ctx.openJournal("a"); ctx.openJournal("system"); out.push(back); ctx.closeJournal(); out.push(back);
+ctx.openJournal("a"); ctx.PERIOD.sid = null; ctx.openJournal("system"); out.push(back);
+ctx.openJournal("a"); ctx.closeJournal(); out.push(back);
+console.log(JSON.stringify(out));
+""")
+    assert out == [1, 1, 1, 2]
+
+
+def test_a_rehearsal_starts_and_ends_on_two_rows():
+    out = page("""
+for (const id of ["c-activity", "vevents"]) ctx.document.getElementById(id).addEventListener = () => {};
+js("core", "state", "events", "activity");
+console.log(JSON.stringify(ctx.activityRows([{ t: 1, type: "rehearsal", on: true }, { t: 181, type: "rehearsal", on: false }]).map((r) => [r.html, r.n])));
+""")
+    assert out == [["<b>Rehearsal over</b>", 1], ["<b>Alarm rehearsal</b>", 1]]
+
+
+def test_the_sensors_and_the_row_say_it_with_bubble_card_too():
+    out = node(CARD_DOM + f"""
+load({json.dumps(str(ROOT / "cards" / "vigie-alarm-cards.js"))});
+Elt.prototype.insertBefore = function (el, at) {{ el.parent = this; this.children = this.children.filter((c) => c !== el); this.children.splice(at ? this.children.indexOf(at) : this.children.length, 0, el); }};
+bubbleLoaded();
+const zones = [{{ key: "k", name: "Kitchen", icon: "", contacts: [{{ entity: "b.door", name: "Back door" }}] }}];
+const states = (leak) => ({{ "alarm_control_panel.vigie": {{ state: "disarmed", attributes: {{}} }}, "b.door": {{ state: "unavailable" }},
+  "binary_sensor.vigie_contacts_open": {{ state: "off", attributes: {{ zones, labels: [] }} }},
+  ...(leak && {{ "binary_sensor.vigie_hazard_leak": {{ state: "on", attributes: {{ name: "Water leak", labels: ["Sink"] }} }} }}) }});
+make("vigie-alarm-sensors-card"); const seen = () => [...card._rows.values()].map((r) => [r.el.config.name, r.text]);
+card.hass = {{ language: "en", states: states(true) }}; const out = [seen()];
+card.hass = {{ language: "en", states: states(false) }}; out.push(seen());
+make("vigie-alarm-row-card"); card.hass = {{ language: "en", states: states(true) }}; out.push([card._bubble.config.icon, card._detail().text]);
+console.log(JSON.stringify(out));
+""")
+    kitchen, system = ["Kitchen", "No answer: Back door"], ["System", "All working"]
+    assert out == [[["Water leak", "Sink"], kitchen, system], [kitchen, system], ["mdi:water-alert", "Water leak: Sink · No answer: Back door"]]

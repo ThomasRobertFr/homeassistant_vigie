@@ -108,12 +108,14 @@ document.addEventListener("click", (ev) => {
     }
   } else if (b.dataset.priv) {
     const on = b.dataset.on === "true";
+    if (on && !confirm(`Make the ${roomName(b.dataset.priv)} camera private? It stops watching until the alarm's situation next changes.`)) return;
     run(`${roomName(b.dataset.priv)} ${on ? "private" : "active"}`, () => svc("privacy", { on, rooms: [b.dataset.priv] }));
   } else if (b.dataset.svc) {
     if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
     run(b.dataset.label || b.textContent.trim(), () => svc(b.dataset.svc, b.dataset.data ? JSON.parse(b.dataset.data) : {}));
   } else if (b.dataset.closed) {
     const name = label(b.dataset.closed);
+    if (!confirm(`Mark ${name} closed? Only if it really is: its "closed" message was lost. Vigie takes it as closed until it next opens.`)) return;
     run(`${name} marked closed`, () => svc("mark_closed", { entity: b.dataset.closed }));
   }
 });

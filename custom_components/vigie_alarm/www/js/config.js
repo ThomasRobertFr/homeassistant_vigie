@@ -576,6 +576,7 @@ async function cfgSave(extra) {
     else msg.changes = cfgEdits;
   }
   if ($("cfg-save")) $("cfg-save").disabled = true;
+  $("cfg-editor").inert = true;  // the form is redrawn from the answer: what is typed meanwhile would be lost
   try {
     const r = await ws(msg);
     CFG = r;
@@ -585,7 +586,7 @@ async function cfgSave(extra) {
   } catch (e) {
     cfgDirty(true);
     cfgShowError(e);
-  }
+  } finally { $("cfg-editor").inert = false; }
 }
 
 document.addEventListener("input", (ev) => {

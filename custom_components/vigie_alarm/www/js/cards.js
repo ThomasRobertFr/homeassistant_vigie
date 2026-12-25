@@ -75,11 +75,12 @@ function detection(c) {
   return ev;
 }
 
-function liveMarker(c, priv) {
-  // The red "live" dot doubles as the privacy switch: grey while the camera is private.
-  if (!priv) return `<span class="live"></span>`;
+function liveMarker(c, priv, stale) {
+  // The red "live" dot doubles as the privacy switch: grey while the camera is private, or not answering.
+  const off = stale ? " off" : "";
+  if (!priv) return `<span class="live${off}"></span>`;
   const on = priv === "active";  // clicking makes it private when active
-  return `<button class="live ${priv === "private" ? "private" : ""}" data-priv="${c.room}" data-on="${on}" data-tipid="priv-${esc(c.room)}" data-tip="Toggle privacy"></button>`;
+  return `<button class="live ${priv === "private" ? "private" : off}" data-priv="${c.room}" data-on="${on}" data-tipid="priv-${esc(c.room)}" data-tip="${on ? "Click: make it private" : "Private. Click: show it"}"></button>`;
 }
 
 function livePills(ev) {  // what Vigie's check says about the camera now (top left, by the live dot)
@@ -91,7 +92,7 @@ function doorDot(d) {
   const open = d.state === "on", byp = isBypassed(d), cls = byp ? "" : open ? "warn" : d.state === "off" ? "ok" : "bad";
   const trig = contactTrigger(d), inc = recentOf("contacts", d.entity);
   const glow = inc.length ? " incident" : trig ? " armed" : "";
-  const tip = `${d.label} · ${open ? "open" : d.state === "off" ? "closed" : d.state} since ${when(d.since)}${byp ? " · bypassed" : ""}`;
+  const tip = `${d.label} · ${open ? "open" : d.state === "off" ? "closed" : d.state} since ${when(d.since)}${byp ? " · bypassed" : ""}${open ? "\nReally closed? Click to mark it closed" : ""}`;
   const attrs = `data-tipid="${esc(d.entity)}" data-tip="${esc(tip)}"`;
   return open ? `<button class="dot ${cls}${glow}" data-closed="${esc(d.entity)}" ${attrs}></button>` : `<span class="dot ${cls}${glow}" ${attrs}></span>`;
 }
@@ -182,7 +183,7 @@ function renderCams() {
       else {
         const L = liveSrc(c.room, imgTick);  // Vigie's latest image of the camera (HD in the viewer)
         const lv = lvUp(c.room);  // its live video plays over it (stream.js)
-        stale = !lv && !!c.images?.captured && liveStale(c.room);
+        stale = !lv && (liveDown(c) || (!!c.images?.captured && liveStale(c.room)));
         if (L.src) { img = LIVE_IMG; tag = lv ? "" : `<span class="liveago"></span>`; }  // the age filled in place by paintLive; a live video: the glowing dot alone
         else waiting = !L.none && !stale;
       }
@@ -214,7 +215,7 @@ function renderCams() {
       <h3><span class="emo">${roomIcon(c.room, "camera-outline")}</span><span class="name">${esc(roomName(c.room))}</span>
 <span class="status">${camChip(c, lost)}${sirenChip(c)}${doors.length ? `<span class="grp">${ic("door")}<span class="doors">${doors.map(doorDot).join("")}</span></span>` : ""}</span></h3>
       <div class="cambox"><div class="view${stale ? " stale" : ""}${gap ? " gap" : ""}"${prev ? ` style="background-image:url('${esc(prev)}')"` : ""}>${privLive ? `<div class="noimg private">${ic("eye-off-outline")}</div>` : img === LIVE_IMG ? `<img class="liveimg" alt="">` : img ? `<img src="${esc(img)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:'image not available (deleted or not saved)'}))">` : waiting ? `<div class="noimg ghost"></div>` : `<div class="noimg">${capNoImg || (ev ? "no image for this event" : "no live image")}</div>`}
-        <span class="ttop"><span class="tag">${ev || v.cap ? tag : `${liveMarker(c, priv)} ${tag}`}${gap ? ` · <span class="nofoot-t">${ic("alert-outline")} no footage</span>` : ""}</span>${v.cap ? "" : ev ? evStatusPill(ev) : livePills(det)}</span>
+        <span class="ttop"><span class="tag">${ev || v.cap ? tag : `${liveMarker(c, priv, stale)} ${tag}`}${gap ? ` · <span class="nofoot-t">${ic("alert-outline")} no footage</span>` : ""}</span>${v.cap ? "" : ev ? evStatusPill(ev) : livePills(det)}</span>
         ${(() => { const b = v.cap ? "" : ev ? evMediaPill(ev) : (stale ? `<span class="evpill warn">not answering</span>` : "") + backupPill(c) + lvPill(c.room); return b ? `<span class="evpills">${b}</span>` : ""; })()}
         ${playControls(c, v, ev)}
         ${v.cap ? `<button class="step prev" data-nav="${c.room}" data-dir="1" ${(STEP_ALL ? capL?.length : hist.length) ? "" : "disabled"}>${ic("chevron-left")}</button>

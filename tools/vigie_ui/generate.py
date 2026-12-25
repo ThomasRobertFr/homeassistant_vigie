@@ -159,7 +159,7 @@ def running(cfg: Any, week: sim.Week, lookup: dict, story: Any, pool: dict) -> d
     day = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
     return {
         "engine": week.engine, "sounds_on": True, "camera_loud": True, "house_privacy": False, "private_rooms": set(),
-        "quiet": {"mode": "off", "until": None}, "drill": None, "summary": week.last_summary, "alarm": week.alarm,
+        "quiet": {"mode": "off", "until": None}, "drill": None, "hazards": [], "summary": week.last_summary, "alarm": week.alarm,
         "person": {"state": household({e: lookup[e]["state"] for e in cfg.arming.residents if e in lookup}),
                    "residents": [{"entity": e, "state": lookup.get(e, {}).get("state")} for e in cfg.arming.residents],
                    "visitors": [], "visitor_wifi": False},

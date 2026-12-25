@@ -8,6 +8,8 @@ const RECENT_ERROR = 3600;  // s: an error of the vision model or Drive this rec
 
 function monProblems(e) {  // [level, text], the worst first
   const out = [], now = Date.now() / 1000, add = (level, text) => out.push([level, text]);
+  const down = (x) => ["unavailable", "missing"].includes(x?.state);
+  for (const h of S.hazards || []) add("bad", `${esc(h.name)}: ${esc(h.labels.join(", "))}`);
   for (const c of S.cameras) {
     const name = esc(roomName(c.room)), im = c.images || {};
     if (c.ping?.state === "off" || e.lost.includes(c.room)) add("bad", `The ${name} camera is offline${c.ping?.since ? ` since ${hm(c.ping.since)}` : ""}`);
@@ -16,7 +18,12 @@ function monProblems(e) {  // [level, text], the worst first
     if (c.footage_failing) add("warn", `Frigate hasn't answered for the ${name} camera since ${hm(c.footage_failing)}`);
   }
   if (S.internet && S.internet.state !== "on") add("bad", "The internet is down");
-  for (const k of e.sirens_lost || []) add("bad", `A siren doesn't answer: ${esc(k)}`);
+  // armed or not (the engine's `sirens_lost` and `contacts_lost` are only those lost since the arming)
+  for (const [k, s] of Object.entries(S.sirens || {})) if (down(s) || (e.sirens_lost || []).includes(k)) add("bad", `The ${esc(sirenName(k))} doesn't answer`);
+  const mute = S.contacts.filter(down).map((c) => c.label);
+  if (mute.length) add("bad", `${mute.length > 1 ? `${mute.length} doors or windows don't` : "A door or window doesn't"} answer: opening ${mute.length > 1 ? "them" : "it"} wouldn't set the alarm off (${esc(mute.join(", "))})`);
+  if (!S.sounds_on) add("warn", "Sounds are off: the sirens won't play");
+  if (S.quiet?.mode === "silent") add("warn", "The silent alarm is on");
   const L = S.llm_stats || {}, U = S.uploads || {}, W = S.whatsapp, disk = S.storage?.disk;
   if (L.last_error && now - L.last_error.t < RECENT_ERROR) add("warn", `An AI check failed ${ago(L.last_error.t)}`);
   if (S.drive && U.last_error && U.last_error.t > (U.last_ok || 0)) add("warn", `The last upload to Drive failed ${ago(U.last_error.t)}`);
@@ -24,10 +31,14 @@ function monProblems(e) {  // [level, text], the worst first
   if (disk && disk[2] / disk[0] < 0.1) add("warn", `Only ${gb(disk[2])} free on the disk`);
   return out.sort((a, b) => (a[0] === "bad" ? 0 : 1) - (b[0] === "bad" ? 0 : 1));
 }
+function sirenName(key) {  // "Kitchen siren", "Kitchen siren 2": its zone's
+  const z = (S.zone_info || []).find((x) => x.chimes.includes(key)), i = z ? z.chimes.indexOf(key) : 0;
+  return z ? `${z.name} siren${i ? ` ${i + 1}` : ""}` : `${key} siren`;
+}
 const gb = (b) => b >= 1e9 ? `${b >= 1e10 ? Math.round(b / 1e9) : (b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
 
 function renderMonitor() {  // at every vigie_alarm/state, while the tab shows
-  if (VIEW !== "tools" || $("c-now").closest("[data-pane]").hidden || stopped) return;  // stopped: setStopped wrote the verdict (boot.js)
+  if (VIEW !== "tools" || $("c-now").closest("[data-pane]").hidden || stopped || unsure) return;  // setStopped, setUnsure wrote the verdict (boot.js)
   const e = S.engine, probs = monProblems(e), bad = probs.filter(([l]) => l === "bad").length;
   const watch = healthCams().map((c) => [c, camVerdict(c)]).filter(([, v]) => v && (v.level === "warn" || v.level === "bad") && !v.now);
   const alarm = e.level === 3;

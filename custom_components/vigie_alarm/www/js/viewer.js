@@ -176,7 +176,9 @@ function showZoom() {
   if (host || none) { /* the camera's footage, its card's video brought here (zoomHost); nothing recorded at that moment */ }
   else if (isVid) { if (vid.getAttribute("src") !== it.src) { pzVidReset(); vid.src = it.src; vid.play().catch(() => {}); } }
   else { vid.pause(); img.src = it.src; pzFollow(it); }  // the picture's zoom (pinchzoom.js): kept on the same camera
-  $("zoom-open").href = it.src;
+  $("zoom-open").hidden = !it.src;  // a live video, Frigate's footage playing: no file to open
+  if (it.src) $("zoom-open").href = it.src;
+  document.querySelectorAll("#zoom-thumbs .zth").forEach((x) => x.classList.toggle("on", +x.dataset.zi === Z.idx));
   const tag = Z.live ? document.querySelector(`.cam[data-room="${Z.room}"] .view .tag`)?.textContent.trim() : "";
   const pill = (t) => `<span class="zp">${esc(t)}</span>`;
   const pos = [it.cap, Z.items.length > 1 ? `${Z.idx + 1}/${Z.items.length}` : ""].filter(Boolean).join(" · ");
@@ -187,7 +189,6 @@ function showZoom() {
   if (stepAll()) { $("zoom-prev").hidden = false; $("zoom-next").hidden = true; return; }  // live, every image: the capture's latest
   $("zoom-prev").hidden = !(Z.items.length > 1 || (Z.room && (Z.idx > 0 || adjEvent(Z.room, Z.evT, -1))));
   $("zoom-next").hidden = !(ev ? Z.idx < Z.items.length - 1 || adjEvent(Z.room, Z.evT, 1) : Z.items.length > 1);
-  document.querySelectorAll("#zoom-thumbs .zth").forEach((x) => x.classList.toggle("on", +x.dataset.zi === Z.idx));
 }
 // The image or clip shown is missing (a 404: deleted, or never saved), or nothing recorded that moment: a grey block in
 // its place, as on the card (the controls playing the camera stay).

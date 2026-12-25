@@ -39,7 +39,7 @@ const ACT = {
   hazard_seen: ["check-circle-outline", "alarm", "ok", (e) => `<b>Hazard seen</b>${e.by ? ` by ${esc(e.by)}` : ""}: voice and sirens stopped`],
   hazard_shut_off: ["water", "alarm", "", (e) => e.done ? `<b>${esc(haName(e.entity))}</b> shut off` : `<b style="color:var(--bad)">${esc(haName(e.entity))} not shut off</b>`],
   hazard_over: ["check-circle-outline", "alarm", "ok", (e) => `<b>Hazard over</b>${e.minutes != null ? ` after ${e.minutes} min` : ""}`],
-  rehearsal: ["play", "system", "info", () => "<b>Alarm rehearsal</b>"],
+  rehearsal: ["play", "system", "info", (e) => e.on === false ? "<b>Rehearsal over</b>" : "<b>Alarm rehearsal</b>"],
   code_refused: ["lock", "alarm", "warn", () => "<b>Wrong code</b> entered"],
 };
 const ACT_FILTERS = [["", "All"], ["alarm", "Alarm"], ["seen", "Detections"], ["system", "Problems"], ["ai", "AI requests"], ["type", "By type"], ["types", "Event types"]];
