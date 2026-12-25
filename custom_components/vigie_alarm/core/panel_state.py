@@ -95,6 +95,10 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
         return history_window(events, doors, areas, max(count, BROWSE_HISTORY if room in browse else 0), cutoff,
                               msg.get("until"))
 
+    def detecting(room: str) -> bool:
+        """A smoke, leak… detector of the zone is on now."""
+        return any((state_of(d.entity) or {}).get("state") == "on" for d in cfg.zones[room].detectors)
+
     cameras = []
     for room, cam in cfg.cameras.items():
         priv = privacy.get(room)
@@ -124,10 +128,11 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
             "garden": room == cfg.garden.zone,
             "captures": run["captures"].get(room, []),  # the stretches of capture images on disk: bands on the timeline
             "sirens": zone_sirens(cfg, state_of, room),
+            "detecting": detecting(room),
         })
     # the zones without a camera: a card with their doors, sirens and timeline (doors, area events), no picture
     zones = [{"room": key, "sirens": zone_sirens(cfg, state_of, key), "sensors": zone_sensors(cfg, state_of, key),
-              "history": timeline(key)}
+              "history": timeline(key), "detecting": detecting(key)}
              for key, z in cfg.zones.items() if z.camera is None]
     contacts = [{**(state_of(e) or {}), "label": label, "kind": contact_kind(label), "main": e in cfg.main_doors, "area": area_of(e)}
                 for e, label in [*cfg.main_doors.items(), *cfg.other_contacts.items()]]
@@ -147,7 +152,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
         "cameras": cameras,
         "zones": zones,
         # every zone, in the configuration's order (the cards'): its heading, and its sounds for the Tests tab
-        "zone_info": [{"key": k, "name": z.name, "icon": z.icon, "outdoors": k == cfg.garden.zone, "chimes": list(z.sirens),
+        "zone_info": [{"key": k, "name": z.name, "icon": z.icon, "outdoors": k == cfg.garden.zone, "hide_empty": z.hide_empty, "chimes": list(z.sirens),
                        "say": cfg.speaker_key(k) == k and bool(cfg.speakers_of(k)), "alarm": bool(z.sound_speakers)}
                       for k, z in cfg.zones.items()],
         "contacts": contacts,

@@ -95,6 +95,7 @@ A zone is a place in the house, usually a room. Everything Vigie watches or cont
 | `detectors` | Smoke, leak… detectors: [Fire and leaks](#fire-and-leaks) |
 | `sirens` | [Sirens](#sirens) |
 | `speakers` | Speakers for the spoken messages, each with its volume |
+| `hide_empty` | `true`: its card is left out of the [Vigie panel](panel.md) while it has nothing to show in the period on screen, no door open and no detector on. Useful for a zone with nothing but leak detectors |
 | `night` | At night: `full` (sirens and checks, the default), `check` (checks only), `"off"` (someone sleeps here) |
 
 At least one contact in the house must be a main door. The zone's key (`living_room`) is lowercase letters without accents, digits and `_`, not digits only. It names the zone's entities and its capture folder, so it can't be changed once the zone is added; `name` is what is shown.

@@ -511,3 +511,19 @@ def test_its_report():
                         running=False, image_since=0, names={"kitchen": "Kitchen"}).html
     assert "Arm session" not in page and "Water leak</b> · Sink" in page and "Kitchen" in page
     assert "seen by Alex" in page and f"{MAINS} did not go off" in page
+
+
+def test_the_panel_knows_a_detector_is_on():
+    from vigie_core.panel_state import panel_state
+    from vigie_core.sessions import SessionManager
+
+    raw = conf()
+    raw["zones"]["cellar"]["hide_empty"] = True
+    cfg = parse_config(raw)
+    run = {k: None for k in ("engine", "sounds_on", "camera_loud", "house_privacy", "quiet", "drill", "summary", "alarm", "person", "last_check",
+                             "capture", "llm_stats", "uploads", "storage", "drive")} | {"images": {}, "presence": (), "captures": {}, "timelines": {},
+                                                                                       "private_rooms": ()}
+    states = {CELLAR: {"entity": CELLAR, "state": "on"}}
+    out = panel_state(cfg, lambda e: states.get(e), lambda e: None, SessionManager(), run, {}, 1000.0)
+    assert {z["room"]: z["detecting"] for z in out["zones"]} == {"kitchen": False, "cellar": True}
+    assert {z["key"]: z["hide_empty"] for z in out["zone_info"]} == {"kitchen": False, "cellar": True}

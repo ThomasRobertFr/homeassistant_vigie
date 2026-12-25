@@ -47,6 +47,19 @@ function showsStill(c, capL, at) {
 const cardOf = (room) => S.cameras.find((c) => c.room === room) || (S.zones || []).find((z) => z.room === room);
 const zoneOnly = (room) => !S.cameras.some((c) => c.room === room);  // a zone without a camera
 
+// A zone with `hide_empty` and nothing to show: its card is left out. Something to show: an event or a picture in the
+// period shown (or picked), a camera that isn't private, a door open or a detector on now, a siren or camera in trouble.
+function hiddenEmpty(c) {
+  if (!zoneInfo(c.room)?.hide_empty) return false;
+  const v = viewOf(c.room), [t0, t1] = tlRange(), now = nowS(), cam = !zoneOnly(c.room);
+  return !(v.t || v.cap || c.detecting || (cam && !isPrivate(c)) || S.engine.lost.includes(c.room)
+    || (c.history || []).some((e) => e.t <= t1 + 60 && (e.end ?? e.t) >= t0)
+    || (c.captures || []).some((k) => k.t0 <= t1 && (k.t1 ?? now) >= t0)
+    || (c.sensors || []).some((s) => motionPoints(s.entity, t0, t1).length)
+    || (c.sirens || []).some((s) => s.state === "unavailable")
+    || S.contacts.some((d) => d.area === c.room && d.state !== "off"));
+}
+
 const LIVE_FRESH = 60;  // s: how long the card keeps a finished check's verdict over the live picture
 let liveExpiry = 0;
 function detection(c) {
@@ -127,7 +140,7 @@ function renderCams() {
   ensureTlHealth();
   ensureFootage();
   playButtons();
-  const cams = [...S.cameras].sort((a, b) => camRank(a.room) - camRank(b.room));
+  const cams = S.cameras.filter((c) => !hiddenEmpty(c)).sort((a, b) => camRank(a.room) - camRank(b.room));
   const tls = [];
   const htmls = cams.map((c) => {
     const hist = [...(c.history || [])].reverse();  // newest first
@@ -214,7 +227,7 @@ function renderCams() {
     </div>`;
   });
   // the zones without a camera: heading (doors, sirens), the selected event in words, the timeline
-  const zones = [...(S.zones || [])].sort((a, b) => camRank(a.room) - camRank(b.room));
+  const zones = (S.zones || []).filter((z) => !hiddenEmpty(z)).sort((a, b) => camRank(a.room) - camRank(b.room));
   for (const z of zones) {
     const hist = [...(z.history || [])].reverse();
     const v = viewOf(z.room), ev = v.t ? hist.find((h) => h.t === v.t) : null;

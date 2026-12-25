@@ -730,6 +730,9 @@ class Zone:
                             " that sees the street).")
     summary: bool = _opt(True, _flag,
                          help="Its camera's pictures go into the incident summaries.")
+    hide_empty: bool = _opt(False, _flag,
+                            help="Leave its card out of the panel while there is nothing to show: no event and no "
+                                 "picture in the period shown, no door open and no detector on now.")
     note: str = _opt("", lambda v, where: str(v or "").strip(), kind="longtext",
                      help="Told to the vision model in this camera's checks: what it sees, who is normal there.")
 

@@ -709,3 +709,29 @@ const out = [], look = () => out.push([see().buttons, deep(card).filter((e) => e
 """)
     modes = ["Night", "Away", "Vacation"]
     assert out == [[modes, 0, 2], [modes, 4, 2], "alarm_arm_night", 0]  # the header's line and the three buttons are Bubble's
+
+
+def test_a_zone_that_hides_when_empty():
+    """zones.<key>.hide_empty: its card is there only while the period shown has something of it, or something is on now."""
+    text = (ROOT / "www" / "js" / "cards.js").read_text()
+    body = text[text.index("function hiddenEmpty(c)"):text.index("const LIVE_FRESH = 60;")]
+    out = node(f"""
+let info, picked, contacts, lost, motion, cameras;
+const zoneInfo = () => info, viewOf = () => picked, tlRange = () => [1000, 2000], nowS = () => 2000;
+const zoneOnly = (r) => !cameras.includes(r), isPrivate = (c) => c.private, motionPoints = () => motion;
+let S;
+{body}
+const hidden = (c = {{}}, o = {{}}) => {{
+  info = {{ hide_empty: o.option ?? true }}; picked = o.picked || {{}}; motion = o.motion || []; cameras = o.cam ? ["z"] : [];
+  S = {{ engine: {{ lost: o.lost || [] }}, contacts: o.contacts || [] }};
+  return hiddenEmpty({{ room: "z", history: [], ...c }});
+}};
+console.log(JSON.stringify({{
+  hidden: [hidden(), hidden({{ history: [{{ t: 500 }}] }}), hidden({{}}, {{ contacts: [{{ area: "z", state: "off" }}, {{ area: "y", state: "on" }}] }}),
+    hidden({{ private: true, captures: [{{ t0: 100, t1: 200 }}] }}, {{ cam: true }}), hidden({{ sirens: [{{ state: "off" }}], sensors: [{{}}] }})],
+  shown: [hidden({{}}, {{ option: false }}), hidden({{ history: [{{ t: 1500 }}] }}), hidden({{ history: [{{ t: 500, end: 1200 }}] }}), hidden({{ detecting: true }}),
+    hidden({{}}, {{ contacts: [{{ area: "z", state: "on" }}] }}), hidden({{}}, {{ picked: {{ t: 500 }} }}), hidden({{ private: false }}, {{ cam: true }}),
+    hidden({{ private: true, captures: [{{ t0: 100, t1: null }}] }}, {{ cam: true }}), hidden({{ sirens: [{{ state: "unavailable" }}] }}),
+    hidden({{ sensors: [{{}}] }}, {{ motion: [1500] }}), hidden({{}}, {{ lost: ["z"] }})] }}));
+""")
+    assert out == {"hidden": [True] * 5, "shown": [False] * 11}
