@@ -110,6 +110,8 @@ const ISSUE = {  // core/setup.py's issue codes -> words; {e}: the entity, {z}: 
   quiet_visit: "Visitor mode is on: nothing sets the alarm off",
   frigate_no_frigate: "{z}: camera.frigate is set, but Frigate's integration isn't loaded (or doesn't have this camera's Frigate): no footage",
   frigate_not_frigate: "{z}: camera.frigate is set without a camera name, and the image entity isn't Frigate's: set frigate.camera",
+  hazard_untold: "{l}: nobody is notified {s} (hazards › notify)",
+  hazard_unused: "{l}: no detector uses this hazard (a zone's detectors)",
   frigate_which_frigate: "{z}: camera.frigate names a camera, but there are several Frigates and the image entity isn't one of theirs",
 };
 const ISSUE_IC = { error: "alert-outline", warn: "alert-outline", info: "help-circle-outline" };
@@ -119,7 +121,8 @@ function renderHealth(issues) {
   const text = (i) => (i.entity && i.zone ? `<a class="zlink" data-zone="${esc(i.zone)}">${esc(zoneName(i.zone))}</a> · ` : "") + esc(ISSUE[i.code] || i.code)
     .replace("{e}", i.entity ? entityName({ entity: i.entity, state: i.code === "missing" ? "missing" : "unavailable" }, haName(i.entity)) : "")
     .replace("{z}", `<a class="zlink" data-zone="${esc(i.zone || "")}">${esc(zoneName(i.zone))}</a>`)
-    .replace("{l}", esc(i.label || ""));
+    .replace("{l}", esc(i.label || ""))
+    .replace("{s}", { home: "when someone is home", night: "at night", away: "when nobody is home" }[i.situation] || "");
   const head = n("error") ? [`${n("error")} problem${n("error") > 1 ? "s" : ""}`, "bad"]
     : n("warn") ? [`${n("warn")} warning${n("warn") > 1 ? "s" : ""}`, "warn"] : ["Ready", "ok"];
   $("setup-health").innerHTML = `<div class="card health h-${head[1]}">
@@ -158,6 +161,9 @@ function renderHouse(h) {
     chip("cloud-upload-outline", "Off-site copies", h.drive ? "Google Drive" : `<span class="muted">none</span>`, "During an incident or a visit, the capture goes to Drive.", "drive"),
     chip("lock", "Codes", h.codes.map((c) => esc(c.name) + (c.google ? " (Google)" : c.visitor ? " (visitor)" : "")).join(", ") || `<span class="muted">none</span>`,
       "A resident's code disarms; a visitor's starts a visit; Google's only works through Google Assistant.", "alarm.codes"),
+    chip("smoke-detector-variant", "Smoke & leaks", h.hazards.filter((x) => x.detectors).map((x) => `${esc(x.name)} (${x.detectors})`
+      + x.shut_off.map((e) => ` ${stateDot(e)} ${entityName(e)}`).join("")).join(" · ") || `<span class="muted">no detector</span>`,
+      "They warn in every alarm state, disarmed included. In brackets, how many detectors; then what Vigie shuts off.", "hazards"),
     chip("beach", "Presence simulation", h.vacation.length ? h.vacation.map(esc).join(", ") : `<span class="muted">none</span>`,
       h.vacation.length ? "Scenarios run while on vacation." : "", "vacation"),
   ];
@@ -168,6 +174,10 @@ const NIGHT_WORDS = { full: "Night: sirens and checks", check: "Night: checks on
 const ROLE_WORDS = { entry: ["door", "Entry"], night: ["weather-night", "Night messages"], garden: ["tree", "Garden watch"] };
 const SIREN_KIND = { zigbee: "Zigbee siren", siren: "siren", speaker: "speaker: alarm sound" };
 const SENSOR_CHECK = { llm: "model check", trust: "trusted", record: "record", "": "" };
+// What a detector's hazard does in this mode: when the voice and the sirens start
+const hazardFx = (w) => w.voice == null && w.sirens == null ? `<span class="pill sm fx">Notification only</span>`
+  : `<span class="pill sm fx ${w.sirens != null ? "bad" : "warn"}">${[w.voice != null ? `voice ${w.voice ? secs(w.voice) : "at once"}` : "",
+    w.sirens != null ? `sirens ${w.sirens ? secs(w.sirens) : "at once"}` : ""].filter(Boolean).join(" · ")}</span>`;
 function zoneCard(z, mode) {
   const rows = (title, icon, items) => items.length ? `<div class="zsec"><div class="zsec-h muted small">${ic(icon)} ${title}</div>${items.join("")}</div>` : "";
   const row = (x, name, tags, fx) => `<div class="zrow">${stateDot(x, tags.includes("contact") ? "contact" : "")}<span class="zname">${name}</span>${tags.filter((t) => t !== "contact").map((t) => `<span class="tag">${t}</span>`).join("")}<span class="grow"></span>${fx}</div>`;
@@ -191,9 +201,10 @@ function zoneCard(z, mode) {
     ${rows("Camera", "cctv", camRows)}
     ${rows("Doors & windows", "door", z.contacts.map((c) => row(c, entityName(c, c.label), [...(c.main ? ["main door"] : []), "contact"], contactFx(c))))}
     ${rows("Presence sensors", "walk", z.sensors.map((s) => row(s, entityName(s), [s.kind, SENSOR_CHECK[s.check]].filter(Boolean), effectPill(s.effects[mode]))))}
+    ${rows("Smoke & leaks", "smoke-detector-variant", z.detectors.map((d) => row(d, entityName(d, d.label), [esc(d.hazard)], hazardFx(d.warn[mode]))))}
     ${rows("Sirens", "alarm-light", z.sirens.map((s) => row(s, entityName(s), [SIREN_KIND[s.kind] || s.kind], effectPill(s.effects[mode]))))}
     ${rows("Speakers", "account-voice", z.speakers.map((s) => row(s, entityName(s), [`${Math.round(s.volume * 100)} %`], "")))}
-    ${!cam && !z.contacts.length && !z.sensors.length && !z.sirens.length && !z.speakers.length ? `<div class="muted small">Nothing in this zone.</div>` : ""}
+    ${!cam && !z.contacts.length && !z.sensors.length && !z.detectors.length && !z.sirens.length && !z.speakers.length ? `<div class="muted small">Nothing in this zone.</div>` : ""}
   </div>`;
 }
 function renderSetup() {

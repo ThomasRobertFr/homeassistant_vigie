@@ -29,6 +29,9 @@ zones:
     sensors:
       - {entity: binary_sensor.living_room_person, kind: person, check: true}   # the vision model confirms
       - {entity: binary_sensor.living_room_pir, kind: motion}                   # a mark on the timeline only
+    detectors:                    # smoke and leaks: they warn whatever the alarm's state
+      - {entity: binary_sensor.living_room_smoke, hazard: fire}
+      - {entity: binary_sensor.radiator_leak, hazard: leak, name: Radiator}
     sirens: [siren.living_room]
     speakers: [{entity: media_player.living_room, volume: 0.6}]
   bedroom:
@@ -36,6 +39,11 @@ zones:
     contacts:
       - {entity: binary_sensor.bedroom_window, name: Bedroom window}
     speakers: [{entity: media_player.bedroom, volume: 0.4}]
+
+hazards:                          # fire and leak are built in: only what differs from their defaults
+  leak:
+    warn_night: {voice: {after: 120}}                 # asleep: the voice only, no sirens
+    shut_off: [{entity: switch.water_main}]           # turned off at once, and tried again until it is
 
 entry: {zone: living_room}
 messages:

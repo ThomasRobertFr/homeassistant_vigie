@@ -8,7 +8,13 @@ let sessionFilter = "all";    // "all" | "alerts" | "pets" | "fp"
 let showActions = false;      // show detail action logs in timeline
 let detailSeq = 0;
 
+function hazardSummaryHtml(s) {
+  return `${(s.labels || []).map((l) => `<span class="pill sm bad">${hazardIcon(s.hazards)} ${esc(l)}</span>`).join("")}`
+    + `<span class="pill sm ${s.seen ? "ok" : "warn"}">${s.seen ? "seen" : "not seen"}</span>`
+    + (s.failed || []).map((e) => `<span class="pill sm bad">${ic("alert-outline")} ${esc(haName(e))} not shut off</span>`).join("");
+}
 function sessionSummaryHtml(s) {
+  if (s.kind === "hazard") return hazardSummaryHtml(s);
   const c = s.counts || {}, pills = [];
   const add = (n, label, cls = "") => { if (n > 0) pills.push(`<span class="pill sm ${cls}">${n} ${label}</span>`); };
   add(c.human, ic("account-alert") + " human", "bad");
@@ -45,7 +51,7 @@ function eventMatchesFilter(ev, filter) {
   if (ev.kind === "action" && ev.detail && !showActions) return false;
   if (filter === "alerts") {
     const isCamAlert = ev.kind === "camera" && ["human", "likely_human", "possible_human"].includes(ev.status);
-    const isSecAlert = ev.kind === "contact" || ev.kind === "tamper" || ev.kind === "garden" || ev.kind === "summary"
+    const isSecAlert = ev.kind === "hazard" || ev.kind === "contact" || ev.kind === "tamper" || ev.kind === "garden" || ev.kind === "summary"
       || (ev.kind === "alarm" && ["pending", "triggered"].includes(ev.milestone));
     if (!isCamAlert && !isSecAlert) return false;
   } else if (filter === "pets") {
@@ -70,7 +76,18 @@ function alarmMilestoneText(ev) {
   return `${ic("shield-check-outline")} ${esc(m || ev.state || "alarm")}`;
 }
 
+function hazardEventHtml(ev) {
+  const m = ev.milestone, icon = hazardIcon([ev.hazard]), what = `${esc(ev.name || ev.hazard)}${ev.label ? `: ${esc(ev.label)}` : ""}`;
+  if (m === "detected") return `${icon} <b style="color:var(--bad)">${what}</b>`;
+  if (m === "on_again") return `${icon} ${what}: on again`;
+  if (m === "cleared") return `${icon} ${what}: clear`;
+  if (m === "seen") return `${ic("check-circle-outline")} ${what}: seen${ev.by ? ` by ${esc(ev.by)}` : ""}, voice and sirens stopped`;
+  if (m === "shut_off") return `${ic("check-circle-outline")} ${esc(haName(ev.shut))} is ${esc(ev.to)} (${ev.tries} tr${ev.tries === 1 ? "y" : "ies"})`;
+  if (m === "shut_off_failed") return `${ic("alert-outline")} <b style="color:var(--bad)">${esc(haName(ev.shut))} didn't go ${esc(ev.to)}</b> after ${ev.tries} tries`;
+  return `${icon} ${what}: ${esc(m || "")}`;
+}
 function nonCamEventHtml(ev) {
+  if (ev.kind === "hazard") return hazardEventHtml(ev);
   if (ev.kind === "alarm") return alarmMilestoneText(ev);
   if (ev.kind === "contact") {
     return `${ic("door-open")} <b>${esc(ev.label || ev.entity)}</b> opened`
@@ -237,7 +254,7 @@ function sessionCardHtml(s) {
 function sessionTone(s) {
   if (s.ended == null) return "s-active";
   const lvl = sessionLevel(s);
-  if (lvl >= 3) return "s-bad";
+  if (lvl >= 3 || s.kind === "hazard") return "s-bad";
   if (lvl >= 1) return "s-warn";
   return sessionVisits(s).length ? "s-visit" : "";
 }

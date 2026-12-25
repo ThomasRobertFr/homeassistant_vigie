@@ -17,7 +17,7 @@ Vigie is a Home Assistant custom integration: an alarm (`alarm_control_panel.vig
 | WhatsApp, the panel, cards, entities, services | [docs/whatsapp.md](custom_components/vigie_alarm/docs/whatsapp.md), [docs/panel.md](custom_components/vigie_alarm/docs/panel.md) |
 | The events and entities users' automations rely on (an API: add, never rename) | [docs/automations.md](custom_components/vigie_alarm/docs/automations.md), `core/events.py` |
 | External services (vision model, Drive, WAHA, Google) | [docs/setup.md](custom_components/vigie_alarm/docs/setup.md) |
-| How one part works inside | **the docstring of its module**: `capture.py` and `core/camqueue.py` (camera images), `sirens.py`, `cloud.py` and `core/clients.py` (vision model, Drive), `incident.py`, `journal.py`, `purge.py` and `core/retention.py`, `health.py` and `core/cam_metrics.py` (the cameras' health), `vigie.py` (the filters, command execution)… |
+| How one part works inside | **the docstring of its module**: `capture.py` and `core/camqueue.py` (camera images), `sirens.py`, `cloud.py` and `core/clients.py` (vision model, Drive), `core/hazards.py` and `hazards.py` (fire, leaks, beside the alarm), `incident.py`, `journal.py`, `purge.py` and `core/retention.py`, `health.py` and `core/cam_metrics.py` (the cameras' health), `vigie.py` (the filters, command execution)… |
 
 ## Rules
 
@@ -26,7 +26,7 @@ Vigie is a Home Assistant custom integration: an alarm (`alarm_control_panel.vig
 - **Every text in both languages:** `core/lang/`, `FR` and `EN` with the same keys (`test_i18n*.py` checks them).
 - **Before calling a change done:** `./tools/vigie_check.sh` (from the repository root). The tests, ruff and pyright must all report nothing; pyright's 0 errors is the rule.
 - **Code changes need an HA restart; configuration changes too**, except the live settings (`apply="live"` in `core/config.py`). A configuration Vigie refuses at startup means no alarm at all: a stricter check in the code can refuse a configuration saved before it.
-- **Don't weaken a safety behaviour without saying so:** what sets the alarm off, what silences it (visits, the silent alarm, WhatsApp "stop", the visitor card), the admin-only services and panel.
+- **Don't weaken a safety behaviour without saying so:** what sets the alarm off, what silences it (visits, the silent alarm, WhatsApp "stop", the visitor card), what silences a fire or a leak ("I've seen it", a code, and nothing else), the admin-only services and panel.
 
 ## Keep the docs in step
 

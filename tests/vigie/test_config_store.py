@@ -92,6 +92,7 @@ async def test_edit_live_and_restart(hass: HomeAssistant, hass_storage, hass_ws_
     assert r["success"], r
     assert r["result"]["applied"] == ["summary.every"] and r["result"]["restart"] == []
     assert vigie.cfg.summary.every == 90 and vigie.engine.cfg.summary.every == 90
+    assert vigie.hazards.cfg is vigie.cfg
     assert store.revision == 2 and store.status()["pending_restart"] == []
 
     # an editor still on revision 1: refused

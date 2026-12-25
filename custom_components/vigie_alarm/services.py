@@ -66,7 +66,7 @@ async def async_register_services(hass: HomeAssistant, vigie: Vigie) -> None:
     async def incident_report(d: dict) -> None:
         # the incident report of a past (or running) incident, rebuilt now in its Drive folder
         folder = d["folder"]
-        ok = await vigie.incident_report(folder, running=(vigie.incident_capture() or {}).get("folder") == folder)
+        ok = await vigie.incident_report(folder, running=any(x["folder"] == folder for x in vigie.incident_captures()))
         await vigie._log(f"📄 incident report {folder}: " + ("in its Drive folder" if ok else "failed (see the log)"),
                          detail=False)
 
@@ -94,7 +94,7 @@ async def async_register_services(hass: HomeAssistant, vigie: Vigie) -> None:
             await vigie.set_quiet(QUIET_OFF, source=src)
 
     async def trigger(d: dict) -> None:
-        # a real alarm from an automation (a panic button, a smoke detector), whatever the alarm's state
+        # a real alarm from an automation (a panic button), whatever the alarm's state
         await vigie.alarm_request("trigger", by=d["reason"], reason=d["reason"], anytime=True)
 
     table: list[tuple[str, VolSchemaType, Callable[[dict], Any]]] = [

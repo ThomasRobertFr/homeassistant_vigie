@@ -535,6 +535,156 @@ class Sensor:
                                  "detection like any off to on.")
 
 
+HAZARD_SITUATIONS = ("home", "night", "away")  # core/hazards.py's hazard_situation
+BUILTIN_HAZARDS = ("fire", "leak")  # there without being written; any other key of `hazards` is the house's own
+NOTIFY_PHONES, NOTIFY_GROUPS = "phones", "groups"  # notify.targets, whatsapp.alert_chats, in a hazard's `to`
+VOICE_EVERY_MIN = 15  # s: closer messages would leave the sirens no room
+_CHAT = re.compile(r"\S+@(g|c)\.us")
+
+
+def _voice_every(v: Any, where: str) -> int:
+    every = _num(v, where, lo=0, hi=3600)
+    if 0 < every < VOICE_EVERY_MIN:
+        raise ConfigError(f"{where}: 0 (said once) or at least {VOICE_EVERY_MIN}, got {v!r}")
+    return every
+
+
+_AFTER, _DURATION = _n(lo=0, hi=86400), _n(lo=1, hi=86400)
+
+
+@dataclass(frozen=True)
+class WarnVoice:
+    """The spoken message of a warning (`hazards.<key>.warn_….voice`)."""
+    after: int = _opt(0, _AFTER, unit="s", help="The message starts this long after the detection.")
+    duration: int = _opt(1800, _DURATION, unit="s", help="It is repeated for this long, from its start.")
+    every: int = _opt(45, _Read(_voice_every, "int", lo=0, hi=3600), unit="s",
+                      help="From the start of one message to the next, at least 15. Once the sirens sound, they fill "
+                           "the time between two messages. 0: said once.")
+
+
+@dataclass(frozen=True)
+class WarnSirens:
+    """The sirens of a warning (`hazards.<key>.warn_….sirens`): every zone's."""
+    after: int = _opt(0, _AFTER, unit="s", help="The sirens start this long after the detection.")
+    duration: int = _opt(1800, _DURATION, unit="s", help="They sound for this long, from their start.")
+
+
+@dataclass(frozen=True)
+class Warn:
+    """What sounds in a situation: a step that is None never comes."""
+    voice: Optional[WarnVoice] = None
+    sirens: Optional[WarnSirens] = None
+
+
+def _situations(v: Any, where: str) -> Optional[tuple]:
+    if v is None:
+        return None
+    if not isinstance(v, (list, tuple)) or not v:
+        raise ConfigError(f"{where}: a list of {', '.join(HAZARD_SITUATIONS)} (left out: all of them)")
+    bad = [str(x) for x in v if x not in HAZARD_SITUATIONS]
+    if bad or len(set(v)) != len(v):
+        raise ConfigError(f"{where}: " + (f"unknown {', '.join(bad)} (known: {', '.join(HAZARD_SITUATIONS)})" if bad else "listed twice"))
+    return tuple(x for x in HAZARD_SITUATIONS if x in v)
+
+
+def _hazard_to(v: Any, where: str) -> tuple:
+    if not isinstance(v, (list, tuple)) or not v:
+        raise ConfigError(f"{where}: a list of {NOTIFY_PHONES}, {NOTIFY_GROUPS}, notify.* or script.* actions, chat ids")
+    for x in v:
+        if not isinstance(x, str) or not (x in (NOTIFY_PHONES, NOTIFY_GROUPS) or _CHAT.fullmatch(x)
+                                          or re.fullmatch(r"(notify|script)\.[a-z0-9_]+", x)):
+            raise ConfigError(f"{where}: {x!r} is not {NOTIFY_PHONES}, {NOTIFY_GROUPS}, a notify.* or script.* action, "
+                              "or a chat id (…@g.us, …@c.us)")
+    if len(set(v)) != len(v):
+        raise ConfigError(f"{where}: listed twice")
+    return tuple(v)
+
+
+@dataclass(frozen=True)
+class HazardNotify:
+    """Who is told of a hazard, when (`hazards.<key>.notify`)."""
+    to: tuple = _opt((), _hazard_to, required="who is told (phones, groups, notify.*, a chat id)",
+                     help="phones (notify.targets), groups (whatsapp.alert_chats), a notify.* or script.* action, a "
+                          "WhatsApp chat id. A chat named only here can't command Vigie.")
+    when: tuple = _opt(HAZARD_SITUATIONS, _situations, help="The situations it is for: home, night, away. Left out: all.")
+    after: Optional[int] = _opt(None, _AFTER, unit="s",
+                                help="This long after the detection, unless someone has seen it by then. Empty: at once "
+                                     "for phones, whatsapp.start_after for chats.")
+    level: Optional[str] = _opt(None, _choice("alarm", "important", "info", "low"),
+                                help="The phones' level. Empty: alarm for fire, important for the others.")
+
+
+_SHUT_STATES = {"valve": ("closed", "open"), **{d: ("off", "on") for d in ("switch", "input_boolean", "fan", "light")}}
+
+
+def _shut_entity(v: Any, where: str) -> str:
+    if not re.fullmatch(rf"({'|'.join(_SHUT_STATES)})\.[a-z0-9_]+", str(v)):
+        raise ConfigError(f"{where}: {v!r} is not one of {', '.join(d + '.*' for d in _SHUT_STATES)}")
+    return str(v)
+
+
+def _shut_to(v: Any, where: str) -> Optional[str]:
+    if v is None or v == "":
+        return None
+    v = {True: "on", False: "off"}[v] if isinstance(v, bool) else str(v)  # YAML: on is true
+    return _choice("off", "on", "closed", "open")(v, where)
+
+
+@dataclass(frozen=True)
+class ShutOff:
+    """Something Vigie operates when a hazard starts (`hazards.<key>.shut_off`): the water mains, the gas…"""
+    entity: str = _opt("", _Read(_shut_entity, "entity", domain=list(_SHUT_STATES)), required=True,
+                       help="A switch, a valve, a fan…")
+    to: str = _opt("", _Read(_shut_to, "choice", choices=("off", "on", "closed", "open")),
+                   help="The state it is put in. Empty: closed for a valve, off for the others.")
+    tries: int = _opt(5, _n(lo=1, hi=100), help="It is asked at most this many times, then an alarm notification says it failed.")
+    retry_every: int = _opt(15, _n(lo=2, hi=600), unit="s", help="Asked again this often until it is in that state.")
+
+
+_LEAK_WARN = Warn(WarnVoice(after=60), WarnSirens(after=600, duration=600))
+
+
+@dataclass(frozen=True)
+class Hazard:
+    """A kind of danger that isn't an intrusion (`hazards.<key>`): how people are warned, what is shut off. `fire` and
+    `leak` are built in; the logic is core/hazards.py's."""
+    key: str
+    name: str = _opt("", _text, help="What it is called in the messages. Required for one of your own.")
+    warn_default: Warn = _LEAK_WARN
+    warn_home: Optional[Warn] = None
+    warn_night: Optional[Warn] = None
+    warn_away: Optional[Warn] = None
+    notify: tuple = (HazardNotify(to=(NOTIFY_PHONES,)),)
+    shut_off: tuple = ()
+    record_for: int = _opt(1800, _n(lo=60, hi=86400), unit="s",
+                           help="The cameras are recorded for this long after the last detector went off.")
+
+    def warn(self, situation: str) -> Warn:
+        """What sounds in this situation: its own `warn_…` whole, else warn_default."""
+        own = getattr(self, f"warn_{situation}")
+        return self.warn_default if own is None else own
+
+    @property
+    def level(self) -> str:
+        return "alarm" if self.key == "fire" else "important"
+
+    @property
+    def message(self) -> str:
+        """Its spoken kind (core/messages.py)."""
+        return self.key if self.key in BUILTIN_HAZARDS else "hazard"
+
+
+@dataclass(frozen=True)
+class Detector:
+    """A smoke, leak… detector of a zone (`zones.<key>.detectors`): it works in every alarm state."""
+    entity: str = field(metadata=_m(_ent("binary_sensor"), required="missing (a binary_sensor)",
+                                    help="The detector (binary_sensor, on: smoke, water…)."))
+    hazard: str = field(metadata=_m(_text, required="missing (fire, leak or one of `hazards`)",
+                                    help="fire, leak, or one of your own in `hazards`."))
+    zone: str
+    name: str = _opt("", _text, help="Where it is, said in the messages. Empty: the zone's name.")
+
+
 def _zone_night(v: Any, where: str) -> str:
     night = {False: "off", True: "full"}.get(v, v) if isinstance(v, bool) else v  # YAML: off = false
     return _choice("full", "check", "off")(night, where)
@@ -570,6 +720,7 @@ class Zone:
     sirens: tuple = ()  # keys of its sirens with an entity of their own, zigbee or siren.* (Config.sirens)
     sound_speakers: tuple = ()  # media_player entities among its sirens: the alarm sound file
     speakers: tuple = ()  # Speaker: spoken messages
+    detectors: tuple = ()  # Detector: smoke, leak… (Config.hazards), in every alarm state
     sensors: tuple = ()  # Sensor: presence sensors (traces; with check: the camera's person check)
     night: str = _opt("full", _zone_night,
                       help="At night: full (alarm sound and checks), check (checks only), off (neither: someone "
@@ -1221,6 +1372,7 @@ class Config:
     language: str = "en"  # the messages' and notifications' language (LANGUAGES), and the summary's
     vacation: Vacation = field(default_factory=Vacation)  # presence simulation while away (core/vacation.py)
     alarm: AlarmCore = field(default_factory=AlarmCore)  # Vigie as the alarm: delays and codes
+    hazards: dict[str, Hazard] = field(default_factory=dict)  # fire, leak and the house's own, by key
 
     @property
     def language_name(self) -> str:
@@ -1256,6 +1408,23 @@ class Config:
         cam = self.cameras[room]
         return (cam.every if cam.every is not None else self.capture.every,
                 cam.hd_every if cam.hd_every is not None else self.capture.hd_every)
+
+    def detectors(self) -> dict[str, Detector]:
+        """entity -> Detector, every zone's (smoke, leak…)."""
+        return {d.entity: d for z in self.zones.values() for d in z.detectors}
+
+    def hazard_text(self, hazard: Hazard, label: str) -> str:
+        """What is said when this hazard's detectors `label` go off."""
+        return self.message(hazard.message, label=label, **({"hazard": hazard.name} if hazard.message == "hazard" else {}))
+
+    def hazard_messages(self) -> list[str]:
+        """The message of every detector going off alone, for those that may be said (generated in advance)."""
+        out = {}
+        for d in self.detectors().values():
+            h = self.hazards[d.hazard]
+            if self.spoken(h.message).enabled and any(h.warn(s).voice for s in HAZARD_SITUATIONS):
+                out[self.hazard_text(h, d.name)] = None
+        return list(out)
 
     def check_sensors(self) -> dict[str, Sensor]:
         """entity -> Sensor, the sensors that start their zone camera's person check."""
@@ -1378,7 +1547,7 @@ class Config:
 _TOP_KEYS = ("alarm", "zones", "sounds", "entry", "night", "tts", "notify", "blinds", "triggered", "garden", "tamper",
              "lights", "person_check", "capture", "arming", "gemini", "openai", "drive", "messages", "notifications", "panel",
              "entrance_light", "retention", "summary", "whatsapp", "visitors", "prompts", "language", "storage",
-             "google_assistant", "vacation")
+             "google_assistant", "vacation", "hazards")
 
 
 def _on(raw: Any, where: str = "", needs: str = "") -> bool:
@@ -1631,7 +1800,7 @@ def _zones(raw: Any) -> tuple[dict, dict, list, dict]:
                 raise err
             stricter(err, f"{where}: a zone key takes lowercase letters without accents, digits and _, not digits only: some of the "
                           "zone's entities may be missing. Give it another key in the YAML (its `name` is what is shown)")
-        vals = _read(Zone, z, where, extra=("camera", "contacts", "sirens", "speakers", "sensors"),
+        vals = _read(Zone, z, where, extra=("camera", "contacts", "sirens", "speakers", "sensors", "detectors"),
                      defaults={"area": key, "name": key.replace("_", " ").capitalize().strip()})
         z = z or {}
         mine = []
@@ -1679,10 +1848,18 @@ def _zones(raw: Any) -> tuple[dict, dict, list, dict]:
             sensor = _section(Sensor, se if isinstance(se, dict) else {"entity": se}, f"{where}.sensors[{i}]", zone=key)
             once(sensor.entity, f"{where}.sensors")
             sens.append(sensor)
+        dets = []
+        ds = z.get("detectors") or []
+        if not isinstance(ds, list):
+            raise ConfigError(f"{where}.detectors: a list of {{entity, hazard, name}}")
+        for i, de in enumerate(ds):
+            detector = _section(Detector, de, f"{where}.detectors[{i}]", zone=key)
+            once(detector.entity, f"{where}.detectors")
+            dets.append(detector if detector.name else replace(detector, name=vals["name"]))
         if any(x.check for x in sens) and z.get("camera") is None:
             raise ConfigError(f"{where}.sensors: check needs the zone's camera (it checks its pictures)")
         zone = Zone(key=key, **vals, contacts=tuple(mine), sirens=tuple(zig), sound_speakers=tuple(sound),
-                    speakers=tuple(spk), sensors=tuple(sens))
+                    speakers=tuple(spk), sensors=tuple(sens), detectors=tuple(dets))
         if z.get("camera") is not None:
             camera, pc = _camera(zone, z["camera"], f"{where}.camera")
             zone = replace(zone, camera=camera)
@@ -1694,6 +1871,68 @@ def _zones(raw: Any) -> tuple[dict, dict, list, dict]:
     if dup:
         raise ConfigError(f"zones: area {', '.join(dup)} in more than one zone")
     return zones, sirens, priv, contacts
+
+
+def _warn(raw: Any, where: str) -> Optional[Warn]:
+    """hazards.<key>.warn_…: {voice, sirens}; absent or null: None. A step that isn't there never comes."""
+    if raw is None:
+        return None
+    raw = _mapping(raw, where, ("voice", "sirens"))
+    return Warn(voice=None if raw.get("voice") is None else _section(WarnVoice, raw["voice"], f"{where}.voice"),
+                sirens=None if raw.get("sirens") is None else _section(WarnSirens, raw["sirens"], f"{where}.sirens"))
+
+
+def _records(cls: type[_T], raw: Any, where: str) -> Optional[tuple]:
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise ConfigError(f"{where}: a list of {{{', '.join(_spec(cls))}}}")
+    return tuple(_section(cls, x, f"{where}[{i}]") for i, x in enumerate(raw))
+
+
+def _shut_offs(raw: Any, where: str) -> Optional[tuple]:
+    out = []
+    for i, x in enumerate(_records(ShutOff, raw, where) or ()):
+        states = _SHUT_STATES[x.entity.split(".", 1)[0]]
+        if x.to and x.to not in states:
+            raise ConfigError(f"{where}[{i}].to: {' or '.join(states)} for {x.entity}, got {x.to}")
+        out.append(x if x.to else replace(x, to=states[0]))
+    if len({x.entity for x in out}) != len(out):
+        raise ConfigError(f"{where}: an entity is listed twice")
+    return None if raw is None else tuple(out)
+
+
+_WARNS = ("warn_default", *(f"warn_{s}" for s in HAZARD_SITUATIONS))
+
+
+def _hazards(raw: Any, language: str) -> dict[str, Hazard]:
+    """hazards: {key: {name, warn_default, warn_home, warn_night, warn_away, notify, shut_off, record_for}}; `fire`
+    and `leak` are always there, a key they don't write keeps their default."""
+    raw = {} if raw is None else raw
+    if not isinstance(raw, dict):
+        raise ConfigError("hazards: expected a mapping of fire, leak or your own hazards")
+    out = {"fire": Hazard("fire", name=tr(language, "hazards.fire"), warn_default=Warn(WarnVoice(), WarnSirens())),
+           "leak": Hazard("leak", name=tr(language, "hazards.leak"))}
+    for key, h in raw.items():
+        key, where = str(key), f"hazards.{key}"
+        if not _ZONE_KEY.fullmatch(key):
+            raise ConfigError(f"{where}: a hazard's key is lowercase letters without accents, digits and _, not digits only")
+        vals = _read(Hazard, h, where, extra=(*_WARNS, "notify", "shut_off"))
+        h = h or {}
+        vals |= {k: w for k in _WARNS if (w := _warn(h.get(k), f"{where}.{k}")) is not None}
+        if (notify := _records(HazardNotify, h.get("notify"), f"{where}.notify")) is not None:
+            if not notify:
+                raise ConfigError(f"{where}.notify: at least one (remove the key for the phones)")
+            vals["notify"] = notify
+        if (shut := _shut_offs(h.get("shut_off"), f"{where}.shut_off")) is not None:
+            vals["shut_off"] = shut
+        if key not in BUILTIN_HAZARDS:
+            if not vals.get("name"):
+                raise ConfigError(f"{where}.name: missing (said in the messages)")
+            if "warn_default" not in vals:
+                raise ConfigError(f"{where}.warn_default: missing ({{}}: notifications only)")
+        out[key] = replace(out.get(key) or Hazard(key), **vals)
+    return out
 
 
 def _garden(raw: Any, zones: dict) -> Garden:
@@ -1771,6 +2010,7 @@ def _parse(raw: Any) -> Config:
         whatsapp=_whatsapp(raw.get("whatsapp")), sounds=sounds, prompts=_prompts(raw.get("prompts")),
         language=language,
         vacation=_vacation(raw.get("vacation")),
+        hazards=_hazards(raw.get("hazards"), language),
     )
 
 
@@ -1885,6 +2125,15 @@ def _validate(cfg: Config) -> Config:
             if cfg.cameras:
                 raise err
             stricter(err, f"night.sirens_for: longer than {where}, so at night the sirens stop sooner: lower it, or raise {where}")
+    for d in cfg.detectors().values():
+        if d.hazard not in cfg.hazards:
+            raise ConfigError(f"zones.{d.zone}.detectors: {d.entity}: unknown hazard '{d.hazard}' (known: {', '.join(cfg.hazards)})")
+    for h in cfg.hazards.values():
+        for i, n in enumerate(h.notify):
+            for to in n.to:
+                if (to == NOTIFY_GROUPS and not cfg.whatsapp.alert_chats) or (_CHAT.fullmatch(to) and not cfg.whatsapp.enabled):
+                    raise ConfigError(f"hazards.{h.key}.notify[{i}].to: {to} needs "
+                                      + ("whatsapp.alert_chats" if to == NOTIFY_GROUPS else "whatsapp"))
     if not cfg.person_check.escalate <= cfg.person_check.confirm:
         raise ConfigError("person_check: need escalate_threshold <= confirm_threshold")
     return cfg

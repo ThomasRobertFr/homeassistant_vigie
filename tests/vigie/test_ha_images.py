@@ -85,7 +85,7 @@ async def yard(hass, house, monkeypatch, tmp_path):
         asked.append([open(p, "rb").read()[3:].decode() for p in images])
         return Verdict(False, 0.0, False, "Nobody.", "fast")
 
-    async def notify(title, message, data=None, kind="", fields=None):
+    async def notify(title, message, data=None, kind="", fields=None, targets=None):
         told.append(kind)
 
     monkeypatch.setattr(v, "_camera_entity", entity)

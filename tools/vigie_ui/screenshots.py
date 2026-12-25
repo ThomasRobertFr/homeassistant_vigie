@@ -1,7 +1,7 @@
 # /// script
 # dependencies = ["playwright", "pillow"]
 # ///
-"""The docs' screenshots, taken from the demo: `docs/images/{panel,llm-check,incident,overview,messages,cards,footage}.png`.
+"""The docs' screenshots, taken from the demo: `docs/images/{panel,llm-check,incident,overview,messages,cards,hazard,footage}.png`.
 
     uv run tools/vigie_ui/serve.py              # in another terminal
     uv run tools/vigie_ui/screenshots.py        # into custom_components/vigie_alarm/docs/images/
@@ -117,6 +117,12 @@ async def main(base: str, out: Path) -> None:
         await page.wait_for_selector("body[data-ready]")
         await page.wait_for_timeout(1000)
         save(await page.locator("#cards").screenshot(), out, "cards")
+
+        # hazard: the keypad while disarmed, with a leak and its "I've seen it"
+        await page.goto(base + "cards.html?hazard")
+        await page.wait_for_selector("body[data-ready]")
+        await page.wait_for_timeout(1000)
+        save(await page.locator("vigie-alarm-keypad-card").screenshot(), out, "hazard", 720)
         await ctx.close()
 
         await browser.close()

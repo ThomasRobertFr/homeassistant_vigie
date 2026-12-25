@@ -76,6 +76,10 @@ Its `type`, its own fields (below), then the **context**, the same on every even
 | `tamper` | A watched camera, siren, contact or the internet is lost, or back | `what` (`camera`, `siren`, `contact`, `internet`), `key` (the zone, siren or contact entity), `lost` |
 | `visit_started` | A visit starts | `source`, `until` (epoch s, or null: no end), `stopped_alarm` (it stopped a countdown or an alarm) |
 | `visit_ended` | A visit ends | `reason`, `minutes`, `exit_delay` (the exit delay runs before the house is armed again) |
+| `hazard` | A smoke, leak… detector goes off | `hazard` (`fire`, `leak`, or your own key), `zone`, `entity`, `label`, `situation` (`home`, `night`, `away`) |
+| `hazard_seen` | Someone has seen it: the voice and the sirens stop | `hazard`, `by` |
+| `hazard_shut_off` | Something it shuts off is in the state wanted, or didn't answer | `hazard`, `entity`, `done` |
+| `hazard_over` | Its recording is over | `hazards`, `minutes`, `ended` (its folder) |
 | `rehearsal` | A rehearsal starts or ends (its own events come in between, with `rehearsal: true`) | `on`, `minutes`, `reason` (how it ended: `time over`, `stopped`, `aborted: …`) |
 | `code_refused` | A wrong code, or a code that can't do that | `what` (`disarm`…), `reason`, `user`, `locked` (every code now locked for a while) |
 
@@ -89,8 +93,10 @@ What your automations can read or switch. Entity ids are the same in every langu
 |---|---|
 | `alarm_control_panel.vigie` | The alarm. Attributes: `arm_mode`, `open_sensors`, `bypassed_sensors`, `changed_by`, `trigger_reason` and `trigger_zone` (while it goes off), `visit`, `visit_until`, `visit_limit` |
 | `binary_sensor.vigie_lockdown` | **On while the house must not respond:** an away or vacation alarm going off, not silent. A rehearsal counts (it rehearses your automations too). Off at night (you're home), during the silent alarm and for an alarm [set off with people home](how-it-works.md#set-off-by-an-automation). Attribute `since` |
-| `binary_sensor.vigie_sirens` | The sirens should be on (also while muted) |
-| `binary_sensor.vigie_problem` | Something Vigie needs is failing now. Attribute `issues`: `camera_lost:<zone>`, `siren_lost:<key>`, `contact_lost:<entity>`, `internet`, `whatsapp`, `frigate` (no live image from two of its cameras or more), `fallback:<zone>` (its usual image fails, seen another way), `blind:<zone>` (no live image at all) |
+| `binary_sensor.vigie_sirens` | The alarm's sirens should be on (also while muted) |
+| `binary_sensor.vigie_hazard_<key>` | A detector of this hazard (`fire`, `leak`, your own) is on. Attributes `name`, `labels`, `warning` (nobody has seen it yet) |
+| `button.vigie_hazard_seen` | "I've seen it": the voice and the sirens stop. For every user, without a code |
+| `binary_sensor.vigie_problem` | Something Vigie needs is failing now. Attribute `issues`: `camera_lost:<zone>`, `siren_lost:<key>`, `contact_lost:<entity>`, `detector_lost:<entity>`, `internet`, `whatsapp`, `frigate` (no live image from two of its cameras or more), `fallback:<zone>` (its usual image fails, seen another way), `blind:<zone>` (no live image at all) |
 | `sensor.vigie_burglary_likelihood` | The last summary's likelihood (%), while its incident goes on. Attributes `text`, `image`, `at`, `incident` |
 | `sensor.vigie_level` | 0 quiet, 1 countdown, 2 garden watch, 3 alarm |
 | `binary_sensor.vigie_silent_alarm` | The silent alarm or a visit is on. Attributes `until`, `visitor` |
@@ -145,20 +151,17 @@ actions:
 
 An automation can call it; a dashboard button pressed by a non-admin user is refused. To let them, have the button toggle a helper (`input_button`) that this automation watches. [Test it](how-it-works.md#testing-it) before relying on it.
 
-**A smoke detector** also gets the cameras recording and the alert groups told. It adds to the detector's own siren, it doesn't replace it:
+**A smoke or leak detector** needs no automation: put it in its zone ([Fire and leaks](configuration.md#fire-and-leaks)). To add something of your own, such as every light on so that people can get out:
 
 ```yaml
 triggers:
-  - trigger: state
-    entity_id: binary_sensor.kitchen_smoke
-    from: "off"
-    to: "on"
+  - trigger: event
+    event_type: vigie_alarm_event
+    event_data: {type: hazard, hazard: fire}
 actions:
-  - action: vigie_alarm.trigger
-    data: {reason: "Smoke, kitchen"}
+  - action: light.turn_on
+    target: {entity_id: all}
 ```
-
-While away, it is the usual alarm: blinds closed, lights off and the intrusion message, whatever the reason.
 
 **A light flashes red at the countdown:**
 

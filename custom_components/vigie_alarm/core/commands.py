@@ -98,6 +98,7 @@ class Notify:
     data: dict = field(default_factory=dict, hash=False, compare=False)
     kind: str = ""  # its kind in core/messages.py's NOTIFY ("": a test's, always sent as it is)
     fields: dict = field(default_factory=dict, hash=False, compare=False)  # the kind's placeholders' values
+    targets: Optional[tuple] = None  # who gets it (a routed kind's: hazards.<key>.notify); None: the kind's or notify.targets
 
 
 @dataclass(frozen=True)
@@ -201,6 +202,33 @@ class AlarmChanged:
 
 
 @dataclass(frozen=True)
+class HazardSirens:
+    """The sirens a hazard wants, every zone's: on, or off (a pause for the message, or it is over). The HA layer
+    joins it with what the alarm wants (hazards.py): neither silences the other."""
+    on: bool
+
+
+@dataclass(frozen=True)
+class HazardRecord:
+    """A hazard's recording: every camera, the private ones opened, into this folder; None: it ends."""
+    folder: Optional[str]
+
+
+@dataclass(frozen=True)
+class Operate:
+    """Put an entity in a state (hazards.<key>.shut_off): switch.turn_off, valve.close_valve…"""
+    entity: str
+    to: str
+
+
+@dataclass(frozen=True)
+class ChatPost:
+    """A hazard's message to WhatsApp chats; to the test chat while the sounds are off."""
+    chats: tuple
+    text: str
+
+
+@dataclass(frozen=True)
 class StartTimer:
     name: str
     seconds: float
@@ -214,7 +242,8 @@ class CancelTimer:
 Command = Union[Say, Chime, SirensOff, SirensOn, CloseBlinds, CheckCameras, TriggerAlarm,
                 Notify, StartTimer, CancelTimer, GardenSiren, LightOn, LightOff, AllLightsOff, CheckGarden,
                 ClearNotification, Disarm, ArmAway, PersonCheck, Presence, ArmNight, StartCapture, StopCapture,
-                Privacy, WelcomeLight, CameraLeds, Summarize, UploadRecent, RecordEvent, GroupPost, AlarmChanged]
+                Privacy, WelcomeLight, CameraLeds, Summarize, UploadRecent, RecordEvent, GroupPost, AlarmChanged,
+                HazardSirens, HazardRecord, Operate, ChatPost]
 
 
 def is_annoying(cmd: Command) -> bool:

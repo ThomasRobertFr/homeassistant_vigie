@@ -28,9 +28,10 @@ const SESSION_MODES = {
 };
 // A session's name: its mode, "Visit (Away)" for a visit's own session; its icon likewise
 // (no mode: the alarm set off while disarmed, vigie_alarm.trigger)
-const sessionName = (s) => SESSION_MODES[s?.mode] || (s?.triggered ? "Disarmed" : "Armed");
+const sessionName = (s) => s?.kind === "hazard" ? s.name || "Hazard" : SESSION_MODES[s?.mode] || (s?.triggered ? "Disarmed" : "Armed");
 const incidentName = (e) => (e.home_alarm ? "Manual" : e.incident_night ? (e.arm_mode === "armed_home" ? "Home" : "Night") : "Away");
-const sessionIcon = (s) => modeIcon(s?.mode);
+const hazardIcon = (keys) => ic(keys?.includes("fire") ? "fire" : keys?.includes("leak") ? "water" : "alert-outline");
+const sessionIcon = (s) => s?.kind === "hazard" ? hazardIcon(s.hazards) : modeIcon(s?.mode);
 const camRank = (r) => { const zs = S && S.zone_info || [], i = zs.findIndex((z) => z.key === r); return i < 0 ? zs.length : i; };
 const roomName = (r) => { const z = zoneInfo(r); return z ? z.name : r; };
 

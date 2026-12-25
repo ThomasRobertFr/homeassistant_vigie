@@ -117,6 +117,10 @@ class JournalMixin(VigieBase):
             self.wa_stats.update(data["wa_stats"])
         if isinstance(data.get("summary"), dict):
             self.last_summary = data["summary"]
+        hazards = data.get("hazards")
+        self.hazards.restore(hazards)
+        if isinstance(hazards, dict):  # closed again at the end of the one the restart cut (hazards.resume_hazards)
+            self._hazard_opened = {str(r) for r in hazards.get("opened") or () if r in self.cfg.cameras}
         self._drill_leftover = data.get("drill") if isinstance(data.get("drill"), dict) else None
         self._saved_alarm = data["alarm"] if isinstance(data.get("alarm"), dict) else None  # start() restores it
         saved = data.get("incident")
@@ -245,6 +249,7 @@ class JournalMixin(VigieBase):
             "events": list(self.events_feed.recent),
             "incident": None if self.drill is not None else self.engine.incident_state(),  # a drill isn't resumed
             "drill": self.drill_state(),
+            "hazards": {**self.hazards.dump(), "opened": sorted(self._hazard_opened)},  # fire, leaks (hazards.py)
             "alarm": self._alarm_to_save(),
             "saved_at": time.time(),  # a daily time passed since, while stopped, is caught up (core.missed)
         }

@@ -31,7 +31,7 @@ class EventsMixin(VigieBase):
     def event_context(self) -> dict:
         e = self.engine
         # The session going on; a disarm closes it before its event is fired: then the one that just ended
-        last = self.sessions.sessions[-1] if self.sessions.sessions else None
+        last = self.sessions.last
         recent = last is not None and (last.get("ended") is None or time.time() - float(last["ended"]) < SESSION_GRACE)
         return event_context(state=e.state, arm_mode=e.arm_mode, visit=self.quiet.visit,
                              visit_source=self.quiet.source, silent=self.quiet.mode == QUIET_SILENT,

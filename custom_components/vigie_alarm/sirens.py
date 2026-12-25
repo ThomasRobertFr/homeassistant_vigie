@@ -104,8 +104,12 @@ class Sirens:
             await self._each("siren on", {**{k: self._siren_sound(k, "alarm") for k in keys},
                                           **{ent: self._sound_on(ent) for ent in speakers}})
 
-    async def off(self) -> None:
+    async def off(self, unless: Optional[Callable[[], bool]] = None) -> None:
+        """Every siren stops. `unless`, asked once its turn comes: something else still wants them (the alarm and a
+        hazard share them)."""
         async with self._lock:
+            if unless is not None and unless():
+                return
             await self._each("siren off", {**{k: self._siren_stop(k) for k in self.cfg.sirens},
                                            **{ent: self._sound_off(ent) for ent in list(self._sounding)}})
 

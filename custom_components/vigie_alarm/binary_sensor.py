@@ -11,6 +11,8 @@
   The keypad card (cards/vigie-alarm-cards.js) shows it.
 - binary_sensor.vigie_lockdown: the house must not respond (an away or vacation alarm going off, not silent; a
   rehearsal counts): users' automations (wall buttons, scenes) gate on it. core/events.is_lockdown.
+- binary_sensor.vigie_hazard_<key>: a detector of this hazard (fire, leak, the house's own) is on; attributes `labels`
+  (their names), `warning` (nobody has seen it yet) and `name`.
 - binary_sensor.vigie_problem: something Vigie depends on is failing now; attribute `issues`.
 """
 
@@ -60,6 +62,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     others.append(SilentSensor(vigie))
     others.append(LockdownSensor(vigie))
     others.append(ProblemSensor(vigie))
+    used = {d.hazard for d in vigie.cfg.detectors().values()}
+    others += [HazardSensor(vigie, k) for k in vigie.cfg.hazards if k in used]
     async_add_entities([*presence, *others])
 
 
@@ -104,6 +108,27 @@ class EngineSensor(VigieEntity, BinarySensorEntity):
 
     def _read(self) -> None:
         self._attr_is_on = bool(self._getter(self._vigie.engine))
+
+
+class HazardSensor(VigieEntity, BinarySensorEntity):
+    """A hazard's detectors (core/hazards.py): one of them is on."""
+
+    def __init__(self, vigie, key: str) -> None:
+        super().__init__(vigie)
+        self._key = key
+        self._name = vigie.cfg.hazards[key].name
+        self._attr_unique_id = f"vigie_hazard_{key}"
+        self.entity_id = f"binary_sensor.vigie_hazard_{key}"
+        self._attr_name = vigie.cfg.t("hazards.entity", hazard=self._name)
+        self._attr_device_class = {"fire": BinarySensorDeviceClass.SMOKE, "leak": BinarySensorDeviceClass.MOISTURE}.get(
+            key, BinarySensorDeviceClass.SAFETY)
+
+    def _read(self) -> None:
+        h = self._vigie.hazards
+        self._attr_is_on = h.on(self._key)
+        self._attr_extra_state_attributes = {
+            "name": self._name, "warning": self._key in h.warning(),
+            "labels": [d.name for e, d in h.detectors.items() if d.hazard == self._key and h.known.get(e) == "on"]}
 
 
 class ContactsOpenSensor(VigieEntity, BinarySensorEntity):
@@ -192,6 +217,7 @@ class ProblemSensor(VigieEntity, BinarySensorEntity):
         v, e = self._vigie, self._vigie.engine
         issues = [f"camera_lost:{r}" for r in sorted(e.lost)] + [f"siren_lost:{k}" for k in sorted(e.sirens_lost)]
         issues += [f"contact_lost:{c}" for c in sorted(e.contacts_lost)]
+        issues += [f"detector_lost:{x}" for x in sorted(v.hazards.lost)]
         if e.internet_reported:
             issues.append("internet")
         if v.cfg.whatsapp.enabled and v.wa_stats.get("ok") is False:

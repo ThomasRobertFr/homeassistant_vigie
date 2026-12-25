@@ -223,7 +223,7 @@ class FrigateMixin(VigieBase):
         done: set[str] = set()
         ended: Optional[float] = None
         while True:
-            if ended is None and self.incident_capture() is not inc:
+            if ended is None and not any(x is inc for x in self.incident_captures()):
                 ended = time.time()
             for room in rooms:
                 cam = self.cfg.cameras[room].frigate

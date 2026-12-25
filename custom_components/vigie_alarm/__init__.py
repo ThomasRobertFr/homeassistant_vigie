@@ -34,7 +34,8 @@ from .vigie import Vigie
 _LOGGER = logging.getLogger(__name__)
 
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.ALARM_CONTROL_PANEL, Platform.SWITCH, Platform.EVENT]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.ALARM_CONTROL_PANEL, Platform.SWITCH, Platform.EVENT,
+             Platform.BUTTON]
 DATA_PANELS = "vigie_alarm_panels"  # hass.data: the panels and websocket commands are registered (once per run)
 # Stores written by the integration under its first domain, `vigie`: taken over, under their current names, at the
 # first start without a Store of that name (the configuration and the journal are kept).

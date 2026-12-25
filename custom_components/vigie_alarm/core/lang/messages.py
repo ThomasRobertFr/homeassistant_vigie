@@ -26,6 +26,9 @@ FR: dict[str, str] = {
     "visit_over": "Visite terminée, l'alarme est de nouveau active.",
     "person_seen": "Personne repérée : {zone}. Les images ont été envoyées.",
     "tamper": "Sabotage détecté et signalé.",
+    "fire": "Alerte, fumée détectée : {label}.",
+    "leak": "Fuite d'eau détectée : {label}.",
+    "hazard": "Alerte, {hazard} : {label}.",
 }
 
 EN: dict[str, str] = {
@@ -52,4 +55,7 @@ EN: dict[str, str] = {
     "visit_over": "Visit over, the alarm is on again.",
     "person_seen": "Person seen: {zone}. The pictures have been sent.",
     "tamper": "Tampering detected and reported.",
+    "fire": "Warning, smoke detected: {label}.",
+    "leak": "Water leak detected: {label}.",
+    "hazard": "Warning, {hazard}: {label}.",
 }

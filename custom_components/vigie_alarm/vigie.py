@@ -127,6 +127,7 @@ from .core import (
 )
 from .core.cam_ping import PingWatch
 from .core.clients import Drive, VisionClient
+from .core.hazards import Hazards
 from .core.live_image import SourceWatch
 from .core.messages import all_targets, apply_notify
 from .core.notify import armed_quiet, incident_over, platform_data
@@ -136,6 +137,7 @@ from .journal import JournalMixin
 from .leds import LedsMixin
 from .listeners import ListenersMixin
 from .privacy import PrivacyMixin
+from .hazards import HazardsMixin
 from .frigate import FrigateHealthMixin, FrigateMixin
 from .purge import PurgeMixin
 from .recordings import RecordingsMixin
@@ -159,7 +161,7 @@ _LOGGER = logging.getLogger(__package__)
 
 class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, PingMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,
             CloudMixin, ResendMixin, IncidentMixin, PrivacyMixin, TtsMixin, TestingMixin, WhatsAppMixin, DrillMixin,
-            CardMixin, HouseholdMixin, VacationMixin, EventsMixin, FrigateMixin, FrigateHealthMixin, SourcesMixin):
+            CardMixin, HouseholdMixin, VacationMixin, EventsMixin, FrigateMixin, FrigateHealthMixin, SourcesMixin, HazardsMixin):
     """Runtime: feeds the engine and executes its commands."""
 
     def __init__(self, hass: HomeAssistant, cfg: Config) -> None:
@@ -168,6 +170,11 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self.loaded_at = time.time()  # Vigie's start (the Overview tab: sensors that haven't spoken since)
         self.engine = Engine(cfg)
         self.codes = CodeCheck(cfg.alarm.codes)  # the panel's codes and lockout (alarm_control_panel.py)
+        self.hazards = Hazards(cfg, self.hazard_now, self.state_of, name_of=self.name_of)  # fire, leaks (hazards.py)
+        self._hazard_opened: set[str] = set()
+        self._hazard_lock = asyncio.Lock()  # its commands, one batch at a time, in order
+        self._hazard_session: Optional[str] = None  # its journal session
+        self._hazard_muted: Optional[str] = None  # the hazard whose muted sirens were told
         self._saved_alarm: Optional[dict] = None  # the alarm's state in the Store, for start()
         self.google_pin = ""  # Google Home's PIN (secrets.yaml google_assistant.pin_secret; alarm_control_panel.py)
         self.sounds_on = False  # the sirens really sound (Vigie tools › Settings); kept in Vigie's Store
@@ -215,7 +222,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self.area_events: dict[str, deque] = {r: deque(maxlen=HISTORY_SIZE) for r in cfg.zones}  # every zone's
         self.sessions.on_record = self._area_record
         self._capture: Optional[dict] = None  # the capture, always running once HA runs (capture.py)
-        self._capture_pending: Optional[tuple] = None  # an incident asked for before the capture started
+        self._capture_pending: dict[str, tuple] = {}  # slot -> an incident asked for before the capture started
         self._capture_wait = False  # the capture waits for HA to run
         self.capture_index = CaptureIndex()  # the capture's images on disk, per camera (the panel's timelines)
         self._purging = False  # the hourly purge runs (purge.py)
@@ -342,6 +349,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
             sun = hass.states.get(cfg.entrance_light.sun)
             self.engine.dark = bool(sun and cfg.entrance_light.is_dark(sun.state, sun.attributes.get("elevation")))
             self._unsubs.append(async_track_state_change_event(hass, [cfg.entrance_light.sun], self._on_sun))
+        self._start_hazards()
         self._start_recordings()
         self._start_frigate_events()
         self._start_frigate_privacy()
@@ -416,6 +424,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
                 # A visit flag with the house disarmed (an older Store, or a stop between a disarm and the visit's
                 # end): nothing would set the alarm off at the next arming. Ended now.
                 await self.set_quiet(QUIET_OFF, source=self.cfg.t("journal.visit_why_disarmed", who="?"))
+            self.resume_hazards()
             if resume_cmds:  # after startup: cameras, TTS and covers must be there
                 if self.engine.state in (PENDING, TRIGGERED):
                     await self._log(f"♻️ alarm still going off after a restart: resuming {self.engine.incident}"
@@ -485,6 +494,8 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         """Arm, disarm or trigger from outside the engine (the panel entity, WhatsApp).
         A rehearsal running ends first: the request then finds the engine disarmed, as the house is.
         `anytime`: a trigger that also works while disarmed (vigie_alarm.trigger)."""
+        if action == "disarm" and how == "code":  # someone is there and knows: a fire's or a leak's warning too
+            self.hazard_seen(by or "")
         if self.drill is not None:
             self._drill_abort(f"{action} requested by {by or 'Home Assistant'}")
         e = self.engine
@@ -598,7 +609,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
                             rooms=[s.zone if (s := self.cfg.sirens.get(cmd.siren)) else None])
             await self.sirens.chime(cmd.siren)
         elif isinstance(cmd, SirensOff):
-            await self.sirens.off()
+            await self.sirens.off(unless=lambda: self.hazards.sirens_on and self.sounds_on)
         elif isinstance(cmd, SirensOn):
             await self.sirens.on(cmd.group, wanted=lambda: self.engine.sirens_on)
         elif isinstance(cmd, CloseBlinds):
@@ -650,7 +661,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
             self._last_trigger_reason = cmd.reason
             await self._log(f"🚨 triggering the alarm: {cmd.reason}", detail=False)  # done: _alarm_requests
         elif isinstance(cmd, Notify):
-            await self._notify(cmd.title, cmd.message, cmd.data, cmd.kind, cmd.fields)
+            await self._notify(cmd.title, cmd.message, cmd.data, cmd.kind, cmd.fields, cmd.targets)
         elif isinstance(cmd, RecordEvent):
             self.sessions.record_event(dict(cmd.event))
         elif isinstance(cmd, PersonCheck):
@@ -744,21 +755,21 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self._fire_events()
 
     async def _notify(self, title: str, message: str, data: Optional[dict] = None, kind: str = "",
-                      fields: Optional[dict] = None) -> None:
-        """To the targets, after its kind's settings (notifications.<kind>: off, its texts, targets, level). Never
+                      fields: Optional[dict] = None, targets: Optional[tuple] = None) -> None:
+        """To the targets (`targets`: a routed kind's own), after its kind's settings (notifications.<kind>: off, its texts, targets, level). Never
         raises: callers notify before they act, and a phone that is gone must not stop the others."""
         try:
-            await self._notify_all(title, message, data, kind, fields)
+            await self._notify_all(title, message, data, kind, fields, targets)
         except Exception:  # noqa: BLE001
             _LOGGER.exception("vigie_alarm: notification %s not sent: %s", kind or "?", title)
 
     async def _notify_all(self, title: str, message: str, data: Optional[dict], kind: str,
-                          fields: Optional[dict]) -> None:
+                          fields: Optional[dict], to: Optional[tuple] = None) -> None:
         cfg = self.cfg
         if not title and message == "clear_notification":  # clearing a tag: wherever it may have gone
             targets = all_targets(cfg.notifications, cfg.notify.targets)
         else:
-            out = apply_notify(cfg.notifications, cfg.notify.targets, kind, title, message, data or {}, fields or {})
+            out = apply_notify(cfg.notifications, to or cfg.notify.targets, kind, title, message, data or {}, fields or {})
             if out is None:
                 await self._log(f"🔕 notification {kind} turned off: {title}", detail=False)
                 return

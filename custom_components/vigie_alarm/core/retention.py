@@ -5,7 +5,7 @@ Capture images (core/capstore.py), by age:
 - up to `thin_until` (24 h): one per camera per `thin_every` (30 min): the first HD frame of each such
   stretch, else its first image (a camera without HD frames);
 - up to `keep` (45 days): only those an event points to (`protected`: the journal's paths) and those of an
-  incident (`spans`: from the backfill before it to its end, what went to its Drive folder); those of a visit
+  incident or a hazard (`spans`: from the backfill before it to its end, what went to its Drive folder); those of a visit
   (from the backfill before it to its end) only up to `visit` (15 days);
 - after `keep`: none.
 
@@ -22,7 +22,7 @@ The cameras' health files (core/cam_metrics.py: `<root>/metrics/<YYYY-MM-DD>.jso
 day ended more than `metrics` (30 days) ago.
 
 Drive (drive.cleanup): Vigie's sub-folders, by the date in their name: an incident's or a rehearsal's
-(`incident_` / `drill_` + date) after `keep`, a visit's (`visit_`) after `visit`, the others (test captures `test_`, garden checks
+(`incident_` / `drill_` / `hazard_` + date) after `keep`, a visit's (`visit_`) after `visit`, the others (test captures `test_`, garden checks
 `garden_`) after `thin_until`. Others (`tests`) are left alone.
 """
 
@@ -133,7 +133,7 @@ def media_paths(obj: object, out: set[str] | None = None, prefix: str = "/media/
     return out
 
 
-_DRIVE_RE = re.compile(r"^(?P<kind>incident|drill|visit|test|garden)_(?P<day>\d{8})(?:_\d{6})?$")
+_DRIVE_RE = re.compile(r"^(?P<kind>incident|drill|hazard|visit|test|garden)_(?P<day>\d{8})(?:_\d{6})?$")
 
 
 def drive_folder_expired(name: str, now: float, rules: Retention, tz: tzinfo) -> Optional[bool]:
@@ -146,7 +146,7 @@ def drive_folder_expired(name: str, now: float, rules: Retention, tz: tzinfo) ->
     except ValueError:
         return None
     end_of_day = day.replace(tzinfo=tz).timestamp() + DAY
-    keep = (rules.keep if m["kind"] in ("incident", "drill") else rules.visit if m["kind"] == "visit"
+    keep = (rules.keep if m["kind"] in ("incident", "drill", "hazard") else rules.visit if m["kind"] == "visit"
             else rules.thin_until)
     return now - end_of_day > keep
 

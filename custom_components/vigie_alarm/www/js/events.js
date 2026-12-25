@@ -30,7 +30,7 @@ const WHY_TEXT = {
 function evSt(ev) {
   if (ev.pending) return "pending";
   if (ev.mode === "contact") return "contact";
-  if (ev.mode === "area") return ev.area === "tamper" && ev.event !== "camera_back" ? "tamper" : "area";
+  if (ev.mode === "area") return (ev.area === "tamper" && ev.event !== "camera_back") || (ev.area === "hazard" && ev.milestone !== "cleared") ? "tamper" : "area";
   return ev.status || "trace";
 }
 
@@ -53,6 +53,10 @@ function areaMeta(ev) {
     const m = ev.milestone;
     return { label: m === "started" ? "Garden watch started" : m === "level2" ? "Garden watch escalated" : m === "level3"
       ? "Garden watch: alarm" : m === "ended" ? "Garden watch ended" : `Garden: ${m || ""}`, icon: ic("tree"), cls: m === "level3" ? "bad" : "warn" };
+  }
+  if (ev.area === "hazard") {
+    const m = ev.milestone, words = { detected: "", on_again: ": on again", cleared: ": clear" };
+    return { label: `${ev.name || ev.hazard}${words[m] ?? `: ${m || ""}`}`, icon: hazardIcon([ev.hazard]), cls: m === "cleared" ? "" : "bad" };
   }
   return { label: String(ev.msg || "Vigie").replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, ""), icon: ic("shield-home"), cls: "" };  // Vigie's own action
 }

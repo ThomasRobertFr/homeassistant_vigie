@@ -67,6 +67,11 @@ const states = {
 for (const z of zones) for (const c of z.contacts) states[c.entity] = st(c.entity === "binary_sensor.kitchen_window" ? "on" : "off", { friendly_name: c.name });
 for (const k of ["living_room", "kitchen", "garden"]) states[`binary_sensor.vigie_camera_${k}_unreachable`] = st("off");
 for (const k of ["living_room", "bedroom"]) states[`binary_sensor.vigie_siren_${k}_unreachable`] = st("off");
+const hazard = new URLSearchParams(location.search).has("hazard");  // the keypad alone, disarmed, a leak on: the docs' hazard.png
+if (hazard) {
+  Object.assign(states, { "alarm_control_panel.vigie": st("disarmed"), "binary_sensor.vigie_contacts_open": st("off", { open: [], labels: [], zones }),
+    "binary_sensor.vigie_hazard_leak": st("on", { name: "Water leak", labels: ["Under the sink"], warning: true }) });
+}
 const hass = { states, language: "en", locale: { language: "en" }, user: { is_admin: false },
   callService: async () => {}, callWS: async () => ({}) };
 
@@ -78,8 +83,10 @@ const card = (type, config, where) => {
   document.getElementById(where).append(el);
 };
 card("vigie-alarm-keypad-card", {}, "left");
-card("vigie-alarm-row-card", { tap: null }, "right");
-card("vigie-alarm-sensors-card", {}, "right");
+if (!hazard) {
+  card("vigie-alarm-row-card", { tap: null }, "right");
+  card("vigie-alarm-sensors-card", {}, "right");
+}
 document.body.dataset.ready = "1";
 </script>
 </body>

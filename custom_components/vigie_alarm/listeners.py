@@ -10,7 +10,7 @@ from typing import Any
 from homeassistant.core import Event, EventStateChangedData, callback
 
 from .base import VigieBase
-from .core import (ACTION_ITS_ME, ACTION_SILENCE, ACTION_VISIT_ALARM, PENDING, QUIET_SILENT, QUIET_VISIT,
+from .core import (ACTION_HAZARD_SEEN, ACTION_ITS_ME, ACTION_SILENCE, ACTION_VISIT_ALARM, PENDING, QUIET_SILENT, QUIET_VISIT,
                    TRIGGERED, siren_reachable)
 
 _LOGGER = logging.getLogger(__package__)
@@ -104,6 +104,9 @@ class ListenersMixin(VigieBase):
             self._spawn(self.visit_not_expected(), "visit not expected")
             return
         source = self.cfg.t("journal.source_notification")
+        if action == ACTION_HAZARD_SEEN:
+            self.hazard_seen(source)
+            return
         e = self.engine
         if action == ACTION_SILENCE:  # the alarm's notifications: the house quiet, everything else goes on
             if e.state in (PENDING, TRIGGERED) and not self.quiet.silent and e.deadline:

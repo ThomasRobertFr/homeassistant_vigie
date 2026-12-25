@@ -81,6 +81,12 @@ zones:
         name: Kitchen window 1
       - entity: binary_sensor.kitchen_window_2
         name: Kitchen window 2
+    detectors:
+      - entity: binary_sensor.kitchen_smoke
+        hazard: fire
+      - entity: binary_sensor.kitchen_leak
+        hazard: leak
+        name: Under the sink
     sirens:
       - media_player.kitchen_camera_speaker
   garden:
@@ -105,6 +111,9 @@ zones:
         event_only: true
     sirens:
       - media_player.garden_camera_speaker
+hazards:
+  leak:
+    warn_away: {}
 tts:
   entity: tts.google_ai_tts
 entry:

@@ -23,7 +23,7 @@ from urllib.parse import quote
 
 from .sessions import CLOSE_GRACE
 
-CAPTURE_FOLDER_RE = re.compile(r"^(incident|test|drill|visit)_(\d{8})_(\d{6})$")  # an incident's or a visit's folder (Drive and /media)
+CAPTURE_FOLDER_RE = re.compile(r"^(incident|test|drill|visit|hazard)_(\d{8})_(\d{6})$")  # an incident's or a visit's folder (Drive and /media)
 REPORT_NAME = "incident.html"
 STATUS = {"human": ("🔴", "Human"), "likely_human": ("🟠", "Likely human"), "possible_human": ("🟡", "Possible human"),
           "pet": ("🐱", "Pet"), "false_positive": ("🟢", "Nobody"), "trace": ("⚪", "Trace")}
@@ -53,10 +53,15 @@ def folder_start(folder: str) -> Optional[float]:
         return None
 
 
-def pick_session(sessions: list[dict], t: float) -> Optional[dict]:
-    """The arm session that was running at `t` (an incident's start), the last one if several."""
+def pick_session(sessions: list[dict], t: float, folder: str = "") -> Optional[dict]:
+    """The arm session that was running at `t` (an incident's start), the last one if several; a hazard's own
+    (its `record` is `folder`)."""
     found = None
     for s in sessions:
+        if s.get("kind") == "hazard":
+            if folder and s.get("record") == folder:
+                return s
+            continue
         end = s.get("ended")
         if s.get("started", 0) <= t and (end is None or t <= end + CLOSE_GRACE):
             found = s
@@ -166,6 +171,9 @@ class _Builder:
             lk = ev.get("likelihood")
             body = ("🧠 <b>Summary</b>" + (f' <span class="muted">· burglary likelihood {float(lk) * 100:.0f}%</span>' if isinstance(lk, (int, float)) else "")
                     + f'<div>{_e(ev.get("text") or "")}</div>' + self.pictures(list(ev.get("images") or ([ev["image"]] if ev.get("image") else [])), t))
+        elif kind == "hazard":
+            body = self.hazard(ev)
+            cls += " triggered" if ev.get("milestone") == "detected" else ""
         elif kind == "action":
             body = _e(ev.get("msg") or "")
             if ev.get("detail"):
@@ -176,6 +184,19 @@ class _Builder:
 
     def zone(self, key: Any) -> str:
         return self.names.get(key or "", key or "?")
+
+    def hazard(self, ev: dict) -> str:
+        """A fire's, a leak's… event (core/hazards.py's `_note`)."""
+        m, name = ev.get("milestone") or "", _e(ev.get("name") or ev.get("hazard") or "?")
+        what = f"<b>{name}</b>" + (f" · {_e(ev['label'])}" if ev.get("label") else "")
+        if ev.get("room") and self.zone(ev["room"]) != ev.get("label"):
+            what += f' <span class="muted">· {_e(self.zone(ev["room"]))}</span>'
+        if m in ("shut_off", "shut_off_failed"):
+            state = f"{_e(ev.get('shut') or '?')} {'is' if m == 'shut_off' else 'did not go'} {_e(ev.get('to') or '?')}"
+            return f"{'✅' if m == 'shut_off' else '⚠️'} {state} <span class=\"muted\">· {_e(ev.get('tries'))} tries</span>"
+        if m == "seen":
+            return f"👁️ {what} seen" + (f" by {_e(ev['by'])}" if ev.get("by") else "") + ": voice and sirens stopped"
+        return {"detected": f"🚨 {what} detected", "on_again": f"🚨 {what} on again", "cleared": f"✅ {what} clear"}.get(m, f"{what}: {_e(m)}")
 
     def tamper(self, ev: dict) -> str:
         """A tampering event: what happened, and in which zone (the one it recorded)."""
@@ -236,7 +257,9 @@ def build_report(*, folder: str, t0: float, session: Optional[dict], events: lis
     b = _Builder(folder, image_since, folder_files, names)
     rows = "".join(b.event(ev) for ev in sorted(events, key=lambda e: e.get("t", 0)))
     n_detail = sum(1 for ev in events if ev.get("kind") == "action" and ev.get("detail"))
-    if session is not None:
+    if session is not None and session.get("kind") == "hazard":
+        what = _e(session.get("name") or "Hazard")
+    elif session is not None:
         end = session.get("ended")
         mode = str(session.get("mode") or ("disarmed" if session.get("triggered") else "armed")).replace("armed_", "").replace("_", " ")
         what = (f'Arm session "{_e(mode)}" · {_e(_day(session.get("started", t0)))} {_hm(session.get("started", t0), False)}'

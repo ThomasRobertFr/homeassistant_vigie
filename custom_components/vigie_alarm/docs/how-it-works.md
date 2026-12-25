@@ -8,6 +8,7 @@ What Vigie does for each event, in each alarm state. The [README](../../../READM
 - [The person check](#the-person-check)
 - [The garden](#the-garden)
 - [The alarm going off](#the-alarm-going-off)
+- [Fire and leaks](#fire-and-leaks)
 - [Notifications](#notifications)
 - [Tampering](#tampering)
 - [Arming and disarming](#arming-and-disarming)
@@ -178,7 +179,7 @@ stateDiagram-v2
 
 ### Set off by an automation
 
-`vigie_alarm.trigger` with a `reason` sets off a real alarm in any state, disarmed included: a panic button, a smoke detector ([recipe](automations.md#recipes)). While away or on vacation, it is the alarm of the "Away, vacation" column. **When people are home** (disarmed, during the exit delay, in night or home mode, during a visit, which ends), it reacts in its own way:
+`vigie_alarm.trigger` with a `reason` sets off a real alarm in any state, disarmed included: a panic button ([recipe](automations.md#recipes)). While away or on vacation, it is the alarm of the "Away, vacation" column. **When people are home** (disarmed, during the exit delay, in night or home mode, during a visit, which ends), it reacts in its own way:
 
 - **Sirens:** every zone's, stopping and starting again with the signs, as away. A light switched on is not a sign.
 - **Cameras:** they leave privacy; capture, checks, summaries and notifications as for any alarm.
@@ -239,6 +240,35 @@ sequenceDiagram
   A->>V: disarmed, or trigger time over
   Note over V: everything stops
 ```
+
+## Fire and leaks
+
+A smoke or leak detector of a zone (`detectors`) works in **every alarm state, disarmed included**, beside the alarm: it never arms, disarms or triggers it, closes a blind or turns a light off. How to set it up: [Fire and leaks](configuration.md#fire-and-leaks).
+
+```mermaid
+flowchart LR
+  D["A detector goes off"] --> S["What <code>shut_off</code> lists<br/>is shut off, and tried again"]
+  D --> N["<b>Notifications</b><br/>each entry of <code>notify</code>,<br/>after its delay"]
+  D --> V["<b>Voice</b><br/>every zone's speakers"]
+  D --> R["<b>Sirens</b><br/>every zone's"]
+  D --> C["<b>Recording</b><br/>every camera, to its own<br/>Drive folder"]
+```
+
+- **Which steps, and when,** depend on the situation at the detection: `night` (night mode), `away` (armed away or vacation, or disarmed with every resident out), `home` (anything else, and any visit). It is looked at again when another detector goes off.
+- **Voice and sirens alternate:** the sirens pause while the message is said. The pause is estimated from the message's length. Every zone's sirens sound, those of a zone with `night: "off"` and the garden's too.
+- **The warning stops** when someone presses **I've seen it** (on the notification or the keypad card, no code), when a code is typed to disarm, when every detector is clear, or when the steps' `duration` is over. In that last case, the phones already told are told once more.
+- **Another detector going off** during the warning adds its own steps: what sounds goes on, the phones are told again at once, and the voice says the new place next. With several detectors on, each message names one of them, in turn.
+- **Once it was seen or every detector was clear,** another detector starts the warning again, and so does the same one after being clear for a minute.
+- **The cameras:** those that watch when the alarm goes off (`privacy.watch_during`) leave privacy, whatever the state, then go private again. A camera that was private has no pictures from before. The recording ends `record_for` after the last detector went off, even if it is still on. It has its own session in the journal, kept like an incident's.
+- **No vision model** looks at these pictures.
+- **With an intrusion alarm at the same time,** both go on: disarming without a code, or the alarm ending, stops neither the fire's sirens nor its recording.
+- **The silent alarm and visits don't silence it.** With the sounds off, the sirens are muted and the chats' messages go to the test chat; the voice and the phones go on. A rehearsal ends when a real detector goes off.
+- **After a restart** it goes on where it was, without telling anyone twice. A detector that went off meanwhile counts.
+- **A detector unavailable for 10 minutes** is notified, in any alarm state. For one that is unavailable whenever it has nothing to say, turn the `detector_lost` notification off: it still counts when it goes from unavailable to on. `binary_sensor.vigie_problem` and the Overview go on listing it.
+
+Vigie adds to a detector's own siren, it doesn't replace it: it needs Home Assistant, the network and power.
+
+**To try it,** turn the [sounds off](modes.md#sounds-off) and press the detector's test button. What `shut_off` lists is really shut off.
 
 ## Notifications
 
@@ -304,7 +334,7 @@ Each camera's privacy is set in `zones.<zone>.camera.privacy` ([Camera privacy](
 | `night` | armed night or home, its exit delay and its entry countdown |
 | `away`, `vacation` | armed away or vacation, their exit delay and entry countdown |
 | `visit` | a [visit](modes.md#visits) while armed |
-| `triggered` | the alarm going off, whatever the mode |
+| `triggered` | the alarm going off, whatever the mode, and [a fire or a leak](#fire-and-leaks), whatever the alarm's state |
 
 The alarm going off wins over a visit, and a visit over the mode. The default is `night, away, vacation, visit, triggered`, without `night` in a `night: off` zone.
 
@@ -316,6 +346,7 @@ The alarm going off wins over a visit, and a visit over the mode. The default is
 | House privacy switched | every camera watches (off), or each follows its `watch_during` again (on), at once |
 | The panel's button on one camera | that camera, until the situation next changes or Home Assistant restarts. With house privacy off, one closed by hand stays closed at a disarm and at a restart while disarmed: the next arming opens it |
 | Home Assistant restarts | a minute in, each camera Vigie drives is set as its `watch_during` wants (one whose switch doesn't answer yet is left as it is). House privacy off and disarmed: nothing changes |
+| A fire or a leak | each camera Vigie drives with `triggered` in its `watch_during` opens, and stays open until the recording ends. Those it opened then go private again, unless the situation has them watch |
 | `auto: false` | Vigie never changes it on its own; only the panel's button, its switch or your automations do |
 
 A private camera is never captured or photographed, nor while it turns to its private preset; the panel shows no image of it.

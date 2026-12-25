@@ -242,7 +242,7 @@ silent:
       selector:
         text:
 trigger:
-  description: Sets the alarm off for real, from an automation (a panic button, a smoke detector), in any state, disarmed included. While away or on vacation, as any alarm. With people home (disarmed, exit delay, night or home mode, a visit), every siren, the cameras' capture and checks and the alert groups, but nothing is said and no light or blind is touched; disarmed before, the house is disarmed again when the trigger time is over. A night or home mode alarm going off already becomes this one. The sounds switch and the silent alarm still apply. A visit going on ends first.
+  description: Sets the alarm off for real, from an automation (a panic button), in any state, disarmed included. While away or on vacation, as any alarm. With people home (disarmed, exit delay, night or home mode, a visit), every siren, the cameras' capture and checks and the alert groups, but nothing is said and no light or blind is touched; disarmed before, the house is disarmed again when the trigger time is over. A night or home mode alarm going off already becomes this one. The sounds switch and the silent alarm still apply. A visit going on ends first.
   fields:
     reason:
       description: Why, as the notification, the journal and the alert groups' message show it.

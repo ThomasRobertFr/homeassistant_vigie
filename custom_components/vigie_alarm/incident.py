@@ -205,10 +205,10 @@ class IncidentMixin(VigieBase):
     async def _report_loop(self, inc: dict) -> None:
         """While this incident runs: the report every REPORT_EVERY s; then its last version."""
         folder = inc["folder"]
-        while self.incident_capture() is inc:
+        while any(x is inc for x in self.incident_captures()):
             await self.incident_report(folder, running=True)
             for _ in range(REPORT_EVERY):
-                if self.incident_capture() is not inc:
+                if not any(x is inc for x in self.incident_captures()):
                     break
                 await asyncio.sleep(1)
         await asyncio.sleep(REPORT_FINAL_AFTER)
@@ -226,9 +226,8 @@ class IncidentMixin(VigieBase):
             parent = await self._incident_folder(folder)
             t0 = folder_start(folder) or time.time()
             sessions = list(self.sessions.sessions)
-            sess = pick_session(sessions, t0)
-            inc = self.incident_capture()
-            end = (time.time() if running or (inc is not None and inc["folder"] == folder)
+            sess = pick_session(sessions, t0, folder)
+            end = (time.time() if running or any(x["folder"] == folder for x in self.incident_captures())
                    else (sess.get("ended") if sess else None) or time.time())
             entry = self._capture_entry(t0 - self.cfg.drive.backfill, end)
             events: list[dict] = list(sess.get("events") or ()) if sess else [

@@ -7,6 +7,7 @@ journal (`SessionManager.record_event`, hook `on_record`):
   a siren unreachable or back, or unreachable at arming (its zone), a light switched on during the
   alarm (the zone of the light's HA area);
 - the garden watch (the garden zone);
+- a fire's, a leak's… detector (its zone);
 - Vigie's own actions with `rooms` (lights, sirens, chimes: `JournalMixin._log(rooms=...)`), but not the cameras'
   privacy moves (`action` "privacy"): low level, they stay in the journal's details.
 The events record their zone when they happen (`room`, or `rooms` for several): a later change to
@@ -35,7 +36,7 @@ def area_rooms(ev: dict, zones: Iterable[str]) -> list[str]:
     """The zone timelines this journal event goes on (the zone it recorded: `room` / `rooms`), in order,
     without duplicates (`zones`: every zone's key)."""
     kind, out = ev.get("kind"), []
-    if ev.get("room") and kind in ("tamper", "garden"):
+    if ev.get("room") and kind in ("tamper", "garden", "hazard"):
         out = [ev["room"]]
     if ev.get("rooms") and kind in ("tamper", "action") and not _off_timeline(ev):
         out = list(ev["rooms"])
@@ -55,7 +56,7 @@ def area_entry(ev: dict, room: str) -> dict:
         "status": STATUS_TRACE, "frames": [], "hd": None, "verdict": None, "first": None, "burglary": False,
         "alarm": ev.get("alarm"), "ref": ev.get("id"),
     }
-    for k in ("event", "milestone", "level", "entity", "msg", "action", "siren", "contacts"):
+    for k in ("event", "milestone", "level", "entity", "msg", "action", "siren", "contacts", "hazard", "name", "label"):
         if ev.get(k) is not None:
             out[k] = ev[k]
     return out

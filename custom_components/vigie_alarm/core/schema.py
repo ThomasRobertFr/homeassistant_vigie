@@ -219,6 +219,11 @@ _ZONE = Node(key="", path=_Z, kind="section", children=(
           "at once while away.", default=[], widget="list", item=Node(
               key="", path=f"{_Z}.contacts[]", kind="section",
               children=_hint(_fields(C.Contact, f"{_Z}.contacts[]"), "entity", suggest=[_CONTACT_CLASSES]))),
+    _node(f"{_Z}.detectors", "yaml", "Its smoke, leak… detectors: they warn in every alarm state, disarmed included "
+          "(hazards).", default=[], widget="list", item=Node(
+              key="", path=f"{_Z}.detectors[]", kind="section", children=_hint(
+                  _fields(C.Detector, f"{_Z}.detectors[]"), "entity",
+                  suggest=["binary_sensor[smoke,moisture,gas,carbon_monoxide,heat,problem]"]))),
     _node(f"{_Z}.sensors", "yaml", "Its presence sensors: traces on the timeline; with check, they start the "
           "camera's person check while armed.", default=[], widget="list", item=Node(
               key="", path=f"{_Z}.sensors[]", kind="section", info={"short": "entity"}, children=_hint(
@@ -242,7 +247,43 @@ _ZONE = Node(key="", path=_Z, kind="section", children=(
         key="", path=f"{_Z}.speakers[]", kind="section", info={"short": "entity"},
         children=_hint(_fields(C.Speaker, f"{_Z}.speakers[]"), "entity", suggest=["media_player"]))),
 ))
-ZONE_KEYS = ("camera", "contacts", "sensors", "sirens", "speakers")  # read by _zones by hand
+ZONE_KEYS = ("camera", "contacts", "detectors", "sensors", "sirens", "speakers")  # read by _zones by hand
+
+
+_H = "hazards.*"
+
+
+def _warn(key: str, help: str, on: str = "") -> Node:
+    """hazards.<key>.warn_…: its steps are on while there; `on`: its switch's words."""
+    path = f"{_H}.{key}"
+    return replace(_section(path, help, (
+        _section(f"{path}.voice", "The spoken message, on every speaker.", _fields(C.WarnVoice, f"{path}.voice"), optional=True),
+        _section(f"{path}.sirens", "Every siren, the bedroom's too. With the voice, they alternate.",
+                 _fields(C.WarnSirens, f"{path}.sirens"), optional=True),
+    ), optional=True), info={"on": on, "warn": True})
+
+
+_HAZARD = Node(key="", path=_H, kind="section", children=(
+    *(f for f in _fields(C.Hazard, _H) if f.key == "name"),
+    _warn("warn_default", "What sounds, in the situations without their own below. Off: the built-in one (fire: voice "
+          "and sirens at once; leak: voice after 60 s, sirens after 600 s for 600 s).", "set here"),
+    _warn("warn_home", "Someone home and awake, or a visit. Its own starts from nothing: only the steps turned on happen.", "its own"),
+    _warn("warn_night", "Night mode. Its own starts from nothing.", "its own"),
+    _warn("warn_away", "Nobody home. Its own starts from nothing.", "its own"),
+    _node(f"{_H}.notify", "yaml", "Who is told, when. Empty: the phones, at once, always.", widget="list", default=[],
+          item=Node(key="", path=f"{_H}.notify[]", kind="section", children=_fields(
+              C.HazardNotify, f"{_H}.notify[]",
+              to=_node(f"{_H}.notify[].to", "yaml", "phones (notify.targets), groups (whatsapp.alert_chats), a notify.* or "
+                       "script.* action, a WhatsApp chat id.", widget="list", required=True,
+                       item=Node(key="", path=f"{_H}.notify[].to[]", kind="text")),
+              when=_node(f"{_H}.notify[].when", "yaml", "The situations it is for. Empty: all.", widget="list", default=[],
+                         item=Node(key="", path=f"{_H}.notify[].when[]", kind="choice",
+                                   info={"choices": list(C.HAZARD_SITUATIONS)}))))),
+    _node(f"{_H}.shut_off", "yaml", "What Vigie shuts off at once, in every situation: the water mains, the gas… It never "
+          "opens it again.", widget="list", default=[],
+          item=Node(key="", path=f"{_H}.shut_off[]", kind="section", children=_fields(C.ShutOff, f"{_H}.shut_off[]"))),
+    *(f for f in _fields(C.Hazard, _H) if f.key == "record_for"),
+))
 
 
 def _shape(n: Node) -> str:
@@ -385,6 +426,11 @@ SCHEMA: tuple[Node, ...] = _with_items((
     _node("language", "choice", "The language of the notifications, WhatsApp, entity states, the journal, the "
           "spoken messages' defaults and the summaries.", default="en", info={"choices": list(LANGUAGES)}),
     _node("zones", "yaml", _ZONES_HELP, widget="keyed", item=_ZONE, required=True),
+    _node("hazards", "yaml", "Smoke, leaks and dangers of your own: how people are warned, who is told, what is shut off, in "
+          "every alarm state. fire and leak are built in (nothing to write if their defaults suit you); any other key is one "
+          "of your own, with a name and a warn_default. Each zone's detectors say which hazard they are. In each:\n"
+          + "\n".join(f"- {c.key}: " + (f"{shape}. " if (shape := _shape(c)) else "") + c.help for c in _HAZARD.children),
+          widget="keyed", item=_HAZARD),
     _section("tts", "Spoken messages.", _fields(C.Tts, "tts"), required=True),
     _node("blinds", "entity", "A cover closed when the alarm goes off.", info={"domain": "cover"}),
     _section("sounds", "How each kind of siren makes the alarm and the entry chime.", _SOUNDS),

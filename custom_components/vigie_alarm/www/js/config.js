@@ -223,6 +223,17 @@ const cfgChoice = {
 // record or a nested section (its fields; an optional one with its on switch), a list (its items, moved,
 // removed and added), a keyed collection (an entry per key: added with a new key, removed; a key never
 // changes). cfgRead gives the value back in the shape vigie_alarm/config sent it.
+// A hazard's warn_… section in a few words ("Voice after 60 s, sirens at once"); "": not set, its default applies
+function cfgWarnSum(v) {
+  if (v === null || v === undefined) return "";
+  const at = (name, s) => s ? `${name} ${s.after ? `after ${s.after} s` : "at once"}` : "";
+  const t = [at("voice", v.voice), at("sirens", v.sirens)].filter(Boolean).join(", ");
+  return t ? t[0].toUpperCase() + t.slice(1) : "Notifications only";
+}
+document.addEventListener("input", (ev) => {
+  const el = ev.target.closest?.(".cf-sub:has(> legend .cf-warnsum)");
+  if (el) el.querySelector(":scope > legend .cf-warnsum").textContent = cfgWarnSum(cfgRead(el));
+});
 const cfgTip = (n) => esc([n.help, cfgBounds(n)].filter(Boolean).join(" · "));
 function cfgTree(n, v, key, ctx = {}) {
   const attrs = `data-key="${esc(key)}" data-path="${esc(n.path)}"`;
@@ -231,7 +242,8 @@ function cfgTree(n, v, key, ctx = {}) {
     const kids = (n.children || []).map((c) => cfgTree(c, v?.[c.key] ?? null, c.key, ctx)).join("");
     const rec = `<div class="cf-rec"${on ? "" : " hidden"}>${kids}</div>`;
     if (key === "") return `<div class="cf-part cf-record" ${attrs}${v?.[CFG_SHORT] ? " data-short=\"1\"" : ""}>${rec}</div>`;
-    const sw = n.optional ? `<label class="small"><input type="checkbox" class="cf-on"${on ? " checked" : ""}> on</label>` : "";
+    const sw = n.optional ? `<label class="small"><input type="checkbox" class="cf-on"${on ? " checked" : ""}> ${esc(n.info?.on || "on")}</label>`
+      + (n.info?.warn ? ` <b class="small cf-warnsum">${esc(cfgWarnSum(v))}</b>` : "") : "";
     return `<fieldset class="cf-part cf-sub${on ? "" : " off"}" ${attrs}><legend><code data-tip="${cfgTip(n)}">${esc(key)}</code>`
       + ` <span class="muted small">${esc(n.help || "")}</span> ${sw}</legend>${rec}</fieldset>`;
   }

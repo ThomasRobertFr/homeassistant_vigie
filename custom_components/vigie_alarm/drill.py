@@ -66,6 +66,7 @@ class DrillMixin(VigieBase):
                else "the alarm isn't disarmed" if self.engine.state != DISARMED
                # its timer would end inside the rehearsal, and the empty house stay disarmed
                else "everyone just left, the house arms soon" if self.engine.leave_at is not None
+               else "a fire or a leak is going on" if self.hazards.record is not None
                else "an incident's capture is running" if self.incident_capture() is not None else "")
         if why:
             await self._log(f"🧪 drill refused: {why}", detail=False)

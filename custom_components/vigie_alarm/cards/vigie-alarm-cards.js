@@ -16,7 +16,8 @@
 //
 // The keypad follows Vigie's rules (alarm_control_panel.py): arming needs no code; while arming, "now"
 // arms again in the same mode, which skips the exit delay; armed, the countdown and the alarm only offer the
-// disarm (a code); a visit (armed_custom_bypass) only offers to arm again (no code, through the exit delay).
+// disarm (a code); a visit (armed_custom_bypass) only offers to arm again (no code, through the exit delay). A fire or
+// a leak shows above it, with its "I've seen it" button.
 
 const ALARM = "alarm_control_panel.vigie";
 const CONTACTS = "binary_sensor.vigie_contacts_open";
@@ -49,6 +50,7 @@ const TEXT = {
     internet_down: "Internet coupé", muted: "Sons coupés (sirènes muettes)", no_zones: "Aucune ouverture (redémarrez Vigie)",
     err_wrong: "Code incorrect", err_locked: "Trop d'essais, réessayez plus tard",
     err_visitor: "Ce code de visiteur ne peut pas faire ça", err_off: "L'alarme est déjà désactivée",
+    hazard_seen: "J'ai vu",
     err_lost: "Connexion perdue : vérifiez l'état de l'alarme", err_failed: "Échec : vérifiez l'état de l'alarme",
   },
   en: {
@@ -72,6 +74,7 @@ const TEXT = {
     internet_down: "Internet down", muted: "Sounds off (sirens muted)", no_zones: "No contacts (restart Vigie)",
     err_wrong: "Wrong code", err_locked: "Too many tries, try again later",
     err_visitor: "A visitor's code can't do that", err_off: "The alarm is already off",
+    hazard_seen: "I've seen it",
     err_lost: "Connection lost: check the alarm's state", err_failed: "It failed: check the alarm's state",
   },
 };
@@ -157,6 +160,30 @@ const failure = (hass, err) => {
     : Object.values(REFUSED).find(([, said]) => said === text);
   return known ? t[known[0]] : text || t.err_failed;
 };
+
+// A fire, a leak… going on (binary_sensor.vigie_hazard_<key>), above the keypad whatever the alarm's state: a line per
+// hazard whose detectors are on, and "I've seen it" (button.vigie_hazard_seen, no code) while the house is being warned.
+const HAZARD = "binary_sensor.vigie_hazard_";
+const HAZARD_SEEN = "button.vigie_hazard_seen";
+const HAZARD_ICON = { fire: "mdi:fire", leak: "mdi:water-alert" };
+const hazardsOn = (hass) => Object.keys(hass.states).filter((e) => e.startsWith(HAZARD) && hass.states[e].state === "on").sort()
+  .map((e) => ({ key: e.slice(HAZARD.length), ...hass.states[e].attributes }));
+const hazardsHtml = (hass) => {
+  const on = hazardsOn(hass);
+  return on.map((h) => `<div class="hazard"><ha-icon icon="${HAZARD_ICON[h.key] || "mdi:alert"}"></ha-icon><b>${esc(h.name)}</b><span>${esc((h.labels || []).join(", "))}</span></div>`).join("")
+    + (on.some((h) => h.warning) ? `<button class="hseen" data-hazard-seen="1"><ha-icon icon="mdi:eye-check"></ha-icon>${esc(lang(hass).hazard_seen)}</button>` : "");
+};
+const hazardsWire = (root, hass) => root.querySelector("[data-hazard-seen]")?.addEventListener("click", (ev) => {
+  ev.currentTarget.disabled = true;
+  hass.callService("button", "press", {}, { entity_id: HAZARD_SEEN }).catch(() => root.querySelector("[data-hazard-seen]")?.removeAttribute("disabled"));
+});
+const HAZARD_CSS = `
+  .hazard { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-radius: 18px; margin-bottom: 8px;
+    background: var(--error-color, #db4437); color: #fff; --mdc-icon-size: 24px; }
+  .hseen { width: 100%; display: flex; gap: 8px; align-items: center; justify-content: center; padding: 14px; border-radius: 18px;
+    margin-bottom: 8px; font-weight: 700; background: color-mix(in srgb, var(--error-color, #db4437) 22%, var(--secondary-background-color)); }
+  .hseen[disabled] { opacity: 0.5; }
+`;
 
 const BASE_CSS = `
   :host { display: block; }
@@ -387,6 +414,11 @@ class VigieKeypadCard extends VigieKeypad {
       this._layout = layout;
       this._build();
     }
+    const hz = hazardsHtml(hass), box = this.shadowRoot?.getElementById?.("hazards");
+    if (box && box.dataset.html !== hz) {
+      box.dataset.html = box.innerHTML = hz;
+      hazardsWire(box, hass);
+    }
     if (this._header) this._header.hass = hass;
     for (const b of this._buttons || []) if (b.tagName === "BUBBLE-CARD") b.hass = hass;  // Bubble draws on hass
     this._updateClock();
@@ -403,8 +435,9 @@ class VigieKeypadCard extends VigieKeypad {
 
     const root = this.shadowRoot;
     root.innerHTML = `
-      <style>${BASE_CSS}${KEYPAD_CSS}</style>
+      <style>${BASE_CSS}${KEYPAD_CSS}${HAZARD_CSS}</style>
       <div class="wrap s-${esc(s)}" style="--c:${color}">
+        <div id="hazards"></div>
         <div id="head"></div>
         ${clock ? `<div class="panel clock"><div class="crow"><span class="clabel" id="clabel"></span><span class="time" id="time"></span></div>
           <div class="cbelow" id="cbelow"></div></div>` : ""}
@@ -470,6 +503,7 @@ class VigieKeypadCard extends VigieKeypad {
 // round controls on the card colour, 13 px semibold text; 8 px between pieces, as between Bubble rows.
 const KEYPAD_CSS = `
   .wrap { display: flex; flex-direction: column; gap: 8px; }
+  #hazards:empty { display: none; }
   .wrap.busy .act, .wrap.busy .key.ok { opacity: 0.5; pointer-events: none; }
   .panel { border-radius: 28px; padding: 12px 18px;
     background: var(--bubble-button-main-background-color, var(--bubble-main-background-color, var(--secondary-background-color))); }
@@ -513,7 +547,7 @@ class VigiePlainKeypad extends VigieKeypad {
     if (st?.state === "disarmed") this._clearCode();
     const silent = hass.states[SILENT];
     const open = hass.states[CONTACTS]?.attributes?.labels || [];
-    const sig = JSON.stringify([st?.state, st?.attributes, silent?.state, open, this._error, this._busy, lang(hass) === TEXT.fr]);
+    const sig = JSON.stringify([st?.state, st?.attributes, silent?.state, open, hazardsOn(hass), this._error, this._busy, lang(hass) === TEXT.fr]);
     if (sig !== this._sig) {
       this._sig = sig;
       this._render();
@@ -583,8 +617,9 @@ class VigiePlainKeypad extends VigieKeypad {
       </div>` : "";
 
     this.shadowRoot.innerHTML = `
-      <style>${BASE_CSS}${PLAIN_KEYPAD_CSS}</style>
+      <style>${BASE_CSS}${PLAIN_KEYPAD_CSS}${HAZARD_CSS}</style>
       <ha-card class="s-${esc(s)}" style="--c:${color}">
+        ${hazardsHtml(this._hass)}
         <div class="head">
           <div class="badge"><ha-icon icon="${icon}"></ha-icon></div>
           <div class="titles">
@@ -594,6 +629,7 @@ class VigiePlainKeypad extends VigieKeypad {
         </div>
         ${clock}${note}${actions}${pad}
       </ha-card>`;
+    hazardsWire(this.shadowRoot, this._hass);
     this.shadowRoot.querySelectorAll("[data-arm]").forEach((b) => b.addEventListener("click", () => this._arm(b.dataset.arm)));
     this.shadowRoot.querySelectorAll("[data-key]").forEach((b) => b.addEventListener("click", () => this._key(b.dataset.key)));
     this.shadowRoot.querySelector("[data-act=cancel]")?.addEventListener("click", () => {

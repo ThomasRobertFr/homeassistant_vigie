@@ -67,6 +67,12 @@ devices:
   kitchen_window_2_contact:
     name: Kitchen window 2 contact
     area: kitchen
+  kitchen_smoke_detector:
+    name: Kitchen smoke detector
+    area: kitchen
+  kitchen_leak_sensor:
+    name: Kitchen leak sensor
+    area: kitchen
 entities:
   light.living_room_spots:
     name: Living room spots
@@ -168,6 +174,16 @@ entities:
     device_class: door
     state: 'off'
     device: kitchen_window_2_contact
+  binary_sensor.kitchen_smoke:
+    name: Kitchen smoke
+    device_class: smoke
+    state: 'off'
+    device: kitchen_smoke_detector
+  binary_sensor.kitchen_leak:
+    name: Kitchen leak
+    device_class: moisture
+    state: 'off'
+    device: kitchen_leak_sensor
   camera.living_room_direct:
     name: Living room camera (direct)
     state: idle

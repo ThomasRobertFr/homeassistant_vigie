@@ -174,6 +174,20 @@ CALM_MILESTONES = ("disarmed", "rearmed", "armed", "arming", "closed_on_startup"
 VISIT_MILESTONES = ("visit_started", "visit_ended")
 
 
+def is_hazard(session: dict) -> bool:
+    """A fire's, a leak's… session (core/hazards.py): beside the arm sessions, whatever the alarm does."""
+    return session.get("kind") == "hazard"
+
+
+def hazard_summary(session: dict) -> dict:
+    """What the panel's card says of a hazard's session: what went off, where, whether it was seen, what didn't shut off."""
+    evs = [e for e in session.get("events") or () if e.get("kind") == "hazard"]
+    return {"kind": "hazard", "name": session.get("name"), "hazards": list(session.get("hazards") or ()),
+            "labels": list(dict.fromkeys(e["label"] for e in evs if e.get("milestone") == "detected" and e.get("label"))),
+            "seen": any(e.get("milestone") == "seen" for e in evs),
+            "failed": [e.get("shut") for e in evs if e.get("milestone") == "shut_off_failed"]}
+
+
 def incident_spans(session: dict) -> list[dict]:
     """When something was going on in a session (the panel's period bar and timelines, the purge), by time:
     {"t0", "t1", "kind", ...}; t1 None: still running.
@@ -185,7 +199,10 @@ def incident_spans(session: dict) -> list[dict]:
       to its end; the alarm going off ends it (its level 3 is the alarm).
     - kind "visit" (and "by": who started it, "record": its capture folder): a visit, from its `visit_started`
       event to its `visit_ended` one, or the session's end (a disarm ends it). One that lasted no time isn't
-      one (a session that ended as a visit started)."""
+      one (a session that ended as a visit started).
+    - kind "hazard" (and "record"): a hazard's session, whole."""
+    if is_hazard(session):
+        return [{"t0": session["started"], "t1": session.get("ended"), "kind": "hazard", "record": session.get("record")}]
     out: list[dict] = []
     alarm: dict | None = None
     garden: dict | None = None
@@ -271,9 +288,32 @@ class SessionManager:
     @property
     def active(self) -> dict | None:
         """The currently open arm session, or None when disarmed."""
-        if self.sessions and self.sessions[-1].get("ended") is None:
-            return self.sessions[-1]
-        return None
+        last = self.last
+        return last if last is not None and last.get("ended") is None else None
+
+    @property
+    def last(self) -> dict | None:
+        """The latest arm session, open or not."""
+        return next((s for s in reversed(self.sessions) if not is_hazard(s)), None)
+
+    def open_hazard(self, record: str, now: float | None = None) -> dict:
+        """A hazard's session: the one of this record if it is still open (a restart), else a new one."""
+        for s in self.sessions:
+            if is_hazard(s) and s.get("ended") is None:
+                if s.get("record") == record:
+                    return s
+                s["ended"] = max([float(e.get("t") or 0) for e in s["events"]] or [s["started"]])  # its end was missed
+        s = {"id": record, "kind": "hazard", "record": record, "started": self.clock() if now is None else now, "ended": None,
+             "mode": None, "hazards": [], "name": "", "peak_level": 0, "triggered": False,
+             "counts": {k: 0 for k in COUNT_KEYS}, "events": []}
+        self.sessions.append(s)
+        return s
+
+    def close_hazard(self, now: float | None = None) -> None:
+        """The hazard going on is over."""
+        for s in self.sessions:
+            if is_hazard(s) and s.get("ended") is None:
+                s["ended"] = self.clock() if now is None else now
 
     def get_session(self, session_id: str | None) -> dict | None:
         if not session_id:
@@ -487,15 +527,18 @@ class SessionManager:
         event.setdefault("t", self.clock() if now is None else now)
         target = self.get_session(session_id) if session_id else self.active
         if target is None and not session_id and self.sessions:
-            last = self.sessions[-1]
-            ended = last.get("ended")
-            if ended is not None and event["t"] - ended <= CLOSE_GRACE and event.get("kind") in ("action", "camera"):
+            last = self.last
+            ended = last.get("ended") if last is not None else None
+            if last is not None and ended is not None and event["t"] - ended <= CLOSE_GRACE and event.get("kind") in ("action", "camera"):
                 target = last
         if target is not None:
             event["session_id"] = target["id"]
             if event.get("kind") == "garden":
                 lvl = int(event.get("level") or 2)
                 target["peak_level"] = max(target.get("peak_level", 0), 2 if lvl >= 1 else 0)
+            if is_hazard(target) and event.get("hazard") and event["hazard"] not in target["hazards"]:
+                target["hazards"].append(event["hazard"])
+                target["name"] = ", ".join(x for x in (target["name"], event.get("name")) if x)
             self._append_session_event(target, event)
         else:
             event["session_id"] = None
@@ -531,6 +574,7 @@ class SessionManager:
         for s in self.sessions:
             out.append({
                 "id": s["id"],
+                **(hazard_summary(s) if is_hazard(s) else {}),
                 "started": s["started"],
                 "ended": s.get("ended"),
                 "mode": s.get("mode"),
@@ -543,7 +587,7 @@ class SessionManager:
                 "triggered": bool(s.get("triggered")),
                 "resumed": bool(s.get("resumed")),
                 "counts": dict(s.get("counts") or {}),
-                "incidents": span_summaries(s, self.clock()),
+                "incidents": [] if is_hazard(s) else span_summaries(s, self.clock()),
                 "event_count": sum(1 for e in (s.get("events") or ()) if not is_recording(e)),
                 "primary_count": sum(
                     1 for e in (s.get("events") or ())

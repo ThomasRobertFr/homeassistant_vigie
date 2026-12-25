@@ -167,7 +167,7 @@ async def ws_config_save(hass: HomeAssistant, connection, msg: dict[str, Any]) -
             if live is not None:
                 applied = sorted(p for p in paths if p in LIVE)
                 before, vigie.cfg = vigie.cfg, live
-                vigie.engine.cfg = live
+                vigie.engine.cfg = vigie.hazards.cfg = live
                 # a new entry delay is said in new words: ready before the internet is cut. In the background: the
                 # save never waits for the speech engine
                 vigie._spawn(vigie._precache_tts(before), "messages")

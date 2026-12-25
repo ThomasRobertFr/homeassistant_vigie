@@ -73,20 +73,18 @@ class PurgeMixin(VigieBase):
         self._unsubs.append(async_track_time_change(self.hass, _drive, hour=h, minute=m, second=0))
 
     def _incident_spans(self, now: float) -> list[tuple]:
-        """When incidents ran, with the backfill before each (what went to their Drive folders), kept to
+        """When incidents and hazards ran, with the backfill before each (what went to their Drive folders), kept to
         retention.keep; and visits, the same way, kept to retention.visit (core.retention.in_spans)."""
         b = self.cfg.drive.backfill
         out: list[tuple] = []
         for s in self.sessions.sessions:
             for sp in incident_spans(s):
                 t0, t1 = sp["t0"] - b, (sp["t1"] if sp["t1"] is not None else now) + 60
-                if sp["kind"] == "alarm":
+                if sp["kind"] in ("alarm", "hazard"):
                     out.append((t0, t1))
                 elif sp["kind"] == "visit":
                     out.append((t0, t1, self.cfg.retention.visit))
-        inc = self.incident_capture()
-        if inc is not None:
-            out.append((inc["started"] - b, now + 3600))
+        out += [(inc["started"] - b, now + 3600) for inc in self.incident_captures()]
         return out
 
     async def measure_storage(self) -> None:
@@ -164,9 +162,9 @@ class PurgeMixin(VigieBase):
             why = "no such session" if s is None else "it is still running"
             await self._log(f"🗑️ session {session_id} not deleted: {why}", detail=False)
             return
-        incidents = sorted(set(re.findall(r"\b(?:incident|drill|visit)_\d{8}_\d{6}\b",
-                                          json.dumps(s.get("events") or []))))
-        spans = [(sp["t0"], sp["t1"] or s["ended"]) for sp in incident_spans(s) if sp["kind"] in ("alarm", "visit")]
+        incidents = sorted(set(re.findall(r"\b(?:incident|drill|visit|hazard)_\d{8}_\d{6}\b",
+                                          json.dumps([s.get("record"), s.get("events") or []]))))
+        spans = [(sp["t0"], sp["t1"] or s["ended"]) for sp in incident_spans(s) if sp["kind"] in ("alarm", "visit", "hazard")]
         n_events = len(s.get("events") or ())
         self.sessions.sessions.remove(s)
         self._save(1)
@@ -211,9 +209,8 @@ class PurgeMixin(VigieBase):
             await self._log(f"⚠️ Drive cleanup: listing failed: {err}", detail=False)
             return []
         now, tz = time.time(), dt_util.get_default_time_zone()
-        inc = self.incident_capture()
-        running = inc["folder"] if inc else None
-        old = sorted((f for f in folders if f["name"] != running
+        running = {inc["folder"] for inc in self.incident_captures()}
+        old = sorted((f for f in folders if f["name"] not in running
                       and drive_folder_expired(f["name"], now, self.cfg.retention, tz)), key=lambda f: f["name"])
         names = [f["name"] for f in old]
         if not apply:

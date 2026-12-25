@@ -150,7 +150,7 @@ async def drive(house, monkeypatch, tmp_path):
     v.drive = FakeDrive()
     told = []
 
-    async def notify(title, message, data=None, kind="", fields=None):
+    async def notify(title, message, data=None, kind="", fields=None, targets=None):
         told.append((kind, message))
 
     monkeypatch.setattr(v, "_notify", notify)
@@ -266,7 +266,7 @@ async def test_frigates_files_go_to_drive_during_the_incident_and_before_it(hass
         record(now - ago)
     inc = {"folder": INCIDENT, "rooms": {"yard"}, "test": False, "started": now}
     running = [inc]
-    monkeypatch.setattr(v, "incident_capture", lambda: running[0])
+    monkeypatch.setattr(v, "incident_captures", lambda: [x for x in running if x])
     monkeypatch.setattr(v, "_recent_items", lambda _since: [(now - 5, picture(1))])
     live = hass.async_create_task(v._footage_live(inc))
     await v.upload_recent(INCIDENT, 1800)
@@ -288,7 +288,7 @@ async def test_frigates_files_of_an_outage_come_in_an_archive(hass, drive, friga
     now = time.time()
     d.error = CUT
     inc = {"folder": INCIDENT, "rooms": {"yard"}, "test": False, "started": now}
-    monkeypatch.setattr(v, "incident_capture", lambda: None)
+    monkeypatch.setattr(v, "incident_captures", lambda: [])
     for ago in range(6):
         frigate(now - 10 - ago)
     await v._footage_live(inc)

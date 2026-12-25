@@ -149,7 +149,8 @@ Nothing to change in your settings. What behaves differently:
 - **New notifications while armed,** on by default: `frigate_down` and `frigate_back`, `camera_blind` and `camera_sees`. `binary_sensor.vigie_problem` has the matching issues `frigate`, `fallback:<zone>` and `blind:<zone>`: an automation that acts on any problem sees them too.
 - **A detection by Frigate is one event** when its sensor is in the zone's `sensors` and `frigate.events` is on: the check's, with Frigate's thumbnail.
 - **Home mode is new** (`armed_home`): the alarm armed by hand while you are in and awake ([how it works](how-it-works.md#alarm-states)). `alarm_control_panel.vigie` now supports it, so dashboards and voice assistants may offer it. The cards show its button only once you add it to their `modes`.
-- **`vigie_alarm.trigger` is new:** it sets off a real alarm in any state, disarmed included, for a panic button or a smoke detector ([how it works](how-it-works.md#set-off-by-an-automation)). An alarm set off while disarmed ends with the event `alarm_over`, back to disarmed, without a `disarmed` event, and its `arm_mode` is null.
+- **`vigie_alarm.trigger` is new:** it sets off a real alarm in any state, disarmed included, for a panic button ([how it works](how-it-works.md#set-off-by-an-automation)). An alarm set off while disarmed ends with the event `alarm_over`, back to disarmed, without a `disarmed` event, and its `arm_mode` is null.
+- **Fire and leaks are new:** give a zone `detectors` and Vigie warns in every alarm state ([Fire and leaks](configuration.md#fire-and-leaks)). Without one, nothing changes. A camera with `triggered` in its `watch_during` (the default) then leaves privacy for the recording, even while you're home. An automation that sent a smoke or leak detector to `vigie_alarm.trigger` can go.
 
 ## How long old forms are accepted
 

@@ -29,8 +29,8 @@ The live images and Frigate's frames they show are refused to other users too.
 |---|---|
 | **Top bar** | The alarm state, who is home, the internet. While they apply: the countdown, the alarm and its time left, tampering, the silent alarm, the latest burglary likelihood, the garden watch, bypassed contacts. **?** opens this documentation |
 | **Period bar** | The time shown: live by default (the last `panel.timeline_hours`) |
-| **Cameras** | One card per zone: its picture, its sirens and contacts, and a timeline of its events. A zone without a camera has its timeline only |
-| **Journal** | One entry per arm session (its mode, times and counts), each followed by its parts: a countdown, the alarm, the garden watch, a visit |
+| **Cameras** | One card per zone: its picture, its sirens and contacts, and a timeline of its events. A zone without a camera has its timeline only. |
+| **Journal** | One entry per arm session (its mode, times and counts), each followed by its parts: a countdown, the alarm, the garden watch, a visit. A fire or a leak has an entry of its own: the detectors, whether someone has seen it, what didn't shut off |
 
 #### On a camera's picture
 
@@ -139,9 +139,9 @@ The configuration shown as the house it describes, to check it before relying on
 
 ![Vigie tools › Overview: the house, then a card per zone with what each part does in the mode picked](images/overview.png)
 
-- **Health:** what is wrong now (an entity missing or unavailable, a contact open, the sounds off, the silent alarm or a visit on), and what the configuration leaves out (a camera without a ping, a zone without a siren, no main door, no residents…).
-- **The house:** residents and whether they're home, the delays, the night times, the entry and garden zones, the vision model, notifications, WhatsApp, Drive, the codes (by name), the presence simulation.
-- **A card per zone:** its camera, contacts, presence sensors, sirens and speakers, each with its live state. Pick a mode (away, a countdown, night, home): each part then says what it would do, a door starting the countdown, a window ringing at once, a sensor asking the vision model. The answer comes from Vigie's own rules, so it can't be wrong about them.
+- **Health:** what is wrong now (an entity missing or unavailable, a contact open, the sounds off, the silent alarm or a visit on, a hazard nobody is told of), and what the configuration leaves out (a camera without a ping, a zone without a siren, no main door, no residents…).
+- **The house:** residents and whether they're home, the delays, the night times, the entry and garden zones, the vision model, notifications, WhatsApp, Drive, the codes (by name), the smoke and leak detectors with what they shut off, the presence simulation.
+- **A card per zone:** its camera, contacts, presence sensors, smoke and leak detectors, sirens and speakers, each with its live state. Pick a mode (away, a countdown, night, home): each part then says what it would do, a door starting the countdown, a window ringing at once, a sensor asking the vision model, a leak detector starting the voice after a minute. The answer comes from Vigie's own rules, so it can't be wrong about them.
 
 Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name opens the entity in Home Assistant.
 
@@ -155,6 +155,7 @@ Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name o
   - **Lists** (codes, phones, chats…) are edited item by item.
   - **Optional sections** (garden, WhatsApp, the vision model, Drive…) are turned on and off with their button.
   - **Zones** are edited one at a time. Pick the zone's area first: its entities are listed first, and **From the area** adds every one that fits.
+  - **Hazards** (fire, leaks, your own): the voice and the sirens each have a switch. A situation (home, night, away) follows the default until you tick **its own**, which starts with both off; the words beside it sum it up ("Voice after 120 s").
   - **Spoken messages and notifications** are each a table of every kind, by subject. [Spoken messages and notifications](configuration.md#spoken-messages-and-notifications)
 
 #### Monitoring
@@ -256,6 +257,10 @@ What to check before relying on the alarm, by question:
 | Visit | **Arm again** (through the exit delay, as the visitor leaves), and when the visit ends |
 | Countdown, alarm | Red, the countdown, the keypad |
 
+A fire or a leak shows above it in every state, with **I've seen it** (no code) while the house is being warned.
+
+<img src="images/hazard.png" width="280" alt="The keypad card, disarmed, with a leak under the sink on a red line above it, and the button I've seen it">
+
 Any request that fails shows why under the dots, with a shake: a wrong code, a locked code, a visitor's code used for something it can't do, a lost connection.
 
 | Option | Default |
@@ -290,7 +295,9 @@ Any request that fails shows why under the dots, with a shake: a wrong code, a l
 | `alarm_control_panel.vigie` | The alarm. `armed_custom_bypass` ("Visit") during a visit; attributes `arm_mode`, `trigger_reason` and `trigger_zone` (while it goes off), `visit`, `visit_until`, `visit_limit` |
 | `alarm_control_panel.vigie_google` | What Google Assistant sees ([Google Assistant](modes.md#google-assistant)) |
 | `sensor.vigie_level` | 0 quiet, 1 countdown, 2 garden watch, 3 alarm. Attributes: incident, sirens, sustain end, garden level, lost cameras, internet, sounds |
-| `binary_sensor.vigie_sirens` | The sirens should be on (also while muted) |
+| `binary_sensor.vigie_sirens` | The alarm's sirens should be on (also while muted) |
+| `binary_sensor.vigie_hazard_<key>` | A detector of this hazard is on ([Fire and leaks](how-it-works.md#fire-and-leaks)). Attributes `name`, `labels`, `warning` |
+| `button.vigie_hazard_seen` | "I've seen it": a fire's or a leak's voice and sirens stop. For every user |
 | `binary_sensor.vigie_garden_watch` | The garden watch is running |
 | `binary_sensor.vigie_camera_<zone>_unreachable` | A watched camera stopped answering pings |
 | `binary_sensor.vigie_siren_<key>_unreachable` | A watched siren is unavailable in HA |

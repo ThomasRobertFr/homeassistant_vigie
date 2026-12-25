@@ -64,6 +64,7 @@ class NotifyKind:
     placeholders: tuple = ()
     timed: bool = False
     before: tuple = ()
+    routed: bool = False  # who gets it and its level are set elsewhere (hazards.<key>.notify), not here
 
 
 _LEFT = ("seconds_left", "minutes_left")
@@ -101,6 +102,12 @@ SPOKEN: dict[str, SpokenKind] = {k.key: k for k in (
                "for the first time (instead of the next intrusion message).", "all", placeholders=("zone",)),
     SpokenKind("tamper", "every zone's speakers, the night zone at night",
                "The alarm going off: a watched camera or siren goes offline.", "all_night", placeholders=("name",)),
+    SpokenKind("fire", "every zone's speakers", "A detector of the fire hazard goes off: said again and again "
+               "(hazards.fire.warn_….voice).", "all", placeholders=("label",)),
+    SpokenKind("leak", "every zone's speakers", "A detector of the leak hazard goes off (hazards.leak.warn_….voice).",
+               "all", placeholders=("label",)),
+    SpokenKind("hazard", "every zone's speakers", "A detector of a hazard of your own goes off.", "all",
+               placeholders=("hazard", "label")),
     SpokenKind("test", "the speaker picked", "The Tests tab's test message.", "picked"),
 )}
 
@@ -175,6 +182,17 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
     NotifyKind("garden_still", "Still someone in the garden: the outdoor siren.", "important",
                placeholders=("minutes",)),
     NotifyKind("garden_clear", "Nobody left in the garden: the watch is over."),
+    # fire, leaks and the house's own hazards
+    NotifyKind("hazard", "A smoke, leak… detector goes off. Who gets it and its level: hazards.<key>.notify.", "alarm",
+               placeholders=("hazard", "label"), routed=True),
+    NotifyKind("hazard_unseen", "The voice and the sirens of a hazard ended and nobody has seen it. To the same phones.",
+               "alarm", placeholders=("hazard", "label"), routed=True),
+    NotifyKind("hazard_over", "A hazard's recording ended, with its Drive link.", "info",
+               placeholders=("hazard", "label", "folder")),
+    NotifyKind("shut_off_failed", "What a hazard shuts off (hazards.<key>.shut_off) didn't answer.", "alarm",
+               placeholders=("hazard", "name")),
+    NotifyKind("detector_lost", "A smoke, leak… detector is unavailable for a while, in any alarm state.", "important",
+               placeholders=("labels",)),
     # services
     NotifyKind("drive_failed", "Drive is out of reach, or refuses pictures.", "important", placeholders=("error",)),
     NotifyKind("drive_back", "Drive answers again: what an outage held back is sent.", "info", placeholders=("files",)),
@@ -187,7 +205,7 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
 )}
 
 # The kinds whose level depends on the case: their notifications say it each time.
-VARYING = ("person_detected", "summary", "disarmed", "whatsapp_visit")
+VARYING = ("hazard", "hazard_unseen", "person_detected", "summary", "disarmed", "whatsapp_visit")
 
 # The kinds by subject, in the order the panel lists them (each kind in one group).
 SPOKEN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -196,6 +214,7 @@ SPOKEN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("The alarm going off", ("intrusion", "person_seen", "lights_off", "tamper")),
     ("Visits", ("visit_start", "visit_ending", "visit_over")),
     ("Garden", ("garden_warning", "garden_night")),
+    ("Fire and leaks", ("fire", "leak", "hazard")),
     ("Tests", ("test",)),
 )
 NOTIFY_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -207,6 +226,7 @@ NOTIFY_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Arming and disarming", ("armed", "bypassed", "leaving", "disarmed", "code_refused", "muted")),
     ("Visits and the silent alarm", ("visit_started", "visit_person", "visit_ending", "visit_over", "silent_started")),
     ("Garden", ("garden", "garden_still", "garden_clear")),
+    ("Fire and leaks", ("hazard", "hazard_unseen", "hazard_over", "shut_off_failed", "detector_lost")),
     ("Services", ("drive_failed", "drive_back", "whatsapp_down", "whatsapp_up", "whatsapp_keepalive", "whatsapp_disarm_failed",
                   "whatsapp_visit")),
 )
@@ -219,7 +239,7 @@ SAMPLE: dict[str, Any] = {
     "reason": "Door opened", "description": "a person", "state": "armed_away", "why": "sounds off",
     "sirens": "Siren", "changes": "a drawer is open", "likelihood": 0.5, "text": "Summary",
     "what": "Door", "persons": 1, "folder": "https://drive.google.com", "mode": "away", "end": "18:30",
-    "source": "keypad", "duration": "2 h", "error": "timeout", "until": "18:30",
+    "source": "keypad", "duration": "2 h", "error": "timeout", "until": "18:30", "hazard": "Smoke",
 }
 
 
@@ -425,6 +445,8 @@ def parse_notifications(raw: Any, check_targets: Any) -> dict[str, NotifySetting
         if targets is not None and not targets:
             raise MessageError(f"{where}.targets: at least one (remove the key for notify.targets)")
         level = v.get("level")
+        if kind.routed and (targets is not None or level is not None):
+            raise MessageError(f"{where}: who gets it and its level are set in hazards.<key>.notify")
         if level is not None and level not in LEVELS:
             raise MessageError(f"{where}.level: one of {', '.join(LEVELS)}")
         before = (_timings(v["before"], f"{where}.before", kind.placeholders) if v.get("before") is not None

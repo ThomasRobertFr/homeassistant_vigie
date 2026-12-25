@@ -35,6 +35,10 @@ const ACT = {
   tamper: ["cctv-off", "system", "bad", (e) => { const what = e.what === "camera" ? `${actZones(e.key)} camera` : e.what === "internet" ? "Internet" : e.what === "contact" ? `Contact ${esc(haName(e.key))}` : `Siren ${esc(e.key || "")}`; return e.lost === false ? `<b>${what} is back</b>` : `<b>${what} lost</b>`; }],
   visit_started: ["door-open", "alarm", "info", (e) => `<b>Visit started</b>${e.source ? ` <span class="muted">from ${esc(e.source)}</span>` : ""}`],
   visit_ended: ["door", "alarm", "info", (e) => `<b>Visit over</b>${e.minutes != null ? ` after ${e.minutes} min` : ""}`],
+  hazard: ["fire", "alarm", "bad", (e) => `<b>${esc(e.hazard === "fire" ? "Smoke" : e.hazard === "leak" ? "Water leak" : e.hazard)}</b>: ${esc(e.label || "")}`],
+  hazard_seen: ["check-circle-outline", "alarm", "ok", (e) => `<b>Hazard seen</b>${e.by ? ` by ${esc(e.by)}` : ""}: voice and sirens stopped`],
+  hazard_shut_off: ["water", "alarm", "", (e) => e.done ? `<b>${esc(haName(e.entity))}</b> shut off` : `<b style="color:var(--bad)">${esc(haName(e.entity))} not shut off</b>`],
+  hazard_over: ["check-circle-outline", "alarm", "ok", (e) => `<b>Hazard over</b>${e.minutes != null ? ` after ${e.minutes} min` : ""}`],
   rehearsal: ["play", "system", "info", () => "<b>Alarm rehearsal</b>"],
   code_refused: ["lock", "alarm", "warn", () => "<b>Wrong code</b> entered"],
 };
@@ -75,6 +79,7 @@ const ACT_ABOUT = [  // docs/automations.md, shortened: [subject, {type: when it
     alarm_over: "The alarm has run its time and is armed again", house_empty: "The last resident left", resumed: "Home Assistant restarted during a countdown or an alarm", lockdown: "The house must stop, or may start again, answering its buttons" }],
   ["Detections", { detection: "A watched zone's sensor turns on", check_result: "The AI's answer about a detection", person_confirmed: "Someone really is in a zone", llm_unavailable: "The AI didn't answer" }],
   ["While the alarm goes off", { round_person: "A look at the cameras sees someone", round_changes: "Something moved between two looks", sign: "A sign that someone is still inside", sirens: "The sirens start or stop", summary: "A new summary of the incident" }],
+  ["Fire and leaks", { hazard: "A smoke, leak… detector goes off", hazard_seen: "Someone has seen it", hazard_shut_off: "What it shuts off answered, or didn't", hazard_over: "Its recording is over" }],
   ["The rest", { garden_level: "The garden watch changes level", tamper: "A camera, siren, contact or the internet is lost, or back", visit_started: "A visit starts", visit_ended: "A visit ends", rehearsal: "A rehearsal starts or ends", code_refused: "A wrong code" }],
 ];
 const evOwn = (e) => Object.entries(e).filter(([k]) => k !== "t" && k !== "type" && !EV_CONTEXT.includes(k));

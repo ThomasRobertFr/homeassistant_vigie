@@ -72,7 +72,8 @@ class TtsMixin(VigieBase):
             fixed.pop("garden_warning", None)
         # "<contact> ouverte, alarme de nuit.": one per contact, so an opening at night or in home mode plays offline too
         return [*fixed.values(), *sorted({cfg.message(kind, label=label) for kind in ("night_door", "home_door")
-                                          for label in [*cfg.main_doors.values(), *cfg.other_contacts.values()]})]
+                                          for label in [*cfg.main_doors.values(), *cfg.other_contacts.values()]}),
+                *cfg.hazard_messages()]  # a fire must be said without internet, and at once
 
     async def _precache_tts(self, before: Optional[Config] = None) -> None:
         """Generate the fixed messages once, so they play without internet. `before`: the Config a save just

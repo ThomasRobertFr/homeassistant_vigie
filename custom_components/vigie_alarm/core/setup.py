@@ -27,6 +27,7 @@ from typing import Any, Mapping, Optional
 
 from .commands import PersonCheck
 from .const import ARMED_AWAY, ARMED_HOME, ARMED_NIGHT, FULL_NIGHT, PENDING, PRESENCE_PREFIX, T_EXIT, TRIGGERED
+from .config import BUILTIN_HAZARDS, HAZARD_SITUATIONS
 from .engine import Engine
 
 __all__ = ["setup_view", "entities", "ISSUE_LEVELS", "MODES", "EFFECTS", "ISSUES"]
@@ -37,7 +38,7 @@ EFFECTS = ("countdown", "alarm", "none", "check", "check_garden", "believed", "r
 ISSUES = ("missing", "unavailable", "unavailable_private", "unavailable_since_start", "open", "no_ping", "no_check",
           "zone_silent", "no_main_door", "no_sirens", "night_silent", "no_residents", "no_internet_ping",
           "sounds_off", "quiet_silent", "quiet_visit", "frigate_no_frigate", "frigate_not_frigate",
-          "frigate_which_frigate")
+          "frigate_which_frigate", "hazard_untold", "hazard_unused")
 
 ISSUE_LEVELS = ("error", "warn", "info")
 _BAD = ("unavailable",)  # "unknown" is normal for some (a TTS entity, an event sensor after a restart)
@@ -53,11 +54,12 @@ def entities(cfg: Any) -> list[str]:
         if cam is not None:
             priv = next((p.switch for p in cfg.privacy if p.key == z.key), None)
             out += [e for e in (cam.image, cam.fallback, cam.hd, cam.ping, cam.signal, cam.led, cam.privacy_switch, priv) if e]
-        out += list(z.contacts) + [s.entity for s in z.sensors] + [cfg.sirens[k].entity for k in z.sirens]
+        out += list(z.contacts) + [s.entity for s in z.sensors] + [d.entity for d in z.detectors] + [cfg.sirens[k].entity for k in z.sirens]
         out += list(z.sound_speakers) + [s.entity for s in z.speakers]
     out += list(cfg.arming.residents) + list(cfg.visitors.devices)
     out += [e for e in (cfg.tts.entity, cfg.blinds, cfg.entrance_light.light, cfg.tamper.internet_ping,
                         cfg.garden.light, cfg.garden.spots) if e]
+    out += [x.entity for h in cfg.hazards.values() for x in h.shut_off]
     return list(dict.fromkeys(out))
 
 
@@ -107,6 +109,16 @@ def _ask_engine(cfg: Any) -> dict[str, dict[str, str]]:
     return out
 
 
+# the Overview's mode -> the hazards' situation (core/hazards.py); an away countdown: still away
+mode_of = {"away": "away", "countdown": "away", "night": "night", "home": "home"}
+
+
+def _warn_words(hazard: Any, modes: Mapping[str, str]) -> dict[str, dict]:
+    """mode -> when the voice and the sirens start (s; None: never)."""
+    return {m: {"voice": w.voice.after if w.voice else None, "sirens": w.sirens.after if w.sirens else None}
+            for m, s in modes.items() for w in (hazard.warn(s),)}
+
+
 def _zone(cfg: Any, key: str, states: Mapping[str, Mapping[str, Any]], asked: dict[str, dict[str, str]],
           pings: Mapping[str, dict]) -> dict:
     z = cfg.zones[key]
@@ -137,6 +149,8 @@ def _zone(cfg: Any, key: str, states: Mapping[str, Mapping[str, Any]], asked: di
                       "effects": asked[e]} for e in z.contacts],
         "sensors": [{**(_st(states, s.entity) or {}), "kind": s.kind, "check": s.check, "event_only": s.event_only,
                      "effects": asked[s.entity]} for s in z.sensors],
+        "detectors": [{**(_st(states, d.entity) or {}), "label": d.name, "hazard": cfg.hazards[d.hazard].name,
+                       "warn": _warn_words(cfg.hazards[d.hazard], mode_of)} for d in z.detectors],
         "sirens": sirens,
         "speakers": [{**(_st(states, s.entity) or {}), "volume": s.volume} for s in z.speakers],
     }
@@ -161,7 +175,7 @@ def _issues(cfg: Any, zones: list[dict], house: dict, states: Mapping[str, Mappi
             if loaded and s.get("state") in _BAD and (s.get("since") or 0) <= loaded + BOOT_GRACE}
     expected = {s["entity"] for z in zones for s in z["sensors"] if s["event_only"]}  # declared: unavailable is its off
     zone_of = {x["entity"]: z["key"] for z in zones
-               for x in [*([z["camera"], *z["camera"].values()] if z["camera"] else []), *z["contacts"], *z["sensors"], *z["sirens"], *z["speakers"]]
+               for x in [*([z["camera"], *z["camera"].values()] if z["camera"] else []), *z["contacts"], *z["sensors"], *z["detectors"], *z["sirens"], *z["speakers"]]
                if isinstance(x, dict) and "entity" in x}
     for e in entities(cfg):
         state = (states.get(e) or {}).get("state", "missing")
@@ -190,6 +204,14 @@ def _issues(cfg: Any, zones: list[dict], house: dict, states: Mapping[str, Mappi
         add("warn", "ping_failing")
     for room, why in (runtime.get("frigate") or {}).items():  # camera.frigate set, its Frigate camera not found
         add("warn", f"frigate_{why}", zone=room)
+    used = {d.hazard for d in cfg.detectors().values()}
+    for h in cfg.hazards.values():
+        if h.key in used:
+            for s in HAZARD_SITUATIONS:
+                if not any(s in n.when for n in h.notify):
+                    add("warn", "hazard_untold", label=h.name, situation=s)
+        elif h.key not in BUILTIN_HAZARDS:
+            add("info", "hazard_unused", label=h.name)
     if not cfg.main_doors:
         add("warn", "no_main_door")
     if not any(z["sirens"] for z in zones):
@@ -241,6 +263,8 @@ def setup_view(cfg: Any, states: Mapping[str, Mapping[str, Any]], runtime: Optio
             "test": bool(cfg.whatsapp.test_chat),
             "chats": runtime.get("wa_chats")},  # as WhatsApp named them at the last connection check
         "visitors": {"devices": len(cfg.visitors.devices), "card": cfg.visitors.card},
+        "hazards": [{"key": h.key, "name": h.name, "detectors": sum(d.hazard == h.key for d in cfg.detectors().values()),
+                     "shut_off": [_st(states, x.entity) for x in h.shut_off]} for h in cfg.hazards.values()],
         "vacation": [s.name for s in cfg.vacation.scenarios],
         "language": cfg.language,
     }

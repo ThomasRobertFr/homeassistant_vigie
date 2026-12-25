@@ -9,6 +9,7 @@ Vigie is configured in **Vigie tools › Settings**. The [Quick start](../../../
   - [Camera privacy](#camera-privacy)
 - [Presence sensors](#presence-sensors)
 - [Sirens](#sirens)
+- [Fire and leaks](#fire-and-leaks)
 - [Notifications](#notifications)
 - [Night mode](#night-mode)
 - [Disk use](#disk-use)
@@ -91,6 +92,7 @@ A zone is a place in the house, usually a room. Everything Vigie watches or cont
 | `contacts` | Doors and windows. `name` is said in the messages. `main: true` marks a main door: it starts the countdown; the others ring at once while away |
 | `camera` | Where Vigie looks: [Cameras](#cameras) |
 | `sensors` | What detects someone: [Presence sensors](#presence-sensors) |
+| `detectors` | Smoke, leak… detectors: [Fire and leaks](#fire-and-leaks) |
 | `sirens` | [Sirens](#sirens) |
 | `speakers` | Speakers for the spoken messages, each with its volume |
 | `night` | At night: `full` (sirens and checks, the default), `check` (checks only), `"off"` (someone sleeps here) |
@@ -148,7 +150,7 @@ zones:
         watch_during: [disarmed, night, away, vacation, visit, triggered]   # never private
 ```
 
-- **`watch_during`:** when the camera watches, among `disarmed`, `night`, `away`, `vacation`, `visit` (a visit while armed) and `triggered` (the alarm going off, whatever the mode). Default: `[night, away, vacation, visit, triggered]`, so private while disarmed; in a zone set to `night: off`, without `night`, so private at night too. With `disarmed` in it, the camera is never private. Without `triggered` or `away`, the camera gives an alarm no images, checks or evidence.
+- **`watch_during`:** when the camera watches, among `disarmed`, `night`, `away`, `vacation`, `visit` (a visit while armed) and `triggered` (the alarm going off, whatever the mode; a fire or a leak, whatever the alarm's state). Default: `[night, away, vacation, visit, triggered]`, so private while disarmed; in a zone set to `night: off`, without `night`, so private at night too. With `disarmed` in it, the camera is never private. Without `triggered` or `away`, the camera gives an alarm no images, checks or evidence.
 - **`switch`:** the camera's privacy switch (a Tapo's privacy mode): Vigie closes and opens it. Without one, the camera has no shutter and Vigie keeps it private itself (its state is `switch.vigie_<zone>_privacy`). The camera still films then: clips it uploads on its own (`recordings`) still show on its timeline.
 - **`auto`** (default true): Vigie makes the camera private or not after `watch_during`. `false`: never on its own; the panel's button, its switch or your automations do it. A camera left private that way stays dark during an alarm.
 - **`preset_select`, `private_preset`, `normal_preset`:** a camera that can turn goes to `private_preset` before going private (none: it doesn't move), and back to `normal_preset` (`Normal`) when it starts watching.
@@ -193,6 +195,77 @@ A zone's `sirens` can be:
 - **`siren.*` entities** (the simplest): any Home Assistant siren. Their tone, volume and duration are in `sounds.alarm.siren`.
 - **Zigbee2MQTT sirens** exposed as separate entities: the NEO NAS-AB02B2 is found from `switch.<id>_alarm`. For another model, name its entities: `{entity: switch.…, duration: number.…, melody: select.…, volume: select.…}`.
 - **A speaker playing an alarm sound** (`media_player.*`), with the sound files that ship with Vigie. Useful for a camera with a speaker, whose own siren often can't be held on.
+
+## Fire and leaks
+
+Put each detector in its zone (the zone needs no camera) and say which hazard it is:
+
+```yaml
+zones:
+  kitchen:
+    detectors:
+      - {entity: binary_sensor.kitchen_smoke, hazard: fire}                     # name: the zone's, when left out
+      - {entity: binary_sensor.kitchen_leak, hazard: leak, name: Under the sink}
+```
+
+That is enough: `fire` and `leak` are built in. These are their defaults, to change in `hazards`:
+
+```yaml
+hazards:
+  fire:
+    warn_default:
+      voice: {after: 0, duration: 1800, every: 45}
+      sirens: {after: 0, duration: 1800}
+    notify: [{to: [phones], level: alarm}]
+    record_for: 1800
+  leak:
+    warn_default:
+      voice: {after: 60, duration: 1800, every: 45}
+      sirens: {after: 600, duration: 600}
+    notify: [{to: [phones], level: important}]
+    record_for: 1800
+```
+
+- **`warn_default`** says what sounds, in seconds: `after` the detection, for a `duration` from its own start. `every` is the time from one message to the next (at least 15; 0: said once). A step left out never comes.
+- **`warn_home`, `warn_night`, `warn_away`** replace `warn_default` in their situation. **Each starts from nothing:** only the steps written in it happen. So `warn_away: {}` means notifications only.
+
+  ```yaml
+  hazards:
+    leak:
+      warn_night:
+        voice: {after: 120}      # no sirens at night
+      warn_away: {}              # nobody home: notifications only
+  ```
+- **`notify`** is a list; writing it replaces the default one, so keep `phones` in it. In each entry:
+  - `to`: `phones` (`notify.targets`), `groups` (`whatsapp.alert_chats`), a `notify.*` or `script.*` action, a WhatsApp chat id. A chat named only here can't command Vigie.
+  - `when`: among `home`, `night`, `away`. Left out: all.
+  - `after`: seconds, unless someone has seen it by then. Left out: at once for phones, `whatsapp.start_after` for chats.
+  - `level`: the phones' [level](#notifications).
+
+  ```yaml
+      notify:
+        - {to: [phones]}
+        - {to: [groups], when: [away], after: 300}
+  ```
+- **`shut_off`** lists what Vigie shuts off at the detection, in every situation: a `switch`, a `valve`, a `fan`… It asks again every `retry_every` (15 s) until the entity is in the state wanted, at most `tries` (5) times, then sends an alarm notification. `to` is `closed` for a valve and `off` for the others when left out. Vigie never opens it again.
+
+  ```yaml
+      shut_off:
+        - {entity: switch.water_main}
+        - {entity: valve.garden, tries: 10}
+  ```
+- **A hazard of your own** (a gas detector, a freezer, leaks that can wait) has any other key, a `name` and a `warn_default`. Its other keys default to the leak's.
+
+  ```yaml
+  hazards:
+    small_leak:
+      name: Small leak
+      warn_default: {voice: {after: 300}}
+      warn_night: {}
+  ```
+- **The words** are the messages `fire`, `leak` and `hazard` (your own ones), with their speakers and volume: [Spoken messages](#spoken-messages). By default every zone's speakers say them.
+
+What follows from a detection, step by step: [How it works](how-it-works.md#fire-and-leaks).
 
 ## Notifications
 
@@ -286,11 +359,14 @@ notifications:
 | `visit_over` | A visit ends while the alarm is on. | the entry zone | – | on |
 | `person_seen` | The alarm going off while away: someone seen in a zone for the first time (instead of the next intrusion message). | every zone's speakers | `{zone}` | on |
 | `tamper` | The alarm going off: a watched camera or siren goes offline. | every zone's speakers, the night zone at night | `{name}` | on |
+| `fire` | A detector of the fire hazard goes off: said again and again (hazards.fire.warn_….voice). | every zone's speakers | `{label}` | on |
+| `leak` | A detector of the leak hazard goes off (hazards.leak.warn_….voice). | every zone's speakers | `{label}` | on |
+| `hazard` | A detector of a hazard of your own goes off. | every zone's speakers | `{hazard}`, `{label}` | on |
 | `test` | The Tests tab's test message. | the speaker picked | – | on |
 
 ### Notifications
 
-The level shown is the one Vigie gives. Four kinds vary, their highest is shown: `summary` (`alarm` from a 40 % likelihood, else `important`), `person_detected` (`info` from a sensor with `check: record`), `disarmed` (`important` after a countdown or an alarm, else `info`) and `whatsapp_visit` (`important` when the end is postponed, else `info`).
+The level shown is the one Vigie gives. Six kinds vary, their highest is shown: `hazard` and `hazard_unseen` (set, with who gets them, in [`hazards`](#fire-and-leaks) only), `summary` (`alarm` from a 40 % likelihood, else `important`), `person_detected` (`info` from a sensor with `check: record`), `disarmed` (`important` after a countdown or an alarm, else `info`) and `whatsapp_visit` (`important` when the end is postponed, else `info`).
 
 | Kind | When | Level | Placeholders | Default |
 |---|---|---|---|---|
@@ -335,6 +411,11 @@ The level shown is the one Vigie gives. Four kinds vary, their highest is shown:
 | `garden` | Someone in the garden while armed: the first level. | important | `{what}` | on |
 | `garden_still` | Still someone in the garden: the outdoor siren. | important | `{minutes}` | on |
 | `garden_clear` | Nobody left in the garden: the watch is over. | info | – | on |
+| `hazard` | A smoke, leak… detector goes off. Who gets it and its level: hazards.<key>.notify. | alarm | `{hazard}`, `{label}` | on |
+| `hazard_unseen` | The voice and the sirens of a hazard ended and nobody has seen it. To the same phones. | alarm | `{hazard}`, `{label}` | on |
+| `hazard_over` | A hazard's recording ended, with its Drive link. | info | `{hazard}`, `{label}`, `{folder}` | on |
+| `shut_off_failed` | What a hazard shuts off (hazards.<key>.shut_off) didn't answer. | alarm | `{hazard}`, `{name}` | on |
+| `detector_lost` | A smoke, leak… detector is unavailable for a while, in any alarm state. | important | `{labels}` | on |
 | `drive_failed` | Drive is out of reach, or refuses pictures. | important | `{error}` | on |
 | `drive_back` | Drive answers again: what an outage held back is sent. | info | `{files}` | on |
 | `whatsapp_down` | Vigie's WhatsApp is down. | important | `{text}` | on |
@@ -391,6 +472,7 @@ Each one has its help and default in the editor. Unknown keys are refused, and s
 | `entry` | The entry zone: its speakers say the countdown's messages, its sirens chime | |
 | `sounds` | How each kind of siren sounds for the alarm, and the entry chime | [Sirens](#sirens) |
 | `triggered` | The alarm going off: how long the sirens last after the last sign, the voice message's rhythm | [The alarm going off](how-it-works.md#the-alarm-going-off) |
+| `hazards` | Smoke, leaks and dangers of your own: how people are warned, who is told, what is shut off | [Fire and leaks](#fire-and-leaks) |
 | `blinds` | A cover closed when the alarm goes off | |
 | `arming` | `residents`: arms when the last one leaves, disarms when one comes back | [Arming](how-it-works.md#arming-and-disarming) |
 | `visitors` | Visitors' devices, how long a visit lasts, the visitor card | [Visits](modes.md#visits) |

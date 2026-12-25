@@ -1,13 +1,14 @@
 """Vigie's public events: what users' automations react to (docs/automations.md). Pure.
 
 One HA bus event, `vigie_alarm_event`, and the `event.vigie` entity carry the same payload: `type`, the type's own
-fields, then the context (`event_context`), the situation the event happened in. Three sources:
+fields, then the context (`event_context`), the situation the event happened in. Four sources:
 
 - the engine's decisions: `Engine.events`, appended next to the notification they come with and drained by the
   HA layer after it ran the commands (so an event is never muted, silenced or held back by a rehearsal): the
   alarm's states, the house left empty, an alarm resumed, the zone sensors' detections and their checks, the
   camera check rounds, the signs, tampering, a vision model down;
 - state edges seen by the HA layer after each change (`state_events`): lockdown, the sirens, the garden watch;
+- the hazards' (core/hazards.py: fire, leaks), beside the alarm's: detected, seen, shut off, over;
 - the HA layer's own facts: summaries, visits, rehearsals, refused codes.
 
 The types and their fields are an API: add, never rename.
@@ -30,6 +31,7 @@ EVENT_TYPES = (
     "detection", "check_result", "person_confirmed", "llm_unavailable", "round_person", "round_changes", "summary",
     "sign", "sirens", "garden_level", "tamper",
     "visit_started", "visit_ended", "rehearsal", "code_refused",
+    "hazard", "hazard_seen", "hazard_shut_off", "hazard_over",
 )
 
 # `detection`'s `then`: what Vigie does with a zone sensor's detection (the PersonCheck mode it starts).

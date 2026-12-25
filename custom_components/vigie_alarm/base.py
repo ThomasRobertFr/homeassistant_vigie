@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from .core.cam_ping import PingWatch
     from .core.clients import ApiError, Drive, VisionClient
     from .core.frigate import FrigateRef
+    from .core.hazards import Hazards
     from .core.whatsapp import Waha
     from .sirens import Sirens
 
@@ -52,7 +53,9 @@ class VigieBase:
     live: LiveHub
     area_events: dict[str, deque]
     _capture: Optional[dict]
-    _capture_pending: Optional[tuple]
+    _capture_pending: dict[str, tuple]
+    hazards: Hazards
+    _hazard_opened: set[str]
     _capture_wait: bool
     capture_index: CaptureIndex
     _purging: bool
@@ -197,7 +200,7 @@ class VigieBase:
             ...
 
         async def _notify(self, title: str, message: str, data: Optional[dict]=None, kind: str="",
-                          fields: Optional[dict]=None) -> None:
+                          fields: Optional[dict]=None, targets: Optional[tuple]=None) -> None:
             ...
 
         def _emit(self, etype: str, data: dict) -> None:
@@ -243,6 +246,34 @@ class VigieBase:
             ...
 
         def incident_capture(self) -> Optional[dict]:
+            ...
+
+        def incident_captures(self) -> list[dict]:
+            ...
+
+        async def start_capture(self, folder: str, rooms: Optional[list]=None, seconds: Optional[float]=None,
+                                slot: str="incident") -> None:
+            ...
+
+        async def stop_capture(self, slot: str="incident") -> None:
+            ...
+
+        async def upload_recent(self, folder: str, seconds: int) -> None:
+            ...
+
+        def hazard_seen(self, by: str="") -> None:
+            ...
+
+        def hazard_keeps_open(self, close: list[str]) -> list[str]:
+            ...
+
+        def _privacy_now(self, c: Any) -> Optional[bool]:
+            ...
+
+        def _request_privacy(self, cams: list, on: bool, why: str) -> None:
+            ...
+
+        async def _wa_send(self, chat: str, text: str, images: tuple=()) -> bool:
             ...
 
         def capture_paths(self, since: float, until: float, rooms: Any=None) -> list[tuple[float, str, str, bool]]:
