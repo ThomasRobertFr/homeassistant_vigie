@@ -152,6 +152,7 @@ Nothing to change in your settings. What behaves differently:
 - **`vigie_alarm.trigger` is new:** it sets off a real alarm in any state, disarmed included, for a panic button ([how it works](how-it-works.md#set-off-by-an-automation)). An alarm set off while disarmed ends with the event `alarm_over`, back to disarmed, without a `disarmed` event, and its `arm_mode` is null.
 - **Fire and leaks are new:** give a zone `detectors` and Vigie warns in every alarm state ([Fire and leaks](configuration.md#fire-and-leaks)). Without one, nothing changes. A camera with `triggered` in its `watch_during` (the default) then leaves privacy for the recording, even while you're home. An automation that sent a smoke or leak detector to `vigie_alarm.trigger` can go.
 - **`hide_empty` is new on a zone:** its card leaves the panel while it has nothing to show.
+- **What doesn't answer is no longer shown as fine.** The row and sensors cards name the contacts that are unavailable, and Monitoring lists them, with the sirens and cameras, armed or not.
 
 ## How long old forms are accepted
 

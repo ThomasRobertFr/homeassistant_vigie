@@ -116,6 +116,22 @@ def test_what_2_2_0_brought_is_accepted_as_it_is():
     assert not cfg.notifying("drive_back") and cfg.notifying("drive_failed")
 
 
+def test_what_2_3_0_brought_is_accepted_as_it_is():
+    doc, warnings, cfg = release("2.3.0")
+    assert warnings == [] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
+    cam, leak, gas = cfg.cameras["living_room"], cfg.hazards["leak"], cfg.hazards["gas"]
+    assert cfg.alarm.exit["armed_home"] == 15 and (cam.fallback, cam.frozen) == ("camera.living_room_own", True)
+    assert cfg.message("home_door", label="Window") == "Window open." and cfg.hazard_text(leak, "Boiler") == "Water, Boiler."
+    assert not cfg.notifying("camera_blind") and not cfg.notifying("detector_lost") and cfg.notifying("frigate_down")
+    assert cfg.zones["cellar"].hide_empty and {d.hazard: d.name for d in cfg.detectors().values()} == {"leak": "Boiler", "gas": "Cellar"}
+    night = leak.warn("night")
+    assert (night.voice.after, night.voice.duration, night.voice.every, night.sirens) == (120, 600, 60, None)
+    assert leak.warn("away").voice is None and leak.warn("home").sirens.after == 600 and gas.warn("home").sirens.duration == 60
+    assert [(n.to, n.when, n.after, n.level) for n in leak.notify] == [(("phones",), ("home", "night"), 5, "alarm"), (("notify.neighbour",), ("away",), None, None)]
+    [shut] = leak.shut_off
+    assert (shut.entity, shut.to, shut.tries, shut.retry_every, leak.record_for) == ("valve.mains", "closed", 3, 20, 900)
+
+
 # --------------------------------------------------------------------------- checks stricter than 2.0.0's
 
 SIREN_2 = lambda r: r["zones"].update({"hall": {"sirens": ["siren.a", "siren.b"]}, "hall_2": {"sirens": ["siren.c"]}})  # noqa: E731

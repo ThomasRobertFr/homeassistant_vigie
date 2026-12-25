@@ -1,0 +1,24 @@
+# The settings 2.3.0 brought, each with a value of its own.
+alarm: {codes: [{name: Me, code: !secret alarm_code}], exit: {home: 15}}
+language: en
+notify: {targets: [notify.mobile_app_phone]}
+tts: {entity: tts.test}
+entry: {zone: living_room}
+messages: {home_door: "{label} open.", leak: "Water, {label}."}
+notifications: {camera_blind: {enabled: false}, frigate_down: {title: "Frigate"}, detector_lost: {enabled: false}}
+zones:
+  living_room:
+    contacts: [{entity: binary_sensor.front_door, name: Front door, main: true}]
+    speakers: [{entity: media_player.living_room, volume: 0.5}]
+    camera: {image: camera.living_room, fallback: camera.living_room_own, frozen: true}
+  cellar:
+    hide_empty: true
+    detectors: [{entity: binary_sensor.cellar_leak, hazard: leak, name: Boiler}, {entity: binary_sensor.cellar_gas, hazard: gas}]
+hazards:
+  leak:
+    warn_night: {voice: {after: 120, duration: 600, every: 60}}
+    warn_away: {}
+    notify: [{to: [phones], when: [home, night], after: 5, level: alarm}, {to: [notify.neighbour], when: [away]}]
+    shut_off: [{entity: valve.mains, tries: 3, retry_every: 20}]
+    record_for: 900
+  gas: {name: Gas, warn_default: {sirens: {after: 1, duration: 60}}}
