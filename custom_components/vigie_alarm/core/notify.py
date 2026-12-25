@@ -62,15 +62,15 @@ def armed_quiet(t: Callable[..., str], sounds_on: bool, silent: bool, visit: boo
 
 
 def incident_over(t: Callable[..., str], ended: dict, zone_names: dict, summary: Optional[dict], label: str,
-                  folder_url: str) -> Notify:
-    """The trigger time is over, back to armed (notifications.incident_over): how long, the zones someone was seen
+                  folder_url: str, disarmed: bool = False) -> Notify:
+    """The trigger time is over, back to armed, or to `disarmed` (it went off while disarmed) (notifications.incident_over): how long, the zones someone was seen
     in, the last summary's likelihood (`label`: its words), the Drive folder (`folder_url`, "" none)."""
     zones = ", ".join(zone_names.get(z, z) for z in ended.get("zones") or ())
     minutes = int(ended.get("minutes") or 0)
     likelihood = (summary or {}).get("likelihood")
     title = t("engine.over_title", label=label) if label else t("engine.over_title_plain")
-    body = (t("engine.over_body", minutes=minutes, zones=zones) if zones
-            else t("engine.over_body_nobody", minutes=minutes)) + (t("engine.over_link") if folder_url else "")
+    key = "engine.over_body_home" if disarmed else "engine.over_body"
+    body = (t(key, minutes=minutes, zones=zones) if zones else t(f"{key}_nobody", minutes=minutes)) + (t("engine.over_link") if folder_url else "")
     data: dict[str, Any] = {"tag": "vigie_incident_over", "level": "important", "url": folder_url or "/vigie_alarm"}
     return Notify(title, body, data, "incident_over",
                   {"minutes": minutes, "zones": zones, "label": label, "likelihood": likelihood if likelihood is not None else 0.0,

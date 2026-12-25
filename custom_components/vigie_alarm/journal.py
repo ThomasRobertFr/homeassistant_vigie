@@ -291,9 +291,10 @@ class JournalMixin(VigieBase):
         now = time.time()
         if visitor and self.drill is not None:  # a visit to the rehearsal's alarm would leave the house armed after both
             self._drill_abort(f"visit requested{f' ({source})' if source else ''}")
-        if visitor and not self.quiet.visit and not visit_can_start(self.engine.state):
-            await self._log(f"🤫 visit refused{f' ({source})' if source else ''}: the alarm is "
-                            f"{self.engine.state or 'unknown'}, there is nothing to keep quiet", detail=False)
+        if visitor and not self.quiet.visit and not visit_can_start(self.engine.state, self.engine.home_alarm):
+            why = ("the alarm was set off with people home, only a resident stops it" if self.engine.home_alarm
+                   else f"the alarm is {self.engine.state or 'unknown'}, there is nothing to keep quiet")
+            await self._log(f"🤫 visit refused{f' ({source})' if source else ''}: {why}", detail=False)
             return False
         asked = ceiling = None
         if visitor:

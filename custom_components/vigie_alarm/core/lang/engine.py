@@ -131,6 +131,8 @@ FR: dict[str, str] = {
     "engine.over_title_plain": "✅ Alarme terminée",
     "engine.over_body": "Retour en alarme armée après {minutes} min. Personne vue : {zones}.",
     "engine.over_body_nobody": "Retour en alarme armée après {minutes} min. Personne vue par les caméras : aucune.",
+    "engine.over_body_home": "L'alarme a sonné {minutes} min. La maison est désarmée. Personne vue : {zones}.",
+    "engine.over_body_home_nobody": "L'alarme a sonné {minutes} min. La maison est désarmée. Personne vue par les caméras : aucune.",
     "engine.over_link": " Images sur Drive.",
     # sirens stopped (no more sign)
     "engine.sirens_stopped_title": "🔕 Alarme : sirènes arrêtées",
@@ -294,6 +296,8 @@ EN: dict[str, str] = {
     "engine.over_title_plain": "✅ Alarm over",
     "engine.over_body": "Back to armed after {minutes} min. Person seen: {zones}.",
     "engine.over_body_nobody": "Back to armed after {minutes} min. Person seen by the cameras: none.",
+    "engine.over_body_home": "The alarm went off for {minutes} min. The house is disarmed. Person seen: {zones}.",
+    "engine.over_body_home_nobody": "The alarm went off for {minutes} min. The house is disarmed. Person seen by the cameras: none.",
     "engine.over_link": " Pictures on Drive.",
     "engine.sirens_stopped_title": "🔕 Alarm: sirens stopped",
     "engine.sirens_stopped_body": "No sign of anyone for {minutes} min. Checks, pictures and messages go on.",

@@ -27,7 +27,9 @@ const SESSION_MODES = {
   arming: "Arming",
 };
 // A session's name: its mode, "Visit (Away)" for a visit's own session; its icon likewise
-const sessionName = (s) => SESSION_MODES[s?.mode] || "Armed";
+// (no mode: the alarm set off while disarmed, vigie_alarm.trigger)
+const sessionName = (s) => SESSION_MODES[s?.mode] || (s?.triggered ? "Disarmed" : "Armed");
+const incidentName = (e) => (e.home_alarm ? "Manual" : e.incident_night ? (e.arm_mode === "armed_home" ? "Home" : "Night") : "Away");
 const sessionIcon = (s) => modeIcon(s?.mode);
 const camRank = (r) => { const zs = S && S.zone_info || [], i = zs.findIndex((z) => z.key === r); return i < 0 ? zs.length : i; };
 const roomName = (r) => { const z = zoneInfo(r); return z ? z.name : r; };
@@ -47,8 +49,6 @@ function armedMode() {
   if (st === "armed_home") return "home";
   return null;
 }
-// An incident's mode, in a word (e: S.engine).
-const incidentMode = (e) => e.arm_mode === "armed_home" ? "home" : e.incident_night ? "night" : "away";
 function incidentState() {
   // "pending" (countdown) / "triggered" (alarm going off): Vigie still watches (engine.person_detected,
   // check rounds, sign), the alarm has nothing new to trigger.

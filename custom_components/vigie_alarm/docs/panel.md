@@ -325,6 +325,7 @@ Entity ids are the same in every language. What automations can use, and Vigie's
 | `vigie_alarm.drill` | Starts (`minutes`, `cheap`) or stops the [rehearsal](modes.md#rehearsal) |
 | `vigie_alarm.visit` | Starts (`action: start`, optional `minutes`) or ends (`action: end`, through the exit delay unless `exit_delay: false`) a [visit](modes.md#visits), named `source` in the journal and the notifications. For an automation: a wall button, say |
 | `vigie_alarm.silent` | The [silent alarm](modes.md#silent-alarm) on (`action: on`, optional `minutes`) or off, named `source`. Never ends or replaces a visit |
+| `vigie_alarm.trigger` | Sets off a **real alarm**, in any state, disarmed included, for a `reason` shown in the notification, the journal and the alert groups' message ([what it does](how-it-works.md#set-off-by-an-automation)). Ends a visit first |
 | `vigie_alarm.privacy` | Camera privacy on or off by hand, until the situation next changes (`on`; `rooms`, `all`, or neither: every camera Vigie drives) |
 | `vigie_alarm.mark_closed` | Sets back to closed a contact whose "closed" message was lost (its next real opening still counts) |
 | `vigie_alarm.capture_test` | Sends some cameras' capture to Drive for `seconds`, as during an incident; `backfill` minutes adds the archives |

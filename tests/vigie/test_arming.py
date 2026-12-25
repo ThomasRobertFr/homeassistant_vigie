@@ -424,7 +424,7 @@ def test_restore_from_the_store(clk, state, left, open_sensors):
              "leave_at": None}
     out = e.restore_alarm(saved)
     assert not any(isinstance(c, E.AlarmChanged) for c in out)
-    assert e.alarm_state() == saved
+    assert e.alarm_state() == {**saved, "home_alarm": False}  # a key 2.2.0 didn't write: absent, no home alarm
     assert e.alarm_attributes() == {
         "arm_mode": E.ARMED_AWAY, "delay": left, "expires_at": saved["deadline"], "open_sensors": open_sensors or None,
         "bypassed_sensors": saved["bypassed"] or None, "changed_by": "Alice",

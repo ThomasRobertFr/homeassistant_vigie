@@ -320,7 +320,7 @@ The level shown is the one Vigie gives. Four kinds vary, their highest is shown:
 | `summary` | The incident summary, with its likelihood. | alarm | `{label}`, `{likelihood}`, `{text}` | on |
 | `sirens_stopped` | The sirens stop: no sign of anyone for a while. | info | `{minutes}` | on |
 | `sirens_restarted` | A sign turns the sirens back on. | alarm | `{what}` | on |
-| `incident_over` | The trigger time is over: back to armed, with what was seen and the Drive link. | important | `{minutes}`, `{zones}`, `{label}`, `{likelihood}`, `{folder}` | on |
+| `incident_over` | The trigger time is over: back to armed (or disarmed, as before the alarm), with what was seen and the Drive link. | important | `{minutes}`, `{zones}`, `{label}`, `{likelihood}`, `{folder}` | on |
 | `armed` | Armed: the mode, and what was bypassed. | low | `{mode}`, `{labels}` | off |
 | `bypassed` | Armed with contacts open: ignored until disarmed. | important | `{labels}` | on |
 | `leaving` | The countdown's I'm leaving button: armed away. | info | `{seconds}` | on |

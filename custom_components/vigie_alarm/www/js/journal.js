@@ -65,7 +65,7 @@ function alarmMilestoneText(ev) {
   if (m === "resumed") return `${ic("restart")} Resumed on startup (${esc(ev.state)}${ev.mode ? ` · ${esc(SESSION_MODES[ev.mode] || ev.mode)}` : ""})`;
   if (m === "pending") return `${ic("timer-sand")} <b>Countdown started</b>${ev.delay ? ` (${Math.round(ev.delay)} s)` : ""}${ev.sensors?.length ? `: ${esc(ev.sensors.join(", "))}` : ""}`;
   if (m === "triggered") return `${ic("alarm-light")} <b style="color:var(--bad)">Alarm triggered</b>${ev.reason ? `: ${esc(ev.reason)}` : ""}`;
-  if (m === "disarmed") return `${ic("lock-open-variant")} ${ev.end_reason === "cancelled" ? "Arming cancelled (disarmed)" : "Disarmed"}${ev.by ? ` · by ${esc(ev.by)}` : ""}`;
+  if (m === "disarmed") return `${ic("lock-open-variant")} ${ev.end_reason === "cancelled" ? "Arming cancelled (disarmed)" : ev.end_reason === "over" ? "Alarm over, back to disarmed" : "Disarmed"}${ev.by ? ` · by ${esc(ev.by)}` : ""}`;
   if (m === "closed_on_startup") return `${ic("lock-open-variant")} Session closed on startup (alarm already disarmed)`;
   return `${ic("shield-check-outline")} ${esc(m || ev.state || "alarm")}`;
 }

@@ -148,7 +148,8 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
                placeholders=("label", "likelihood", "text")),
     NotifyKind("sirens_stopped", "The sirens stop: no sign of anyone for a while.", placeholders=("minutes",)),
     NotifyKind("sirens_restarted", "A sign turns the sirens back on.", "alarm", placeholders=("what",)),
-    NotifyKind("incident_over", "The trigger time is over: back to armed, with what was seen and the Drive link.",
+    NotifyKind("incident_over", "The trigger time is over: back to armed (or disarmed, as before the alarm), with what was "
+               "seen and the Drive link.",
                "important", placeholders=("minutes", "zones", "label", "likelihood", "folder")),
     # arming and disarming
     NotifyKind("armed", "Armed: the mode, and what was bypassed.", "low", enabled=False,

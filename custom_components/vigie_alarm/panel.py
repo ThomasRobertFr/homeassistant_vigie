@@ -432,7 +432,7 @@ async def ws_set_quiet(hass: HomeAssistant, connection, msg: dict[str, Any]) -> 
     on = msg["mode"] != QUIET_OFF
     until = time.time() + msg["minutes"] * 60 if on and msg.get("minutes") else None
     if not await vigie.set_quiet(msg["mode"], until=until, source=vigie.cfg.t("journal.source_panel")):
-        connection.send_error(msg["id"], "not_armed", "The alarm is disarmed: no visit needed")
+        connection.send_error(msg["id"], "not_armed", "The alarm is disarmed, or was set off with people home: no visit")
         return
     connection.send_result(msg["id"], _settings_result(vigie))
 

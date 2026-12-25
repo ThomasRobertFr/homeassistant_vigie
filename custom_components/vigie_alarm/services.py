@@ -93,6 +93,10 @@ async def async_register_services(hass: HomeAssistant, vigie: Vigie) -> None:
         elif vigie.quiet.mode == QUIET_SILENT:
             await vigie.set_quiet(QUIET_OFF, source=src)
 
+    async def trigger(d: dict) -> None:
+        # a real alarm from an automation (a panic button, a smoke detector), whatever the alarm's state
+        await vigie.alarm_request("trigger", by=d["reason"], reason=d["reason"], anytime=True)
+
     table: list[tuple[str, VolSchemaType, Callable[[dict], Any]]] = [
         (SERVICE_TEST_SOUNDS, vol.Schema({vol.Optional("targets", default=list): vol.All(
             cv.ensure_list, [vol.In(opts["test_sounds"]["targets"])])}),
@@ -139,6 +143,8 @@ async def async_register_services(hass: HomeAssistant, vigie: Vigie) -> None:
                                vol.Optional("minutes"): vol.All(vol.Coerce(int), vol.Range(1, 24 * 60)),
                                vol.Optional("source"): vol.All(cv.string, vol.Length(max=60))}),
          silent),
+        ("trigger", vol.Schema({vol.Required("reason"): vol.All(cv.string, vol.Strip, vol.Length(min=1, max=120))}),
+         trigger),
         ("delete_session", vol.Schema({vol.Required("session_id"): cv.string, vol.Optional("pictures", default=False): bool}),
          lambda d: vigie.delete_session(d["session_id"], d["pictures"])),
         ("summary_test", none, lambda d: vigie.summarize(f"test_{_stamp()}", test=True)),

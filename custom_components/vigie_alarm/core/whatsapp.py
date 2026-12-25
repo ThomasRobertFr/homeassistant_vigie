@@ -231,9 +231,13 @@ def parse_webhook(data: Any, session: str) -> Optional[Incoming]:
 
 # --------------------------------------------------------------------------- what the alert groups get
 
-def group_start_text(cfg: Config) -> str:
+def group_start_text(cfg: Config, home_alarm: bool = False, reason: str = "") -> str:
+    """`home_alarm`: set off by vigie_alarm.trigger with people home (Engine.home_alarm), for `reason`."""
     every = cfg.summary.every // 60 if cfg.summary.every and cfg.llm else 0
     kw = {"home": home_name(cfg), "seconds": cfg.whatsapp.start_after}
+    if home_alarm:
+        key = "whatsapp.group_home_summaries" if every else "whatsapp.group_home"
+        return cfg.t(key, reason=reason, **({"every": every} if every else {}), **kw)
     return cfg.t("whatsapp.group_start_summaries", every=every, **kw) if every else cfg.t("whatsapp.group_start", **kw)
 
 
@@ -305,11 +309,15 @@ def replay_session(session: dict, cfg: Config) -> tuple[list[ReplayPost], str]:
     """What the alert groups would have got from an arm session (the sounds on, silent alarm off):
     (posts, why there are none)."""
     events = [e for e in (session.get("events") or []) if isinstance(e, dict)]
-    trig = next((e for e in events if e.get("kind") == "alarm" and e.get("milestone") == "triggered"), None)
+    trigs = [e for e in events if e.get("kind") == "alarm" and e.get("milestone") == "triggered"]
+    trig = next(iter(trigs), None)
+    if trig is not None and (trig.get("mode") or session.get("mode")) not in AWAY_MODES:
+        trig = next((e for e in trigs if e.get("home")), trig)  # at night, only vigie_alarm.trigger tells them
     if trig is None:
         return [], "the alarm never went off in this session"
     mode = trig.get("mode") or session.get("mode")
-    if mode not in AWAY_MODES:
+    home = bool(trig.get("home"))
+    if mode not in AWAY_MODES and not home:
         return [], f"{mode}: the alert groups are only told while away or on vacation"
     wa, t0 = cfg.whatsapp, float(trig["t"])
     start = t0 + wa.start_after
@@ -319,7 +327,7 @@ def replay_session(session: dict, cfg: Config) -> tuple[list[ReplayPost], str]:
     if end is not None and t_end is not None and t_end < start:
         return [], (f"{end['milestone']} {t_end - t0:.0f} s after the alarm went off: the alert groups would have "
                     "heard nothing")
-    posts = [ReplayPost(start, group_start_text(cfg))]
+    posts = [ReplayPost(start, group_start_text(cfg, home, str(trig.get("reason") or "")))]
     summaries = [e for e in events if e.get("kind") == "summary" and t0 <= float(e.get("t") or 0)
                  and (t_end is None or float(e["t"]) <= t_end)]
     before = [e for e in summaries if float(e["t"]) <= start]
@@ -328,7 +336,7 @@ def replay_session(session: dict, cfg: Config) -> tuple[list[ReplayPost], str]:
                                 summary_text(float(e.get("likelihood") or 0), str(e.get("text") or ""), cfg.language),
                                 summary_tiles(str(e.get("image") or ""), list(e.get("pictures") or []),
                                               wa.summary_collages)))
-    if end is not None and end.get("milestone") == "disarmed":
+    if end is not None and end.get("milestone") == "disarmed" and end.get("end_reason") != "over":
         posts.append(ReplayPost(t_end or start, disarmed_text(cfg, str(end.get("by") or ""))))
     return posts, ""
 

@@ -238,7 +238,7 @@ def build_report(*, folder: str, t0: float, session: Optional[dict], events: lis
     n_detail = sum(1 for ev in events if ev.get("kind") == "action" and ev.get("detail"))
     if session is not None:
         end = session.get("ended")
-        mode = str(session.get("mode") or "armed").replace("armed_", "").replace("_", " ")
+        mode = str(session.get("mode") or ("disarmed" if session.get("triggered") else "armed")).replace("armed_", "").replace("_", " ")
         what = (f'Arm session "{_e(mode)}" · {_e(_day(session.get("started", t0)))} {_hm(session.get("started", t0), False)}'
                 f' → {_hm(end, False) if end else "still armed"}')
     else:

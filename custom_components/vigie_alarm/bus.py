@@ -37,11 +37,12 @@ class EventsMixin(VigieBase):
                              visit_source=self.quiet.source, silent=self.quiet.mode == QUIET_SILENT,
                              sounds_on=self.sounds_on, rehearsal=self.drill is not None,
                              session_id=last.get("id") if last is not None and recent else None,
-                             incident=e.incident or e.capture)
+                             incident=e.incident or e.capture, home_alarm=e.home_alarm)
 
     @property
     def lockdown(self) -> bool:
-        return is_lockdown(self.engine.state, self.engine.arm_mode, self.quiet.mode == QUIET_SILENT)
+        return is_lockdown(self.engine.state, self.engine.arm_mode, self.quiet.mode == QUIET_SILENT,
+                           self.engine.home_alarm)
 
     def _send_event(self, payload: dict) -> None:
         self.hass.bus.async_fire(EVENT_PUBLIC, payload)

@@ -9,7 +9,7 @@ Vigie is a complete alarm panel (`alarm_control_panel.vigie`): it does not sit o
 | Modes: away, home / night, vacation | `armed_away`, `armed_home` (home and awake), `armed_night` (someone is asleep), `armed_vacation`. There is no custom mode, and no list of sensors per mode: every contact counts in each. |
 | Exit time per mode | `alarm.exit: {away, home, night, vacation}` (seconds; defaults 90 / 0 / 0 / 90) |
 | Entry time | `alarm.entry` (default 120 s). Only a door with `main: true` gets the countdown when away; any other contact triggers at once. At night every contact gets the countdown. |
-| Trigger time, then back to armed | `alarm.trigger_time` (default 1800 s); Vigie always returns to the armed mode |
+| Trigger time, then back to armed | `alarm.trigger_time` (default 1800 s); Vigie returns to the armed mode, or to disarmed when [an automation set the alarm off](how-it-works.md#set-off-by-an-automation) while disarmed |
 | Sensors | Every contact of every zone is an alarm sensor in every mode. A zone's presence sensors (`sensors:`) count only away and on vacation, according to their `check:` |
 | Sensor groups, "use exit delay", "allow open" | No equivalent. A contact still open when the exit delay ends is bypassed (you are notified); if it opens again later it is a sensor again |
 | Users and their codes | `alarm.codes: [{name, code}]`, codes in `secrets.yaml` (4 to 8 digits). Alarmo stores its codes hashed: type them again |

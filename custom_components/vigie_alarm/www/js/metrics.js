@@ -23,7 +23,7 @@ function renderMetrics(e, a) {
         + `full alarm after ${engSpan(G.alarm_after)}, ends after ${engSpan(G.end_after)} with nobody seen`)));
   }
   rows.push(engineRow("alarm-light", "Alarm", e.incident
-    ? `${incidentMode(e)} incident since ${ago(a.since)} · sirens ${e.sirens_on ? "on" : "stopped"}`
+    ? `${incidentName(e).toLowerCase()} incident since ${ago(a.since)} · sirens ${e.sirens_on ? "on" : "stopped"}`
       + (e.sustain_until && e.sustain_until > now ? ` · they stop in ${leftClock(e.sustain_until)} (last human sign ${ago(e.last_sign)})` : "")
       + (e.strong_until && e.strong_until > now ? ` · <span style="color:var(--bad)">tamper</span>` : "")
     : engIdle("idle", `will show the incident and when the sirens stop · sirens for ${engSpan(C.sustain)} after the last human sign, `

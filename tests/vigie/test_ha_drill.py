@@ -355,3 +355,84 @@ async def test_something_real_as_the_rehearsal_starts(hass, house, what, on):
         await v.alarm_request("trigger", reason="test")
         await hass.async_block_till_done()
         assert v.engine.incident.startswith("incident_") and ("switch.turn_on", SIREN) in _devices(calls)
+
+
+# ---- vigie_alarm.trigger: a real alarm, from any state (the engine's part: test_trigger_service.py)
+
+async def _trigger(hass, reason="Panic button"):
+    await hass.services.async_call("vigie_alarm", "trigger", {"reason": reason}, blocking=True)
+    await hass.async_block_till_done()
+
+
+async def test_the_trigger_service_while_disarmed(hass, house):
+    v, calls, posts, events = house
+    await _trigger(hass)
+    alarm = hass.states.get(ALARM)
+    assert alarm.state == "triggered" and alarm.attributes["trigger_reason"] == "Panic button"
+    assert alarm.attributes["arm_mode"] is None
+    assert hass.states.get("binary_sensor.vigie_lockdown").state == "off"  # people are home: the buttons work
+    done = _devices(calls)
+    assert ("switch.turn_on", SIREN) in done and not {name for name, *_ in done} & LOUD, done
+    assert hass.states.get(SHUTTER).state == "off" and v.incident_capture() is not None
+    phone = [d for name, _, d in calls if name == "notify.mobile_app_phone"]
+    assert [d["message"] for d in phone if d["data"].get("tag") == "vigie_triggered"] == ["Panic button"]
+    await v.handle(v.engine.timer_fired(T_GROUP_START))
+    await hass.async_block_till_done()
+    assert [c for c, _ in posts] == ["1@g.us"] and "Panic button" in posts[0][1]
+    assert not await v.set_quiet("visit", source="Cleaner")  # a visit doesn't stop it
+    assert v.engine.state == "triggered"
+    await v.handle(v.engine.timer_fired("alarm_trigger_end"))
+    await hass.async_block_till_done()
+    assert hass.states.get(ALARM).state == "disarmed" and v.incident_capture() is None and len(posts) == 1
+    phone = [d for name, _, d in calls if name == "notify.mobile_app_phone"]
+    assert any(d["data"].get("tag") == "vigie_incident_over" for d in phone), phone
+    assert [e["type"] for e in events if e["type"] in ("triggered", "alarm_over", "disarmed")] == ["triggered", "alarm_over"]
+
+
+async def test_the_trigger_service_ends_a_rehearsal_and_is_real(hass, house):
+    v, calls, *_ = house
+    await _drill(hass, v)
+    await _trigger(hass)
+    assert v.drill is None and hass.states.get(ALARM).state == "triggered"
+    assert v.engine.home_alarm and ("switch.turn_on", SIREN) in _devices(calls)
+
+
+async def test_the_trigger_service_needs_a_reason_and_an_admin(hass, house, hass_read_only_user):
+    import probatio as vol
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized
+
+    v, *_ = house
+    with pytest.raises(vol.Invalid):
+        await _trigger(hass, "  ")
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call("vigie_alarm", "trigger", {"reason": "x"}, blocking=True,
+                                       context=Context(user_id=hass_read_only_user.id))
+    assert v.engine.state == "disarmed"
+
+
+async def test_the_trigger_service_during_a_visit(hass, house):
+    """It ends the visit, but the visitor is inside: no blinds, no lights off, the buttons work."""
+    v, calls, *_ = house
+    await v.alarm_request("arm", "armed_away", by="Alice")
+    await v.handle(v.engine.timer_fired(T_EXIT))
+    assert await v.set_quiet("visit", source="Cleaner")
+    await hass.async_block_till_done()
+    calls.clear()
+    await _trigger(hass)
+    assert not v.quiet.visit and hass.states.get(ALARM).state == "triggered" and v.engine.home_alarm
+    done = _devices(calls)
+    assert ("switch.turn_on", SIREN) in done and not {name for name, *_ in done} & {"cover.close_cover", "light.turn_off"}
+    assert hass.states.get("binary_sensor.vigie_lockdown").state == "off"
+
+
+async def test_the_trigger_service_during_a_night_alarm(hass, house):
+    v, calls, *_ = house
+    await v.alarm_request("arm", "armed_night", by="Alice")
+    await v.handle(v.engine.timer_fired(T_EXIT))
+    await v.alarm_request("trigger", reason="window")
+    await hass.async_block_till_done()
+    await _trigger(hass)
+    assert hass.states.get(ALARM).attributes["trigger_reason"] == "Panic button" and T_GROUP_START in v._timers
+    reasons = [e["reason"] for e in v.sessions.active["events"] if e.get("milestone") == "triggered"]
+    assert reasons == ["window", "Panic button"]

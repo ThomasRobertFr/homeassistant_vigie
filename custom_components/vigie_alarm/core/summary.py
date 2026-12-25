@@ -117,11 +117,15 @@ def _hm(t: float) -> str:
     return _time.strftime("%H:%M:%S", _time.localtime(t))
 
 
-def alarm_for(seconds: float) -> str:
+def alarm_for(seconds: float, home_reason: Optional[str] = None) -> str:
     """The situation while the alarm goes off: for how long (the longer without a disarm, the less likely someone who
-    may be there)."""
+    may be there). `home_reason`: set off on purpose by someone or something at home (Engine.home_alarm), why."""
     s = max(0, int(seconds))
-    return f"the alarm has been going off for {f'{s} s' if s < 90 else f'{round(s / 60)} min'} and nobody has disarmed it"
+    length = f"{s} s" if s < 90 else f"{round(s / 60)} min"
+    if home_reason is not None:
+        return (f"someone is probably home and set the alarm off on purpose {length} ago, or an automation did "
+                f"(\"{home_reason}\"): say whether anyone seems in danger")
+    return f"the alarm has been going off for {length} and nobody has disarmed it"
 
 
 def summary_schema(language: str = "English") -> dict:

@@ -42,16 +42,17 @@ CONTEXT_KEYS = ("state", "arm_mode", "visit", "visit_source", "silent", "sounds_
 LOCKDOWN_MODES = (ARMED_AWAY, ARMED_VACATION)
 
 
-def is_lockdown(state: Optional[str], arm_mode: Optional[str], silent: bool) -> bool:
+def is_lockdown(state: Optional[str], arm_mode: Optional[str], silent: bool, home_alarm: bool = False) -> bool:
     """The house must not respond (wall buttons, scenes): an away or vacation alarm going off, not silent. A
     rehearsal counts (the engine is triggered then): it rehearses the house's reaction too. A visit is never
-    triggered (one started during an alarm stops it)."""
-    return state == TRIGGERED and arm_mode in LOCKDOWN_MODES and not silent
+    triggered (one started during an alarm stops it). Never a `home_alarm` (vigie_alarm.trigger with people
+    home: they need the lights)."""
+    return state == TRIGGERED and arm_mode in LOCKDOWN_MODES and not silent and not home_alarm
 
 
 def event_context(*, state: Optional[str], arm_mode: Optional[str], visit: bool, visit_source: str,
                   silent: bool, sounds_on: bool, rehearsal: bool, session_id: Optional[str],
-                  incident: Optional[str]) -> dict:
+                  incident: Optional[str], home_alarm: bool = False) -> dict:
     """The context of every event. `silent`: the silent alarm itself, never a visit (they are two flags, never
     both true)."""
     return {
@@ -61,7 +62,7 @@ def event_context(*, state: Optional[str], arm_mode: Optional[str], visit: bool,
         "visit_source": (visit_source or None) if visit else None,
         "silent": silent and not visit,
         "sounds_on": sounds_on,
-        "lockdown": is_lockdown(state, arm_mode, silent and not visit),
+        "lockdown": is_lockdown(state, arm_mode, silent and not visit, home_alarm),
         "rehearsal": rehearsal,
         "session_id": session_id,
         "incident": incident,

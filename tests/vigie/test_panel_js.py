@@ -66,6 +66,16 @@ console.log(JSON.stringify([
     assert out[1] == {"byp": False, "other": False, "door": False, "window": False, "mode": "night", "label": "Visit"}
 
 
+def test_an_incident_is_named_by_its_mode():
+    out = page("""
+js("core", "state");
+const name = (arm_mode, incident_night, home_alarm = false) => V("incidentName")({ arm_mode, incident_night, home_alarm });
+console.log(JSON.stringify([name("armed_away", false), name("armed_night", true), name("armed_home", true),
+  name(null, false, true), name("armed_home", false, true)]));
+""")
+    assert out == ["Away", "Night", "Home", "Manual", "Manual"]
+
+
 def test_an_unknown_name_in_the_journal_is_shown_as_it_is():
     """A journal kept from another version may hold a mode or an event the page has no words for."""
     out = page("""

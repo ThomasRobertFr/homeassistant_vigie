@@ -69,11 +69,12 @@ def _num(v: Any) -> Optional[float]:
 
 
 
-def visit_can_start(state: Optional[str]) -> bool:
+def visit_can_start(state: Optional[str], home_alarm: bool = False) -> bool:
     """A visit starts while the alarm is on: arming, armed, and also during the countdown or the alarm (the
     visitor set it off, then typed their code: it stops them). Disarmed or unknown: no (someone who lives here is
-    home, nothing to keep quiet)."""
-    return state not in (None, DISARMED, *UNKNOWN_STATES)
+    home, nothing to keep quiet). Nor during a `home_alarm` (vigie_alarm.trigger with people home): only a
+    resident stops it, and a visit would leave the house armed."""
+    return not home_alarm and state not in (None, DISARMED, *UNKNOWN_STATES)
 
 
 def visit_ceiling(started: float, asked: float, max_s: float) -> float:

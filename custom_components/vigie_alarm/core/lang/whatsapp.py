@@ -11,6 +11,14 @@ FR: dict[str, str] = {
                                       "être à la maison. Je posterai ici un résumé de ce que voient les caméras, avec "
                                       "des photos, toutes les {every} minutes. Si vous voyez ou entendez quelque chose "
                                       "de suspect, appelez le 17. Fausse alerte ? Répondez « stop ».",
+    "whatsapp.group_home": "🚨 L'alarme de {home} a été déclenchée il y a {seconds} secondes : {reason}. Quelqu'un est "
+                           "peut-être à la maison et a besoin d'aide : appelez, et si personne ne répond, appelez les "
+                           "secours (112). Fausse alerte ? Répondez « stop ».",
+    "whatsapp.group_home_summaries": "🚨 L'alarme de {home} a été déclenchée il y a {seconds} secondes : {reason}. "
+                                     "Quelqu'un est peut-être à la maison et a besoin d'aide : appelez, et si personne "
+                                     "ne répond, appelez les secours (112). Je posterai ici un résumé de ce que voient "
+                                     "les caméras, avec des photos, toutes les {every} minutes. Fausse alerte ? "
+                                     "Répondez « stop ».",
     "whatsapp.disarmed": "✅ Alarme désarmée.",
     "whatsapp.disarmed_by": "✅ Alarme désarmée par {by}.",
     # help
@@ -100,6 +108,13 @@ EN: dict[str, str] = {
                                       "supposed to be home. I'll post a summary of what the cameras see here, with "
                                       "pictures, every {every} minutes. If you see or hear anything suspicious, call "
                                       "the police. False alarm? Reply “stop”.",
+    "whatsapp.group_home": "🚨 The alarm at {home} was set off {seconds} seconds ago: {reason}. Someone may be home and "
+                           "need help: call them, and if nobody answers, call the emergency services. False alarm? "
+                           "Reply “stop”.",
+    "whatsapp.group_home_summaries": "🚨 The alarm at {home} was set off {seconds} seconds ago: {reason}. Someone may be "
+                                     "home and need help: call them, and if nobody answers, call the emergency "
+                                     "services. I'll post a summary of what the cameras see here, with pictures, every "
+                                     "{every} minutes. False alarm? Reply “stop”.",
     "whatsapp.disarmed": "✅ Alarm disarmed.",
     "whatsapp.disarmed_by": "✅ Alarm disarmed by {by}.",
     # help

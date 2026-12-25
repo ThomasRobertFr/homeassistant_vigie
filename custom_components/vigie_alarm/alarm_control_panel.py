@@ -196,7 +196,7 @@ class VigieAlarm(AlarmControlPanelEntity):
                 await v._log(f"🔑 {res.name}'s visitor code: the visit goes on", detail=False)
             until = time.time() + res.visitor if res.visitor else None
             if not await v.start_visit(f"🔑 {res.name}'s visitor code", res.name or "", until):
-                raise _refusal("not_armed")
+                raise _refusal("code_visitor" if v.engine.home_alarm else "not_armed")
             return
         await v.alarm_request("disarm", by=res.name if res is not None else await self._user(),
                               how="code" if res is not None else "")

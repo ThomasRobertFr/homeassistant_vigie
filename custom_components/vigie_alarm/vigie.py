@@ -481,9 +481,10 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         return out
 
     async def alarm_request(self, action: str, mode: Optional[str] = None, by: Optional[str] = None,
-                            reason: str = "", how: str = "") -> None:
+                            reason: str = "", how: str = "", anytime: bool = False) -> None:
         """Arm, disarm or trigger from outside the engine (the panel entity, WhatsApp).
-        A rehearsal running ends first: the request then finds the engine disarmed, as the house is."""
+        A rehearsal running ends first: the request then finds the engine disarmed, as the house is.
+        `anytime`: a trigger that also works while disarmed (vigie_alarm.trigger)."""
         if self.drill is not None:
             self._drill_abort(f"{action} requested by {by or 'Home Assistant'}")
         e = self.engine
@@ -492,9 +493,10 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         elif action == "arm" and mode:
             cmds = e.arm(mode, by)
         elif action == "trigger":
+            visited = self.quiet.visit
             if self.quiet.visit:  # nothing sets the alarm off during a visit: asking for it ends the visit first
                 await self.set_quiet(QUIET_OFF, source=by or reason or "Home Assistant")
-            cmds = e.trigger(reason)
+            cmds = e.trigger(reason, anytime=anytime, visited=visited)
         else:
             return
         if not cmds:
@@ -510,6 +512,9 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
             attrs["open_labels"] = self._labels(attrs.get("open_sensors"))
         if cmd.new == TRIGGERED and cmd.reason:
             self._last_trigger_reason = cmd.reason
+            attrs["home"] = self.engine.home_alarm
+        if cmd.new == DISARMED and cmd.reason == "over":  # by nobody: the trigger time of an alarm set off while disarmed
+            attrs["over"] = True
         self._on_session_alarm(cmd.old, cmd.new, attrs, bypass_labels=[self.cfg.label(e) for e in self.engine.bypassed])
         if cmd.new == DISARMED and self.quiet.visit:  # someone disarmed (a resident's code, coming home): the visit is over
             self._spawn(self.set_quiet(QUIET_OFF, source=self.cfg.t("journal.visit_why_disarmed",
@@ -529,12 +534,13 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
             n = armed_quiet(cfg.t, self.sounds_on, self.quiet.silent, self.quiet.visit)
             if n is not None:
                 notes.append(n)
-        if old == TRIGGERED and new in ARMED_STATES and e.last_incident:
+        if old == TRIGGERED and new in (DISARMED, *ARMED_STATES) and e.last_incident:  # none when someone disarmed
             ended, e.last_incident = e.last_incident, None
             summary = self.last_summary if (self.last_summary or {}).get("incident") == ended["id"] else None
             label = likelihood_label(summary["likelihood"], cfg.language) if summary else ""
             folder = self.drive.folder_url(ended["id"]) if self.drive is not None else ""
-            notes.append(incident_over(cfg.t, ended, {k: z.name for k, z in cfg.zones.items()}, summary, label, folder))
+            notes.append(incident_over(cfg.t, ended, {k: z.name for k, z in cfg.zones.items()}, summary, label, folder,
+                                       disarmed=new == DISARMED))
         for n in notes:
             self._spawn(self._notify(n.title, n.message, n.data, n.kind, n.fields), "notification")
 
