@@ -102,6 +102,17 @@ def close_interrupted(entry: dict, confirm_threshold: float = 0.5) -> None:
             error=entry.get("error"), has_images=bool(entry.get("frames") or entry.get("hd")))
 
 
+DETECTION_MATCH = 5.0  # s between a detection's time and its pictures' event
+
+
+def detection_event(events: Iterable[dict], sensor: str, at: float) -> dict | None:
+    """The pictures-only event (`evidence`) of a detection of `sensor` at `at`, made during person_check.lock: its
+    check, once the lock is over, completes that event instead of making another. None: no such event."""
+    found = [e for e in events if e.get("mode") == "evidence" and e.get("sensor") == sensor
+             and abs(float(e.get("t") or 0) - at) <= DETECTION_MATCH]
+    return min(found, key=lambda e: abs(float(e.get("t") or 0) - at), default=None)
+
+
 def is_recording(ev: dict) -> bool:
     """A camera's own recording (camera.recordings): in the arm session for the incident report only, never
     in the panel's journal, its band or the session's counts."""

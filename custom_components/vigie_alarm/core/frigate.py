@@ -23,7 +23,9 @@ Assistant integration:
 - **Frigate's detections** (`frigate.events`, `review_event`): each ended review item of the camera becomes one of its
   events, built as a camera's own recording is (mode and why `recording`, a trace: no LLM, kept
   `retention.recordings`), with `source: frigate`, what Frigate saw (`label`) and Frigate's thumbnail copied under
-  `<storage.root>/frigate/<day>/` (Frigate deletes its own); the panel's ▶ plays its footage.
+  `<storage.root>/frigate/<day>/` (Frigate deletes its own); the panel's ▶ plays its footage. When Frigate's own sensor
+  is one of the zone's, the same detection already made an event (its check, or its pictures): the review item joins it
+  (`sensor_event`, `join_review`: `frigate_id`, `frigate_label`, its thumbnail after the event's pictures) and makes none.
 - **Missing footage** (`footage_minutes`, `PauseLog`): how much of each minute Frigate recorded, for the cameras' health
   (core/cam_metrics.py), kept by Vigie: Frigate forgets its own. Measured as it goes, up to the newest segment filed
   (`footage_window`: a minute can come in several parts); with nothing filed since, up to `FOOTAGE_SETTLE` s ago. A gap of up to `FOOTAGE_JOIN` s between two segments is normal. A minute in which the camera's
@@ -39,12 +41,12 @@ import shutil
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone, tzinfo
-from typing import Any, Iterable, Mapping, Optional, Sequence
+from typing import Any, Collection, Iterable, Mapping, Optional, Sequence
 
 from .capstore import SEGMENT_SUFFIX
 
 __all__ = ["FOOTAGE_CATCH_UP", "SEGMENTS_BEFORE", "SEGMENTS_LOOK", "SEGMENTS_SETTLE", "take_segments", "FOOTAGE_MARGIN", "FOOTAGE_SETTLE", "PauseLog", "camera_of", "footage_minutes", "footage_window",
-           "recordings_path", "segments", "FrigateRef", "REVIEW_BACKFILL", "SETTLE", "WINDOW", "new_reviews", "review_event", "thumb_file", "thumb_path", "clip_name", "clip_path", "copy_rooms", "copy_start", "copy_windows",
+           "recordings_path", "segments", "FrigateRef", "REVIEW_BACKFILL", "SETTLE", "WINDOW", "new_reviews", "review_event", "sensor_event", "join_review", "thumb_file", "thumb_path", "clip_name", "clip_path", "copy_rooms", "copy_start", "copy_windows",
            "file_time", "footage_dir", "recording_action", "recordings_suffix", "resolve", "still_path", "vod_path"]
 
 SETTLE = 30  # s after the end of a span before Frigate serves all of its footage (10-s segments, closed ones only)
@@ -53,6 +55,7 @@ FILE_DONE = 4  # s without a change before one of Frigate's files is taken
 SEGMENTS_LOOK = 5  # s between two looks for new files during an incident
 SEGMENTS_SETTLE = 50  # s after an incident ends before its last files are there
 SEGMENTS_BEFORE = 60  # s before an incident from which its files are taken one by one (filed late, the backfill misses some)
+REVIEW_MATCH = 5.0  # s around a review item in which Frigate's sensor turned on for it
 REVIEW_BACKFILL = 6 * 3600  # s: at startup, the review items this recent become events (older ones: missed)
 FOOTAGE_SETTLE = 40  # s without a newer segment before that time counts as missing: Frigate files its 10-s segments within ~15 s
 FOOTAGE_CATCH_UP = 6 * 3600  # s measured at most after Frigate didn't answer: well under its shortest retention (a day)
@@ -238,14 +241,37 @@ def thumb_file(root: str, room: str, item: dict, tz: Any = None) -> str:
     return f"{root.rstrip('/')}/frigate/{day}/{room}_{time.strftime('%H%M%S', _local(t, tz))}_{safe}.webp"
 
 
+def review_label(item: dict) -> str:
+    """What Frigate saw in a review item: "person", "person, dog"."""
+    data = item.get("data") or {}
+    labels = dict.fromkeys([*(data.get("objects") or ()), *(data.get("sub_labels") or ()), *(data.get("audio") or ())])
+    return ", ".join(str(x).replace("_", " ") for x in labels)
+
+
+def sensor_event(item: dict, events: Iterable[dict], sensors: Collection[str]) -> Optional[dict]:
+    """The event that one of Frigate's sensors (`sensors`: entities) already made for this review item: the first one
+    started during it that has no review item yet. None: nothing was done about it, it becomes an event of its own."""
+    t0, t1 = float(item["start_time"]), float(item.get("end_time") or item["start_time"])
+    found = [e for e in events if e.get("sensor") in sensors and not e.get("frigate_id")
+             and t0 - REVIEW_MATCH <= float(e.get("t") or 0) <= t1 + REVIEW_MATCH]
+    return min(found, key=lambda e: float(e.get("t") or 0), default=None)
+
+
+def join_review(ev: dict, item: dict, thumb: Optional[str]) -> None:
+    """A review item joins the event its detection made: what Frigate saw, its thumbnail after the event's pictures."""
+    ev.update({"frigate_id": str(item["id"]), "frigate_label": review_label(item)})
+    if thumb:
+        ev["frigate_thumb"] = thumb
+        ev["frames"] = [*(ev.get("frames") or ()), thumb]
+
+
 def review_event(item: dict, thumb: Optional[str], status: str) -> dict:
     """A review item -> a camera event (a camera's own recording's shape: journal, retention and report treat it so)."""
     data = item.get("data") or {}
-    labels = [*dict.fromkeys([*(data.get("objects") or ()), *(data.get("sub_labels") or ()), *(data.get("audio") or ())])]
     t0, t1 = float(item["start_time"]), float(item.get("end_time") or item["start_time"])
     return {"t": t0, "done": t1, "end": t1, "mode": "recording", "why": "recording", "status": status,
             "source": "frigate", "frigate_id": str(item["id"]), "severity": str(item.get("severity") or ""),
-            "label": ", ".join(str(x).replace("_", " ") for x in labels), "zones": list(data.get("zones") or ()),
+            "label": review_label(item), "zones": list(data.get("zones") or ()),
             "frames": [thumb] if thumb else [], "video": None, "files": [thumb] if thumb else []}
 
 

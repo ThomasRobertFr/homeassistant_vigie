@@ -40,7 +40,7 @@ from typing import Any, Optional
 from homeassistant.util import dt as dt_util
 
 from .util import media_url, tile_images
-from .const import (BASELINE_BEFORE, STRIP_MAX, STRIP_SPAN, CHECK_BUDGET, CHECK_FRAME_WAIT, CHECK_TOTAL, HD_MAX_AGE, PERSON_CAPTURE_BEFORE,
+from .const import (BACKOFF_AFTER, BASELINE_BEFORE, STRIP_MAX, STRIP_SPAN, CHECK_BUDGET, CHECK_FRAME_WAIT, CHECK_TOTAL, HD_MAX_AGE, PERSON_CAPTURE_BEFORE,
                     PERSON_CAPTURE_WAIT, TRUSTED_HISTORY_EVERY)
 from .core import (
     capture_feeds_person_check,
@@ -54,6 +54,7 @@ from .core import (
     alarm_images,
     is_hd,
     classify_camera_event,
+    detection_event,
     sequence_phrase,
 )
 
@@ -264,13 +265,25 @@ class CamerasMixin(VigieBase):
         if not capture_feeds_person_check(self.cfg.capture_pace(room)[0], n, PERSON_CAPTURE_BEFORE + PERSON_CAPTURE_WAIT):
             return []  # too sparse for a sequence: the check takes its own direct images
         if at is not None:
-            return [(path, t, hd) for t, path, _r, hd in
-                    self.capture_paths(at - PERSON_CAPTURE_BEFORE, at + PERSON_CAPTURE_WAIT, [room])][-n:]
+            got = [(path, t, hd) for t, path, _r, hd in
+                   self.capture_paths(at - PERSON_CAPTURE_BEFORE, at + PERSON_CAPTURE_WAIT, [room])][-n:]
+            return got if any(t >= at for _p, t, _hd in got) else []  # only from before: they say nothing of it
+        if self._cam(room).fails["direct"] >= BACKOFF_AFTER:
+            return []  # its usual images fail: the check asks for its own (`fallback`, HD), now
         since = time.time() - PERSON_CAPTURE_BEFORE
         await asyncio.sleep(PERSON_CAPTURE_WAIT)
         if self._capture is not cap:
             return []
-        return [(path, t, hd) for t, path, _r, hd in self.capture_paths(since, time.time(), [room])][-n:]
+        got, st = [(path, t, hd) for t, path, _r, hd in self.capture_paths(since, time.time(), [room])], self._cam(room)
+        if self._checks_frozen(room) and st.fallback_at < st.live.since:  # the last direct image's copies, perhaps frozen
+            got = [x for x in got if x[2] or x[1] <= st.live.stale_span()[0]]
+        return got[-n:]
+
+    def _seen_since(self, room: str, taken: list[tuple[str, float, bool]], at: float) -> bool:
+        """One of these images of the capture shows the camera after `at`: an HD frame, or a direct image that had changed
+        since (the same one as before is a frozen one, not known yet)."""
+        changed = not self._checks_frozen(room) or self._cam(room).fallback_at >= at or self._cam(room).live.since >= at
+        return any(t >= at and (hd or changed) for _p, t, hd in taken)
 
     def _sensor_info(self, sensor: str) -> dict[str, str]:
         """The zone sensor that started a person check, as history keys: its entity, its name in HA, its kind."""
@@ -310,22 +323,48 @@ class CamerasMixin(VigieBase):
         else:
             reason = why or ("sensor_llm" if at is None else "sensor_recheck")
         self._person_busy.add(room)  # a door burst borrows these pictures meanwhile (doors.py)
-        entry = self._history_add(room, {"mode": mode, "why": reason, "status": STATUS_POSSIBLE_HUMAN, "pending": True,
-                                         "frames": frames, **trig})
+        # checked once the lock is over: the event its pictures made then, completed (one detection, one event)
+        made = detection_event(self.history.get(room, ()), sensor, at) if at is not None and mode == "llm" else None
+        shown: list[str] = []
+        if made is not None:
+            entry = made
+            shown = [*(entry.get("frames") or ()), *([entry["hd"]] if entry.get("hd") else ())]  # kept, the checked ones added
+            entry.pop("done", None)
+            entry.update({"mode": mode, "why": reason, "status": STATUS_POSSIBLE_HUMAN, "pending": True,
+                          "frames": shown, "hd": None})
+            self._history_changed(entry)
+        else:
+            entry = self._history_add(room, {"mode": mode, "why": reason, "status": STATUS_POSSIBLE_HUMAN, "pending": True,
+                                             "frames": frames, **trig})
         try:
             n = cfg.person_check.frames
             phrase: Optional[str] = None
             hd_ok = False
+            asked = time.time()
             borrowed = await self._person_capture_frames(room, n, at)
-            if borrowed:  # the capture runs: its images around the detection (on Drive during an incident)
+            blind = False  # no direct image to be had
+            if borrowed and at is None and not self._seen_since(room, borrowed, asked):  # none shows the room since
+                path = f"{base}_1.jpg"
+                if await self._snap(room, "direct", path, prove=True):
+                    self._evidence([path])
+                    borrowed = [*borrowed[-(n - 1):], (path, time.time(), False)] if n > 1 else [(path, time.time(), False)]
+                else:
+                    borrowed, blind = [], True
+            late = at is not None and not borrowed  # nothing of that moment from the capture
+            if late and shown:  # the pictures taken then, for that event
+                frames.extend([p for p in shown if p != entry.get("frigate_thumb")][-n:])
+                late = not frames
+            if frames:
+                main_hd = None
+            elif borrowed:  # the capture runs: its images around the detection (on Drive during an incident)
                 frames.extend(path for path, _t, _hd in borrowed)
                 phrase = sequence_phrase([hd for _p, _t, hd in borrowed], cfg.capture_pace(room)[0])
                 main_hd = next((path for path, _t, hd in reversed(borrowed) if hd), None)
             else:
                 main_hd = None
-                for i in range(1, n + 1):  # direct images ~1 s apart; stops at the first failure
+                for i in range(1, n + 1) if not blind else ():  # direct images ~1 s apart; stops at the first failure
                     path = f"{base}_{i}.jpg"
-                    if not await self._snap(room, "direct", path):
+                    if not await self._snap(room, "direct", path, prove=i == 1):
                         break
                     frames.append(path)
                     if i < n:
@@ -336,9 +375,16 @@ class CamerasMixin(VigieBase):
                     if hd_ok:
                         entry["hd"] = hd_path
                         self._evidence([hd_path], quiet=bool(frames))
+            if self._cam(room).fallback_at >= asked:
+                entry["backup"] = True  # some come from its backup image
             self._person_busy.discard(room)  # pictures taken: the camera is free for a door burst
+            if made is not None:
+                entry["frames"] = [*dict.fromkeys([*entry["frames"], *frames])]
             if mode == "evidence":
-                self._history_finish(entry)
+                if entry["mode"] == mode:
+                    self._history_finish(entry)
+                else:  # its check has started meanwhile, and finishes the event
+                    entry["frames"] = [*dict.fromkeys([*frames, *entry["frames"]])]
                 await self._log(f"📷 {room}: evidence only ({len(frames)} images" + (" + HD" if hd_ok else "") + ")")
                 return
             if mode in ("visit", "detect", "record"):  # trusted (visitor mode, check: trust / record): no LLM
@@ -361,6 +407,13 @@ class CamerasMixin(VigieBase):
                     second = await self._llm_verdict(self.strong_models(), images, len(frames), hd_ok, ctx, phrase)
                     if second is not None:
                         verdict = second
+            if late and verdict is not None and not self.engine.sees(verdict):
+                # taken long after the detection: nobody there now says nothing of then
+                entry.update(verdict=None, error="no image of that moment")
+                self._history_finish(entry)
+                await self._log(f"🔎 {room}: no image of the detection")
+                await self.handle(self.engine.person_result(room, "llm", None, 0, ""))
+                return
             main = hd_path if hd_ok else main_hd or (frames[0] if frames else "")
             escalated = verdict is not None and first is not None and verdict is not first
             entry.update({

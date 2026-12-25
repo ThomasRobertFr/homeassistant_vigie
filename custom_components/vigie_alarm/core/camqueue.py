@@ -32,10 +32,11 @@ class QueueTimeout(Exception):
 class Req:
     """One request to a camera, shared by everyone who joins it."""
 
-    __slots__ = ("kind", "high", "go", "task", "sent")
+    __slots__ = ("kind", "high", "prove", "go", "task", "sent")
 
-    def __init__(self, kind: str, high: bool) -> None:
+    def __init__(self, kind: str, high: bool, prove: bool = False) -> None:
         self.kind = kind
+        self.prove = prove  # its image must be proved live (core/live_image.py)
         self.high = high  # an alarm request (or one an alarm request joined)
         self.go: Optional[asyncio.Future] = None  # set when its turn comes
         self.task: Any = None  # the asyncio task running it (capture.py)

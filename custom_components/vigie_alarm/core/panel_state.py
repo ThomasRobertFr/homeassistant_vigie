@@ -103,12 +103,13 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
             "image": cam.image,
             "hd": cam.hd, "night": cam.night, "capture": cam.capture, "check": cam.check,
             # camera.live: the entity whose live video its live view plays (www/js/stream.js), None: Vigie's images
-            "live": live_stream(cam.live, cam.image, cam.hd),
+            # (its `image` failing: its video may be frozen too)
+            "live": None if cam.live == "image" and run["images"].get(room, {}).get("failing") else live_stream(cam.live, cam.image, cam.hd),
             "frigate": run.get("frigate", {}).get(room),  # {instance, camera}: its Frigate footage (core/frigate.py)
             "recorded": cam.frigate is not None,  # Frigate should record it, found or not
             "footage_failing": run.get("footage_failing", {}).get(room),  # since when Frigate hasn't answered (None: it does)
             # what the panel needs to tell a slow camera from one not answering (live.js)
-            "timing": {"every": cfg.capture_pace(room)[0], "hd_every": cfg.capture_pace(room)[1],
+            "timing": {"every": run["images"].get(room, {}).get("every") or cfg.capture_pace(room)[0], "hd_every": cfg.capture_pace(room)[1],
                        "direct": cam.direct_timeout, "hd": cam.hd_timeout, "separate": cam.separate_queues},
             "images": run["images"].get(room, {}),  # requests now (failures in a row, backoff, last error), latest image; `captured`: live images pushed, never asked
             # up or down, since when: its `ping` entity's, else Vigie's own (None: not pinged, or not known yet)

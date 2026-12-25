@@ -12,6 +12,7 @@ function monProblems(e) {  // [level, text], the worst first
     const name = esc(roomName(c.room)), im = c.images || {};
     if (c.ping?.state === "off" || e.lost.includes(c.room)) add("bad", `The ${name} camera is offline${c.ping?.since ? ` since ${hm(c.ping.since)}` : ""}`);
     else if (Object.keys(im.backoff_until || {}).length) add("warn", `The ${name} camera answers, but its images fail`);
+    else if (im.backup) add("warn", `The ${name} camera is on its backup image: its usual one fails or is frozen`);
     if (c.footage_failing) add("warn", `Frigate hasn't answered for the ${name} camera since ${hm(c.footage_failing)}`);
   }
   if (S.internet && S.internet.state !== "on") add("bad", "The internet is down");

@@ -21,7 +21,8 @@ The rules are core/frigate.py's. Here:
   every PRIVACY_CHECK s and after startup. Frigate's recordings switch is found in the entity registry. A doubt (a state unavailable) changes
   nothing, and a failure never delays the shutter or the alarm: it is logged and tried again.
 - `frigate.events`: every FRIGATE_EVENTS_POLL s, each such camera's ended review items (Frigate's `api/review`) become
-  its events (core/frigate.py's `review_event`), with Frigate's thumbnail copied under `<storage.root>/frigate/`;
+  its events (core/frigate.py's `review_event`), with Frigate's thumbnail copied under `<storage.root>/frigate/`, or
+  join the event the same detection already made through Frigate's sensor (`join_review`; one still being checked: at a later look);
   those of the last REVIEW_BACKFILL s at startup. Like a camera's own recording, one this recent belongs to the arm
   session in progress, and goes to the incident's Drive folder while an incident runs.
 - Missing footage: every FOOTAGE_POLL s, the segments each Frigate camera has since the last measure are read (up to the
@@ -65,8 +66,10 @@ from .core.frigate import (
     camera_of,
     footage_minutes,
     footage_window,
+    join_review,
     new_reviews,
     review_event,
+    sensor_event,
     thumb_file,
     thumb_path,
     clip_name,
@@ -328,11 +331,20 @@ class FrigateEventsMixin(VigieBase):
             except ValueError:
                 continue
             self._frigate_polled[room] = now
-            seen = {ev.get("frigate_id") for ev in self.history.get(room, ()) if ev.get("source") == "frigate"}
+            seen = {ev.get("frigate_id") for ev in self.history.get(room, ()) if ev.get("frigate_id")}
             for it in new_reviews(items, seen, now, since):
                 await self._record_review(room, ref, it, now)
 
+    def _frigate_sensors(self, room: str) -> set[str]:
+        """The zone's sensors that are Frigate's (Frigate's integration), from the entity registry."""
+        reg, zone = er.async_get(self.hass), self.cfg.zones.get(room)
+        ents = {s.entity: reg.async_get(s.entity) for s in (zone.sensors if zone else ())}
+        return {e for e, ent in ents.items() if ent is not None and ent.platform == FRIGATE}
+
     async def _record_review(self, room: str, ref: FrigateRef, item: dict, now: float) -> None:
+        made = sensor_event(item, self.history.get(room, ()), self._frigate_sensors(room))
+        if made is not None and made.get("pending"):
+            return  # its pictures are being taken or checked: at the next look
         thumb = None
         src = thumb_path(item)
         if src:
@@ -340,10 +352,16 @@ class FrigateEventsMixin(VigieBase):
             if data:
                 thumb = thumb_file(self.cfg.storage.root, room, item, dt_util.get_default_time_zone())
                 await self.hass.async_add_executor_job(_write, thumb, data, float(item["start_time"]))
-        ev = review_event(item, thumb, STATUS_TRACE)
-        live = now - ev["t"] <= RECORDINGS_LIVE
-        ev["alarm"] = self.engine.state if live else None
-        self._history_add(room, ev, record_session=live and self.sessions.active is not None)
+        live = now - float(item["start_time"]) <= RECORDINGS_LIVE
+        if made is not None and made.get("pending"):
+            return  # its check started meanwhile
+        if made is not None:
+            join_review(made, item, thumb)
+            self._history_changed(made)
+        else:
+            ev = review_event(item, thumb, STATUS_TRACE)
+            ev["alarm"] = self.engine.state if live else None
+            self._history_add(room, ev, record_session=live and self.sessions.active is not None)
         if live and thumb and self.engine.capture:  # an incident runs: its evidence goes to the incident's folder
             self._spawn(self._ensure_in_folder([thumb], self.engine.capture), "Drive upload")
 

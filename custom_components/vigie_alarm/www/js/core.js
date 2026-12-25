@@ -5,7 +5,11 @@ function hassConn() {
     let hc = null;
     try { hc = window.parent !== window ? window.parent.hassConnection : null; } catch (_) {}
     if (!hc) throw new Error("Open this page from Home Assistant's sidebar (Vigie).");
-    return (await hc).conn;
+    const { conn } = await hc;
+    // Back after a cut: Home Assistant may have restarted, and it signs with a new secret at each start
+    conn.addEventListener?.("ready", forgetSigned);
+    addEventListener("pagehide", () => conn.removeEventListener?.("ready", forgetSigned), { once: true });  // the connection outlives this iframe
+    return conn;
   })();
   connP.catch(() => { connP = null; });
   return connP;
@@ -19,7 +23,7 @@ async function ws(msg) { return (await hassConn()).sendMessagePromise(msg); }
 const svc = (service, data) => ws({ type: "call_service", domain: "vigie_alarm", service, service_data: data || {} });
 const haSvc = (domain, service, data) => ws({ type: "call_service", domain, service, service_data: data || {} });
 
-// /media files need auth: sign them (valid 1 h), cached.
+// /media files need auth: sign them (valid 1 h, or until Home Assistant restarts), cached.
 const signed = new Map();
 async function mediaUrl(path) {
   if (!path) return "";
@@ -33,6 +37,14 @@ async function mediaUrl(path) {
   } catch (_) { return ""; }
 }
 const signing = new Map(), signFailed = new Map();  // url -> promise / failure time
+function forgetSigned() {  // every signed URL kept: asked again when needed
+  signed.clear(); signFailed.clear();
+  for (const st of Object.values(STILL)) Object.assign(st, { url: "", failed: 0 });  // Frigate's stills (footage.js)
+}
+function resigned(src) {  // the URL of a picture drawn some time ago, valid now (a promise)
+  const p = src.replace(/^https?:\/\/[^/]+/, "").split("?")[0];
+  return p.startsWith("/media/media/") ? mediaUrl(decodeURIComponent(p.slice(6))).then((u) => u || src) : Promise.resolve(src);
+}
 function signedNow(path, needed = true) {
   // The signed URL if already known, else "" (and it is being signed; `needed` redraws the cards when it is).
   if (!path) return "";

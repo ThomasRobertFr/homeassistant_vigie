@@ -334,3 +334,11 @@ def test_prune_by_age():
     assert m.prune(500) == 2
     assert [s["id"] for s in m.sessions] == ["b", "c"] and list(m.system_events) == [{"t": 700}]
     assert m.prune(500) == 0
+
+
+def test_the_event_a_late_check_completes():
+    a = {"t": 100.0, "mode": "evidence", "sensor": "s1"}
+    b, other = {"t": 103.0, "mode": "evidence", "sensor": "s1"}, {"t": 103.0, "mode": "evidence", "sensor": "s2"}
+    checked = {"t": 103.0, "mode": "llm", "sensor": "s1"}
+    assert E.detection_event([a, other, checked, b], "s1", 102.9) is b
+    assert E.detection_event([a, other, checked], "s1", 110.0) is None

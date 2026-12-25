@@ -39,7 +39,7 @@ from core.engine import Engine  # noqa: E402
 from core.events import EventFeed, event_context  # noqa: E402
 from core.prompts import (ALARM_GOING_OFF, GARDEN_WATCH, RoomCheck, Verdict, frames_phrase,  # noqa: E402
                           household_part, room_check_prompt)
-from core.sessions import SessionManager, classify_camera_event  # noqa: E402
+from core.sessions import SessionManager, classify_camera_event, detection_event  # noqa: E402
 from core.summary import Picture, alarm_for, summary_prompt  # noqa: E402
 from core.whatsapp import summary_text  # noqa: E402
 
@@ -399,7 +399,15 @@ class Sim:
         escalated = verdict is not first
         entry.update(mode="llm", why="sensor_llm", verdict=dataclasses.asdict(verdict),
                      first=dataclasses.asdict(first) if escalated else None, calls=ids, done=self.t)
-        self.camera_event(room, entry)
+        # checked once the lock is over (cameras.py): the event its pictures made then, completed
+        made = detection_event((self.sm.active or {}).get("events", ()), cmd.sensor, cmd.at) if cmd.at is not None else None
+        if made is not None:
+            entry["frames"] = [*dict.fromkeys([*made["frames"], *([made["hd"]] if made["hd"] else ()), *frames])]
+            made.update(entry, why="sensor_recheck", t=made["t"], status=classify_camera_event(
+                "llm", entry["verdict"], cfg.person_check.confirm, has_images=True))
+            self.sm.recompute(made.get("session_id"))
+        else:
+            self.camera_event(room, entry)
         models = (f"{first.model} → " if escalated else "") + verdict.model
         self.log(f"🔎 {room}: {len(frames)} images" + (" of the capture" if borrowed else " + HD yes") + " → "
                  + f"{'human' if verdict.human else 'nobody'} ({verdict.confidence:.2f}, {models})")

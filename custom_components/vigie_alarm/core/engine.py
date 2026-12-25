@@ -1109,6 +1109,10 @@ class Engine:
         (self.pc_person.add if kind == "person" else self.pc_person.discard)(room)
         return [PersonCheck(room, "llm", sensor, at)]
 
+    def sees(self, v: Verdict) -> bool:
+        """The model's answer confirms a person."""
+        return v.human and v.confidence >= self.cfg.person_check.confirm
+
     def should_escalate(self, v: Verdict) -> bool:
         return v.human or v.confidence >= self.cfg.person_check.escalate
 
@@ -1184,7 +1188,7 @@ class Engine:
                     Notify(cfg.t("engine.llm_down_title", room=room),
                            cfg.t("engine.llm_down_body", state=self.state), data, "llm_unavailable",
                            {"zone": room, "state": self.state})]
-        if not (verdict.human and verdict.confidence >= cfg.person_check.confirm):
+        if not self.sees(verdict):
             self._check_result(room, "nobody", verdict, first, image, "none")
             return []
         if self.state in (PENDING, TRIGGERED):

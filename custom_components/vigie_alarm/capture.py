@@ -20,7 +20,14 @@ Every image Vigie asks for goes through `_get` (`_fetch`, `_snap`), the camera's
   and its own backoff; an HD frame still running only holds the HD frames;
 - a background request isn't made during a backoff, an urgent action or an HD frame still running
   (below; core.leave_alone): it gets nothing (the panel then shows its newest image);
-- fail fast: one try per request, no fallback chain. A direct image is given up after
+- a direct image must be a picture, and a live one (core/live_image.py): Frigate answers with an old image when a
+  camera's stream stops. A frozen one is a failure, and its copies already saved are left out (`capture_paths`);
+- `fallback` (zones.<key>.camera): another entity for the same view (the camera's own snapshot, when `image` is a
+  video recorder's). Asked at once when `image` fails, through the camera's own queue (with the HD frames, since it
+  reaches the camera; at most FALLBACK_WAIT s in it). While `image` keeps failing (`_on_backup`) it is asked again after each
+  backoff only, and the capture is slower: an image every BACKUP_EVERY s, one HD slot in BACKUP_HD
+  (every one once `fallback` fails too: nothing else is left);
+- fail fast: one try per request and per source. A direct image is given up after
   `timeouts.direct` s (zones.<key>.camera, default 3), before tapo_control's own fallback (at 4 s) opens a whole stream. An HD frame
   is given up after `timeouts.hd` s, but tapo_control doesn't close its RTSP session: that camera gets
   no other HD request until it ends;
@@ -49,6 +56,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import time
 from typing import Any, AsyncIterator, Iterable, Optional
 
@@ -61,8 +69,11 @@ from .const import (
     BACKOFF_AFTER,
     BACKOFF_BASE,
     BACKOFF_MAX,
+    BACKUP_EVERY,
+    BACKUP_HD,
     CAPTURE_GAP,
     CAPTURE_WINDOW,
+    FALLBACK_WAIT,
     HD_LEAD,
     HD_STAGGER,
     LIVE_FRESH,
@@ -72,13 +83,23 @@ from .const import (
 from .core.capstore import image_path, scan_tree
 from .core.capture_plan import hd_slot_every, retime, slot_action
 from .core.camqueue import CamQueue, QueueTimeout, Req, lane, leave_alone, pick_image
+from .core.live_image import FROZEN, OK, PROVE_WAITS, LiveCheck, is_picture
 from .util import _write_file
 
 _LOGGER = logging.getLogger(__package__)
 
 KINDS = ("direct", "hd")
 CAPTURE_LOOP_RESET = 300  # s: a camera capture that failed after running this long counts as a new problem
+STALE_KEPT = 7200  # s: how long the frozen images are left out of `capture_paths` (its callers look less far back)
 FIRST_MAX_AGE = 900  # s: an incident's "before" picture of a camera is its newest capture image of the last 15 min
+
+
+class Frozen(ValueError):
+    """The same image as some time ago: not a live one."""
+
+
+def _backoff(fails: int) -> float:
+    return min(BACKOFF_MAX, BACKOFF_BASE * 2 ** min(fails - BACKOFF_AFTER, 8))
 
 
 def _new_stats(rooms: Iterable[str]) -> dict:
@@ -98,6 +119,12 @@ class CamState:
         self.latest: dict[str, tuple[str, float]] = {}  # kind -> (path, epoch) of the last good image on disk
         self.mem: dict[str, tuple[bytes, float]] = {}  # kind -> (jpeg, epoch) of the last good image (panel)
         self.inflight: dict[str, Req] = {}  # kind -> the request running or waiting (others join it)
+        self.live = LiveCheck()  # its `image`: live or frozen
+        self.stale: list[tuple[float, float]] = []  # (from, to): direct images saved then are copies of a frozen one
+        self.live_at = 0.0  # epoch of the last live image, of any source
+        self.fallback_at = 0.0  # epoch of the last image from `fallback`
+        self.fallback_fails = 0  # its failures in a row
+        self.fallback_until = 0.0  # its backoff
         self.hd_task: Optional[asyncio.Task] = None  # an HD frame given up on, still running
 
     def queue(self, kind: str, separate: bool) -> CamQueue:
@@ -144,25 +171,46 @@ class CaptureMixin(VigieBase):
         """A background request (the capture, the panel) isn't made now (core.leave_alone): an urgent action,
         an HD frame given up on still running (its RTSP session is open: on a shared lane direct images too),
         or a backoff (on a shared lane, an HD frame: the direct images' too)."""
+        st, cam = self._cam(room), self.cfg.cameras[room]
+        until = st.backoff_until
+        if kind == "hd" and self._checks_frozen(room):  # a recorder's image failing says nothing of the camera
+            until = {**until, "direct": 0.0}
+        elif cam.fallback:  # a still image can come from either
+            until = {**until, "direct": min(until["direct"], st.fallback_until)}
+        return leave_alone(kind, cam.separate_queues, bool(st.urgent), self._hd_busy(st), until, time.time())
+
+    def _checks_frozen(self, room: str) -> bool:
+        """Its still images are checked for a frozen one: when they are Frigate's, unless `frozen` says."""
+        cam = self.cfg.cameras[room]
+        return self.image_is_frigates(room) if cam.frozen is None else cam.frozen
+
+    def _on_backup(self, room: str) -> bool:
+        """Its `image` keeps failing: its `fallback` instead, as long as it answers."""
         st = self._cam(room)
-        return leave_alone(kind, self.cfg.cameras[room].separate_queues, bool(st.urgent), self._hd_busy(st),
-                           st.backoff_until, time.time())
+        return (bool(self.cfg.cameras[room].fallback) and st.fails["direct"] >= BACKOFF_AFTER
+                and st.fallback_fails < BACKOFF_AFTER)
+
+    def _shut(self, room: str) -> bool:
+        """Private for sure (one whose switch doesn't answer is still tried, for the alarm)."""
+        sw = self.cfg.cameras[room].privacy_switch
+        st = self.hass.states.get(sw) if sw else None
+        return room in self.private_rooms or (st is not None and st.state == "on")
 
     async def _get(self, room: str, kinds: Iterable[str], low: bool = False,
-                   max_age: Optional[float] = None) -> Optional[tuple[bytes, str]]:
+                   max_age: Optional[float] = None, prove: bool = False) -> Optional[tuple[bytes, str]]:
         """An image of this camera of one of `kinds` (the first preferred), through its queue:
         (jpeg, kind), None on failure. `max_age`: an image this recent in memory will do (None: a new
         one, or one being taken). `low` (the panel, the periodic snapshots): a background request.
         An alarm request (not `low`) only joins a request whose camera was asked after it was made:
-        its image is taken after the event."""
+        its image is taken after the event. `prove`: a direct image proved live now (never one shared)."""
         cam, st = self.cfg.cameras[room], self._cam(room)
         kinds = tuple(k for k in kinds if (cam.hd if k == "hd" else cam.image))
         if not kinds or room in self.private_rooms or (low and self._private(room)):
             return None  # private: none (an alarm request still tries a shutter whose switch doesn't answer)
         inflight = {k: r for k, r in st.inflight.items() if not r.task.done()}
         now = time.time()
-        choice = pick_image(st.mem, inflight, kinds, max_age, now, since=None if low else now,
-                            separate=cam.separate_queues)
+        choice = None if prove else pick_image(st.mem, inflight, kinds, max_age, now, since=None if low else now,
+                                               separate=cam.separate_queues)
         if choice is not None and choice[0] == "mem":
             return st.mem[choice[1]][0], choice[1]
         if choice is not None:
@@ -178,19 +226,126 @@ class CaptureMixin(VigieBase):
             if low and self._leave_alone(room, kind):
                 return None
             entity = (cam.hd if kind == "hd" else cam.image) or ""  # kinds kept above have one
-            req = Req(kind, high=not low)
+            req = Req(kind, high=not low, prove=prove)
             req.task = self.hass.async_create_task(self._fetch_now(room, req, entity, st), eager_start=False)
             st.inflight[kind] = req
         img = await asyncio.shield(req.task)  # a caller giving up doesn't cancel the others' request
         return (img, req.kind) if img else None
 
     async def _fetch(self, room: str, kind: str, low: bool = False,
-                     max_age: Optional[float] = None) -> Optional[bytes]:
+                     max_age: Optional[float] = None, prove: bool = False) -> Optional[bytes]:
         """An image of this kind (`_get`): the jpeg, None on failure."""
-        got = await self._get(room, (kind,), low, max_age)
+        got = await self._get(room, (kind,), low, max_age, prove)
         return got[0] if got else None
 
     async def _fetch_now(self, room: str, req: Req, entity: str, st: CamState) -> Optional[bytes]:
+        """An image from its source, else (a direct one) from `fallback`."""
+        try:
+            fallback = self.cfg.cameras[room].fallback if req.kind == "direct" else None
+            if not fallback:
+                return await self._fetch_image(room, req, entity, st)
+            img = None
+            if time.time() >= st.backoff_until["direct"]:  # else `image` is left alone for now
+                img = await self._fetch_image(room, req, entity, st)
+                return img or await self._fetch_fallback(room, req, fallback, st)
+            img = await self._fetch_fallback(room, req, fallback, st)
+            if img is None and req.high and not self._shut(room):  # nothing else left to ask
+                img = await self._fetch_image(room, req, entity, st)
+            return img
+        finally:
+            if st.inflight.get(req.kind) is req:
+                del st.inflight[req.kind]
+
+    def _got(self, room: str, st: CamState, kind: str, img: bytes) -> None:
+        """A live image: kept in memory, the panels show it at once."""
+        st.mem[kind] = (img, time.time())
+        st.live_at = st.mem[kind][1]
+        self.live.notify(room, kind, st.live_at)
+
+    async def _still(self, room: str, entity: str, st: CamState, prove: bool) -> bytes:
+        """A live still image of `entity` (`image`). Raises when there is none."""
+        async def one() -> bytes:
+            async with asyncio.timeout(self.cfg.cameras[room].direct_timeout):
+                img = await self._camera_entity(entity).async_camera_image()
+            if not img:
+                raise ValueError("empty image")
+            if not is_picture(img):
+                raise ValueError("not a picture")
+            return img
+
+        img = await one()
+        if not self._checks_frozen(room):
+            return img
+        look = st.live.look(img, time.time())
+        if look == OK and (st.live.changed or not prove):
+            return img
+        for wait in PROVE_WAITS if look != FROZEN else ():
+            await asyncio.sleep(wait)
+            img = await one()
+            if st.live.differs(img):
+                st.live.proved(img, time.time())
+                return img
+        self._froze(st)
+        raise Frozen
+
+    def _froze(self, st: CamState) -> None:
+        """Its image is frozen: its copies saved or in memory since it froze aren't live ones (its `fallback`'s are)."""
+        now = time.time()
+        st.live.frozen = True
+        span = a, b = st.live.stale_span()
+        if st.stale and st.stale[-1][0] == span[0]:
+            return  # known: nothing of it was saved since
+        st.stale = [s for s in st.stale if now - s[1] < STALE_KEPT] + [span]
+        if "direct" in st.latest and a < st.latest["direct"][1] < b:
+            del st.latest["direct"]
+        if "direct" in st.mem and a < st.mem["direct"][1] < b:
+            st.mem["direct"] = (st.mem["direct"][0], st.live.since)  # the panel shows its age
+
+    async def _fetch_fallback(self, room: str, req: Req, entity: str, st: CamState) -> Optional[bytes]:
+        """A still image from `fallback`, in the camera's own queue. None on failure."""
+        cam = self.cfg.cameras[room]
+        if self._shut(room) or (not req.high and time.time() < st.fallback_until):
+            return None
+        img: Optional[bytes] = None
+        err: Optional[str] = None
+        turn = Req("direct", high=req.high)
+        sent: Optional[float] = None
+        try:
+            async with asyncio.timeout(FALLBACK_WAIT) as limit:
+                async with st.queue("hd", cam.separate_queues).turn(turn, QUEUE_WAIT):
+                    sent = time.monotonic()
+                    limit.reschedule(asyncio.get_running_loop().time() + cam.direct_timeout)
+                    if self._shut(room):
+                        return None
+                    img = await self._camera_entity(entity).async_camera_image()
+            if not is_picture(img):
+                raise ValueError("not a picture" if img else "empty image")
+        except QueueTimeout:
+            return None
+        except Exception as e:  # noqa: BLE001 - every failure is counted, never raised
+            if sent is None and isinstance(e, TimeoutError):
+                return None  # the camera is busy (an HD frame): not a failure
+            err = "timeout" if isinstance(e, TimeoutError) else f"{type(e).__name__}: {e}"[:160]
+        if self._shut(room):
+            return None
+        now, secs = time.time(), time.monotonic() - (sent or 0)
+        self.health.request(room, "direct", secs, err, now)
+        self._count(room, "direct", 0 if err is None else 1)
+        if err is None and img:
+            self._got(room, st, "direct", img)
+            self.health.backup(room, now)
+            st.fallback_at, st.fallback_fails, st.fallback_until = now, 0, 0.0
+            return img
+        st.fallback_fails += 1
+        st.last_error = {"t": now, "kind": "fallback", "error": err}
+        _LOGGER.info("vigie_alarm: %s backup image failed after %.1f s (%d in a row): %s", room, secs, st.fallback_fails, err)
+        if st.fallback_fails >= BACKOFF_AFTER:
+            st.fallback_until = now + _backoff(st.fallback_fails)
+            if st.fallback_fails == BACKOFF_AFTER:
+                await self._log(f"📷 {room}: its backup images fail too ({err})")
+        return None
+
+    async def _fetch_image(self, room: str, req: Req, entity: str, st: CamState) -> Optional[bytes]:
         kind = req.kind
         img: Optional[bytes] = None
         err: Optional[str] = None
@@ -204,30 +359,28 @@ class CaptureMixin(VigieBase):
                     if kind == "hd":
                         img = await self._hd_image(st, entity, room)
                     else:
-                        async with asyncio.timeout(self.cfg.cameras[room].direct_timeout):
-                            img = await self._camera_entity(entity).async_camera_image()
+                        img = await self._still(room, entity, st, req.prove)
             except QueueTimeout:  # not the camera's fault: not counted
                 _LOGGER.debug("vigie_alarm: %s %s image: no turn within %d s", room, kind, QUEUE_WAIT)
                 return None
             if not img:
                 raise ValueError("empty image")
+            if not is_picture(img):
+                raise ValueError("not a picture")
         except Exception as e:  # noqa: BLE001 - every failure is counted, never raised
-            err = "timeout" if isinstance(e, TimeoutError) else f"{type(e).__name__}: {e}"[:160]
-        finally:
-            if st.inflight.get(kind) is req:
-                del st.inflight[kind]
+            err = ("timeout" if isinstance(e, TimeoutError) else "frozen" if isinstance(e, Frozen)
+                   else f"{type(e).__name__}: {e}"[:160])
         if room in self.private_rooms:  # made private meanwhile: not kept, nor a failure
             return None
         if err is None and img:
-            st.mem[kind] = (img, time.time())
-            self.live.notify(room, kind, st.mem[kind][1])  # the panels show it at once
+            self._got(room, st, kind, img)
         await self._fetch_done(room, kind, time.monotonic() - sent, len(img or b"") if err is None else 0, err)
         return img if err is None else None
 
     async def _snap(self, room: str, kind: str, path: str, low: bool = False,
-                    max_age: Optional[float] = None) -> bool:
+                    max_age: Optional[float] = None, prove: bool = False) -> bool:
         """One image of this camera -> path (through `_fetch`). False on failure."""
-        img = await self._fetch(room, kind, low, max_age)
+        img = await self._fetch(room, kind, low, max_age, prove)
         if not img:
             return False
         try:
@@ -280,10 +433,14 @@ class CaptureMixin(VigieBase):
         st.last_error = {"t": now, "kind": kind, "error": err}
         _LOGGER.info("vigie_alarm: %s %s image failed after %.1f s (%d in a row): %s", room, kind, secs, fails, err)
         if fails >= BACKOFF_AFTER:
-            st.backoff_until[kind] = now + min(BACKOFF_MAX, BACKOFF_BASE * 2 ** (fails - BACKOFF_AFTER))
+            # a recorder's image costs the camera nothing: asked again often, it is back soon after a restart
+            st.backoff_until[kind] = now + (BACKOFF_BASE if kind == "direct" and self._checks_frozen(room) else _backoff(fails))
+            if kind == "direct":
+                st.live.doubt = True  # its next image may be an old one
             if fails == BACKOFF_AFTER:
+                backup = kind == "direct" and self.cfg.cameras[room].fallback
                 await self._log(f"📷 {room}: {fails} {kind} images failed in a row ({err}): "
-                                "fewer requests until it answers")
+                                + ("its backup image is used" if backup else "fewer requests until it answers"))
 
     def _latest(self, room: str, max_age: float = LIVE_MAX_AGE) -> Optional[tuple[str, float, str]]:
         """The newest good image of this camera on disk (path, epoch, kind), if recent enough."""
@@ -331,8 +488,12 @@ class CaptureMixin(VigieBase):
         return got[0] if got else None
 
     def forget_images(self, room: str) -> None:
-        """A camera going private: its latest images in memory go (the panel can't show them any more)."""
-        self._cam(room).mem.clear()
+        """A camera going private: its latest images in memory go (the panel can't show them any more), and what was known
+        of its images: what comes after may be an old one."""
+        st = self._cam(room)
+        st.mem.clear()
+        st.live.reset()
+        st.fails["direct"], st.backoff_until["direct"] = 0, 0.0
 
     # ------------------------------------------------------------------ the capture
     def is_capturing(self, room: str) -> bool:
@@ -518,6 +679,7 @@ class CaptureMixin(VigieBase):
         anchor = cap["anchor"][0]
         writes = {"fails": 0}  # images not written in a row
         hd_bg: Optional[asyncio.Task] = None  # separate queues: the HD frame being taken in the background
+        spared = 0  # HD slots since the camera is on its backup image
         retimed = False  # the slots were just re-timed: those passed weren't missed
         while self._capture is cap:
             if self.cfg.capture is not c:  # the Vigie tools panel changed the intervals
@@ -548,6 +710,13 @@ class CaptureMixin(VigieBase):
                 self._count(room, "private")
                 self.health.slot(room, "private", time.time())
                 continue
+            if self._on_backup(room):  # the camera itself is asked for each one: less often
+                if kind == "hd":
+                    kind, spared = "hd" if spared % BACKUP_HD == 0 else "direct", spared + 1
+                if kind == "direct" and time.time() - self._cam(room).fallback_at < BACKUP_EVERY - 0.5:
+                    continue
+            else:
+                spared = 0
             action = slot_action(kind, cam.separate_queues, hd_bg is not None and not hd_bg.done())
             if action == "skip" or self._leave_alone(room, kind):
                 self._count(room, "skipped")
@@ -625,11 +794,15 @@ class CaptureMixin(VigieBase):
                            for ms, hd in imgs], "since": since, "until": until}
 
     def capture_paths(self, since: float, until: float, rooms: Optional[Iterable[str]] = None) -> list[tuple[float, str, str, bool]]:
-        """Every camera's images on disk from `since` to `until`: [(t, path, room, hd)], by time."""
+        """Every camera's images on disk from `since` to `until`: [(t, path, room, hd)], by time; without the copies of a
+        frozen one."""
         tz = dt_util.get_default_time_zone()
         out = []
         for room in (rooms if rooms is not None else self.capture_index.rooms()):
+            stale = self._cam(room).stale
             for ms, hd in self.capture_index.window(room, int(since * 1000), int(until * 1000)):
+                if stale and not hd and any(a < ms / 1000 < b for a, b in stale):
+                    continue
                 out.append((ms / 1000, image_path(self.cfg.storage.capture, room, ms, hd, tz), room, hd))
         return sorted(out)
 
@@ -639,7 +812,14 @@ class CaptureMixin(VigieBase):
         whether the capture takes it. Over time: the cameras' health (health.py)."""
         st, now = self._cam(room), time.time()
         out: dict[str, Any] = {"fails": dict(st.fails), "last_error": st.last_error,
-                               "backoff_until": {k: t for k, t in st.backoff_until.items() if t > now}}
+                               "backoff_until": {k: t for k, t in st.backoff_until.items() if t > now},
+                               "backup": self._on_backup(room),
+                               # its `image` is a recorder's and fails: its video may be frozen too
+                               "failing": st.fails["direct"] >= BACKOFF_AFTER and self._checks_frozen(room)}
+        if out["backup"]:
+            out["backoff_until"].pop("direct", None)  # its images come from elsewhere meanwhile
+            every = self.cfg.capture_pace(room)[0]
+            out["every"] = max(1, math.ceil((BACKUP_EVERY - 0.5) / every)) * every  # their real pace (live.js)
         latest = self._latest(room)
         out["live"] = None if latest is None else {"path": latest[0], "t": latest[1], "kind": latest[2]}
         cap = self._capture

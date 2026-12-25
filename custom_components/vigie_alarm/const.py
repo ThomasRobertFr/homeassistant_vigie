@@ -32,6 +32,9 @@ HD_STAGGER = 0.5  # s between two cameras' HD frames before a check
 BACKOFF_AFTER = 2  # failures in a row before the capture asks a camera less often
 BACKOFF_BASE = 15  # s of the first pause, doubled at each further failure
 BACKOFF_MAX = 60
+BACKUP_EVERY = 5  # s between two capture images of a camera on its `fallback` (which reaches the camera itself)
+BACKUP_HD = 3  # a camera on its `fallback`: one HD slot in this many is an HD frame
+FALLBACK_WAIT = 6  # s a `fallback` image waits for the camera (an HD frame being taken) at most
 QUEUE_WAIT = 10  # s a background request (the panel) waits for its turn at most
 CAPTURE_GAP = 60  # s without an image of a camera that ends a band on its timeline (panel)
 # Drive uploads at a time: the live ones (capture, events, report). Drive takes about 2.2 s per file whatever its size,

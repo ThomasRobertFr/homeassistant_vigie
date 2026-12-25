@@ -60,7 +60,8 @@ function areaMeta(ev) {
 function camStatusMeta(ev) {
   if (ev.pending) return { label: "Checking…", icon: ic("timer-sand"), cls: "info" };
   if (ev.mode === "area") return areaMeta(ev);
-  if (ev.source === "frigate") return { label: ev.label ? `Frigate · ${ev.label}` : "Frigate", icon: ic("video-outline"), cls: "" };  // Frigate's detection (frigate.events)
+  const seen = ev.source === "frigate" ? ev.label : ev.frigate_label;  // Frigate's detection (frigate.events), alone or with its pictures: no verdict to show
+  if (ev.source === "frigate" || (ev.frigate_id && ev.status === "trace")) return { label: seen ? `Frigate · ${seen}` : "Frigate", icon: ic("video-outline"), cls: "" };
   if (ev.status === "trace" && ev.mode === "recording") return { label: "Recording", icon: ic("video-outline"), cls: "" };  // a camera's own (camera.recordings)
   if (ev.status === "trace" && ev.mode === "trace") return { label: "Snapshot", icon: ic("camera-outline"), cls: "" };  // the periodic one
   if (ev.mode === "contact") return contactMeta(ev);  // a door or window opened or closed (doors.py)
@@ -94,10 +95,13 @@ function camExtraInfo(ev) {
   const parts = [];
   if (ev.mode === "area") return [ev.area === "action" ? "" : ev.msg || "", ev.alarm ? `alarm ${ev.alarm}` : ""].filter(Boolean).join(" · ");
   if (ev.sensor_name) parts.push(ev.sensor_kind ? `${ev.sensor_name} (${ev.sensor_kind})` : ev.sensor_name);
-  if (ev.why) parts.push(WHY_TEXT[ev.why] || ev.why);
+  const frigate = ev.source === "frigate";
+  if (ev.why && !frigate) parts.push(WHY_TEXT[ev.why] || ev.why);
+  if (frigate || ev.frigate_id) parts.push(parts.length ? "detected by Frigate" : "Detected by Frigate");
   if (ev.mode === "contact") parts.push((ev.contacts || []).map((c) => `${hm(c.t)}:${String(Math.floor(c.t % 60)).padStart(2, "0")} ${c.label} ${c.state === "off" ? "closed" : "opened"}`).join(", "));
   if (ev.gap != null && ev.frames?.length > 1) parts.push(`vs ${dur(ev.gap)} earlier`);
-  if (ev.source && ev.source !== "direct") parts.push(`from ${ev.source}`);
+  if (ev.source && ev.source !== "direct" && !frigate) parts.push(`from ${ev.source}`);
+  if (ev.backup) parts.push("backup image");
   const v = ev.verdict;
   if (v) {
     const models = ev.first

@@ -97,6 +97,9 @@ function evCapLoad(room, at) {
   evCapBusy.add(room);
   loadCapImages(room, at).finally(() => { evCapBusy.delete(room); scheduleCams(); });
 }
+function backupPill(c) {  // its usual images fail: these come from its backup (camera.fallback)
+  return c.images?.backup && !isPrivate(c) ? `<span class="evpill warn" data-tipid="bk-${esc(c.room)}" data-tip="Its usual image fails or is frozen: these come from its backup image">backup image</span>` : "";
+}
 const cardCache = {}, tlCache = {};  // room -> the HTML last drawn: the card (its timeline aside), its timeline
 function paintCards(rooms, htmls, tls) {
   // Replace only the cards whose markup changed: untouched cards keep their <img> (no reload, no flash). When only
@@ -199,7 +202,7 @@ function renderCams() {
 <span class="status">${camChip(c, lost)}${sirenChip(c)}${doors.length ? `<span class="grp">${ic("door")}<span class="doors">${doors.map(doorDot).join("")}</span></span>` : ""}</span></h3>
       <div class="cambox"><div class="view${stale ? " stale" : ""}${gap ? " gap" : ""}"${prev ? ` style="background-image:url('${esc(prev)}')"` : ""}>${privLive ? `<div class="noimg private">${ic("eye-off-outline")}</div>` : img === LIVE_IMG ? `<img class="liveimg" alt="">` : img ? `<img src="${esc(img)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:'image not available (deleted or not saved)'}))">` : waiting ? `<div class="noimg ghost"></div>` : `<div class="noimg">${capNoImg || (ev ? "no image for this event" : "no live image")}</div>`}
         <span class="ttop"><span class="tag">${ev || v.cap ? tag : `${liveMarker(c, priv)} ${tag}`}${gap ? ` · <span class="nofoot-t">${ic("alert-outline")} no footage</span>` : ""}</span>${v.cap ? "" : ev ? evStatusPill(ev) : livePills(det)}</span>
-        ${(() => { const b = v.cap ? "" : ev ? evMediaPill(ev) : (stale ? `<span class="evpill warn">not answering</span>` : "") + lvPill(c.room); return b ? `<span class="evpills">${b}</span>` : ""; })()}
+        ${(() => { const b = v.cap ? "" : ev ? evMediaPill(ev) : (stale ? `<span class="evpill warn">not answering</span>` : "") + backupPill(c) + lvPill(c.room); return b ? `<span class="evpills">${b}</span>` : ""; })()}
         ${playControls(c, v, ev)}
         ${v.cap ? `<button class="step prev" data-nav="${c.room}" data-dir="1" ${(STEP_ALL ? capL?.length : hist.length) ? "" : "disabled"}>${ic("chevron-left")}</button>
         <button class="step next" data-nav="${c.room}" data-dir="-1" ${(STEP_ALL ? capL?.length : hist.length) ? "" : "disabled"}>${ic("chevron-right")}</button>`

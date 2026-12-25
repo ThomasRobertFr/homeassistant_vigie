@@ -174,6 +174,7 @@ function zoneCard(z, mode) {
     cam?.capture ? `<span class="tag">capture</span>` : ""].join("");  // the configuration's flags
   const camRows = !cam ? [] : [
     row(cam, entityName(cam), [], camFx),
+    cam.fallback ? row(cam.fallback, entityName(cam.fallback), ["backup image"], "") : "",
     cam.ping ? row(cam.ping, entityName(cam.ping), ["ping"], "")
       : cam.pinged ? row({ state: cam.pinged.state === "off" ? "missing" : cam.pinged.state }, esc(cam.pinged.host), ["ping"], "") : "",
     cam.signal ? row(null, entityName(cam.signal), ["signal"], esc(`${cam.signal.state} dBm`)) : "",

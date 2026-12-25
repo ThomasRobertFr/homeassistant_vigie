@@ -127,6 +127,7 @@ from .core import (
 )
 from .core.cam_ping import PingWatch
 from .core.clients import Drive, VisionClient
+from .core.live_image import SourceWatch
 from .core.messages import all_targets, apply_notify
 from .core.notify import armed_quiet, incident_over, platform_data
 from .core.summary import likelihood_label
@@ -140,6 +141,7 @@ from .purge import PurgeMixin
 from .recordings import RecordingsMixin
 from .resend import ResendMixin
 from .sirens import Sirens
+from .sources import SourcesMixin
 from .testing import TestingMixin
 from .doors import DoorsMixin
 from .health import HealthMixin
@@ -157,7 +159,7 @@ _LOGGER = logging.getLogger(__package__)
 
 class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, PingMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,
             CloudMixin, ResendMixin, IncidentMixin, PrivacyMixin, TtsMixin, TestingMixin, WhatsAppMixin, DrillMixin,
-            CardMixin, HouseholdMixin, VacationMixin, EventsMixin, FrigateMixin, FrigateHealthMixin):
+            CardMixin, HouseholdMixin, VacationMixin, EventsMixin, FrigateMixin, FrigateHealthMixin, SourcesMixin):
     """Runtime: feeds the engine and executes its commands."""
 
     def __init__(self, hass: HomeAssistant, cfg: Config) -> None:
@@ -205,6 +207,8 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self.last_check: Optional[dict] = None  # last camera check: room -> result
         self.llm_calls: deque = deque(maxlen=LLM_CALLS_SIZE)  # every vision model call (panel)
         self.prompts: dict[str, str] = {}  # prompt hash -> text (the calls refer to it)
+        self.sources = SourceWatch()  # the cameras without their usual image (sources.py)
+        self._judged_from: dict[str, float] = {}
         self._cams: dict[str, CamState] = {}  # per camera: request queue, failures, stats, latest images
         self.live = LiveHub()  # the panels subscribed to new live images (vigie_alarm/live/subscribe)
         # per zone: the journal's events that happened there (core/area.py), rebuilt from the journal
@@ -344,6 +348,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self._start_capture_index()
         self._start_purge()
         self._start_health()
+        self._start_sources()
         self._start_pings()
         self._start_frigate_health()
         self._start_whatsapp()

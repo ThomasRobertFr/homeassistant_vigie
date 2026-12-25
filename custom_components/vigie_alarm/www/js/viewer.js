@@ -67,10 +67,13 @@ function openViewer(items, idx = 0, { room = null, live = false, cap = [], pills
   zoomTakeBar(!!room && !!cardOf(room));
   if (zoomBarRoom()) $("tl-step").hidden = !capRooms().includes(room);  // only a camera the capture takes has images between its events
 }
-function openZoom(img) {  // a journal picture or an LLM call's image, with its neighbours
+async function openZoom(img) {  // a journal picture or an LLM call's image, with its neighbours
   const box = img.closest(".tl-imgs, .imgs");
   const imgs = box ? [...box.querySelectorAll("img")].filter((x) => x.style.display !== "none") : [img];
-  openViewer(imgs.map((x) => ({ src: x.currentSrc || x.src, kind: "img", cap: x.dataset.cap || x.title || "" })), imgs.indexOf(img));
+  const tok = ++Z.tok;
+  const urls = await Promise.all(imgs.map((x) => resigned(x.currentSrc || x.src)));  // drawn long ago, maybe: its URL no longer valid
+  if (tok !== Z.tok) return;  // another picture was asked for meanwhile
+  openViewer(imgs.map((x, i) => ({ src: urls[i], kind: "img", cap: x.dataset.cap || x.title || "" })), imgs.indexOf(img));
 }
 const camHist = (room) => [...(S?.cameras.find((c) => c.room === room)?.history || [])].reverse();  // newest first
 const hasMedia = (ev) => evFiles(ev).files.length > 0 || !!ev.video;
@@ -81,7 +84,7 @@ async function openEvent(room, ev, at = "def") {  // at: "def" (its usual first 
   const vurl = ev.video ? await mediaUrl(ev.video) : null;
   if (tok !== Z.tok) return;  // another event was asked for meanwhile (an arrow held down)
   const f0 = (i) => String(files[i]);
-  const name = (i) => i === files.length - 1 && ev.hd ? "HD" : (ev.mode === "check" || ev.mode === "garden") && files.length > 1
+  const name = (i) => files[i] === ev.frigate_thumb ? "Frigate" : i === files.length - 1 && ev.hd ? "HD" : (ev.mode === "check" || ev.mode === "garden") && files.length > 1
     ? (i === files.length - 1 ? "latest" : f0(i).endsWith("_strip.jpg") ? "last seconds" : "previous") : "";
   const items = files.map((f, i) => ({ src: urls[i], kind: "img", cap: name(i) })).filter((x) => x.src);
   if (vurl) items.push({ src: vurl, kind: "video", cap: "" });

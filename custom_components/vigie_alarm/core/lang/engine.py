@@ -73,6 +73,17 @@ FR: dict[str, str] = {
     # tampering
     "engine.cameras_down_title": "📵 Caméras injoignables à l'armement",
     "engine.cameras_down_body": "{rooms} : non surveillées tant qu'elles ne répondent pas.",
+    "engine.camera_blind_title": "🙈 Vigie ne voit plus : {zones}",
+    "engine.camera_blind_body": "La caméra répond, mais ne donne plus aucune image en direct.",
+    "engine.camera_sees_title": "📷 Vigie voit de nouveau : {zones}",
+    "engine.camera_sees_body": "Les images en direct sont revenues.",
+    "engine.frigate_down_title": "📵 Frigate ne donne plus d'images",
+    "engine.frigate_down_body": "{zones} : Vigie utilise les images des caméras elles-mêmes. Rien n'est enregistré "
+                                "par Frigate.",
+    "engine.frigate_down_unseen_body": "{zones} : rien n'est enregistré par Frigate. Vigie n'a aucune autre image de : "
+                                       "{unseen}.",
+    "engine.frigate_back_title": "📷 Frigate rétabli",
+    "engine.frigate_back_body": "Ses images sont de nouveau en direct.",
     "engine.sirens_down_title": "🔕 Sirènes injoignables à l'armement",
     "engine.sirens_down_body": "{sirens} : Zigbee2MQTT ne les joint pas. Vigie leur enverra quand même l'alarme "
                                "(sans garantie qu'elle arrive), mais elles ne sont pas surveillées tant qu'elles "
@@ -229,6 +240,15 @@ EN: dict[str, str] = {
     "engine.garden_clear_body": "Garden watch over.",
     "engine.cameras_down_title": "📵 Cameras unreachable at arming",
     "engine.cameras_down_body": "{rooms}: not monitored until they answer.",
+    "engine.camera_blind_title": "🙈 Vigie can't see: {zones}",
+    "engine.camera_blind_body": "The camera answers, but gives no live image any more.",
+    "engine.camera_sees_title": "📷 Vigie sees again: {zones}",
+    "engine.camera_sees_body": "The live images are back.",
+    "engine.frigate_down_title": "📵 Frigate gives no more images",
+    "engine.frigate_down_body": "{zones}: Vigie uses the cameras' own images. Frigate records nothing.",
+    "engine.frigate_down_unseen_body": "{zones}: Frigate records nothing. Vigie has no other image of: {unseen}.",
+    "engine.frigate_back_title": "📷 Frigate is back",
+    "engine.frigate_back_body": "Its images are live again.",
     "engine.sirens_down_title": "🔕 Sirens unreachable at arming",
     "engine.sirens_down_body": "{sirens}: Zigbee2MQTT can't reach them. Vigie will still send them the alarm "
                                "(it may not arrive), but they aren't monitored until they answer.",

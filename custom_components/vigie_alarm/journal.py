@@ -435,10 +435,19 @@ class JournalMixin(VigieBase):
         verdict = entry.get("verdict")
         entry["burglary"] = bool(verdict.get("burglary")) if isinstance(verdict, dict) else False
         entry["status"] = self._status(entry)
+        self._history_changed(entry)
+        return entry
+
+    def _history_changed(self, entry: dict) -> None:
+        """A camera event changed after it was added: its session's copy too (another object once loaded from the
+        Store), the session's counts, the Store and the page."""
+        session = self.sessions.get_session(entry.get("session_id"))
+        for ev in (session or {}).get("events", ()):
+            if ev is not entry and entry.get("id") and ev.get("id") == entry["id"]:
+                ev.update(entry)
         self.sessions.recompute(entry.get("session_id"))
         self._save()
         self.refresh()
-        return entry
 
     def _on_session_alarm(
         self,

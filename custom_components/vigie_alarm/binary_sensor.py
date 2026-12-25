@@ -177,7 +177,8 @@ class LockdownSensor(VigieEntity, BinarySensorEntity):
 
 class ProblemSensor(VigieEntity, BinarySensorEntity):
     """What Vigie depends on and is failing now: watched cameras or sirens lost, the internet lost while armed,
-    WhatsApp's session down. `issues`: camera_lost:<zone>, siren_lost:<key>, internet, whatsapp."""
+    WhatsApp's session down. `issues`: camera_lost:<zone>, siren_lost:<key>, internet, whatsapp,
+    frigate (its images), blind:<zone> (no live image from anywhere), fallback:<zone> (its usual image fails)."""
 
     _attr_unique_id = "vigie_problem"
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
@@ -195,5 +196,6 @@ class ProblemSensor(VigieEntity, BinarySensorEntity):
             issues.append("internet")
         if v.cfg.whatsapp.enabled and v.wa_stats.get("ok") is False:
             issues.append("whatsapp")
+        issues += v.source_issues()
         self._attr_is_on = bool(issues)
         self._attr_extra_state_attributes = {"issues": issues}

@@ -15,6 +15,7 @@ A line's `v` says which edges its histograms go by: 2, DUR_EDGES; none, DUR_EDGE
 A bucket (only its non-zero keys):
 - `d`, `h`: direct and HD requests [ok, failed]; `dt`, `ht`: their successful durations, a histogram over
   DUR_EDGES (counts per bucket, trailing zeros dropped);
+- `b`: the direct images that came from the camera's `fallback` (also in `d`);
 - `p`, `s`, `m`: capture slots not taken: private (privacy on, not an error), skipped (backoff, an urgent action,
   an HD frame still running), missed (a slow request ran past them);
 - `g`: Vigie's pings [answered, lost]; `gt`: their times, a histogram over PING_EDGES (ms);
@@ -64,6 +65,8 @@ def error_class(err: str) -> str:
         return "timeout"
     if "empty image" in err:
         return "empty"
+    if "not a picture" in err:
+        return "not_picture"
     if "previous HD frame still running" in err:
         return "hd_busy"
     return (err.split(":", 1)[0].strip() or "other")[:40]
@@ -142,6 +145,11 @@ class CamMetrics:
             e = b.setdefault("e", {})
             c = error_class(err)
             e[c] = e.get(c, 0) + 1
+
+    def backup(self, room: str, now: float) -> None:
+        """A direct image that came from the camera's `fallback` (also counted by `request`)."""
+        b = self._b(room, now)
+        b["b"] = b.get("b", 0) + 1
 
     def slot(self, room: str, what: str, now: float, n: int = 1) -> None:
         """Capture slots not taken: `what` private, skipped or missed."""

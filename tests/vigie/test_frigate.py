@@ -313,3 +313,29 @@ def test_frigate_files_are_archived_with_the_pictures_clips_are_not():
     items = [(10, "/a.jpg"), (11, "/r_seg.mp4"), (12, "/clip.mp4")]
     assert [p for _, ps in E.late_chunks(items, timezone.utc) for p in ps] == ["/a.jpg", "/r_seg.mp4"]
     assert E.backfill_chunks(items[1:2], timezone.utc, prefix="backfill_footage")[0][0] == "backfill_footage_19700101_0000.tar.gz"
+
+
+# ---------------------------------------------------------------------------- a review item and its sensor's event
+OCC = "binary_sensor.living_person_occupancy"
+
+
+def test_a_review_joins_the_event_its_sensor_made():
+    own = {"t": 996.0, "sensor": "binary_sensor.living_person", "mode": "llm"}  # the camera's own detection
+    first, second = {"t": 1000.3, "sensor": OCC, "mode": "evidence"}, {"t": 1020.0, "sensor": OCC, "mode": "llm"}
+    before, after = {"t": 990.0, "sensor": OCC}, {"t": 1040.0, "sensor": OCC}
+    events = [before, own, first, second, after]
+    assert F.sensor_event(ITEM, events, {OCC}) is first
+    assert F.sensor_event(ITEM, [before, own, after], {OCC}) is None  # another moment, another sensor
+    assert F.sensor_event(ITEM, events, set()) is None  # Frigate's sensor isn't the zone's
+    assert F.sensor_event(ITEM, [{**first, "frigate_id": "x"}], {OCC}) is None  # already another item's
+
+
+def test_what_a_review_adds_to_an_event():
+    ev = {"t": 1000.3, "sensor": OCC, "mode": "llm", "status": "pet", "frames": ["a.jpg"]}
+    frames = ev["frames"]
+    F.join_review(ev, ITEM, "/t.webp")
+    assert ev["frames"] == ["a.jpg", "/t.webp"] and ev["frigate_thumb"] == "/t.webp" and frames == ["a.jpg"]
+    assert (ev["frigate_id"], ev["frigate_label"], ev["status"], ev["t"]) == (ITEM["id"], "person", "pet", 1000.3)
+    bare = {"t": 1000.3, "frames": []}
+    F.join_review(bare, ITEM, None)
+    assert bare["frames"] == [] and "frigate_thumb" not in bare

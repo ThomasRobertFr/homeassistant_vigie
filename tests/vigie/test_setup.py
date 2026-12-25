@@ -212,3 +212,13 @@ def test_a_sensor_unavailable_since_the_start_warns_with_a_hint():
                         {"loaded_at": 990.0})["issues"]
     assert any(i["code"] == "unavailable" and i.get("entity") == "binary_sensor.living_person" for i in late)
     assert E.setup_view(cfg, states)["house"]["delays"]["warnings"] == [60, 30]
+
+
+def test_a_backup_image_that_does_not_exist_is_said_before_it_is_needed():
+    raw = copy.deepcopy(RAW)
+    raw["zones"]["garden"]["camera"]["fallback"] = "camera.garden_snapshot"
+    cfg = E.parse_config(raw)
+    states = _all_ok(cfg)
+    del states["camera.garden_snapshot"]
+    issues = E.setup_view(cfg, states, {"sounds_on": True, "quiet": "off"})["issues"]
+    assert [(i["code"], i["entity"], i["zone"]) for i in issues if i["level"] == "error"] == [("missing", "camera.garden_snapshot", "garden")]

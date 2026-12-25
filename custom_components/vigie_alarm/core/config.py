@@ -375,6 +375,13 @@ class Camera:
     hd: Optional[str] = _opt(None, _ent("camera"),
                              help="The full-resolution camera entity (opens a stream for each frame): the HD frames. "
                                   "Optional.")
+    fallback: Optional[str] = _opt(None, _ent("camera"),
+                                   help="Another camera entity for the same view, used when `image` fails or is frozen: "
+                                        "e.g. the camera's own snapshot, when `image` is a video recorder's. It is asked in "
+                                        "turn with the HD frames.")
+    frozen: Optional[bool] = _opt(None, _flag, help="Refuse a still image that stays the same for 5 s: an old one, served "
+                                  "by a video recorder that lost the camera. Empty: only when `image` is Frigate's. "
+                                  "false: never, for a camera whose still images change slowly.")
     capture: bool = _opt(True, _flag,
                          help="Capture this camera's images all the time (the local evidence).")
     every: Optional[float] = _opt(None, _n(_DEC, gt=0, hi=30), unit="s",

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 import tarfile
 import time
@@ -1032,3 +1033,104 @@ async def test_a_visit_starts_and_ends_in_both_the_engine_and_the_house(hass, re
     assert seen == ["armed_away"] * 4 + ["arming"] * 3 and len(folders) == 2
     await v.alarm_request("disarm", by="Alice")
     assert not await v.set_quiet("visit", source="Bob") and not v.engine.visitor  # nothing to keep quiet
+
+
+# ---------------------------------------------------------------------------- one detection by Frigate, one event
+TAPO, OCC = "binary_sensor.yard_person", "binary_sensor.yard_person_occupancy"
+
+
+@pytest.fixture
+async def seen(hass, house, monkeypatch, tmp_path):
+    """The house armed, its yard seen by the camera's own sensor and by Frigate's; the model says a cat."""
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.vigie_alarm.core import Verdict
+
+    v, *_ = house
+    er.async_get(hass).async_get_or_create("binary_sensor", "frigate", "occ", suggested_object_id=OCC.split(".")[1])
+    object.__setattr__(v.cfg.zones["yard"], "sensors", tuple(SimpleNamespace(entity=e, kind="person", check="llm") for e in (TAPO, OCC)))
+    object.__setattr__(v.cfg.storage, "root", str(tmp_path))
+    object.__setattr__(v.cfg.person_check, "frames", 1)
+    asked, items = [], []
+
+    async def snap(room, kind, path, **_k):
+        return True
+
+    async def verdict(models, images, *a, **k):
+        asked.append(list(images))
+        return Verdict(False, 0.0, True, "A cat.", "fast")
+
+    async def get(ref, path, timeout=10):
+        return json.dumps(items).encode() if path.startswith("api/review") else b"webp"
+
+    monkeypatch.setattr(v, "_snap", snap)
+    monkeypatch.setattr(v, "_llm_verdict", verdict)
+    monkeypatch.setattr(v, "frigate_ref", lambda _room: SimpleNamespace(camera="yard", instance="frigate"))
+    monkeypatch.setattr(v, "frigate_get", get)
+    v._frigate_polled = {}
+    await v.alarm_request("arm", "armed_away", by="Alice")
+    await v.handle(v.engine.timer_fired("alarm_exit"))
+
+    async def detect(sensor):
+        await v.handle(v.engine.person_detected("yard", sensor=sensor))
+        await _until(lambda: not any(e.get("pending") for e in v.history["yard"]))
+
+    def review(start, end):
+        items.append({"id": f"r{len(items)}", "start_time": start, "end_time": end, "data": {"objects": ["person"]},
+                      "thumb_path": f"/media/frigate/clips/review/thumb-yard-r{len(items)}.webp"})
+
+    return v, detect, review, asked
+
+
+async def _recheck(v):
+    await v.handle(v.engine.timer_fired("person_recheck_yard"))
+    await _until(lambda: not any(e.get("pending") for e in v.history["yard"]))
+
+
+@pytest.mark.parametrize("review_first", [True, False])
+@pytest.mark.parametrize("reloaded", [True, False])
+async def test_a_detection_by_frigate_is_one_event(seen, review_first, reloaded):
+    """The camera's own detection is checked, Frigate's a moment later waits for the lock: two events, not four."""
+    v, detect, review, asked = seen
+    await detect(TAPO)
+    await detect(OCC)
+    own, ev = v.history["yard"]
+    assert (own["status"], ev["mode"], ev["status"]) == ("pet", "evidence", "trace")
+    if reloaded:  # as after a restart: the journal holds a copy
+        ev = v.history["yard"][1] = dict(ev)
+    t, taken = ev["t"], ev["frames"][0]
+    review(t - 0.3, t + 2)
+    for step in ((v._poll_reviews(["yard"]), _recheck(v)) if review_first else (_recheck(v), v._poll_reviews(["yard"]))):
+        await step
+    assert [e["sensor"] for e in v.history["yard"]] == [TAPO, OCC] and v.history["yard"][1] is ev
+    assert (ev["t"], ev["mode"], ev["why"], ev["status"], ev["frigate_label"]) == (t, "llm", "sensor_recheck", "pet", "person")
+    assert ev["frames"][0] == taken and ev["frigate_thumb"] in ev["frames"] and len(ev["frames"]) == 2
+    assert len(asked) == 2 and not any(p.endswith(".webp") for images in asked for p in images)  # Frigate's isn't checked
+    kept = [e for e in v.sessions.active["events"] if e.get("kind") == "camera"]
+    assert [(e["sensor"], e["status"], e.get("frigate_id")) for e in kept] == [(TAPO, "pet", None), (OCC, "pet", "r0")]
+    assert v.sessions.active["counts"]["pet"] == 2 and v.sessions.active["counts"]["trace"] == 0
+    await v._poll_reviews(["yard"])  # read again: known
+    assert len(v.history["yard"]) == 2
+
+
+async def test_a_detection_frigate_alone_knows_is_an_event_of_its_own(seen):
+    v, detect, review, _ = seen
+    await detect(TAPO)
+    now = time.time()
+    review(now - 1, now)
+    await v._poll_reviews(["yard"])
+    own, ev = v.history["yard"]
+    assert "frigate_id" not in own and (ev["source"], ev["label"], ev["status"]) == ("frigate", "person", "trace")
+
+
+async def test_a_review_waits_for_the_check_going_on(seen):
+    v, detect, review, _ = seen
+    await detect(OCC)
+    ev = v.history["yard"][0]
+    review(ev["t"], ev["t"] + 1)
+    ev["pending"] = True
+    await v._poll_reviews(["yard"])
+    assert len(v.history["yard"]) == 1 and "frigate_id" not in ev
+    ev["pending"] = False
+    await v._poll_reviews(["yard"])
+    assert len(v.history["yard"]) == 1 and ev["frigate_id"] == "r0" and ev["status"] == "pet"

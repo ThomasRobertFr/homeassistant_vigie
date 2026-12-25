@@ -1,0 +1,382 @@
+"""What Vigie does when a camera's images fail, inside a real Home Assistant: Frigate frozen, in error, stopped or
+slow, with the capture running or not, with a backup image, an HD frame, or nothing."""
+
+from __future__ import annotations
+
+import asyncio
+import itertools
+import time
+
+import pytest
+
+pytest.importorskip("pytest_homeassistant_custom_component")
+
+from homeassistant.exceptions import HomeAssistantError  # noqa: E402
+from homeassistant.helpers import entity_registry as er  # noqa: E402
+from test_config_store import _custom  # noqa: E402,F401
+from test_ha_safety import house  # noqa: E402,F401
+
+from custom_components.vigie_alarm import cameras, capture, sources  # noqa: E402
+from custom_components.vigie_alarm.core import Verdict, live_image  # noqa: E402
+
+JPEG = b"\xff\xd8\xff"
+SENSOR = "binary_sensor.yard_person"
+WAYS = ["frozen", "error", "refused", "slow", "gone"]
+
+
+async def _fail(v, how, way, running):
+    """The yard's usual image fails. Frozen with the capture running: its last image has just been taken once."""
+    how["yard"] = way
+    if way == "frozen" and running:
+        await _until(lambda: not v._cam("yard").live.differs(JPEG + b"old"))
+
+
+async def _until(cond, secs=8.0):
+    end = time.monotonic() + secs
+    while not cond():
+        assert time.monotonic() < end, "timed out"
+        await asyncio.sleep(0.01)
+
+
+@pytest.fixture
+async def yard(hass, house, monkeypatch, tmp_path):
+    """The yard's camera, Frigate's: `how[entity]` is what each of its entities does. Times shortened."""
+    v, *_ = house
+    cam = v.cfg.cameras["yard"]
+    er.async_get(hass).async_get_or_create("camera", "frigate", "yard", suggested_object_id="yard")
+    for k, x in {"hd": "camera.yard_hd", "fallback": "camera.yard_own", "separate_queues": True, "every": 0.1, "hd_every": 0.3,
+                 "direct_timeout": 0.3}.items():
+        object.__setattr__(cam, k, x)
+    object.__setattr__(v.cfg.storage, "root", str(tmp_path / "cameras"))
+    monkeypatch.setattr(live_image, "FROZEN_AFTER", 0.35)
+    monkeypatch.setattr(live_image, "STALE_MARGIN", 0.02)
+    monkeypatch.setattr(live_image, "STALE_SLACK", 0.02)
+    monkeypatch.setattr(capture, "PROVE_WAITS", (0.03, 0.03))
+    monkeypatch.setattr(capture, "BACKOFF_BASE", 0.3)
+    monkeypatch.setattr(capture, "BACKOFF_MAX", 0.3)
+    monkeypatch.setattr(capture, "BACKUP_EVERY", 0.6)
+    monkeypatch.setattr(cameras, "PERSON_CAPTURE_BEFORE", 0.6)
+    monkeypatch.setattr(cameras, "PERSON_CAPTURE_WAIT", 0.25)
+    how, n, asked, told, calls = {"yard": "live", "yard_hd": "live", "yard_own": "live"}, itertools.count(), [], [], []
+
+    class Cam:
+        def __init__(self, name):
+            self.name = name
+
+        async def async_camera_image(self):
+            way = how[self.name]
+            calls.append(self.name)
+            if way == "refused":
+                raise ConnectionError("refused")
+            if way == "slow":
+                await asyncio.sleep(5)
+            if way == "error":
+                return b'{"success":false}'
+            if way == "frozen":
+                return JPEG + b"old"
+            return JPEG + f"{self.name} {next(n)}".encode()
+
+    def entity(e):
+        if how[e.split(".")[1]] == "gone":
+            raise HomeAssistantError("Camera not found")
+        return Cam(e.split(".")[1])
+
+    async def verdict(models, images, *a, **k):
+        asked.append([open(p, "rb").read()[3:].decode() for p in images])
+        return Verdict(False, 0.0, False, "Nobody.", "fast")
+
+    async def notify(title, message, data=None, kind="", fields=None):
+        told.append(kind)
+
+    monkeypatch.setattr(v, "_camera_entity", entity)
+    monkeypatch.setattr(v, "_llm_verdict", verdict)
+    monkeypatch.setattr(v, "_notify", notify)
+    await v.alarm_request("arm", "armed_away", by="Alice")
+    await v.handle(v.engine.timer_fired("alarm_exit"))
+    told.clear()
+
+    async def detect():
+        n0 = len(v.history["yard"])
+        await v.handle(v.engine.person_detected("yard", sensor=SENSOR))
+        await _until(lambda: len(v.history["yard"]) > n0 and not v.history["yard"][-1].get("pending"))
+        return v.history["yard"][-1]
+
+    async def capturing():
+        object.__setattr__(v.cfg.capture, "rooms", ("yard",))
+        v._start_continuous()
+        await _until(lambda: v.capture_index.count("yard") >= 4)
+
+    yield v, how, detect, capturing, asked, told, calls
+    v._capture = None
+
+
+@pytest.mark.parametrize("running", [True, False], ids=["capture", "no capture"])
+@pytest.mark.parametrize("way", WAYS)
+async def test_a_check_uses_the_backup_image(yard, way, running):
+    v, how, detect, capturing, asked, told, _ = yard
+    if running:
+        await capturing()
+    else:
+        await v._fetch("yard", "direct")
+    await _fail(v, how, way, running)
+    ev = await detect()
+    assert ev["status"] == "false_positive" and not told
+    seen = asked[0]
+    if way == "frozen" and running:  # not known yet: an HD frame taken since does as well
+        assert any(x.startswith(("yard_own", "yard_hd")) for x in seen), seen
+    else:
+        assert ev["backup"] and any(x.startswith("yard_own") for x in seen), seen
+    assert seen and "success" not in " ".join(seen) and seen.count("old") <= 1, seen
+
+
+@pytest.mark.parametrize("running", [True, False], ids=["capture", "no capture"])
+@pytest.mark.parametrize("way", WAYS)
+async def test_without_a_backup_a_new_hd_frame_is_judged(yard, way, running):
+    v, how, detect, capturing, asked, told, calls = yard
+    how["yard_own"] = "refused"
+    if running:
+        await capturing()
+    how["yard"] = way
+    if running:
+        await _until(lambda: v._cam("yard").fails["direct"] >= 2)
+    calls.clear()
+    await detect()
+    assert "yard_hd" in calls and any(x.startswith("yard_hd") for x in asked[0]) and "old" not in asked[0] and not told
+
+
+@pytest.mark.parametrize("running", [True, False], ids=["capture", "no capture"])
+@pytest.mark.parametrize("way", WAYS)
+async def test_no_live_image_at_all_is_never_nobody(yard, way, running):
+    v, how, detect, capturing, asked, told, _ = yard
+    if running:
+        await capturing()
+    how.update(yard_own="refused", yard_hd="refused")
+    await asyncio.sleep(0.7 if running else 0)  # its HD frames from before are too old
+    await _fail(v, how, way, running)
+    ev = await detect()
+    assert ev["status"] == "possible_human" and not asked and told == ["no_image"]
+
+
+async def test_a_frozen_image_leaves_the_capture_and_comes_back(yard):
+    v, how, _, capturing, *_ = yard
+    await capturing()
+    st = v._cam("yard")
+    t0 = time.time()
+    how["yard"] = "frozen"
+    await _until(lambda: v._on_backup("yard"))
+    summary = v.camera_summary("yard")
+    assert summary["backup"] and summary["failing"] and summary["every"] == pytest.approx(0.1)
+    await _until(lambda: st.fallback_at > t0)
+    kept = [open(p, "rb").read()[3:] for _t, p, _r, hd in v.capture_paths(t0, time.time(), ["yard"]) if not hd]
+    assert kept.count(b"old") <= 1 and any(x.startswith(b"yard_own") for x in kept)  # its first copy was a new image
+    how["yard"] = "live"
+    await _until(lambda: not v._on_backup("yard"))
+    assert not st.live.frozen and not v.camera_summary("yard")["backup"]
+
+
+async def test_a_preview_after_the_last_frame_is_not_live(yard):
+    v, how, *_ = yard
+    await v._fetch("yard", "direct")
+    how["yard"] = "frozen"
+    assert await v._fetch("yard", "direct") and v._cam("yard").mem["direct"][0] == JPEG + b"old"
+    await asyncio.sleep(0.4)
+    how["yard_own"] = "refused"
+    assert await v._fetch("yard", "direct") is None  # frozen
+    v._cam("yard").live.digest = b"the last frame"  # the recorder now serves another old image
+    assert await v._fetch("yard", "direct") is None and v._cam("yard").live.frozen
+
+
+async def test_a_private_camera_is_not_asked_through_its_backup(hass, yard):
+    v, how, *_, calls = yard
+    object.__setattr__(v.cfg.cameras["yard"], "privacy_switch", "switch.yard_privacy")
+    how["yard"] = "refused"
+    hass.states.async_set("switch.yard_privacy", "on")
+    assert await v._fetch("yard", "direct") is None and calls == ["yard"]
+    hass.states.async_set("switch.yard_privacy", "unavailable")  # in doubt, an alarm request tries
+    assert await v._fetch("yard", "direct") and calls[-1] == "yard_own"
+
+
+async def test_a_late_check_uses_the_pictures_of_its_moment(yard):
+    v, how, detect, _c, asked, told, calls = yard
+    await detect()
+    await detect()  # within the lock: its pictures only
+    ev = v.history["yard"][-1]
+    taken = [open(p, "rb").read()[3:].decode() for p in ev["frames"]]
+    calls.clear()
+    await v.handle(v.engine.timer_fired("person_recheck_yard"))
+    await _until(lambda: ev["mode"] == "llm" and not ev.get("pending"))
+    assert asked[-1] == [*taken, open(ev["frames"][-1], "rb").read()[3:].decode()][-4:] and not calls and ev["status"] == "false_positive"
+
+
+async def test_a_late_check_without_them_never_says_nobody(yard):
+    v, how, detect, _c, asked, told, _ = yard
+    await detect()
+    how.update(yard="refused", yard_own="refused", yard_hd="refused")
+    await detect()
+    how.update(yard="live", yard_own="live", yard_hd="live")  # back, but the moment is gone
+    ev = v.history["yard"][-1]
+    await v.handle(v.engine.timer_fired("person_recheck_yard"))
+    await _until(lambda: ev["mode"] == "llm" and not ev.get("pending"))
+    assert ev["status"] == "possible_human" and ev["verdict"] is None and told == ["no_image"]
+
+
+async def test_an_image_that_is_not_frigates_may_stay_the_same(hass, yard):
+    v, how, *_ = yard
+    er.async_get(hass).async_remove("camera.yard")
+    how["yard"] = "frozen"
+    for _ in range(3):
+        assert await v._fetch("yard", "direct")
+        await asyncio.sleep(0.2)
+    object.__setattr__(v.cfg.cameras["yard"], "frozen", True)
+    how["yard_own"] = "refused"
+    assert await v._fetch("yard", "direct") is None
+
+
+async def test_what_is_told_when_the_images_stop(hass, yard):
+    v, how, _d, capturing, _a, told, _ = yard
+    await capturing()
+    now, st = time.time(), v._cam("yard")
+    v._look_at_sources(now + 60)
+    assert not v.sources.blind  # just started: not judged yet
+    st.live_at = now
+    v._look_at_sources(now + 95)
+    await _until(lambda: told)
+    assert told == ["camera_blind"] and v.source_issues() == ["blind:yard"]
+    v.engine.cam_up["yard"] = False  # it doesn't answer pings either: camera_lost says it
+    v._look_at_sources(now + 100)
+    assert v.source_issues() == []
+    v.engine.cam_up["yard"] = True
+    object.__setattr__(v.cfg.cameras["yard"], "privacy_switch", "switch.yard_privacy")
+    hass.states.async_set("switch.yard_privacy", "on")
+    v._look_at_sources(now + 200)
+    hass.states.async_set("switch.yard_privacy", "off")
+    v._look_at_sources(now + 260)
+    assert v.source_issues() == [] and v._cam("yard").live.doubt
+
+
+async def test_a_camera_that_restarts_is_not_blind(yard):
+    v, how, _d, capturing, _a, told, _ = yard
+    await capturing()
+    now, st = time.time(), v._cam("yard")
+    v._capture["tasks"]["yard"].cancel()
+    v.engine.cam_up["yard"] = False
+    st.live_at = now
+    for s in range(0, 125, 5):
+        v._look_at_sources(now + s)
+    v.engine.cam_up["yard"] = True  # up again, its last image long ago
+    for s in range(125, 205, 5):
+        v._look_at_sources(now + s)
+    assert not v.source_issues() and not told
+    v._look_at_sources(now + 215)  # still none
+    await _until(lambda: told)
+    assert told == ["camera_blind"]
+
+
+async def test_a_camera_whose_privacy_switch_does_not_answer_is_told(hass, yard):
+    """Nothing of it is captured then (it may be private): the phone says so."""
+    v, how, _d, capturing, _a, told, _ = yard
+    object.__setattr__(v.cfg.cameras["yard"], "privacy_switch", "switch.yard_privacy")
+    hass.states.async_set("switch.yard_privacy", "off")
+    await capturing()
+    now = time.time()
+    hass.states.async_set("switch.yard_privacy", "unavailable")
+    v._look_at_sources(now + 1)
+    v._look_at_sources(now + 100)
+    await _until(lambda: told)
+    assert told == ["camera_blind"] and v.source_issues() == ["blind:yard"]
+
+
+async def test_a_late_check_without_an_answer_blames_the_model(yard, monkeypatch):
+    v, how, detect, _c, asked, told, _ = yard
+    await detect()
+    how.update(yard="refused", yard_own="refused", yard_hd="refused")
+    await detect()
+    how.update(yard="live", yard_own="live", yard_hd="live")
+
+    async def none(*a, **k):
+        return None
+
+    monkeypatch.setattr(v, "_llm_verdict", none)
+    ev = v.history["yard"][-1]
+    await v.handle(v.engine.timer_fired("person_recheck_yard"))
+    await _until(lambda: ev["mode"] == "llm" and not ev.get("pending"))
+    assert told == ["llm_unavailable"]
+
+
+async def _watch(v, secs):
+    end = time.time() + secs
+    while time.time() < end:
+        v._look_at_sources(time.time())
+        await asyncio.sleep(0.03)
+
+
+@pytest.fixture
+def judged_fast(monkeypatch):
+    """A camera is judged and blind 100 times sooner."""
+    monkeypatch.setattr(live_image, "BLIND_AFTER", 0.6)
+    monkeypatch.setattr(sources, "SOURCE_GRACE", 0.9)
+
+
+def _capture(v, **cam):
+    for k, x in cam.items():
+        object.__setattr__(v.cfg.cameras["yard"], k, x)
+    object.__setattr__(v.cfg.capture, "rooms", ("yard",))
+    v._start_continuous()
+
+
+async def test_a_slow_capture_that_works_tells_nothing(yard, judged_fast):
+    v, _how, _d, _c, _a, told, _ = yard
+    _capture(v, every=1.2, hd_every=1.2, hd=None)  # an image every 120 s
+    await _watch(v, 4)
+    assert v._cam("yard").live_at and not told and not v.source_issues()
+
+
+async def test_the_hd_frames_left_alone_are_all_taken(yard, judged_fast):
+    v, how, _d, _c, _a, told, calls = yard
+    how.update(yard="refused", yard_own="refused")
+    _capture(v, every=0.1, hd_every=0.3)  # HD every 30 s: one in three would be blind in between
+    await _watch(v, 4)
+    assert calls.count("yard_hd") >= 9 and not told and not v._on_backup("yard")
+
+
+@pytest.mark.parametrize("fallback", [None, "camera.yard_own"])
+async def test_a_recorder_down_does_not_hold_the_hd_frames(yard, monkeypatch, fallback):
+    """One queue for both, the default pace (10 / 20 s) and pauses (15 s), 50 times faster."""
+    v, how, *_, calls = yard
+    how.update(yard="refused", yard_own="refused")
+    _capture(v, every=0.2, hd_every=0.4, separate_queues=False, fallback=fallback)
+    await asyncio.sleep(3)
+    assert calls.count("yard_hd") >= 5
+
+
+async def test_the_backup_images_before_a_frozen_one_are_kept(yard):
+    """Frigate fails, then answers again with its last frame: what its backup gave meanwhile is live."""
+    v, how, *_ = yard
+    how.update(yard="refused", yard_hd="refused")
+    st = v._cam("yard")
+    st.live.proved(JPEG + b"old", time.time())
+    t0 = time.time()
+    _capture(v)
+
+    def saved():
+        return [p for _t, p, _r, _hd in v.capture_paths(t0, time.time(), ["yard"])]
+
+    await _until(lambda: len(saved()) >= 2)
+    before = saved()
+    how["yard"] = "frozen"
+    await _until(lambda: st.live.frozen)
+    assert set(before) <= set(saved()) and st.mem["direct"][0].startswith(JPEG + b"yard_own") and st.mem["direct"][1] > st.live.since
+    assert "direct" in st.latest
+
+
+@pytest.mark.parametrize("other", [True, False])
+async def test_frigate_down_says_what_is_left(yard, monkeypatch, other):
+    v, *_ = yard
+    if not other:
+        object.__setattr__(v.cfg.cameras["yard"], "fallback", None)
+        object.__setattr__(v.cfg.cameras["yard"], "hd", None)
+    sent = []
+    monkeypatch.setattr(v, "_run", sent.extend)
+    monkeypatch.setattr(v.sources, "update", lambda *a: [("frigate_down", ["yard"])])
+    v._look_at_sources(time.time())
+    assert ("own images" in sent[0].message) is other and ("no other image" in sent[0].message) is not other

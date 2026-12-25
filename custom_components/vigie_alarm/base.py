@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
     from .capture import CamState
     from .core import CamMetrics, HealthCache, CaptureIndex, CodeCheck, LiveHub, Command, GroupGate, Config, Engine, Quiet, RoomCheck, SessionManager, Uplink, Verdict, VisitorWatch
+    from .core.live_image import SourceWatch
     from .core.cam_ping import PingWatch
     from .core.clients import ApiError, Drive, VisionClient
     from .core.frigate import FrigateRef
@@ -58,6 +59,8 @@ class VigieBase:
     _measuring: bool
     storage_stats: Optional[dict]
     health: CamMetrics
+    sources: SourceWatch
+    _judged_from: dict[str, float]
     _health_cache: HealthCache
     _health_failing: bool
     health_late: list[dict]
@@ -178,6 +181,9 @@ class VigieBase:
         def _history_finish(self, entry: dict) -> dict:
             ...
 
+        def _history_changed(self, entry: dict) -> None:
+            ...
+
         def _on_session_alarm(self, old: Optional[str], new: Optional[str], attrs: dict,
                               *, startup: bool=False, bypass_labels: Optional[list[str]]=None) -> None:
             ...
@@ -213,6 +219,18 @@ class VigieBase:
             ...
 
         def forget_images(self, room: str) -> None:
+            ...
+
+        def image_is_frigates(self, room: str) -> bool:
+            ...
+
+        def _shut(self, room: str) -> bool:
+            ...
+
+        def _on_backup(self, room: str) -> bool:
+            ...
+
+        def _checks_frozen(self, room: str) -> bool:
             ...
 
         def frigate_privacy_changed(self, room: str) -> None:
@@ -253,7 +271,7 @@ class VigieBase:
         def _urgent(self, rooms: Any) -> Any:
             ...
 
-        async def _snap(self, room: str, kind: str, path: str, low: bool=False, max_age: Optional[float]=None) -> bool:
+        async def _snap(self, room: str, kind: str, path: str, low: bool=False, max_age: Optional[float]=None, prove: bool=False) -> bool:
             ...
 
         def _leave_alone(self, room: str, kind: str) -> bool:

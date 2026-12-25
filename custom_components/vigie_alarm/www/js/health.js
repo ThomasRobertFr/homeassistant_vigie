@@ -138,7 +138,7 @@ function hState(b, ran) {  // a bin's state: its class on the strip
   return priv ? "h-off" : b.f?.[0] ? "h-ok" : "h-idle";  // not captured but recorded by Frigate: fine
 }
 const hMissing = (b) => { const [got, miss] = b?.f || [0, 0]; return miss ? miss / (got + miss) : 0; };  // the share of Frigate's footage missing
-const HEALTH_ERRORS = { timeout: "timeout", empty: "empty image", hd_busy: "HD frame still running" };
+const HEALTH_ERRORS = { timeout: "timeout", empty: "empty image", hd_busy: "HD frame still running", frozen: "frozen image", not_picture: "not a picture" };
 const hSpan = (s) => s % 86400 === 0 ? `${s / 86400} d` : s % 3600 === 0 ? `${s / 3600} h` : `${Math.round(s / 60)} min`;
 const hWhen = (t0, t1) => `${shortDay(t0)} ${hm(t0)}–${dayStart(t0) === dayStart(t1 - 1) ? "" : shortDay(t1) + " "}${hm(t1)}`;
 function hProblems(b) {  // what went wrong in a bucket, in words ("" when nothing)
@@ -236,6 +236,7 @@ function camVerdict(c) {  // {level: ok | warn | bad | off, label, why, now: it 
   if (c.ping?.state === "off" || S.engine.lost.includes(c.room)) return { level: "bad", label: "Offline", why: c.ping?.since ? `since ${hm(c.ping.since)}` : "no answer", now: true };
   if (c.privacy?.state === "on") return { level: "off", label: "Private", why: "not watching now", now: true };
   if (Object.keys(c.images?.backoff_until || {}).length) return { level: "warn", label: "No images", why: "it answers, but its images fail", now: true };
+  if (c.images?.backup) return { level: "warn", label: "Backup image", why: "its usual image fails or is frozen", now: true };
   if (!D) return null;
   if (!b) return { level: "off", label: "No data", why: "nothing measured in this period" };
   const L = HEALTH_LIMITS, { ok, ko } = hCounts(b), [got, lost] = b.g || [0, 0], share = Math.max(ok + ko ? ko / (ok + ko) : 0, hMissing(b));

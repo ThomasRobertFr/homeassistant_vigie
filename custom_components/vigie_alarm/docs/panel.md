@@ -37,7 +37,7 @@ The live images and Frigate's frames they show are refused to other users too.
 - **Top left:** the picture's time, or a glowing dot when it is live. Next to it, what Vigie made of the camera:
   - live, "Checking…" while a person check runs, then its verdict for a minute. Nothing while disarmed, when no check runs;
   - on a past event, that event's status.
-- **Bottom right:** the event's LLM check, images and clip, or "not answering".
+- **Bottom right:** the event's LLM check, images and clip, or "not answering", or "backup image" when its usual image fails or is frozen (`camera.fallback`).
 
 When every camera Vigie captures falls silent (Vigie or Home Assistant restarted), the page asks for the live images again, every 15 s at most.
 
@@ -75,7 +75,7 @@ With `camera.frigate` set ([Vigie with Frigate](frigate.md)), Frigate's footage 
 - **The newest 10 minutes** are read again every minute, so recent footage takes a moment to show.
 - **When Frigate doesn't answer,** the footage not read yet isn't marked as missing. The panel asks again after a minute.
 - **Opening an alarm** in the journal puts these cameras on its start.
-- **Frigate's detections** are on the timeline too with `frigate.events` ("Frigate · person").
+- **Frigate's detections** are on the timeline too with `frigate.events` ("Frigate · person"). One that Vigie checked is a single event with its verdict ([how](frigate.md#on-the-timeline-to-look-back)).
 
 In the viewer, ← → move by 10 s through Frigate's frames.
 

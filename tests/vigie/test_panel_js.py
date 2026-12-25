@@ -267,6 +267,49 @@ def test_the_live_images_are_subscribed_to_again():
                    "left": 0, "private": [0, 1]}
 
 
+def test_pictures_are_signed_again_once_home_assistant_is_back():
+    """Home Assistant signs with a new secret at each start: the URLs signed before are refused (401)."""
+    out = page("""
+js("core", "footage");
+let run = 1; const on = {}, gone = [];
+const conn = { addEventListener: (k, f) => { on[k] = f; }, removeEventListener: (k) => { delete on[k]; },
+  sendMessagePromise: async (m) => ({ path: encodeURI(m.path) + "?authSig=" + run }) };
+Object.assign(ctx, { parent: { hassConnection: Promise.resolve({ conn }) }, addEventListener: (k, f) => gone.push(f), scheduleCams() {} });
+(async () => {
+  const out = {}, sign = () => ctx.mediaUrl("/media/cameras/a b.jpg");
+  out.first = await sign(); run = 2; out.kept = await sign();
+  V("STILL").a = { url: "/api/still?authSig=1", t: 5, failed: 7 };
+  on.ready(); out.now = ctx.signedNow("/media/cameras/a b.jpg", false); await settle();
+  out.back = await sign(); out.still = [V("STILL").a.url, V("STILL").a.failed];
+  run = 3; now += 3600e3;  // drawn over an hour ago
+  out.drawn = await ctx.resigned("http://ha:8123/media/media/cameras/a%20b.jpg?authSig=2");
+  out.other = await ctx.resigned("http://ha:8123/local/x.jpg");
+  gone.forEach((f) => f()); out.left = Object.keys(on);
+  console.log(JSON.stringify(out));
+})();
+""")
+    url = "/media/media/cameras/a%20b.jpg?authSig="
+    assert out == {"first": url + "1", "kept": url + "1", "now": "", "back": url + "2", "still": ["", 0],
+                   "drawn": url + "3", "other": "http://ha:8123/local/x.jpg", "left": []}
+
+
+def test_how_a_frigate_detection_reads():
+    out = page("""
+js("core", "events");
+const say = (ev) => [ctx.camStatusMeta(ev).label, ctx.camExtraInfo(ev)];
+console.log(JSON.stringify({
+  alone: say({ source: "frigate", label: "person", status: "trace", mode: "recording", why: "recording", frigate_id: "1" }),
+  checked: say({ frigate_id: "1", frigate_label: "person", status: "pet", mode: "llm", why: "sensor_llm", sensor_name: "Occupancy", frames: ["a"],
+    verdict: { model: "m", human: false } }),
+  pictures: say({ frigate_id: "1", frigate_label: "person", status: "trace", mode: "evidence", why: "sensor_cooldown", frames: ["a"] }),
+  own: say({ status: "trace", mode: "recording", why: "recording" }) }));
+""")
+    assert out == {"alone": ["Frigate · person", "Detected by Frigate"],
+                   "checked": ["Pet", "Occupancy · checked by the LLM · detected by Frigate · m"],
+                   "pictures": ["Frigate · person", "LLM skipped: cooldown · detected by Frigate"],
+                   "own": ["Recording", "Camera's own recording"]}
+
+
 def test_a_frigate_error_hides_the_footage_for_a_minute_only():
     out = page("""
 js("core", "timeline", "footage");

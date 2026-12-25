@@ -51,7 +51,7 @@ def entities(cfg: Any) -> list[str]:
         cam = z.camera
         if cam is not None:
             priv = next((p.switch for p in cfg.privacy if p.key == z.key), None)
-            out += [e for e in (cam.image, cam.hd, cam.ping, cam.signal, cam.led, cam.privacy_switch, priv) if e]
+            out += [e for e in (cam.image, cam.fallback, cam.hd, cam.ping, cam.signal, cam.led, cam.privacy_switch, priv) if e]
         out += list(z.contacts) + [s.entity for s in z.sensors] + [cfg.sirens[k].entity for k in z.sirens]
         out += list(z.sound_speakers) + [s.entity for s in z.speakers]
     out += list(cfg.arming.residents) + list(cfg.visitors.devices)
@@ -115,7 +115,7 @@ def _zone(cfg: Any, key: str, states: Mapping[str, Mapping[str, Any]], asked: di
     privacy = next((p for p in cfg.privacy if p.key == key), None)
     camera = None if cam is None else {
         **(_st(states, cam.image) or {}),
-        "hd": _st(states, cam.hd), "ping": _st(states, cam.ping or None), "pinged": pings.get(key), "ping_off": cam.ping is False,
+        "fallback": _st(states, cam.fallback), "hd": _st(states, cam.hd), "ping": _st(states, cam.ping or None), "pinged": pings.get(key), "ping_off": cam.ping is False,
         "signal": _st(states, cam.signal), "led": _st(states, cam.led),
         "privacy": _st(states, privacy.switch if privacy else cam.privacy_switch),
         "capture": cam.capture, "check": cam.check, "summary": cam.summary,
