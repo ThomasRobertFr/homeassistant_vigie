@@ -465,7 +465,7 @@ SCHEMA: tuple[Node, ...] = _with_items((
     ), optional=True),
     _section("person_check", "The person check by the vision model.", _fields(C.PersonCheck, "person_check")),
     _section("offline", "Person detections while the internet is down and the vision model can't look (needs "
-             "tamper.internet_ping): how many make a presence, which starts the countdown while away.",
+             "tamper.internet_ping or offline.ping): how many make a presence, which starts the countdown while away.",
              _fields(C.Offline, "offline") + (
                  _section("offline.rule", "The general rule, for each sensor with check: true on its own. A sensor may have "
                           "its own (zones › sensors › offline).", _fields(C.OfflineRule, "offline.rule")),

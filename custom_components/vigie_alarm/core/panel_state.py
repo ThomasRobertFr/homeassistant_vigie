@@ -165,6 +165,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
         "alarm": run["alarm"],
         "person": run["person"],  # header
         "internet": state_of(cfg.tamper.internet_ping),
+        "online": state_of(cfg.offline.ping),  # by any link, with a second one
         "cameras": cameras,
         "zones": zones,
         # every zone, in the configuration's order (the cards'): its heading, and its sounds for the Tests tab

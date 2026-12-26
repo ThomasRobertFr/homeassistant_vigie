@@ -333,6 +333,118 @@ def test_known_down_at_the_start():
     assert h.e.internet(False) == []  # its ping says it again
 
 
+# ----------------------------------------------------------------------- a second link (offline.ping)
+
+TWO = {"offline": {"ping": "binary_sensor.online", "after": 60}}
+
+
+def two_links(**k):
+    h = House(TWO, online=True, **k)
+    h.e.internet_known(True)
+    h.e.internet_known(True, other=True)
+    return h
+
+
+def test_the_main_link_cut_alone_is_tampering_and_the_model_is_still_asked():
+    h = two_links()
+    assert h.e.internet(False) == [E.StartTimer(E.T_INTERNET, 30)]
+    h.clock.t += 30
+    out = h.e.timer_fired(E.T_INTERNET)
+    assert [c.event["event"] for c in out if isinstance(c, E.RecordEvent)] == ["internet_lost"]
+    note, = [c for c in out if isinstance(c, E.Notify)]
+    assert note.kind == "internet_lost" and "other link" in note.message
+    assert ("tamper", {"what": "internet", "key": None, "lost": True}) in h.e.drain_events()
+    h.clock.t += 600
+    for i in range(4):
+        assert h.modes(h.see("living", 50 if i else 0)) == ["llm"]
+    snap = h.e.snapshot()
+    assert not h.e.offline() and h.e.state == E.ARMED_AWAY and snap["online"] and not snap["internet_up"]
+    back = h.e.internet(True)
+    assert [c.event["event"] for c in back if isinstance(c, E.RecordEvent)] == ["internet_back"]
+
+
+def test_the_main_link_cut_during_the_alarm_is_still_a_strong_sign():
+    h = two_links()
+    h.e.contact_changed("binary_sensor.window", "off", "on")
+    h.e.internet(False)
+    h.clock.t += 30
+    h.e.timer_fired(E.T_INTERNET)
+    assert h.e.strong_until > h.clock.t
+
+
+def test_the_gap_of_a_switch_is_not_an_outage():
+    """Both pings miss one look (30 s apart): nothing changes for the detections."""
+    h = two_links()
+    h.e.internet(False)
+    assert h.e.internet(False, other=True) == [E.StartTimer(E.T_OFFLINE, 60)]
+    h.clock.t += 30
+    note, = [c for c in h.e.timer_fired(E.T_INTERNET) if isinstance(c, E.Notify)]
+    assert "main internet link" in note.message and "other link" not in note.message  # not known yet
+    h.clock.t += 5
+    assert not h.e.offline() and h.modes(h.see("living")) == ["llm"]
+    assert h.e.internet(True, other=True) == [E.CancelTimer(E.T_OFFLINE)]
+    h.clock.t += 600
+    assert not h.e.offline()
+
+
+def test_both_links_down_is_offline_until_one_is_back():
+    h = two_links()
+    h.e.internet(False)
+    h.clock.t += 300  # on the second link, then it goes too
+    h.e.internet(False, other=True)
+    for _ in range(3):
+        h.see("living", 10)
+    assert h.e.state == E.ARMED_AWAY
+    h.clock.t += 30
+    h.e.timer_fired(E.T_OFFLINE)  # what was detected just before it was known
+    assert h.e.offline() and h.e.state == E.PENDING and h.e.offline_used
+    h.e.internet(True, other=True)
+    assert not h.e.offline() and not h.e.offline_used and not h.e.internet_up  # the main one is still cut
+
+
+def test_the_second_ping_alone_failing_changes_nothing():
+    h = two_links()
+    assert h.e.internet(False, other=True) == []
+    h.clock.t += 600
+    assert not h.e.offline() and h.e.internet_up and h.modes(h.see("living")) == ["llm"]
+
+
+def test_a_second_ping_that_cannot_tell_leaves_the_main_one_alone():
+    h = two_links()
+    h.e.internet(False)
+    h.e.internet(None, other=True)
+    h.clock.t += 60
+    assert h.e.offline()
+
+
+def test_a_second_ping_without_a_main_one():
+    h = House({**TWO, "tamper": {}}, online=True)
+    h.e.internet(False, other=True)
+    h.e.internet(None, other=True)  # nothing else can say it is back
+    h.clock.t += 60
+    assert h.e.offline() and h.e.internet_up
+
+
+def test_a_disarm_forgets_the_offline_timer():
+    h = two_links()
+    assert E.CancelTimer(E.T_OFFLINE) in h.e.disarm()
+    assert E.CancelTimer(E.T_OFFLINE) not in House(online=True).e.disarm()
+
+
+def test_after_alone_moves_when_offline_starts():
+    h = House({"offline": {"after": 90}}, online=True)
+    assert h.e.internet(False) == [E.StartTimer(E.T_INTERNET, 30), E.StartTimer(E.T_OFFLINE, 90)]
+    h.clock.t += 60
+    assert not h.e.offline()
+    h.clock.t += 30
+    assert h.e.offline()
+
+
+def test_the_second_ping_must_be_another_one():
+    with pytest.raises(E.ConfigError, match="offline.ping"):
+        House({"offline": {"ping": "binary_sensor.internet"}})
+
+
 # ----------------------------------------------------------------------- the countdown, the alarm
 
 def going_off(h):

@@ -7,6 +7,9 @@ document.body.classList.add("view-" + VIEW);
 const view = {};  // room -> {t: event time or 0 for live}
 const viewOf = (room) => view[room] || (view[room] = { t: 0, img: 0 });
 
+// The main internet link is down, a second one works (offline.ping)
+const onOtherLink = () => S.internet?.state === "off" && S.online?.state === "on";
+
 const ALARM = {  // label, colour, icon
   disarmed: [$t("Disarmed"), "ok", "shield-off-outline"], arming: [$t("Arming"), "warn", "shield-sync-outline"], armed_away: [$t("Away"), "info", "walk"],
   armed_home: [$t("Home"), "info", "home"], armed_night: [$t("Night"), "info", "weather-night"], armed_vacation: [$t("Vacation"), "info", "beach"],

@@ -43,6 +43,7 @@ class LevelSensor(VigieEntity, SensorEntity):
             "cameras_lost": snap["lost"],
             "sirens_lost": snap["sirens_lost"],
             "internet_up": snap["internet_up"],
+            "online": snap["online"],
             "sounds_on": self._vigie.sounds_on,
         }
 

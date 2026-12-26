@@ -131,7 +131,7 @@ class VigieBase:
     codes: CodeCheck
 
     if TYPE_CHECKING:
-        def internet_changed(self, up: bool) -> list:
+        def internet_changed(self, ping: Optional[bool], other: bool=False) -> list:
             ...
 
         def _load_outage(self, saved: Any) -> None:

@@ -169,6 +169,14 @@ class ListenersMixin(VigieBase):
             self._run(cmds)
 
     @callback
+    def _on_online(self, event: Event[EventStateChangedData]) -> None:
+        """offline.ping: the internet by any link. While it can't tell, the main link's ping decides alone."""
+        new = event.data.get("new_state")
+        cmds = self.internet_changed({"on": True, "off": False}.get(new.state) if new is not None else None, other=True)
+        if cmds:
+            self._run(cmds)
+
+    @callback
     def _on_automation(self, event: Event) -> None:
         ent = event.data.get("entity_id")
         if ent:

@@ -58,7 +58,7 @@ def entities(cfg: Any) -> list[str]:
         out += list(z.contacts) + [s.entity for s in z.sensors] + [d.entity for d in z.detectors] + [cfg.sirens[k].entity for k in z.sirens]
         out += list(z.sound_speakers) + [s.entity for s in z.speakers]
     out += list(cfg.arming.residents) + list(cfg.visitors.devices)
-    out += [e for e in (cfg.tts.entity, cfg.blinds, cfg.entrance_light.light, cfg.tamper.internet_ping,
+    out += [e for e in (cfg.tts.entity, cfg.blinds, cfg.entrance_light.light, *cfg.online_pings,
                         cfg.garden.light, cfg.garden.spots) if e]
     out += [x.entity for h in cfg.hazards.values() for x in h.shut_off]
     return list(dict.fromkeys(out))
@@ -122,7 +122,7 @@ def _warn_words(hazard: Any, modes: Mapping[str, str]) -> dict[str, dict]:
 
 def _offline(cfg: Any, s: Any) -> Optional[dict]:
     """What a sensor's detections do while the internet is down (core/offline.py); None: as when it is up."""
-    if s.check != "llm" or not cfg.offline.enabled or not cfg.tamper.internet_ping:
+    if s.check != "llm" or not cfg.offline.enabled or not cfg.online_pings:
         return None
     mode, rule, joint = sensor_rule(cfg, s.entity)
     return {"mode": mode, "detections": rule.detections, "within": rule.within, "on_for": rule.on_for,
@@ -267,7 +267,7 @@ def setup_view(cfg: Any, states: Mapping[str, Mapping[str, Any]], runtime: Optio
         "internet": _st(states, cfg.tamper.internet_ping),
         "vision": None if not cfg.llm else {"provider": cfg.vision.provider, "fast": list(cfg.vision.fast),
                                             "strong": list(cfg.vision.strong)},
-        "offline": None if not (cfg.offline.enabled and cfg.tamper.internet_ping and cfg.llm) else {
+        "offline": None if not (cfg.offline.enabled and cfg.online_pings and cfg.llm) else {
             "joint": None if not cfg.offline.joint.enabled else {
                 "detections": cfg.offline.joint.detections, "within": cfg.offline.joint.within, "zones": cfg.offline.joint.zones}},
         "drive": bool(cfg.drive.folder),

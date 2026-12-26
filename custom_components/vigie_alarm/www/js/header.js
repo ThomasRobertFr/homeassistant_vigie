@@ -34,9 +34,9 @@ function render() {
   const vis = (S.person?.visitors || []).filter((v) => v.present).map((v) => v.label);
   $("h-person").dataset.tip = (S.person?.residents || []).map((r) => `${haName(r.entity)}: ${where(r.state)}`).join("\n")
     + ((S.person?.visitors || []).length ? `\n${$t`Visitors on the Wi-Fi: ${vis.join(", ") || $t("none")}`}${S.person?.visitor_wifi ? $t(" (visitor mode from the Wi-Fi)") : ""}` : "");
-  const inet = S.internet?.state;
-  $("h-internet").hidden = !S.internet;  // no internet ping configured: nothing to say
-  $("h-internet").dataset.tip = `${{ on: $t("Internet up"), off: $t("Internet down") }[inet] || $t`Internet unknown (its ping is ${inet})`}${S.internet?.since ? $t` since ${when(S.internet.since)}` : ""}`;
+  const link = S.internet || S.online, inet = link?.state;
+  $("h-internet").hidden = !link;  // no internet ping configured: nothing to say
+  $("h-internet").dataset.tip = `${{ on: $t("Internet up"), off: onOtherLink() ? $t("Main internet link down, the other one works") : $t("Internet down") }[inet] || $t`Internet unknown (its ping is ${inet})`}${link?.since ? $t` since ${when(link.since)}` : ""}`;
   $("h-internet").className = "pill ico-only " + (inet === "on" ? "ok" : "bad");
   $("h-internet").innerHTML = ic(inet === "on" ? "web" : "web-off");
   renderFlags();

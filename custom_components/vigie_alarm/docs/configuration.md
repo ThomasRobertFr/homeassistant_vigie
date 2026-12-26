@@ -11,6 +11,8 @@ Vigie is configured in **Vigie tools › Settings**. The [Quick start](../../../
   - [Without internet](#without-internet)
 - [Sirens](#sirens)
 - [Fire and leaks](#fire-and-leaks)
+- [Internet](#internet)
+  - [A second internet link](#a-second-internet-link)
 - [Notifications](#notifications)
 - [Night mode](#night-mode)
 - [Disk use](#disk-use)
@@ -213,7 +215,7 @@ gemini:
 
 ### Without internet
 
-While the internet is down, a cloud vision model can't check anything. Enough detections then start the countdown on their own ([what happens](how-it-works.md#without-internet)). It needs `tamper.internet_ping`. The defaults suit most sensors; each one can have its own:
+While the internet is down, a cloud vision model can't check anything. Enough detections then start the countdown on their own ([what happens](how-it-works.md#without-internet)). It needs [an internet ping](#internet). The defaults suit most sensors; each one can have its own:
 
 ```yaml
 offline:
@@ -328,6 +330,69 @@ hazards:
 - **The words** are the messages `fire`, `leak` and `hazard` (your own ones), with their speakers and volume: [Spoken messages](#spoken-messages). By default every zone's speakers say them.
 
 What follows from a detection, step by step: [How it works](how-it-works.md#fire-and-leaks).
+
+## Internet
+
+Vigie needs to know when the internet is down, for two things: a cut line may be [tampering](how-it-works.md#tampering), and a cloud vision model can't be asked meanwhile ([Without internet](#without-internet)). Give it a ping:
+
+1. In **Settings › Devices & services**, add the **Ping** integration with an address on the internet that always answers, such as `1.1.1.1`.
+2. Name its `binary_sensor` in Vigie's configuration:
+
+```yaml
+tamper:
+  internet_ping: binary_sensor.internet
+  internet_lost_after: 60        # s down before the alert
+```
+
+Without it, Vigie notices neither.
+
+### A second internet link
+
+With a backup link (a 4G router, for example), **there is nothing more to set**: the ping above stays on when the backup takes over, so the vision model goes on checking. But Vigie then doesn't notice that the main line was cut, which may be tampering. To be alerted too, give it a sensor for each question:
+
+```yaml
+tamper:
+  internet_ping: binary_sensor.main_link     # does the main link work? Off: tampering
+offline:
+  ping: binary_sensor.internet               # is there internet, by any link?
+  after: 60
+```
+
+| `internet_ping` | `offline.ping` | Alert "Internet down", strong sign | Detections |
+|---|---|---|---|
+| on | on or off | no | checked by the model |
+| off | on | yes | checked by the model |
+| off | off | yes | [their own rules](#without-internet) |
+
+**`offline.ping`** is an ordinary ping of an internet address, for example 8.8.8.8 with Home Assistant's Ping integration.
+
+**`tamper.internet_ping`** can be any `binary_sensor` that is on while the main link works, and off when it doesn't, even on the backup. How to get one depends on what switches the links:
+
+| Your setup | The sensor |
+|---|---|
+| The router's integration in Home Assistant shows the state of each link | That state: no ping needed. If it isn't a `binary_sensor` that is on when the link works, make one with a template (below) |
+| The router can send an address through a link of your choice (a static route, a policy rule) | A ping of that address, always sent through the main link, with no fallback to the other one |
+| You can only filter what goes through the backup link (its own firewall) | A ping of an address that the backup drops. For example, a small Linux router that switches to the backup link and drops the pings to 1.1.1.1 there: 1.1.1.1 answers through the main link only, 8.8.8.8 through both |
+| The backup box does none of this | Perhaps a template on your public IP address, if the main link's never changes. An address your provider changes would be taken for a cut |
+
+For the routes and the filters, choose an address that nothing else at home needs: neither your DNS server, nor the one `offline.ping` uses.
+
+A template, for a router whose sensor names the link in use:
+
+```yaml
+template:
+  - binary_sensor:
+      - name: Main link
+        unique_id: main_link
+        device_class: connectivity
+        state: "{{ is_state('sensor.router_active_link', 'main') }}"
+        availability: "{{ has_value('sensor.router_active_link') }}"
+```
+
+- **Check it before relying on it:** unplug the main line. `internet_ping` must go off and stay off, `offline.ping` must be on again once the backup has taken over.
+- **`offline.after`** (empty: `tamper.internet_lost_after`) is how long neither sensor must be on before the detections' [own rules](#without-internet) apply. Make it longer than the switch from one link to the other plus the pings' interval: Home Assistant's ping sensors look every 30 s, so 60 s for a switch of 15 s.
+- **`offline.ping` unavailable:** `tamper.internet_ping` decides alone. Vigie refuses the same sensor in both.
+- **To try Vigie's side:** `vigie_alarm.simulate` with `main_link_lost` cuts the main link only, `internet_lost` both. `internet_back` ends either one: don't forget it, the sensors say nothing until they change.
 
 ## Notifications
 
@@ -445,7 +510,7 @@ The level shown is the one Vigie gives. Six kinds vary, their highest is shown: 
 | `armed_quiet` | Armed away or vacation while the sirens won't sound: sounds off, silent alarm or a visit. | important | `{why}` | on |
 | `camera_lost` | A watched camera stops answering. | important | `{name}`, `{seconds}` | on |
 | `siren_lost` | A watched siren becomes unreachable. | important | `{name}`, `{seconds}` | on |
-| `internet_lost` | The internet is down while armed. | important | `{seconds}` | on |
+| `internet_lost` | The internet is down while armed (with a second link: the main one). | important | `{seconds}` | on |
 | `internet_recap` | The internet is back: what was detected meanwhile, whether the alarm went off. Nothing happened: not sent. | alarm | `{minutes}`, `{detections}`, `{zones}`, `{reason}` | on |
 | `camera_back` | A lost camera answers again. | info | `{name}` | on |
 | `siren_back` | A lost siren is reachable again. | info | `{name}` | on |
@@ -552,6 +617,6 @@ Each one has its help and default in the editor. Unknown keys are refused, and s
 | `google_assistant` | Arming and disarming by voice | [Google Assistant](modes.md#google-assistant) |
 | `vacation` | The presence simulation | [Presence simulation](modes.md#presence-simulation) |
 | `offline` | How many person detections start the countdown while the internet is down | [Without internet](#without-internet) |
-| `tamper` | When a lost camera or internet counts as tampering | [Tampering](how-it-works.md#tampering) |
+| `tamper` | When a lost camera or internet counts as tampering | [Internet](#internet), [Tampering](how-it-works.md#tampering) |
 | `capture`, `retention`, `storage` | How often cameras are captured, how long pictures are kept, where | [Disk use](#disk-use) |
 | `panel` | The timelines' default length, an action called after each save | |

@@ -10,7 +10,7 @@ from homeassistant.exceptions import ServiceValidationError
 
 from .util import media_url
 from .base import VigieBase
-from .core import ARMED_NIGHT
+from .core import ARMED_NIGHT, Command
 from .core.const import GARDEN_SPEAKER
 from .core.samples import WITH_PICTURE, notification_sample
 from .core.service_options import ROOM_SCENARIOS, SIREN_SCENARIOS
@@ -35,6 +35,8 @@ class TestingMixin(VigieBase):
         door = entity or next(iter(cfg.main_doors), None)
         if scenario == "contact_open" and not door:
             raise ServiceValidationError("contact_open: give an entity (the configuration has no main door)")
+        if scenario == "main_link_lost" and not cfg.offline.ping:
+            raise ServiceValidationError("main_link_lost: needs offline.ping (a second internet link); else internet_lost")
         target = entity or (room if scenario in SIREN_SCENARIOS | ROOM_SCENARIOS else None)
         await self._log(f"🧪 simulation: {scenario}" + (f" ({target})" if target else ""))
         cmds = {
@@ -45,14 +47,20 @@ class TestingMixin(VigieBase):
             "camera_back": lambda: e.camera_ping(str(room), True),
             "siren_lost": lambda: e.siren_link(str(room), False),  # room: the siren's key
             "siren_back": lambda: e.siren_link(str(room), True),
-            "internet_lost": lambda: self.internet_changed(False),
-            "internet_back": lambda: self.internet_changed(True),
+            "internet_lost": lambda: self._internet_simulated(main=False, other=False),
+            "internet_back": lambda: self._internet_simulated(main=True, other=True),
+            "main_link_lost": lambda: self._internet_simulated(main=False, other=True),
             "light_on": lambda: e.light_switched_on(entity or cfg.entrance_light.light or "light.simulated"),
             "person_detected": lambda: e.person_detected(str(room), "person", cfg.check_mode(str(room)) or "llm"),
             "human_seen": lambda: e.human_seen([str(room)], "simulation"),
             "contact_open": lambda: e.contact_changed(str(door), "off", "on"),
         }[scenario]()
         await self.handle(cmds)
+
+    def _internet_simulated(self, main: bool, other: bool) -> list[Command]:
+        """Both pings' states; the other link's first, so that the main one cut alone is never an outage."""
+        cmds = self.internet_changed(other, other=True) if self.cfg.offline.ping else []
+        return [*cmds, *self.internet_changed(main)]
 
     async def test_message(self, key: str, speaker: str, volume: float) -> None:
         """One of the spoken messages (the configuration's `messages:`; a timed one's entry as <kind>.<seconds>) on one

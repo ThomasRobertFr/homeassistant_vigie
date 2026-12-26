@@ -137,6 +137,7 @@ function fillSelects() {
   $("t-cams").innerHTML = camRows();
   // simulate: garden scenarios only with a garden; a room picker only for the scenarios that take one
   // (a camera's zone, or a siren's key for siren_lost / siren_back: core/service_options.py)
+  if (!S.online) [...$("t-scn").options].filter((o) => o.value === "main_link_lost").forEach((o) => o.remove());  // no second link
   if (!S.config?.garden) [...$("t-scn").options].filter((o) => o.value.startsWith("garden_")).forEach((o) => o.remove());
   const camOpts = S.cameras.map((c) => `<option value="${c.room}">${esc(roomName(c.room))}</option>`).join("");
   const sirenOpts = (S.zone_info || []).flatMap((z) => z.chimes.map((k, i) =>

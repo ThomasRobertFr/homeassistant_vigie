@@ -25,7 +25,7 @@ person_check:
       selector:
         text:
 simulate:
-  description: Injects an event into the engine, which reacts as to the real thing (it can close the blinds, call the LLM or trigger the alarm, depending on the alarm state).
+  description: Injects an event into the engine, which reacts as to the real thing (it can close the blinds, call the LLM or trigger the alarm, depending on the alarm state). main_link_lost needs offline.ping, a second internet link.
   fields:
     scenario:
       required: true

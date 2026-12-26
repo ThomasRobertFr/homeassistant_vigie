@@ -106,6 +106,8 @@ FR: dict[str, str] = {
     "engine.contacts_back_body": "Ils sont de nouveau surveillés.",
     "engine.internet_title": "🌐 Internet coupé",
     "engine.internet_body": "Plus d'accès à internet depuis {s} s.",
+    "engine.internet_body_main": "Le lien internet principal est coupé depuis {s} s.",
+    "engine.internet_body_backup": "Le lien internet principal est coupé depuis {s} s. Vigie passe par l'autre lien : les caméras sont toujours vérifiées.",
     # arming, contacts, disarming
     "engine.bypass_title": "⚠️ Alarme armée avec capteurs ignorés",
     "engine.bypass_body": "Ouvert à l'armement, ignoré jusqu'au désarmement : {labels}. "
@@ -275,6 +277,8 @@ EN: dict[str, str] = {
     "engine.contacts_back_body": "They are watched again.",
     "engine.internet_title": "🌐 Internet down",
     "engine.internet_body": "No internet access for {s} s.",
+    "engine.internet_body_main": "The main internet link has been down for {s} s.",
+    "engine.internet_body_backup": "The main internet link has been down for {s} s. Vigie uses the other link: the cameras are still checked.",
     "engine.bypass_title": "⚠️ Alarm armed with bypassed sensors",
     "engine.bypass_body": "Open at arming, ignored until disarmed: {labels}. "
                           "If it opens again, it will still set off the alarm.",

@@ -16,7 +16,7 @@ from .samples import KINDS
 
 # Keep in sync with testing.py (what each does). ROOM_SCENARIOS take a camera's zone; SIREN_SCENARIOS a siren key.
 SCENARIOS = ["garden_person", "garden_seen", "garden_empty", "camera_lost", "camera_back", "siren_lost", "siren_back",
-             "internet_lost", "internet_back", "light_on", "person_detected", "human_seen", "contact_open"]
+             "internet_lost", "internet_back", "main_link_lost", "light_on", "person_detected", "human_seen", "contact_open"]
 SIREN_SCENARIOS = {"siren_lost", "siren_back"}
 ROOM_SCENARIOS = {"camera_lost", "camera_back", "person_detected", "human_seen"}
 

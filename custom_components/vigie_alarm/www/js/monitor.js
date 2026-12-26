@@ -17,7 +17,8 @@ function monProblems(e) {  // [level, text], the worst first
     else if (im.backup) add("warn", $t`The ${name} camera is on its backup image: its usual one fails or is frozen`);
     if (c.footage_failing) add("warn", $t`Frigate hasn't answered for the ${name} camera since ${hm(c.footage_failing)}`);
   }
-  if (S.internet && S.internet.state !== "on") add("bad", $t("The internet is down"));
+  if (onOtherLink()) add("bad", $t("The main internet link is down, Vigie uses the other one"));
+  else if ((S.internet || S.online) && (S.internet || S.online).state !== "on") add("bad", $t("The internet is down"));
   // armed or not (the engine's `sirens_lost` and `contacts_lost` are only those lost since the arming)
   for (const [k, s] of Object.entries(S.sirens || {})) if (down(s) || (e.sirens_lost || []).includes(k)) add("bad", $t`The ${esc(sirenName(k))} doesn't answer`);
   const mute = S.contacts.filter(down).map((c) => c.label);

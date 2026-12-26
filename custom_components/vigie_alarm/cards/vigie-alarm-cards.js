@@ -47,7 +47,7 @@ const TEXT = {
     bypassed: "Ignorés :", countdown: "Sirènes dans", ringing: "Sirènes en cours",
     all_closed: "Tout est fermé", no_answer: "Sans réponse :", open: "Ouvert :", code: "Code",
     cameras: "Caméras joignables", sirens: "Sirènes joignables", internet_up: "Internet OK",
-    internet_down: "Internet coupé", muted: "Sons coupés (sirènes muettes)", no_zones: "Aucune ouverture (redémarrez Vigie)",
+    internet_down: "Internet coupé", main_link_down: "Lien Internet principal coupé", muted: "Sons coupés (sirènes muettes)", no_zones: "Aucune ouverture (redémarrez Vigie)",
     err_wrong: "Code incorrect", err_locked: "Trop d'essais, réessayez plus tard",
     err_visitor: "Ce code de visiteur ne peut pas faire ça", err_off: "L'alarme est déjà désactivée",
     hazard_seen: "J'ai vu",
@@ -71,7 +71,7 @@ const TEXT = {
     bypassed: "Bypassed:", countdown: "Sirens in", ringing: "Sirens on",
     all_closed: "All closed", no_answer: "No answer:", open: "Open:", code: "Code",
     cameras: "Cameras reachable", sirens: "Sirens reachable", internet_up: "Internet up",
-    internet_down: "Internet down", muted: "Sounds off (sirens muted)", no_zones: "No contacts (restart Vigie)",
+    internet_down: "Internet down", main_link_down: "Main internet link down", muted: "Sounds off (sirens muted)", no_zones: "No contacts (restart Vigie)",
     err_wrong: "Wrong code", err_locked: "Too many tries, try again later",
     err_visitor: "A visitor's code can't do that", err_off: "The alarm is already off",
     hazard_seen: "I've seen it",
@@ -821,7 +821,7 @@ class VigieSensorsCard extends HTMLElement {
     if (sirOk < sirAll) issues.push(t.siren_down(sirAll - sirOk));
     const net = lvl.internet_up !== false;
     chips.push({ icon: net ? "mdi:web" : "mdi:web-off", ok: net });
-    if (!net) issues.push(t.internet_down);
+    if (!net) issues.push(lvl.online ? t.main_link_down : t.internet_down);
     if (lvl.sounds_on === false) {
       chips.push({ icon: "mdi:volume-off", ok: false });
       issues.push(t.muted);
@@ -966,7 +966,7 @@ class VigieSensorsCard extends HTMLElement {
       health = `<div class="health">
         ${camAll ? chip("mdi:cctv", t.cameras, camOk === camAll, `${camOk}/${camAll}`) : ""}
         ${sirAll ? chip("mdi:bullhorn", t.sirens, sirOk === sirAll, `${sirOk}/${sirAll}`) : ""}
-        ${lvl.internet_up === false ? chip("mdi:web-off", t.internet_down, false) : chip("mdi:web", t.internet_up, true)}
+        ${lvl.internet_up === false ? chip("mdi:web-off", lvl.online ? t.main_link_down : t.internet_down, false) : chip("mdi:web", t.internet_up, true)}
         ${lvl.sounds_on === false ? chip("mdi:volume-off", t.muted, false) : ""}
       </div>`;
     }

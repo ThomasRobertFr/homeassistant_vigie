@@ -258,3 +258,92 @@ async def test_a_restart_in_the_middle_keeps_the_outage(hass, hass_storage, ping
     recaps = [c for c in calls if "Internet back" in c["title"]]
     assert len(recaps) == 1 and "Not checked: 1." in recaps[0]["message"]
     v.stop()
+
+
+# ----------------------------------------------------------------------- a second link (offline.ping)
+
+ONLINE = "binary_sensor.online"
+TWO_LINKS = HOUSE.replace("gemini:", f"offline: {{ping: {ONLINE}, after: 1}}\ngemini:", 1)
+
+
+async def _two_links(hass, hass_storage, main, online):
+    for e in (DOOR, SENSOR, HOLDS):
+        hass.states.async_set(e, "off")
+    hass.states.async_set(PING, main)
+    if online:
+        hass.states.async_set(ONLINE, online)
+    await _start(hass, hass_storage, TWO_LINKS)
+    return hass.data["vigie_alarm"]
+
+
+async def test_started_on_the_second_link_there_is_no_outage(hass, hass_storage):
+    v = await _two_links(hass, hass_storage, "off", "on")
+    assert v._outage is None and v.engine.online() and not v.engine.internet_up
+    v.stop()
+
+
+async def test_the_second_link_is_followed_and_ends_an_outage(hass, hass_storage, monkeypatch):
+    from custom_components.vigie_alarm import outage
+    monkeypatch.setattr(outage, "SETTLE", 0)
+    v = await _two_links(hass, hass_storage, "on", "on")
+    hass.states.async_set(PING, "off")
+    await hass.async_block_till_done()
+    assert not v.engine.internet_up and v._outage is None  # the main link alone
+    hass.states.async_set(ONLINE, "off")
+    await hass.async_block_till_done()
+    assert v._outage is not None and v._outage["until"] is None
+    v._outage["since"] -= 60
+    v.engine.internet_down_since -= 60
+    assert v.engine.offline()
+    hass.states.async_set(ONLINE, "on")
+    await _until(lambda: v._outage is None)
+    assert not v.engine.offline() and not v.engine.internet_up
+    v.stop()
+
+
+@pytest.mark.parametrize("online", ["on", None])
+async def test_an_outage_from_before_a_restart_is_over_on_the_second_link(hass, hass_storage, monkeypatch, online):
+    """The second ping knows it at the start, or speaks only later."""
+    from custom_components.vigie_alarm import outage
+    monkeypatch.setattr(outage, "SETTLE", 0)
+    since = time.time() - 600
+    hass_storage["vigie_alarm.journal"] = {"version": 1, "minor_version": 1, "key": "vigie_alarm.journal", "data": {
+        "outage": {"since": since, "until": None}, "saved_at": time.time()}}
+    v = await _two_links(hass, hass_storage, "off", online)
+    if online is None:
+        assert v._outage["since"] == since and v.engine.offline()
+        hass.states.async_set(ONLINE, "on")
+    await _until(lambda: v._outage is None)
+    assert not v.engine.offline()
+    v.stop()
+
+
+async def test_a_ping_that_cannot_tell_yet_does_not_end_an_outage(hass, hass_storage):
+    since = time.time() - 600
+    hass_storage["vigie_alarm.journal"] = {"version": 1, "minor_version": 1, "key": "vigie_alarm.journal", "data": {
+        "outage": {"since": since, "until": None}, "saved_at": time.time()}}
+    v = await _two_links(hass, hass_storage, "unavailable", "unknown")
+    hass.states.async_set(ONLINE, "unavailable")
+    await hass.async_block_till_done()
+    assert v._outage["since"] == since and v._outage["until"] is None
+    hass.states.async_set(ONLINE, "off")
+    await hass.async_block_till_done()
+    assert v._outage["until"] is None and v.engine.offline()
+    v.stop()
+
+
+async def test_simulated_outages(hass, hass_storage):
+    v = await _two_links(hass, hass_storage, "on", "on")
+    await v.simulate("main_link_lost", None, None)
+    assert not v.engine.internet_up and v.engine.online() and v._outage is None
+    await v.simulate("internet_lost", None, None)
+    assert not v.engine.online() and v._outage is not None
+    await v.simulate("internet_back", None, None)
+    assert v.engine.online() and v.engine.internet_up
+    v.stop()
+
+
+async def test_the_main_link_scenario_needs_a_second_one(hass, house):
+    from homeassistant.exceptions import ServiceValidationError
+    with pytest.raises(ServiceValidationError, match="offline.ping"):
+        await house.simulate("main_link_lost", None, None)

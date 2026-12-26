@@ -889,9 +889,12 @@ js("core", "state", "events", "monitor");
 const of = (o) => { V("(x) => { S = x; }")({ cameras: [], contacts: [{ label: "Door", state: "off" }], sirens: { a: { state: "off" }, b: { state: "off" } }, sounds_on: true,
   zone_info: [{ key: "k", name: "Kitchen", chimes: ["a", "b"] }], ...o }); return ctx.monProblems({ lost: [], sirens_lost: [] }); };
 console.log(JSON.stringify([of({}), of({ contacts: [{ label: "Door", state: "unavailable" }] }), of({ contacts: [{ label: "Door", state: "missing" }, { label: "Bay", state: "unavailable" }] }),
-  of({ sirens: { a: { state: "off" }, b: { state: "unavailable" } } }), of({ sounds_on: false, hazards: [{ key: "leak", name: "Water leak", labels: ["Sink"] }] })]));
+  of({ sirens: { a: { state: "off" }, b: { state: "unavailable" } } }), of({ sounds_on: false, hazards: [{ key: "leak", name: "Water leak", labels: ["Sink"] }] }),
+  ...[["off", "on"], ["off", "off"], ["on", "off"]].map(([main, other]) => of({ internet: { state: main }, online: { state: other } })), of({ internet: { state: "off" }, online: null })]));
 """)
-    assert out == [[], [["bad", "A door or window doesn't answer: opening it wouldn't set the alarm off (Door)"]],
+    down = [["bad", "The internet is down"]]
+    assert out[5:] == [[["bad", "The main internet link is down, Vigie uses the other one"]], down, [], down]
+    assert out[:5] == [[], [["bad", "A door or window doesn't answer: opening it wouldn't set the alarm off (Door)"]],
                    [["bad", "2 doors or windows don't answer: opening them wouldn't set the alarm off (Door, Bay)"]],
                    [["bad", "The Kitchen siren 2 doesn't answer"]], [["bad", "Water leak: Sink"], ["warn", "Sounds are off: the sirens won't play"]]]
 

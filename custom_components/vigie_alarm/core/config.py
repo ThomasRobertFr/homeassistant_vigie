@@ -538,11 +538,20 @@ class OfflineJoint:
 
 @dataclass(frozen=True)
 class Offline:
-    """offline: what a person detection does while the internet is down (tamper.internet_ping) and the vision model
+    """offline: what a person detection does while no link reaches the internet (Config.online_pings) and the vision model
     can't look."""
     enabled: bool = _opt(True, _flag,
                          help="While the internet is down and the vision model can't look, enough person detections start "
                               "the countdown. false: a detection the model can't check never does.")
+    ping: Optional[str] = _opt(None, _ent("binary_sensor"),
+                               help="With a backup link (a 4G router, for example), when tamper.internet_ping "
+                                    "follows the main one only: a binary_sensor pinging the internet through whichever works. "
+                                    "While either answers, the vision model is still asked. Empty: tamper.internet_ping alone "
+                                    "decides.")
+    after: Optional[int] = _opt(None, _n(lo=1), unit="s",
+                                help="No internet for this long: the detections are no longer sent to the vision model (empty: "
+                                     "tamper.internet_lost_after). With a second link, longer than the switch and one ping "
+                                     "together: Home Assistant's ping sensors look every 30 s.")
     rule: OfflineRule = field(default_factory=OfflineRule)
     joint: OfflineJoint = field(default_factory=OfflineJoint)
 
@@ -961,7 +970,9 @@ class Tamper:
                            help="A camera or siren unreachable this long while armed: an alert (and a strong sign "
                                 "once the alarm goes off).")
     internet_ping: Optional[str] = _opt(None, _ent("binary_sensor"),
-                                        help="A binary_sensor pinging the internet.")
+                                        help="A binary_sensor that is on while the internet works, usually a ping. With a second "
+                                             "link, one that follows the main link only (the router's state of it, a ping "
+                                             "sent through it), and offline.ping for any link.")
     internet_lost_after: int = _opt(60, _n(lo=1), unit="s",
                                     help="The internet ping down this long while armed: an alert.")
 
@@ -1499,6 +1510,16 @@ class Config:
         `check: trust / record`."""
         return bool(self.vision.provider)
 
+    @property
+    def online_pings(self) -> tuple[str, ...]:
+        """The pings that say whether Vigie reaches the internet by any link: it does while one of them answers."""
+        return tuple(p for p in (self.tamper.internet_ping, self.offline.ping) if p)
+
+    @property
+    def offline_after(self) -> int:
+        """Without internet for this long (s): the vision model isn't asked any more."""
+        return self.offline.after if self.offline.after is not None else self.tamper.internet_lost_after
+
     def check_mode(self, zone: str) -> str:
         """The `check` of the zone's first sensor that has one ("llm", "trust", "record"; "" none)."""
         return next((s.check for s in self.zones[zone].sensors if s.check), "") if zone in self.zones else ""
@@ -2019,7 +2040,7 @@ def _sensor_offline(raw: Any, where: str) -> Optional[SensorOffline]:
 
 
 def _offline(raw: Any) -> Offline:
-    raw = _mapping(raw, "offline", ("enabled", "rule", "joint"))
+    raw = _mapping(raw, "offline", ("enabled", "ping", "after", "rule", "joint"))
     return _section(Offline, raw, "offline", extra=("rule", "joint"),
                     rule=_section(OfflineRule, raw.get("rule"), "offline.rule"),
                     joint=_section(OfflineJoint, raw.get("joint"), "offline.joint"))
@@ -2205,6 +2226,9 @@ def _validate(cfg: Config) -> Config:
     for where, rule in rules:
         if rule.detections > 1 and max(rule.apart, 1) * (rule.detections - 1) > rule.within:
             raise ConfigError(f"{where}: {rule.detections} detections {rule.apart} s apart never fit within {rule.within} s")
+    if cfg.offline.ping and cfg.offline.ping == cfg.tamper.internet_ping:
+        raise ConfigError("offline.ping: not tamper.internet_ping, but a ping that also answers through the second link "
+                          "(with one link, leave it out)")
     if cfg.offline.joint.zones > cfg.offline.joint.detections:
         raise ConfigError("offline.joint.zones: at most offline.joint.detections")
     if not cfg.garden.level2_after < cfg.garden.alarm_after:

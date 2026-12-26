@@ -24,6 +24,7 @@ UNKNOWN_STATES = ("unknown", "unavailable")
 T_GARDEN = "garden_check"
 T_HELD_PREFIX = "sensor_held_"  # + sensor: still on after its rule's on_for (core/offline.py)
 T_INTERNET = "internet_lost"
+T_OFFLINE = "offline"  # no link reaches the internet since offline.after
 T_LEAVE = "person_left"
 T_CONTACTS_LOST = "contacts_lost"  # contacts unavailable for tamper.lost_after while armed
 T_GARDEN_WARN = "garden_warning"  # the garden message, repeated while someone is there

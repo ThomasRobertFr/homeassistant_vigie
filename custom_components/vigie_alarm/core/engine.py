@@ -93,6 +93,7 @@ from .const import (
     T_GARDEN,
     T_GARDEN_WARN,
     T_INTERNET,
+    T_OFFLINE,
     T_WARNING_PREFIX,
     T_ARMING_PREFIX,
     T_LEAVE,
@@ -179,8 +180,9 @@ class Engine:
         self.siren_up: dict[str, bool] = {}  # Zigbee siren key -> available in HA (Zigbee2MQTT availability)
         self.sirens_monitored: set[str] = set()  # sirens seen alive since arming
         self.sirens_lost: set[str] = set()
-        self.internet_up = True
-        self.internet_down_since: Optional[float] = None  # when its ping was lost (`offline`)
+        self.main_ping: Optional[bool] = None  # tamper.internet_ping's last word; None: none yet
+        self.other_ping: Optional[bool] = None  # offline.ping's
+        self.internet_down_since: Optional[float] = None  # since when no link reaches the internet (`offline`)
         self.internet_reported = False  # "internet lost" was notified (its return goes to the journal)
         self.last_lights_message = 0.0
         # person check
@@ -796,6 +798,7 @@ class Engine:
             "sirens_lost": sorted(self.sirens_lost),
             "contacts_lost": sorted(self.contacts_lost),
             "internet_up": self.internet_up,
+            "online": self.online(),
             "offline": self.offline(),
             "person": self.person_state,
             "pc_locks": {r: t for r, t in self.pc_locks.items() if now - t < self.cfg.person_check.lock},
@@ -1135,10 +1138,10 @@ class Engine:
 
     # ---- without internet: the detections the model can't check (core/offline.py)
     def offline(self) -> bool:
-        """The vision model can't be asked: the internet has been down for tamper.internet_lost_after (1 s of margin:
-        the timer that says so may fire a little early)."""
+        """The vision model can't be asked: no link has reached the internet for Config.offline_after (1 s of margin:
+        the timer that says so may fire a little early). The main link alone being cut is not it."""
         return (self.cfg.offline.enabled and self.cfg.llm and self.internet_down_since is not None
-                and self.clock() - self.internet_down_since >= self.cfg.tamper.internet_lost_after - 1)
+                and self.clock() - self.internet_down_since >= self.cfg.offline_after - 1)
 
     def _offline_note(self, room: str, check: str, sensor: str) -> list[Command]:
         """A detection the model checks, or would: noted, online too (the outage is known some time after it started)."""
@@ -1622,33 +1625,66 @@ class Engine:
             ev.update(siren=key, room=siren.zone if siren else None)
         return RecordEvent(ev)
 
-    def internet_known(self, up: bool) -> None:
-        """The internet's state, without what follows from a change (a start)."""
-        self.internet_up = up
-        if up:
+    # ---- the internet: the main link (a cut is a tampering sign), and any link (`online`: the vision model can be asked)
+    @property
+    def internet_up(self) -> bool:
+        """The main link works, as far as its ping says."""
+        return self.main_ping is not False
+
+    def online(self) -> bool:
+        """Some link reaches the internet: a ping answers, or none has spoken yet. Without offline.ping, the main link's."""
+        said = [p for p in (self.main_ping, self.other_ping) if p is not None]
+        return any(said) or not said
+
+    @property
+    def _offline_timed(self) -> bool:
+        """Offline has its own time to come (T_OFFLINE), else T_INTERNET's."""
+        return bool(self.cfg.offline.ping) or self.cfg.offline.after is not None
+
+    def internet_known(self, up: Optional[bool], other: bool = False) -> None:
+        """A ping's state, without what follows from a change (a start). `other`: offline.ping's, else the main link's.
+        None (unavailable, offline.ping only): the main link's decides alone, if it has spoken."""
+        if not other:
+            self.main_ping = up
+        elif up is not None or self.main_ping is not None:
+            self.other_ping = up
+        if self.online():
             self.internet_down_since = None
         elif self.internet_down_since is None:
             self.internet_down_since = self.clock()
 
-    def internet(self, up: bool) -> list[Command]:
-        prev, offline = self.internet_up, self.offline()
-        self.internet_known(up)
-        if prev == up:
-            return []
-        if up:
+    def internet(self, up: Optional[bool], other: bool = False) -> list[Command]:
+        """A ping's state (as `internet_known`) and what follows from a change."""
+        was_up, was_down, offline = self.internet_up, self.internet_down_since is not None, self.offline()
+        self.internet_known(up, other)
+        out: list[Command] = []
+        if was_up != self.internet_up:
+            out += self._main_link(self.internet_up)
+        if was_down and self.internet_down_since is None:
             self.offline_used = False
             if offline and self.garden_first is not None and self.cfg.check_mode(self.cfg.garden.zone or "") != "trust":
                 self.garden_first = self.clock()  # its levels start from the model's first look, not from the outage
-            out: list[Command] = [CancelTimer(T_INTERNET)]
-            if self.internet_reported:
-                self.internet_reported = False
-                if self.state != DISARMED:
-                    out += [RecordEvent({"kind": "tamper", "event": "internet_back", "alarm": self.state}),
-                            *self._emit("tamper", {"what": "internet", "key": None, "lost": False})]
-            return out
-        if self.state in (*ARMED_STATES, PENDING, TRIGGERED):
-            return [StartTimer(T_INTERNET, self.cfg.tamper.internet_lost_after)]
-        return []
+            if self._offline_timed:
+                out.append(CancelTimer(T_OFFLINE))
+        elif not was_down and self.internet_down_since is not None and self._offline_timed and self._guarded:
+            out.append(StartTimer(T_OFFLINE, self.cfg.offline_after))
+        return out
+
+    @property
+    def _guarded(self) -> bool:
+        return self.state in (*ARMED_STATES, PENDING, TRIGGERED)
+
+    def _main_link(self, up: bool) -> list[Command]:
+        """The main link is cut, or back: the tampering side, whatever the other link does."""
+        if not up:
+            return [StartTimer(T_INTERNET, self.cfg.tamper.internet_lost_after)] if self._guarded else []
+        out: list[Command] = [CancelTimer(T_INTERNET)]
+        if self.internet_reported:
+            self.internet_reported = False
+            if self.state != DISARMED:
+                out += [RecordEvent({"kind": "tamper", "event": "internet_back", "alarm": self.state}),
+                        *self._emit("tamper", {"what": "internet", "key": None, "lost": False})]
+        return out
 
     def light_switched_on(self, entity: str, parent_automation: Optional[str] = None) -> list[Command]:
         """A light went off -> on. Only matters while the alarm goes off with nobody home (away)."""
@@ -1840,7 +1876,7 @@ class Engine:
                    *self._cancel_incident(), *self._end_garden(),
                    *[CancelTimer(LOST_PREFIX + r) for r in self.cfg.cameras],
                    *[CancelTimer(SIREN_LOST_PREFIX + k) for k in self.cfg.sirens], CancelTimer(T_INTERNET),
-                   CancelTimer(T_CONTACTS_LOST)]
+                   *([CancelTimer(T_OFFLINE)] if self._offline_timed else []), CancelTimer(T_CONTACTS_LOST)]
             if was_alert and mode_away:
                 out += cfg.say("disarmed", [cfg.entry.zone], who=self.changed_by or "")
             if (was_alert or mode_away) and not over:  # from away or vacation: who and how (after a countdown: in its place)
@@ -1938,6 +1974,7 @@ class Engine:
                 T_GARDEN: self._t_garden, T_GARDEN_WARN: self._t_garden_warn,
                 T_GROUP_START: lambda _n: self._group_started(), T_SUMMARY: self._t_summary,
                 T_LEAVE: lambda _n: self._left(), T_INTERNET: self._t_internet,
+                T_OFFLINE: lambda _n: self._offline_look(),
                 T_CONTACTS_LOST: self._t_contacts_lost}
 
     @property
@@ -2032,10 +2069,17 @@ class Engine:
         self.internet_reported = True
         return [RecordEvent({"kind": "tamper", "event": "internet_lost", "alarm": self.state}),
                 *self._emit("tamper", {"what": "internet", "key": None, "lost": True}),
-                Notify(cfg.t("engine.internet_title"), cfg.t("engine.internet_body", s=cfg.tamper.internet_lost_after),
+                Notify(cfg.t("engine.internet_title"), self._internet_body(),
                        {"tag": "vigie_internet"}, "internet_lost", {"seconds": cfg.tamper.internet_lost_after}),
                 *self.sign(cfg.t("engine.sign_internet"), strong=True, kind="tamper"),
                 *self._offline_look()]  # what was detected just before it was known to be down
+
+    def _internet_body(self) -> str:
+        """With a second link (offline.ping), what is known is that the main one is down; the other may be about to answer."""
+        t, s = self.cfg.t, self.cfg.tamper.internet_lost_after
+        if not self.cfg.offline.ping:
+            return t("engine.internet_body", s=s)
+        return t("engine.internet_body_backup" if self.online() else "engine.internet_body_main", s=s)
 
     def _t_message(self, _name: str) -> list[Command]:
         if self.incident_night:

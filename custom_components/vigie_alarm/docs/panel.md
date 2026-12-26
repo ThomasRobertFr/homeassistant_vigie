@@ -31,7 +31,7 @@ The live images and Frigate's frames they show are refused to other users too.
 
 | Part | Shows |
 |---|---|
-| **Top bar** | The alarm state (a click opens [the keypad](#the-alarm-at-hand)), who is home, the internet (with an internet ping configured). While they apply: a visit, the silent alarm, house privacy off, bypassed contacts, lost cameras, sirens not answering. What is going on now is in [a band below](#the-alarm-at-hand), which takes the place of the alarm state while it says it. **?** opens this documentation |
+| **Top bar** | The alarm state (a click opens [the keypad](#the-alarm-at-hand)), who is home, the internet (with an internet ping configured; with a second link, whether it works by the other one). While they apply: a visit, the silent alarm, house privacy off, bypassed contacts, lost cameras, sirens not answering. What is going on now is in [a band below](#the-alarm-at-hand), which takes the place of the alarm state while it says it. **?** opens this documentation |
 | **Period bar** | The time shown: live by default (the last `panel.timeline_hours`). Its calendar button [goes to a date and a time](#going-to-a-date-and-a-time). The **Pin timeline** button of the top bar keeps it in sight while you scroll (not on a phone held sideways, too low for it) |
 | **Cameras** | One card per zone: its picture, [its sensors](#a-zones-sensors), and a timeline of its events. A zone without a camera has a barred camera in place of the picture; an event picked on its timeline is described there. A zone with [`hide_empty`](configuration.md#zones) shows only while it has something to show |
 | **Journal** | One entry per arm session (its mode, times and counts), each followed by its parts: a countdown, the alarm, the garden watch, a visit. A fire or a leak has an entry of its own: the detectors, whether someone has seen it, what didn't shut off |
@@ -378,7 +378,7 @@ Any request that fails shows why, under the dots with a shake, or alone when the
 |---|---|
 | `alarm_control_panel.vigie` | The alarm. `armed_custom_bypass` ("Visit") during a visit; attributes `arm_mode`, `trigger_reason` and `trigger_zone` (while it goes off), `visit`, `visit_until`, `visit_limit` |
 | `alarm_control_panel.vigie_google` | What Google Assistant sees ([Google Assistant](modes.md#google-assistant)) |
-| `sensor.vigie_level` | 0 quiet, 1 countdown, 2 garden watch, 3 alarm. Attributes: incident, sirens, sustain end, garden level, lost cameras, internet, sounds |
+| `sensor.vigie_level` | 0 quiet, 1 countdown, 2 garden watch, 3 alarm. Attributes: incident, sirens, sustain end, garden level, lost cameras, `internet_up` (the main link), `online` (any link), sounds |
 | `binary_sensor.vigie_sirens` | The alarm's sirens should be on (also while muted) |
 | `binary_sensor.vigie_hazard_<key>` | A detector of this hazard is on ([Fire and leaks](how-it-works.md#fire-and-leaks)). Attributes `name`, `labels`, `warning` |
 | `button.vigie_hazard_seen` | "I've seen it": a fire's or a leak's voice and sirens stop. For every user |
@@ -412,7 +412,7 @@ Entity ids are the same in every language. What automations can use, and Vigie's
 | `vigie_alarm.check_cameras` | One camera check (optional `rooms`), without the alarm |
 | `vigie_alarm.garden_check` | One garden check, fed to the garden watch if it runs |
 | `vigie_alarm.summary_test` | One incident summary of the last 15 min, notified |
-| `vigie_alarm.simulate` | Injects an event (`scenario`: `contact_open`, `person_detected`, `human_seen`, `garden_person`, `camera_lost`, `internet_lost`, `light_on`…). **Vigie reacts as to the real thing**, alarm included |
+| `vigie_alarm.simulate` | Injects an event (`scenario`: `contact_open`, `person_detected`, `human_seen`, `garden_person`, `camera_lost`, `internet_lost`, `main_link_lost`, `light_on`…). **Vigie reacts as to the real thing**, alarm included |
 | `vigie_alarm.drill` | Starts (`minutes`, `cheap`) or stops the [rehearsal](modes.md#rehearsal) |
 | `vigie_alarm.visit` | Starts (`action: start`, optional `minutes`) or ends (`action: end`, through the exit delay unless `exit_delay: false`) a [visit](modes.md#visits), named `source` in the journal and the notifications. For an automation: a wall button, say |
 | `vigie_alarm.silent` | The [silent alarm](modes.md#silent-alarm) on (`action: on`, optional `minutes`) or off, named `source`. Never ends or replaces a visit |

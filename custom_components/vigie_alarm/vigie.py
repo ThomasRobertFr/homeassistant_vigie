@@ -401,12 +401,15 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         speakers = sorted(set(cfg.sound_speakers()))
         if speakers:
             self._unsubs.append(async_track_state_change_event(hass, speakers, self.sirens.on_speaker))
-        if cfg.tamper.internet_ping:
-            st = hass.states.get(cfg.tamper.internet_ping)
-            if st is not None and st.state in ("on", "off"):
-                self.engine.internet_known(st.state == "on")
-                self.internet_changed(st.state == "on")  # an outage from before the restart
-            self._unsubs.append(async_track_state_change_event(hass, [cfg.tamper.internet_ping], self._on_internet))
+        pings = [(e, other, on) for e, other, on in ((cfg.tamper.internet_ping, False, self._on_internet),
+                                                     (cfg.offline.ping, True, self._on_online)) if e]
+        said = [(st.state == "on", other) for e, other, _on in pings if (st := hass.states.get(e)) and st.state in ("on", "off")]
+        for up, other in said:
+            self.engine.internet_known(up, other)
+        for up, other in said:  # both known first: the main link alone being down is no outage
+            self.internet_changed(up, other)  # an outage from before the restart
+        for ent, _other, on in pings:
+            self._unsubs.append(async_track_state_change_event(hass, [ent], on))
         self._unsubs.append(hass.bus.async_listen(EVENT_STATE_CHANGED, self._on_state_changed,
                                                   event_filter=_is_light_event))
         self._unsubs.append(hass.bus.async_listen("automation_triggered", self._on_automation))
