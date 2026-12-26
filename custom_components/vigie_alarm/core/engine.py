@@ -773,6 +773,7 @@ class Engine:
             "level": self.level(),
             "countdown": "entry" if self.state == PENDING else None,
             "bypassed": list(self.bypassed),
+            "opened": [self._sensor_label(e) for e in self.open_sensors] if self.state == PENDING else [],  # what started the countdown, in words
             "contacts_watched": self.contacts_watched(),
             "incident": self.incident,
             "incident_night": self.incident_night,

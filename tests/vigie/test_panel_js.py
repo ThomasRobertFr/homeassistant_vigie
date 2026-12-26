@@ -863,11 +863,11 @@ def test_an_old_state_is_not_shown_as_the_alarms():
     out = page("""
 js("core", "state");
 let send = async () => ({ alarm: { state: "armed_away" } });
-Object.assign(ctx, { showFeatures() {}, fillSelects() {}, render() { ctx.document.getElementById("h-alarm").innerHTML = "armed"; }, periodFetchRange: () => null,
+Object.assign(ctx, { showFeatures() {}, fillSelects() {}, render() { ctx.document.getElementById("h-alarm").innerHTML = "armed"; ctx.document.getElementById("h-alarm").hidden = true; }, periodFetchRange: () => null,
   journalTab: "", selectedSession: null, liveSubscribe() {}, liveRetry() {}, MON: {},
   parent: { hassConnection: { conn: { subscribeEvents: async () => () => {}, sendMessagePromise: (m) => send(m) } } } });
 js("link", "alarm", "boot");
-const seen = () => [!!ctx.document.body.classList.on.unsure, els["h-alarm"].innerHTML.replace(/<.*> /, "")];
+const seen = () => [!!ctx.document.body.classList.on.unsure, els["h-alarm"].innerHTML.replace(/<.*> /, ""), els["h-alarm"].hidden];
 (async () => {
   await settle(); const out = [seen()];
   send = async () => { throw 3; }; await ctx.load(); out.push(seen());
@@ -878,7 +878,7 @@ const seen = () => [!!ctx.document.body.classList.on.unsure, els["h-alarm"].inne
   console.log(JSON.stringify(out));
 })();
 """)
-    ok, unknown = [False, "armed"], [True, "Alarm state unknown"]
+    ok, unknown = [False, "armed", True], [True, "Alarm state unknown", False]  # shown again, though a band had taken its place
     assert out == [ok, unknown, ok, ok, unknown, ok]
 
 
@@ -959,21 +959,64 @@ V("(x) => { S = x; }")({ cameras: [], sessions: [{ id: "s1", incidents: [{ kind:
                    "What this notification was about is no longer in the journal"]
 
 
-def test_the_bands_say_what_needs_someone_now():
-    out = page("""
+BANDS = """
 js("core", "state", "alarm");
 Object.assign(ctx, { cfgHass: () => ({ states: { "alarm_control_panel.vigie": { attributes: { trigger_reason: "Door <b>" } } } }) });
-V("(x) => { S = x; }")({ hazards: [], contacts: [{ entity: "d", label: "Door", state: "on" }, { entity: "w", label: "Window", state: "off" }], zone_info: [] });
-const show = (alarm, hazards = [], arm_mode = "armed_away") => { V("(h) => { S.hazards = h; }")(hazards); V("(a) => { S.alarm = a; }")(alarm);
-  const said = ctx.renderBands(alarm, { arm_mode }), html = els.bands.innerHTML;
-  return [said, [...html.matchAll(/data-band="(\\w+)"/g)].map((m) => m[1]), [...html.matchAll(/<b>([^<]*)</g)].map((m) => m[1]), html.includes("Door <b>")]; };
+const T = now / 1000, base = { hazards: [], sounds_on: true, contacts: [{ entity: "d", label: "Door", state: "on" }, { entity: "w", label: "Window", state: "off" }], zone_info: [{ key: "l", name: "Living" }] };
+const show = (alarm, engine = {}, state = {}) => { V("(x) => { S = x; }")({ ...base, ...state, alarm });
+  const hides = ctx.renderBands(alarm, { arm_mode: "armed_away", lost: [], garden: {}, ...engine }), html = els.bands.innerHTML.replace(/<div class="t" id="(.*?)"[^>]*>/g, (m, id) => m + els[id].innerHTML);
+  const text = html.replace(/<span class="s">.*?<\\/span>/g, "").replace(/<svg.*?<\\/svg>/g, "").replace(/<b data-left[^>]*><\\/b>/g, "0:00").replace(/<button.*?<\\/button>/g, "").replace(/<\\/(b|span)>/g, "|").replace(/<[^>]*>/g, "");
+  return [hides, [...html.matchAll(/data-band="(\\w+)"/g)].map((m) => m[1]), text.split("|").map((x) => x.trim()).filter(Boolean)]; };
+"""
+
+
+def test_the_bands_say_what_needs_someone_now():
+    out = page(BANDS + """
 const leak = { key: "leak", name: "Water leak", labels: ["Sink"], warning: true };
-console.log(JSON.stringify([show({ state: "disarmed" }), show({ state: "armed_night" }), show({ state: "arming", since: 1, delay: 60 }), show({ state: "pending", since: 1, delay: 60 }),
-  show({ state: "triggered" }), show({ state: "disarmed" }, [leak]), show({ state: "triggered" }, [{ ...leak, warning: false }])]));
+console.log(JSON.stringify([show({ state: "disarmed" }), show({ state: "armed_night" }), show({ state: "arming", since: 1, delay: 60 }),
+  show({ state: "pending", since: 1, delay: 60 }, { opened: ["Window", "someone in the kitchen"] }), show({ state: "disarmed" }, {}, { hazards: [leak] }),
+  show({ state: "armed_away" }, { garden: { active: true, last: T - 5, alarm_at: T + 60 } }), show({ state: "armed_away" }, { garden: { active: true, last: T - 5, alarm_at: T - 1 } }),
+  show({ state: "triggered" }, { sirens_on: true }, { hazards: [{ ...leak, warning: false }] })]));
 """)
-    assert out == [[False, [], [], False], [False, [], [], False], [True, ["skip", "cancel"], ["Arming · Away"], False],
-                   [True, ["open"], ["Countdown"], False], [True, ["open"], ["ALARM"], False], [False, ["seen"], ["Water leak"], False],
-                   [True, ["open"], ["Water leak", "ALARM"], False]]
+    assert out == [
+        [False, [], []], [False, [], []],
+        [True, ["skip", "cancel"], ["Arming · Away · 0:00 to leave", "Open: Door"]],
+        [True, ["open"], ["0:00 to disarm", "Window opened", "someone in the kitchen"]],  # what started it, not all that is open
+        [False, ["seen"], ["Water leak", "Sink", "The house is being warned"]],
+        [False, ["open"], ["Someone in the garden", "Seen", "Alarm in 0:00 if they stay"]],
+        [False, ["open"], ["Someone in the garden", "Seen"]],
+        [True, ["open"], ["Water leak", "Sink", "ALARM", "Door &lt;b&gt;", "Sirens on"]]]
+
+
+def test_the_alarms_band_says_what_is_heard_and_lost():
+    """Sirens the silent alarm, the mute or a rehearsal hold back are never said to be on, though the engine asks for them."""
+    out = page(BANDS + """
+const alarm = { state: "triggered" }, on = { sirens_on: true, sustain_until: T + 60, incident: "i", capture: "i" };
+const facts = (r) => r[2].slice(2);
+console.log(JSON.stringify([facts(show(alarm, on)), facts(show(alarm, on, { quiet: { mode: "silent" } })), show(alarm, on, { quiet: { mode: "silent" } })[2][0],
+  facts(show(alarm, on, { sounds_on: false })), facts(show(alarm, { ...on, sirens_on: false })),
+  facts(show(alarm, { ...on, lost: ["l"], strong_until: T + 60 }, { summary: { incident: "i", likelihood: 0.9, text: "Someone took a bag" } })), els["band-0"].dataset.tip.split("\\n")[0],
+  facts(show(alarm, { ...on, strong_until: T + 60 }, { summary: { incident: "before", likelihood: 0.9 } })),
+  show({ state: "disarmed" }, on, { drill: { until: T + 60 } })]));
+""")
+    assert out == [["Sirens on, 0:00 left"], ["No sound in the house"], "SILENT ALARM", ["Sirens muted"], ["Sirens stopped"],
+                   ["Sirens on, 0:00 left", "Lost: Living", "Burglary 90%"], "Someone took a bag",
+                   ["Sirens on, 0:00 left", "Tampering detected"],
+                   [False, ["drill"], ["REHEARSAL · 0:00", "Not a real alarm", "Sounds held back"]]]
+
+
+def test_a_band_keeps_its_button_while_its_text_changes():
+    """A sighting moves the sirens' end, a summary its likelihood: a click on Disarm in progress isn't lost."""
+    out = page(BANDS + """
+let drawn = 0, html = "";
+Object.defineProperty(ctx.document.getElementById("bands"), "innerHTML", { get: () => html, set(v) { html = v; drawn++; } });
+const alarm = { state: "triggered" }, on = { sirens_on: true, sustain_until: T + 60, capture: "i" }, sum = (likelihood) => ({ summary: { incident: "i", likelihood } });
+const out = [show(alarm, on)[2].length, show(alarm, { ...on, sustain_until: T + 90 }, sum(0.5))[2].length, show(alarm, { ...on, lost: ["l"] }, sum(0.9))[2].length, drawn];
+const garden = (last) => show({ state: "armed_away" }, { garden: { active: true, last } });
+garden(T - 5); garden(T); out.push(drawn);
+console.log(JSON.stringify(out));
+""")
+    assert out == [3, 4, 5, 1, 2]
 
 
 def test_the_pages_keypad_is_the_cards():

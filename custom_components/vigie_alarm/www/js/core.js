@@ -128,7 +128,10 @@ const left = (t) => `<b data-left="${t}">${dur(t - Date.now() / 1000)}</b>`;  //
 const clock = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const leftClock = (t) => `<b data-left="${t}" data-fmt="clock">${clock(t - Date.now() / 1000)}</b>`;  // m:ss, same ticker
 const leftLater = (t) => `<b data-left="${t}" data-fmt="clock"></b>`;  // the same, its text put by the ticker: a markup that stays the same
+const lasted = (t) => { const s = Math.max(0, Math.round(Date.now() / 1000 - t)); return s >= 60 && s < 3600 ? `${Math.floor(s / 60)} min` : dur(s); };
+const lastedLater = (t) => `<span data-since="${t}"></span>`;  // how long since then, by the same ticker
 function tickLeft() {
+  document.querySelectorAll("[data-since]").forEach((el) => { el.textContent = lasted(+el.dataset.since); });
   document.querySelectorAll("[data-left]").forEach((el) => { const x = +el.dataset.left - Date.now() / 1000; el.textContent = el.dataset.fmt === "clock" ? clock(x) : dur(x); });
 }
 const shortDay = (t) => { const d = new Date(t * 1000); return `${d.toLocaleDateString(LOC, { weekday: "short" })} ${d.getDate()}`; };

@@ -42,11 +42,15 @@
   .band { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 9px 10px 9px 16px; border-radius: 22px; }
   .band.bad { background: var(--bad); color: #fff; }
   .band.warn { background: color-mix(in srgb, var(--warn) 22%, var(--panel)); }
+  .band.info { background: color-mix(in srgb, var(--accent) 15%, var(--panel)); }
   .band > .mdi { width: 24px; height: 24px; }
   .band.warn > .mdi { color: var(--warn); }
   .band .t { flex: 1; min-width: 150px; display: flex; flex-direction: column; line-height: 1.3; }
   .band .t > b { font-size: 15px; }
   .band .t > span { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .band .fs { display: flex; flex-wrap: wrap; gap: 1px 12px; }
+  .band .f .mdi { width: 15px; height: 15px; vertical-align: -.2em; }
+  .band .s { display: none; }
   .band button { padding: 9px 16px; border-radius: 99px; font-weight: 600; background: var(--panel); color: var(--text); }
   .band button:disabled { opacity: .6; }
   #alarm-dlg { width: min(360px, 94vw); padding: 16px; background: var(--panel); overflow: auto;
@@ -677,6 +681,7 @@
     /* a band's text and its button on one line; with two buttons, they take the next one */
     .band { padding: 6px 8px 6px 14px; gap: 6px 10px; }
     .band .t { min-width: 90px; }
+    .band .l { display: none; } .band .s { display: inline; }
     .band:has(button + button) .t { min-width: calc(100% - 40px); }
     .band button + button, .band button:has(+ button) { flex: 1; }
   }

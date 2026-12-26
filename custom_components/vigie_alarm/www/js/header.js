@@ -22,10 +22,10 @@ function applyTheme() {
 function render() {
   if (!S) return;
   applyTheme();
-  const e = S.engine, a = S.alarm || {}, now = Date.now() / 1000;
+  const e = S.engine, a = S.alarm || {};
   const [al, ac, ai] = ALARM[a.state] || [a.state, "", "shield-outline"];
-  const banded = renderBands(a, e);  // the state said in the band: the icon alone
-  $("h-alarm").className = `pill ${banded ? "ico-only " : ""}${ac}`; $("h-alarm").innerHTML = ic(ai) + (banded ? "" : ` ${esc(al)}`);
+  $("h-alarm").hidden = renderBands(a, e);  // the band says it, and its button opens the same keypad
+  $("h-alarm").className = `pill ${ac}`; $("h-alarm").innerHTML = `${ic(ai)} ${esc(al)}`;
   $("h-alarm").dataset.tip = `${al}${a.state === "armed_custom_bypass" ? ` (${sessionName({ mode: e.arm_mode })})` : ""}${a.since ? $t` since ${when(a.since)}` : ""}${a.changed_by ? ` · ${$t`by ${a.changed_by}`}` : ""}`;
   const p = S.person?.state;
   $("h-person").className = "pill ico-only " + (p === "home" ? "ok" : "");
@@ -40,39 +40,23 @@ function render() {
   $("h-internet").className = "pill ico-only " + (inet === "on" ? "ok" : "bad");
   $("h-internet").innerHTML = ic(inet === "on" ? "web" : "web-off");
   renderFlags();
-  renderHeaderExtra(e, a, now);
+  renderHeaderExtra(e, a);
   renderMetrics(e, a);
   renderDrill();
   if (VIEW === "main") { renderCams(); renderJournal(); } else { renderMonitor(); renderCamStats(); renderSetup(); }  // hidden cards would still fetch the live images
 }
 
-function renderHeaderExtra(e, a, now) {
-  // What matters during an incident or a fault, as short pills (the details are in their tooltips).
+function renderHeaderExtra(e, a) {
+  // Modes and faults, as short pills (the details are in their tooltips). What an alarm, a rehearsal or the garden watch says is in its band (alarm.js).
   const out = [], pill = (cls, html, tip) => out.push(`<span class="pill ${cls}"${tip ? ` data-tipid="pill-${out.length}" data-tip="${esc(tip)}"` : ""}>${html}</span>`);
-  if (e.incident) {
-    pill(e.sirens_on ? "bad" : "info", `${ic(e.incident_night ? "weather-night" : "alarm-light")} ${ic(e.sirens_on ? "volume-high" : "volume-off")}`
-      + (e.sustain_until && e.sustain_until > now ? ` ${leftClock(e.sustain_until)}` : ""),
-      `${$t`${incidentName(e)} incident (${e.incident})`} · ${e.sirens_on ? $t("sirens on") : $t("sirens stopped")}${S.sounds_on ? "" : $t(" (muted)")}`
-      + (e.sustain_until && e.sustain_until > now ? ` · ${$t`sustained, last human sign ${ago(e.last_sign)}`}` : "")
-      + (S.last_check ? `\n${$t`Last camera check ${ago(S.last_check.t)}: ${checkText(S.last_check)}`}` : "")
-      + (S.capture ? `\n${captureText()}` : ""));
-    if (e.strong_until > now) pill("bad", `${ic("alert-outline")} ${$t("tamper")}`, $t`A camera, a siren or the internet was lost during the alarm: the sirens go on until ${hhmmss(e.strong_until)} at least`);
-  }
-  if (S.drill) pill("info", `🧪 ${leftClock(S.drill.until)}`, $t("Rehearsal: not a real alarm"));
+  const alarm = a.state === "triggered";
   const until = S.quiet?.until ? $t` until ${hm(S.quiet.until)}` : "";
   if (S.quiet?.mode === "visit") pill("warn ico-only", ic("account"), $t`Visit${until}: doors and people are recorded, nothing sets the alarm off`);
-  else if (S.quiet?.mode === "silent") pill("warn ico-only", ic("incognito"), $t`Silent alarm${until}: it goes off, records and notifies, without a sound`);
+  else if (S.quiet?.mode === "silent" && !alarm) pill("warn ico-only", ic("incognito"), $t`Silent alarm${until}: it goes off, records and notifies, without a sound`);
   if (!S.house_privacy) pill("info ico-only", ic("eye-outline"), $t("House privacy off (Settings): every camera keeps capturing while you're home"));
-  const sm = S.summary;
-  if (sm && e.capture && sm.incident === e.capture) {
-    const lk = sm.likelihood || 0;
-    pill(lk >= 0.7 ? "bad" : lk >= 0.4 ? "warn" : "info", `${ic("brain")} ${Math.round(lk * 100)}%`, sm.text);
-  }
-  const g = e.garden;
-  if (g.active) pill("warn", `${ic("tree")} L${g.level}`, $t`Level ${g.level} · seen ${ago(g.last)}`);
   const bypass = a.bypassed_sensors || [];
   if (bypass.length) pill("warn", `${ic("door-open")} ${bypass.length}`, bypass.map(label).join(", "));
-  if (e.lost.length) pill("bad", `${ic("cctv-off")} ${e.lost.length}`, e.lost.map(roomName).join(", "));
+  if (e.lost.length && !alarm && !S.drill) pill("bad", `${ic("cctv-off")} ${e.lost.length}`, e.lost.map(roomName).join(", "));
   const sdown = Object.entries(S.sirens || {}).filter(([, s]) => s.state === "unavailable").map(([k]) => k);
   if (sdown.length) pill((e.sirens_lost || []).length ? "bad" : "warn", `${ic("bell-off-outline")} ${sdown.length}`,
     sdown.join(", "));

@@ -54,7 +54,7 @@ function setStopped(why) {  // Vigie isn't running: the alarm is off, whatever t
   stopped = why;
   document.body.classList.toggle("stopped", !!why);
   if (!why) return;
-  bandsPut("");
+  bandsPut([]); $("h-alarm").hidden = false;
   $("h-alarm").className = "pill bad"; $("h-alarm").innerHTML = `${ic("shield-off-outline")} ${$t("Alarm off")}`;
   $("h-alarm").dataset.tip = why;
   $("h-extra").innerHTML = "";
@@ -70,7 +70,7 @@ function setUnsure(why) {
   unsure = why;
   document.body.classList.toggle("unsure", !!why);
   if (!why) return;
-  bandsPut("");
+  bandsPut([]); $("h-alarm").hidden = false;
   $("h-alarm").className = "pill warn"; $("h-alarm").innerHTML = `${ic("help-circle-outline")} ${$t("Alarm state unknown")}`;
   $("h-alarm").dataset.tip = $t`${why}. Last answer at ${hhmmss(freshAt / 1000)}`;
   $("h-extra").innerHTML = "";

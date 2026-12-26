@@ -1,43 +1,90 @@
 // ---- The alarm at hand, on both pages: what needs someone now, in bands under the top bar, and the keypad.
 // - The bands (renderBands, at each poll): a fire or a leak while a detector is on ("I've seen it" while the house is being
-//   warned); the exit delay, the countdown, the alarm. Nothing while all is calm: the alarm's pill then says its state.
+//   warned); the exit delay, the countdown, the alarm, a rehearsal, someone in the garden. Nothing while all is calm. What
+//   goes on is said here only, the top bar keeps the house's standing state: the alarm's pill goes while a band says its state.
 // - The keypad: a click on that pill, or a band's button. It is the dashboards' own (cards/vigie-alarm-cards.js,
 //   vigie-alarm-keypad-plain: its rules, its refusals), loaded the first time beside the page, on the frontend's `hass`.
 //   It closes when the alarm changes state, but for a countdown or the alarm.
 const ALARM_ENTITY = "alarm_control_panel.vigie";
 const ARM_SERVICES = { armed_home: "alarm_arm_home", armed_night: "alarm_arm_night", armed_away: "alarm_arm_away", armed_vacation: "alarm_arm_vacation" };
-let bandsHtml = "";
-function bandsPut(html) {  // written when it changes only: a click on a button isn't lost to a redraw
-  if (html !== bandsHtml) $("bands").innerHTML = bandsHtml = html;
+let bandsHtml = "", bandTexts = [];
+function bandsPut(bands) {  // [a band's html, its text]: the buttons stay the same while only the texts change, or a click would be lost to a redraw
+  const html = bands.map(([h], i) => h.replace("<p>", `<div class="t" id="band-${i}" data-tipid="band-${i}"></div>`)).join("");
+  if (html !== bandsHtml) { $("bands").innerHTML = bandsHtml = html; bandTexts = []; }
+  bands.forEach(([, text], i) => { if (text !== bandTexts[i]) $(`band-${i}`).innerHTML = bandTexts[i] = text; });
   tickLeft();
 }
-function renderBands(a, e) {  // true: the alarm has a band
+const bandFact = (icon, text, short) => `<span class="f">${icon ? `${ic(icon)} ` : ""}${short === undefined ? text : `<span class="l">${text}</span><span class="s">${short}</span>`}</span>`;  // `short`: on a phone
+function sirensFact(e) {  // what is heard, not only what the engine asks for: the silent alarm and the mute hold it back
+  if (S.quiet?.mode === "silent") return bandFact("incognito", $t("No sound in the house"), $t("No sound"));
+  if (!e.sirens_on) return bandFact("volume-off", $t("Sirens stopped"));
+  if (!S.sounds_on) return bandFact("volume-off", $t("Sirens muted"));
+  if (!(e.sustain_until > Date.now() / 1000)) return bandFact("volume-high", $t("Sirens on"));  // at night: no time left known
+  const left = leftLater(e.sustain_until);
+  return bandFact("volume-high", $t`Sirens on, ${left} left`, left);
+}
+function incidentFacts(e) {  // what was lost, the last summary's likelihood
+  const out = [], sm = S.summary;
+  if (e.lost?.length) {
+    const names = esc(e.lost.map(roomName).join(", "));
+    out.push(bandFact("cctv-off", $t`Lost: ${names}`, names));
+  }
+  else if (e.strong_until > Date.now() / 1000) out.push(bandFact("alert-outline", $t("Tampering detected")));  // a siren, the internet, a camera back since
+  if (sm && e.capture && sm.incident === e.capture) {
+    const lk = `${Math.round((sm.likelihood || 0) * 100)}%`;
+    out.push(bandFact("brain", $t`Burglary ${lk}`, lk));
+  }
+  return out;
+}
+function incidentTip(e) {  // the band's tooltip: the details
+  const now = Date.now() / 1000, sm = S.summary;
+  return [sm && e.capture && sm.incident === e.capture && sm.text, `${incidentName(e)} · ${e.incident}`,
+    e.sustain_until > now && $t`Last human sign ${ago(e.last_sign)}`,
+    e.strong_until > now && $t`A camera, a siren or the internet was lost during the alarm: the sirens go on until ${hhmmss(e.strong_until)} at least`,
+    S.last_check && $t`Last camera check ${ago(S.last_check.t)}: ${checkText(S.last_check)}`,
+    S.capture && captureText()].filter(Boolean).join("\n");
+}
+function renderBands(a, e) {  // true: the alarm's state is in a band
+  const now = Date.now() / 1000;
   const btn = (act, icon, text) => `<button data-band="${act}">${ic(icon)} ${esc(text)}</button>`;
-  const band = (cls, icon, title, sub, btns) => `<div class="band ${cls}" role="${cls === "bad" ? "alert" : "group"}">${icon}<div class="t"><b>${esc(title)}</b>${sub ? `<span>${sub}</span>` : ""}</div>${btns}</div>`;
-  const out = (S.hazards || []).map((h) => band("bad", hazardIcon([h.key]), h.name,
-    [esc(h.labels.join(", ")), h.warning ? $t("the house is being warned") : ""].filter(Boolean).join(" · "),
+  const band = (cls, icon, title, facts, btns) => [`<div class="band ${cls}" role="${cls === "bad" ? "alert" : "group"}">${icon}<p>${btns}</div>`,
+    `<b>${title}</b>${facts.length ? `<span class="fs">${facts.join("")}</span>` : ""}`];
+  const out = (S.hazards || []).map((h) => band("bad", hazardIcon([h.key]), esc(h.name),
+    [bandFact("", esc(h.labels.join(", "))), ...(h.warning ? [bandFact("volume-high", $t("The house is being warned"))] : [])],
     h.warning ? btn("seen", "eye-check", $t("I've seen it")) : ""));
-  const st = a.state, left = a.delay ? leftLater(a.since + a.delay) : "", n = out.length;
-  if (st === "arming") {
-    out.push(band("warn", modeIcon(e.arm_mode), `${ALARM.arming[0]} · ${sessionName({ mode: e.arm_mode })}`, left && $t`${left} to leave`,
+  const st = a.state, left = a.delay ? leftLater(a.since + a.delay) : "", disarm = btn("open", "lock-open-variant", $t("Disarm"));
+  const g = e.garden || {};
+  if (S.drill) {  // the real alarm stays disarmed: its pill keeps saying so
+    out.push(band("info", ic("alarm-light"), `${$t("REHEARSAL")} · ${leftLater(S.drill.until)}`,
+      [bandFact("", $t("Not a real alarm")), bandFact("volume-off", $t("Sounds held back"), $t("No sound")), ...incidentFacts(e)], btn("drill", "stop", $t("Stop"))));
+  } else if (st === "arming") {
+    const open = S.contacts.filter((c) => c.state === "on").map((c) => c.label);  // bypassed once armed
+    out.push(band("warn", modeIcon(e.arm_mode), [`${ALARM.arming[0]} · ${esc(sessionName({ mode: e.arm_mode }))}`, left && $t`${left} to leave`].filter(Boolean).join(" · "),
+      open.length ? [bandFact("door-open", $t`Open: ${esc(open.join(", "))}`)] : [],
       (ARM_SERVICES[e.arm_mode] ? btn("skip", "fast-forward", $t("Skip delay")) : "") + btn("cancel", "close", $t("Cancel"))));
   } else if (st === "pending") {
-    const open = S.contacts.filter((c) => c.state === "on" && !isBypassed(c)).map((c) => c.label);
-    out.push(band("warn", ic(ALARM.pending[2]), ALARM.pending[0], [left && $t`${left} to disarm`, esc(open.join(", "))].filter(Boolean).join(" · "),
-      btn("open", "lock-open-variant", $t("Disarm"))));
+    out.push(band("warn", ic(ALARM.pending[2]), left ? $t`${left} to disarm` : ALARM.pending[0],
+      (e.opened || []).map((o) => S.contacts.some((c) => c.label === o) ? bandFact("door-open", $t`${esc(o)} opened`) : bandFact("alert-outline", esc(o))), disarm));
   } else if (st === "triggered") {
-    const why = cfgHass().states?.[ALARM_ENTITY]?.attributes?.trigger_reason;
-    out.push(band("bad", ic(ALARM.triggered[2]), ALARM.triggered[0], esc(why || ""), btn("open", "lock-open-variant", $t("Disarm"))));
+    const why = cfgHass().states?.[ALARM_ENTITY]?.attributes?.trigger_reason, silent = S.quiet?.mode === "silent", lasted = a.since ? ` · ${lastedLater(a.since)}` : "";
+    out.push(band("bad", ic(ALARM.triggered[2]), silent ? `${$t("SILENT ALARM")}${lasted && `<span class="l">${lasted}</span>`}` : ALARM.triggered[0] + lasted,
+      [...(why ? [bandFact("", esc(why))] : []), sirensFact(e), ...incidentFacts(e)], disarm));
+  } else if (g.active) {
+    out.push(band("warn", ic("tree"), $t("Someone in the garden"),
+      [bandFact("", $t`Seen ${agoStable(g.last)}`), ...(g.alarm_at > now ? [bandFact("alarm-light", $t`Alarm in ${leftLater(g.alarm_at)} if they stay`, $t`Alarm in ${leftLater(g.alarm_at)}`)] : [])], disarm));
   }
-  bandsPut(out.join(""));
-  return out.length > n;
+  bandsPut(out);
+  tickAgo();
+  if (S.drill || st === "triggered") $(`band-${out.length - 1}`).dataset.tip = incidentTip(e);  // apart: it changes at each poll
+  return ["arming", "pending", "triggered"].includes(st);
 }
 $("bands").onclick = async (ev) => {
   const b = ev.target.closest("button"), act = b?.dataset.band;
   if (!act) return;
   if (act === "open" || act === "cancel") return openAlarm(act === "cancel");
   b.disabled = true;
-  if (act === "seen") await run($t("I've seen it"), () => haSvc("button", "press", { entity_id: "button.vigie_hazard_seen" }));
+  if (act === "drill") await run($t("Rehearsal stopped"), () => svc("drill", { action: "stop" }));
+  else if (act === "seen") await run($t("I've seen it"), () => haSvc("button", "press", { entity_id: "button.vigie_hazard_seen" }));
   else await run($t("Skip delay"), () => haSvc("alarm_control_panel", ARM_SERVICES[S.engine.arm_mode], { entity_id: ALARM_ENTITY }));  // the same mode again
   b.disabled = false;
 };

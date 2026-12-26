@@ -219,6 +219,7 @@ def test_a_bypassed_contact_closed_is_watched_again(eng, clk):
     assert eng.bypassed == [WINDOW] and eng.alarm_attributes()["bypassed_sensors"] == [WINDOW]
     out = eng.contact_changed(MAIN, "off", "on")  # closed, then opened: an opening like any other
     assert eng.state == E.PENDING and timers(out)[E.T_ENTRY] == eng.cfg.alarm.entry
+    assert eng.snapshot()["opened"] == [eng.cfg.label(MAIN)]  # what the panel's band says started it
     eng.disarm()
     eng.contact_changed(MAIN, "on", "off")
     eng.arm(E.ARMED_AWAY)

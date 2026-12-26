@@ -31,7 +31,7 @@ The live images and Frigate's frames they show are refused to other users too.
 
 | Part | Shows |
 |---|---|
-| **Top bar** | The alarm state (a click opens [the keypad](#the-alarm-at-hand)), who is home, the internet (with an internet ping configured). While they apply: the alarm's sirens and their time left, tampering, the silent alarm, the latest burglary likelihood, the garden watch, bypassed contacts. **?** opens this documentation |
+| **Top bar** | The alarm state (a click opens [the keypad](#the-alarm-at-hand)), who is home, the internet (with an internet ping configured). While they apply: a visit, the silent alarm, house privacy off, bypassed contacts, lost cameras, sirens not answering. What is going on now is in [a band below](#the-alarm-at-hand), which takes the place of the alarm state while it says it. **?** opens this documentation |
 | **Period bar** | The time shown: live by default (the last `panel.timeline_hours`). Its calendar button [goes to a date and a time](#going-to-a-date-and-a-time). The **Pin timeline** button of the top bar keeps it in sight while you scroll (not on a phone held sideways, too low for it) |
 | **Cameras** | One card per zone: its picture, [its sensors](#a-zones-sensors), and a timeline of its events. A zone without a camera has a barred camera in place of the picture; an event picked on its timeline is described there. A zone with [`hide_empty`](configuration.md#zones) shows only while it has something to show |
 | **Journal** | One entry per arm session (its mode, times and counts), each followed by its parts: a countdown, the alarm, the garden watch, a visit. A fire or a leak has an entry of its own: the detectors, whether someone has seen it, what didn't shut off |
@@ -193,11 +193,13 @@ On both pages, a band under the top bar shows what needs someone now, with its b
 | Band | Its buttons |
 |---|---|
 | A fire or a leak, while a detector is on | **I've seen it**, while the house is being warned: the voice and the sirens stop, at the first click and without a code |
-| The exit delay, with the time left | **Skip delay**; **Cancel** (a code) |
-| The countdown, with the time left and what is open | **Disarm** (a code) |
-| The alarm, with what set it off | **Disarm** (a code) |
+| The exit delay, with the time left and what is still open (bypassed once armed) | **Skip delay**; **Cancel** (a code) |
+| The countdown, with the time left and what started it | **Disarm** (a code) |
+| The alarm: how long it has lasted, what set it off, the sirens and their time left (or why nothing sounds: the silent alarm, the mute), the cameras lost or tampering, the last summary's burglary likelihood. Its tooltip has the summary, the last camera check and the capture | **Disarm** (a code) |
+| Someone in the garden (the garden watch): when they were last seen, and when the alarm goes off if they stay | **Disarm** (a code) |
+| A [rehearsal](modes.md#rehearsal), with the time left. The alarm state stays in the top bar: disarmed | **Stop** |
 
-**The keypad** opens from these buttons, or from the alarm's state in the top bar at any time. It is the dashboards' [keypad card](#keypad), with the same rules and the four modes; the keyboard types the code too (Enter disarms). It closes once the alarm is armed or disarmed.
+**The keypad** opens from these buttons, or from the alarm's state in the top bar the rest of the time. It is the dashboards' [keypad card](#keypad), with the same rules and the four modes; the keyboard types the code too (Enter disarms). It closes once the alarm is armed or disarmed.
 
 ### Vigie tools: checking, setting, testing
 
