@@ -139,7 +139,7 @@ function stillFetch(room, st) {
 // one to the other (vodClock, vodTime). The video sits in its card over the still (footAttach), or in the viewer while
 // the viewer follows that camera (viewer.js zoomHost: `hosted`). Nothing is fetched before ▶.
 const VOD_MAX = 6 * 3600, VID_WAIT = 8000;
-const FV = {};  // room -> {video, hls, clip: the path of the clip loaded, fed: its file is in the video (not the previous clip's any more), s, e, pieces, ready, waiting, since: ms it started waiting, bad: [a, b] that failed, silent: what was loaded has no sound, poster, hosted, tok}
+const FV = {};  // room -> {video, hls, clip: the path of the clip loaded, fed: its file is in the video (not the previous clip's any more), s, e, pieces, ready, waiting, since: ms it started waiting, jump: the clock was moved (playVid seeks, however near), bad: [a, b] that failed, silent: what was loaded has no sound, poster, hosted, tok}
 let hlsP = null;
 function loadHls() {
   if (window.Hls) return Promise.resolve(window.Hls);
@@ -174,6 +174,7 @@ function vidOf(room) {  // the camera's video element (made once)
   video.className = "fvid"; video.playsInline = true; video.preload = "auto"; video.muted = true;
   F = FV[room] = { video, hls: null, clip: "", fed: false, s: null, e: 0, pieces: [], ready: false, waiting: false, since: 0, bad: null, silent: false, poster: "", hosted: false, tok: 0 };
   video.addEventListener("playing", () => { F.ready = true; F.waiting = false; });
+  for (const e of ["loadeddata", "seeked"]) video.addEventListener(e, () => { if (playHeld()) { F.ready = true; F.waiting = false; } });  // loaded while held: its frame shows without playing
   video.addEventListener("waiting", () => { if (!F.waiting) { F.waiting = true; F.since = Date.now(); } });
   for (const e of ["canplay", "ended"]) video.addEventListener(e, () => { F.waiting = false; });  // ended: a clip's last frame, held till the clock leaves it
   video.addEventListener("error", () => { if (F.clip) { F.bad = [F.s, F.e]; F.waiting = false; } });  // gone, or a codec the browser can't play: the capture
@@ -183,7 +184,7 @@ const clipLoaded = (F, k) => !!F && F.clip === k.path && F.s === k.a;
 async function clipLoad(room, clip) {  // one of its own clips, from the clock (ahead of it: from its start)
   const F = vidOf(room), tok = ++F.tok;
   F.video.pause();
-  Object.assign(F, { clip: clip.path, fed: false, s: clip.a, e: clip.b, pieces: [[clip.a, clip.b]], ready: false, waiting: true, since: Date.now(),
+  Object.assign(F, { clip: clip.path, fed: false, s: clip.a, e: clip.b, pieces: [[clip.a, clip.b]], ready: false, waiting: true, jump: false, since: Date.now(),
                      poster: document.querySelector(`.cam[data-room="${room}"] .view > img`)?.getAttribute("src") || F.poster });
   const url = await mediaUrl(clip.path);
   if (F.tok !== tok) return;  // stopped, or another clip, meanwhile
@@ -195,10 +196,10 @@ async function clipLoad(room, clip) {  // one of its own clips, from the clock (
     F.video.currentTime = vodTime(F, PLAY.at);
   }, { once: true });
 }
-async function vidLoad(room, at) {  // its footage from `at` (a new playlist)
-  const F = vidOf(room), s = Math.floor(at), e = Math.max(s + 60, Math.min(s + VOD_MAX, tlRange()[1], nowS() - 15)), tok = ++F.tok;
+async function vidLoad(room, at, lead = 0) {  // its footage from `at` (a new playlist, from `lead` s before)
+  const F = vidOf(room), s = Math.floor(at - lead), e = Math.max(s + 60 + lead, Math.min(s + VOD_MAX, tlRange()[1], nowS() - 15)), tok = ++F.tok;
   try { F.hls?.destroy(); } catch (_) {}
-  Object.assign(F, { hls: null, s, e, pieces: vodPieces(room, s, e), ready: false, waiting: true, since: Date.now() });
+  Object.assign(F, { hls: null, s, e, pieces: vodPieces(room, s, e), ready: false, waiting: true, jump: false, since: Date.now() });
   if (!F.poster) F.poster = document.querySelector(`.cam[data-room="${room}"] .view > img`)?.getAttribute("src") || "";
   const fail = () => { if (F.tok === tok) { F.bad = [s, e]; F.waiting = false; } };  // that stretch plays from the capture
   try {
@@ -209,7 +210,8 @@ async function vidLoad(room, at) {  // its footage from `at` (a new playlist)
     if (F.tok !== tok) return;  // stopped, or moved elsewhere, meanwhile
     clearInterval(F.refresh);
     F.refresh = setInterval(() => { if (auth?.expired) auth.refreshAccessToken().catch(() => {}); }, 60e3);
-    F.hls = new Hls({ maxBufferLength: 30 * Math.max(1, PLAY.speed), backBufferLength: 30,
+    F.jump = lead > 0;
+    F.hls = new Hls({ ...(lead ? { startPosition: vodTime(F, PLAY.at) } : {}), maxBufferLength: 30 * Math.max(1, PLAY.speed), backBufferLength: 30,
                       xhrSetup: (xhr) => { if (auth?.accessToken) xhr.setRequestHeader("Authorization", `Bearer ${auth.accessToken}`); } });
     F.hls.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal) fail(); });
     F.hls.on(Hls.Events.BUFFER_CODECS, (_e, d) => {  // the recording's tracks (one with both: its codecs, "video,audio")
@@ -264,6 +266,11 @@ document.addEventListener("pointerdown", (ev) => {
 document.addEventListener("pointermove", (ev) => {
   if (!tlDrag || !ev.isPrimary || !(ev.buttons & 1) || Math.abs(ev.clientX - tlDrag.x) < 4 && !tlDrag.moved) return;
   if (!tlDrag.moved) { tlDrag.moved = true; try { $("cams").setPointerCapture(ev.pointerId); } catch (_) {} }
+  if (!tlDrag.film && !tlDrag.at && filmRoom(tlDrag.room)) {  // playing: its strip slides (film_bar.js)
+    tlDrag.film = true;
+    filmDragStart(tlDrag.room, tlDrag.room, tlDrag.x, tlOf(tlDrag.room)?.clientWidth);
+  }
+  if (tlDrag.film) { filmDragMove(ev.clientX); return; }
   if (Date.now() - tlDrag.at < DRAG_EVERY) return;
   tlDrag.at = Date.now();
   tlDragTo(ev.clientX);
@@ -274,11 +281,11 @@ function tlDragTo(x) {
 }
 document.addEventListener("pointerup", (ev) => {
   if (!tlDrag || !ev.isPrimary) return;
-  if (tlDrag.moved) { tlDragged = Date.now(); tlDragTo(ev.clientX); }
+  if (tlDrag.moved) { tlDragged = Date.now(); if (tlDrag.film) filmDragEnd(); else tlDragTo(ev.clientX); }
   tlDrag = null;
   if (ev.pointerType === "touch") tlHov.hidden = true;
 });
-document.addEventListener("pointercancel", (ev) => { if (ev.isPrimary) { tlDrag = null; tlHov.hidden = true; } });  // the browser scrolls the page instead
+document.addEventListener("pointercancel", (ev) => { if (ev.isPrimary) { if (tlDrag?.film) filmDragEnd(); tlDrag = null; tlHov.hidden = true; } });  // the browser scrolls the page instead
 document.addEventListener("click", (ev) => {  // a drag isn't a click: not on the mark it started on
   if (Date.now() - tlDragged < 100 && ev.target.closest?.("#cams")) { ev.stopPropagation(); ev.preventDefault(); }
 }, true);

@@ -568,7 +568,11 @@
     background: rgba(0,0,0,.5); color: #fff; font: inherit; font-size: 12px; display: grid; place-items: center; }
   .view .pctl button:hover { background: rgba(0,0,0,.75); }
   .view .pctl button .mdi { width: 16px; height: 16px; fill: currentColor; }
-  :is(.pctl, .zctl) button.none .mdi { opacity: .4; }  /* a recording without sound */
+  .view .pctl.r { left: auto; right: 14px; }  /* the sound */
+  :is(.pctl button, .zsound).none .mdi { opacity: .4; }  /* a recording without sound */
+  .mdi.skip .arc { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }  /* back / forward (core.js icSkip) */
+  .mdi.skip text { font: 700 9.5px/1 system-ui, sans-serif; letter-spacing: -.4px; text-anchor: middle; fill: currentColor; }
+  .mdi.skip.long text { font-size: 7.6px; }
   .view .pctl .pspeed { font-variant-numeric: tabular-nums; }
   /* a gap in the footage while playing: "no footage" in the tag */
   .tag .nofoot-t { color: var(--warn); }
@@ -634,7 +638,7 @@
   .ptrack-wrap .tlaxis { margin: 2px 0 0; }
   .ptrack { position: relative; height: 28px; border-radius: 12px; background: var(--soft); overflow: hidden; container-type: inline-size; touch-action: none;
     user-select: none; -webkit-user-select: none; cursor: crosshair; }
-  :is(.ptrack, #goto-bar) .future { position: absolute; top: 0; bottom: 0; right: 0;
+  :is(.ptrack, .tl, #goto-bar) .future { position: absolute; top: 0; bottom: 0; right: 0;
     background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text) 6%, transparent) 0 3px, transparent 3px 7px); }
   .ptrack .nowl { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); opacity: .7; }
   .ptrack.zt .nowl { width: 0; margin: 0; background: none; border-left: 1px dashed var(--muted); opacity: 1; }  /* the viewer: now, not the image shown (its line is blue) */
@@ -658,17 +662,18 @@
   #pbar.zfit #paxis:active { cursor: grabbing; }  /* the zone's sensors under it, as on the card (empty outside the viewer) */
   .ptrack.zt .sb { cursor: pointer; }
   .ptrack .zm { position: absolute; top: 0; bottom: 0; width: 11px; margin-left: -5px; cursor: pointer; border-radius: 4px; }
-  .ptrack .zm::before { content: ""; position: absolute; left: 4px; bottom: 0; height: 18px; width: 3px; border-radius: 2px 2px 0 0; background: var(--c); }  /* on the bar's bottom edge, as the cards' */
+  .ptrack .zm::before { content: ""; position: absolute; left: 4px; bottom: 0; height: 24px; width: 3px; border-radius: 2px 2px 0 0; background: var(--c); }  /* on the bar's bottom edge, as the cards' */
   .ptrack .zm.minor::before { height: 11px; }
-  .ptrack .zm:hover::before { left: 3px; width: 5px; height: 22px; }
+  .ptrack .zm:hover::before { left: 3px; width: 5px; height: 27px; }
   .ptrack .zm.minor:hover::before { height: 14px; }
   .ptrack .zm.pending::before { animation: live 1.4s ease-in-out infinite; }
   .ptrack .zm.sel { background: color-mix(in srgb, var(--accent) 28%, transparent); }
-  .ptrack .capgap { position: absolute; top: 12px; bottom: 2px; border-radius: 3px; pointer-events: none;
+  .ptrack.zt .mk::before { background: color-mix(in srgb, var(--text) 22%, transparent); }  /* on a grey bar: as visible as on the cards' white one */
+  .ptrack .capgap { position: absolute; top: 4px; bottom: 4px; border-radius: 3px; pointer-events: none;
     background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 16%, transparent) 0 2px, transparent 2px 6px);
     background-size: 100cqw 100%; background-position-x: calc(var(--l) * -1cqw); }  /* --l: the block's left edge in % of the track: the stripes line up across blocks */
   .ptrack .capcur { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--accent); pointer-events: none; }
-  .ptrack .dim { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--panel) 62%, transparent); pointer-events: none; }
+  :is(.ptrack, .tl) .dim { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--panel) 62%, transparent); pointer-events: none; }
   .ptrack .win { position: absolute; top: 0; bottom: 0; cursor: grab; box-shadow: inset 0 2px 0 var(--accent), inset 0 -2px 0 var(--accent); }
   .ptrack .win:active { cursor: grabbing; }
   .ptrack .h { position: absolute; top: 0; bottom: 0; width: 28px; margin-left: -14px; cursor: ew-resize; display: flex; justify-content: center; outline: none; }
@@ -678,8 +683,29 @@
   .ptrack .h.snap::after { background: var(--ok); }
   .ptrack .h.off::after { opacity: .5; }
   .ptrack .h:focus-visible::after { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
-  .ptrack .bubble { position: absolute; top: 3px; transform: translateX(-50%); background: var(--accent); color: var(--panel); font-size: 11px;
+  :is(.ptrack, .tl) .bubble { position: absolute; top: 3px; transform: translateX(-50%); background: var(--accent); color: var(--panel); font-size: 11px;
     font-weight: 600; padding: 1px 7px; border-radius: 99px; pointer-events: none; white-space: nowrap; z-index: 2; font-variant-numeric: tabular-nums; }
+  /* a video playing (film_bar.js), on its card's timeline and the viewer's bar: the timeline slides under the line in the middle */
+  .fstrip { position: absolute; top: 0; bottom: 0; left: 0; width: 300%; will-change: transform; }  /* three widths are drawn (film_bar.js) */
+  .film :is(.ptrack, .ptrack .sb, .tl[data-room]) { cursor: grab; } .film :is(.ptrack, .tl[data-room]):active, .film .ptrack:active .sb { cursor: grabbing; }
+  .film .tlaxis { overflow: hidden; }
+  .film .fstrip .nm { display: none; }
+  .film :is(.ptrack, .tl) .fname { left: 0; right: 0; background: none; border-color: transparent; pointer-events: none; }
+  .film :is(.ptrack, .tl) > .capcur { width: 3px; margin-left: -1.5px; }
+  .film :is(.tl, .ptrack) .fstrip .mk::before { background: color-mix(in srgb, var(--text) 40%, transparent); }  /* spread out: they no longer add up */
+  /* over a playing timeline's ends: back, forward, and on a card the zoom button beside it */
+  .tlb, .ptrack-wrap { position: relative; }
+  .tlbtn { position: absolute; z-index: 1; top: 2px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
+    background: color-mix(in srgb, var(--panel) 88%, transparent); color: var(--text); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent); }
+  .tlbtn::after { content: ""; position: absolute; inset: -4px -2px; }  /* a finger's */
+  .tlbtn:hover { background: color-mix(in srgb, var(--text) 10%, var(--panel)); }
+  .tlbtn.l { left: 3px; } .tlbtn.r { right: 3px; } .tlbtn.z { right: 31px; color: var(--muted); }
+  .tlbtn .mdi { width: 15px; height: 15px; }
+  .tlbtn .mdi.skip { width: 21px; height: 21px; }
+  .film .fname .nm { left: 32px; }  /* beside the button */
+  .film .fstrip .capgap { background-size: 300cqw 100%; background-position-x: calc(var(--l) * -3cqw); }
+  /* the viewer's bar: « » give way (they change the period, which stops the video) */
+  #pbar:not(.skips) .tlbtn, #pbar.skips .nudge { display: none; }
   #p-pb:empty { display: none; }
   .when .ds { display: none; }
   @media (max-width: 700px) {
@@ -947,13 +973,14 @@
   #zoom .zctl { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; padding: 4px 12px 4px 4px; border-radius: 99px; color: #fff;
     font-size: 12px; font-variant-numeric: tabular-nums; background: rgba(0,0,0,.55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
   #zoom .zctl[hidden] { display: none; }
-  #zoom .zbot .zctl button { width: 34px; height: 34px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: none; flex: none; }
+  #zoom .zbot .zctl button { width: 34px; height: 34px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; flex: none; }  /* no blur of their own: the pill's */
   #zoom .zbot .zctl button:hover { background: rgba(255,255,255,.15); }
   #zoom .zbot .zctl button[hidden] { display: none; }
   #zoom .zctl .mdi { width: 20px; height: 20px; }
+  #zoom .zctl .mdi.skip { width: 24px; height: 24px; }
   #zoom .zctl input { flex: 1; min-width: 0; accent-color: var(--accent); cursor: pointer; }
   #zoom .zctl input[hidden] { display: none; }
-  #zoom .zctl.tp { justify-self: start; padding-right: 4px; }  /* playing a camera: ▶, speed, sound, ■ only (the period bar above seeks, the title says the time) */
+  #zoom .zctl.tp { justify-self: start; padding-right: 4px; gap: 4px; }  /* playing a camera: ▶, speed, sound, ■ only (the period bar above seeks, the title says the time) */
   #zoom .zctl.tp .zc-time { display: none; }
   #zoom .zbot .zctl button.zc-speed { width: auto; min-width: 34px; padding: 0 8px; border-radius: 17px; font: inherit; font-size: 13px; color: inherit; font-variant-numeric: tabular-nums; }
   #zoom .zvz > video { cursor: pointer; }
@@ -972,6 +999,9 @@
   #zoom .zmedia button { background: rgba(0,0,0,.5); color: #fff; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
   #zoom .zmedia button:hover { background: rgba(0,0,0,.8); }
   #zoom .znav { position: absolute; top: 50%; transform: translateY(-50%); width: 42px; height: 42px; border-radius: 50%; padding: 0; font-size: 16px; }
+  #zoom .zsound { position: absolute; right: 12px; bottom: 18px; width: 42px; height: 42px; padding: 0; border-radius: 50%; display: grid; place-items: center; }  /* level with the controls */
+  #zoom .zsound[hidden] { display: none; }
+  #zoom .zsound .mdi { width: 20px; height: 20px; }
   #zoom .znav.prev { left: 12px; } #zoom .znav.next { right: 12px; }
   .zthumbs { display: flex; justify-content: flex-start; gap: 8px; padding: 4px 16px 14px; overflow-x: auto; flex: none; }  /* room around the selected one's outline */
   .zthumbs:empty { display: none; }
@@ -994,8 +1024,10 @@
       background: none; backdrop-filter: none; -webkit-backdrop-filter: none; color: var(--text); white-space: normal; text-overflow: clip; cursor: default; text-shadow: none; }
     /* over the picture's bottom: a clip's, a bar across it; a camera's, round buttons at the left, as on the cards */
     #zoom .zctl { grid-row: 1 / 2; grid-column: 1 / 2; align-self: end; z-index: 1; margin: 0 12px 12px; }
+    #zoom .zctl:not(.tp) :is(#zc-back, #zc-fwd) { display: none; }  /* a clip's: the room goes to its seek bar */
+    #zoom .zsound { position: static; grid-row: 1 / 2; grid-column: 1 / 2; align-self: end; justify-self: end; z-index: 1; width: 34px; height: 34px; margin: 0 12px 12px; }
     #zoom .zctl.tp { justify-self: start; padding: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
-    #zoom .zbot .zctl.tp button { background: rgba(0,0,0,.5); }
+    #zoom .zbot .zctl.tp button { background: rgba(0,0,0,.5); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
     #zoom .zbot .zctl.tp button:hover { background: rgba(0,0,0,.75); }
     #zoom .zthumbs, #zoom .znote + .zthumbs, #zoom .znote.open + .zthumbs { padding: 6px 14px 0; border-radius: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
     #zoom .zmedia { background: var(--panel); padding-bottom: 14px; }  /* the same margin under the last row (pills, text or thumbnails) */

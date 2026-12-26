@@ -143,15 +143,24 @@ A card showing a past moment has its controls at the bottom left:
 |---|---|
 | ▶ / ❚❚ | Plays, or holds the picture. **Space** does the same on the card last used |
 | Speed | **Footage** (1×, with sound, 2×, 4×, 8×) plays the video: Frigate's, or the camera's own clip. **Images** (15× to 240×) steps through the capture's images |
-| Sound | At 1×, while a video plays: mutes it, or makes this camera the one you hear. Remembered in this browser. Greyed: this recording has no sound. The browser may refuse the sound until you tap the button |
+| Sound (bottom right) | At 1×, while a video plays: mutes it, or makes this camera the one you hear. Remembered in this browser. Greyed: this recording has no sound. The browser may refuse the sound until you tap the button |
 | ■ | Stops, back on the capture image of that moment |
 
 - **Every camera together:** with **Keep cursors in sync** on, they all play on the same clock.
-- **To move while playing,** click a timeline: it goes on from there.
+- **To move while playing,** use the card's timeline (below).
 - **Without footage,** a camera shows its capture images, at any speed. In a gap in Frigate's footage, its latest one stays, tagged "no footage", until the video comes back.
-- **Empty stretches,** where no camera playing has anything, are skipped.
+- **Empty stretches,** where no camera playing has anything, are skipped. If nothing comes after one in the period, playing goes on through it.
 
-**In the viewer:** a click on a playing card opens it there, still playing, with the same controls, over the picture. Click or drag the period bar to move, click the video to pause, and use the bar's live button to go back to live.
+**In the viewer:** a click on a playing card opens it there, still playing, with the same controls, over the picture. Click the video to pause, and use the bar's live button to go back to live.
+
+##### The timeline while playing
+
+While a camera plays, or is paused, its timeline becomes its seek bar, until ■: a card's own, and the period bar in the viewer. Synced cameras all get it, and move together.
+
+- **The moment played stays in the middle.** The timeline slides under it, and shows 1.5 min of playing at the speed chosen: 1.5 min at 1×, 3 min at 2×, 45 min at 30×.
+- **Drag the timeline** to move in time: the picture follows, held until you let go. A click brings that moment to the middle; a click on an event opens it.
+- **↺ and ↻,** at its ends, go back or forward by 5 s of playing: 5 s at 1×, 10 s at 2×, 2 min 30 s at 30×. They work while paused, and going back skips empty stretches too.
+- **To move further,** the zoom button (beside ↻ on a card, or the bar's) shows the whole period: click or drag there, and zoom back in.
 
 #### Live video
 

@@ -267,15 +267,16 @@ function zoomFollow(room) {  // the viewer on a camera playing (a click on its c
 function zoomCtlPaint() {  // the viewer's controls playing its camera: ▶ / ❚❚, the clock, the speed, the sound, ■ (no seek: the period bar is it)
   const tp = zoomTransport(), ctl = $("zoom-ctl");
   ctl.classList.toggle("tp", tp);
+  $("zc-back").hidden = $("zc-fwd").hidden = tp && (!canSkip(Z.room) || filmable());  // beside the bar then (film_bar.js)
   $("zc-seek").hidden = tp; $("zc-speed").hidden = !tp; $("zc-full").hidden = tp || !$("zoom-vid").requestFullscreen && !$("zoom-vid").webkitEnterFullscreen;
-  const snd = tp ? soundLook(Z.room) : null, mute = $("zc-mute"), key = snd ? snd.join("|") : tp ? "" : "clip";
-  mute.hidden = tp && !snd;
-  if (mute.dataset.look !== key) {
-    mute.dataset.look = key;
-    mute.classList.toggle("none", snd?.[2] === "none");
-    mute.setAttribute("aria-label", snd ? snd[1] : $t("Sound on / off"));
-    if (snd) { mute.innerHTML = ic(snd[0]); mute.dataset.tipid = "zc-mute"; mute.dataset.tip = snd[1]; if (tipEl === mute) showTip(mute); }
-    else { delete mute.dataset.tip; delete mute.dataset.tipid; mute.innerHTML = ic($("zoom-vid").muted ? "volume-off" : "volume-high"); }
+  $("zc-mute").hidden = tp;  // a clip's; playing the camera: its own button, in the picture's bottom right corner (as the card's)
+  const snd = tp ? soundLook(Z.room) : null, sound = $("zc-sound"), key = snd ? snd.join("|") : "";
+  sound.hidden = !snd;
+  if (snd && sound.dataset.look !== key) {
+    sound.dataset.look = key; sound.classList.toggle("none", snd[2] === "none");
+    sound.setAttribute("aria-label", snd[1]); sound.innerHTML = ic(snd[0]);
+    sound.dataset.tipid = "zc-sound"; sound.dataset.tip = snd[1];
+    if (tipEl === sound) showTip(sound);
   }
   if (!tp) { $("zc-stop").hidden = true; return; }
   const mine = playing(Z.room), on = mine && !PLAY.paused, icon = on ? "pause" : "play";
@@ -347,7 +348,7 @@ $("zoom-note").onclick = (ev) => {
   if (noteFits(n)) return;  // opening a one-line text would only move it
   n.classList.toggle("open");
 };
-// A clip: our own controls in the bottom stack (right of the thumbnails, never under them; on a phone held upright, over the picture): play, time, seek, sound, full
+// A clip: our own controls in the bottom stack (right of the thumbnails, never under them; on a phone held upright, over the picture): play, −5 s / +5 s, time, seek, sound, full
 // screen (the clip alone, with the browser's controls while there: ours stay behind; an iPhone: its own player).
 // A click on the clip or Space plays / pauses it.
 {
@@ -363,13 +364,18 @@ $("zoom-note").onclick = (ev) => {
   for (const e of ["play", "pause", "timeupdate", "loadedmetadata", "durationchange", "volumechange", "ended", "emptied"]) vid.addEventListener(e, paint);
   const toggle = () => { if (vid.paused) vid.play().catch(() => {}); else vid.pause(); };
   $("zc-play").onclick = () => (zoomTransport() ? playToggle(Z.room) : toggle());
+  for (const [id, d] of [["zc-back", -1], ["zc-fwd", 1]]) {
+    $(id).innerHTML = icSkip(d, SKIP_REAL);
+    $(id).onclick = () => { if (zoomTransport()) playSkip(Z.room, d); else if (vid.duration) vid.currentTime = Math.max(0, Math.min(vid.duration, vid.currentTime + d * SKIP_REAL)); };
+  }
   $("zc-speed").onclick = (ev) => speedMenu(ev.currentTarget);
   $("zc-stop").onclick = () => playStop();
   vid.addEventListener("click", () => { if (!vid.controls) toggle(); });  // full screen: the browser's controls do it
   $("zoom").addEventListener("click", (ev) => { if (ev.target.matches?.(".zvz > video.fvid") && playing(Z.room)) playPause(); });  // the camera's footage: pause
   seek.oninput = () => { if (vid.duration) vid.currentTime = seek.value / 1000 * vid.duration; };
   seek.onchange = () => seek.blur();
-  $("zc-mute").onclick = () => { if (zoomTransport()) soundToggle(Z.room); else vid.muted = !vid.muted; };
+  $("zc-mute").onclick = () => { vid.muted = !vid.muted; };
+  $("zc-sound").onclick = () => soundToggle(Z.room);
   const fs = vid.requestFullscreen ? () => vid.requestFullscreen().catch(() => { fsOn = false; }) : vid.webkitEnterFullscreen ? () => vid.webkitEnterFullscreen() : null;
   $("zc-full").hidden = !fs;
   let fsOn = false, fsLeft = 0;  // ours: the Escape that leaves full screen may reach the viewer before the browser says it left

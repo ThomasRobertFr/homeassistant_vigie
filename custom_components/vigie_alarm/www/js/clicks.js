@@ -2,12 +2,14 @@
 const runSvc = (b) => run(b.dataset.label || b.textContent.trim(), () => svc(b.dataset.svc, b.dataset.data ? JSON.parse(b.dataset.data) : {}));  // a [data-svc] button's
 document.addEventListener("click", async (ev) => {
   const t = ev.target;
-  const pb = t.closest("[data-pplay], [data-pspeed], [data-pmute], [data-pstop]");  // a card's playing controls (playback.js)
+  const pb = t.closest("[data-pplay], [data-pskip], [data-pspeed], [data-pmute], [data-pstop], [data-pfilm]");  // a card's playing controls (playback.js)
   if (pb) {
     const d = pb.dataset;
     if (d.pplay) playToggle(d.pplay);
+    else if (d.pskip) playSkip(d.pskip, +d.dir);
     else if (d.pspeed) speedMenu(pb);
     else if (d.pmute) soundToggle(d.pmute);
+    else if (d.pfilm) filmFull();
     else playStop();
     return;
   }
@@ -50,7 +52,7 @@ document.addEventListener("click", async (ev) => {
   }
   const tlc = !t.closest(".m") && t.closest(".cam .tl[data-room]");
   if (tlc) {  // the timeline (not a marker): the capture's image nearest that moment
-    capGoto(tlc.dataset.room, tlAt(tlc, ev.clientX));
+    capGoto(tlc.dataset.room, filmRoom(tlc.dataset.room) ? filmIn(tlAt(tlc, ev.clientX)) : tlAt(tlc, ev.clientX));
     return;
   }
   const b = t.closest("button");

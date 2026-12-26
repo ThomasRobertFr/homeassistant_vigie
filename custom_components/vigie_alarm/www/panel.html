@@ -54,6 +54,7 @@
       <div class="nudge l"><button data-nudge="s" data-d="-1" data-tipid="nudge-s" data-tip="Start 1 h earlier" aria-label="Start 1 h earlier"><span data-ic="chevron-double-left"></span></button></div>
       <div class="ptrack-wrap">
         <div class="ptrack" id="ptrack"></div>
+        <button id="film-back" class="tlbtn l" aria-label="Back 5 s"></button><button id="film-fwd" class="tlbtn r" aria-label="Forward 5 s"></button>
         <div class="tlaxis" id="paxis"></div>
       </div>
       <button class="pbtn ico p-wide m" data-tipid="p-wide-m" aria-label="Zoom out: 24 h around" data-tip="Zoom out: 24 h around"><span data-ic="magnify-minus-outline"></span></button>
@@ -225,11 +226,12 @@
   <div id="goto-hint" class="muted small"></div></dialog>
 <dialog id="zoom" tabindex="-1"><div id="zoom-top"></div><div class="zmedia"><div id="zoom-pz" class="zpz"><img id="zoom-img" alt="">
   <button class="zpzreset" id="zoom-pzreset" title="Whole picture" hidden><span data-ic="magnify-minus-outline"></span> ×1</button></div><div id="zoom-vz" class="zpz zvz" hidden><video id="zoom-vid" playsinline hidden></video></div><div class="zgone" id="zoom-gone" hidden></div>
-  <div class="zbot"><div class="zctl" id="zoom-ctl" hidden><button id="zc-play" aria-label="Play / pause"><span data-ic="play"></span></button>
+  <div class="zbot"><div class="zctl" id="zoom-ctl" hidden><button id="zc-play" aria-label="Play / pause"><span data-ic="play"></span></button><button id="zc-back" aria-label="Back 5 s"></button><button id="zc-fwd" aria-label="Forward 5 s"></button>
     <span class="zc-time" id="zc-time">0:00 / 0:00</span><input type="range" id="zc-seek" min="0" max="1000" value="0" aria-label="Position">
     <button id="zc-speed" class="zc-speed" aria-label="Speed" hidden></button>
     <button id="zc-mute" aria-label="Sound on / off"><span data-ic="volume-high"></span></button><button id="zc-stop" aria-label="Stop" hidden><span data-ic="stop"></span></button>
     <button id="zc-full" aria-label="Full screen"><span data-ic="fullscreen"></span></button></div><div class="znote" id="zoom-note"></div><div class="zthumbs" id="zoom-thumbs"></div></div>
+  <button class="zsound" id="zc-sound" hidden></button>
   <div class="zbar"><span id="zoom-cap" class="zpills"></span><span style="flex:1"></span>
   <a id="zoom-open" target="_blank" rel="noopener"><span data-ic="open-in-new"></span></a><button class="dlg-close" id="zoom-close"><span data-ic="close"></span></button></div>
   <button class="znav prev" id="zoom-prev"><span data-ic="chevron-left"></span></button><button class="znav next" id="zoom-next"><span data-ic="chevron-right"></span></button></div></dialog>
@@ -251,6 +253,7 @@
 <!-- include js/playback.js -->
 <!-- include js/sheet.js -->
 <!-- include js/sure.js -->
+<!-- include js/film_bar.js -->
 <!-- include js/period_bar.js -->
 <!-- include js/journal.js -->
 <!-- include js/viewer.js -->

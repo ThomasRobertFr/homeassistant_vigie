@@ -56,7 +56,7 @@ function followers(room) { return SYNC ? recRooms().filter((r) => r !== room) : 
 function capGoto(room, at) {  // a moment picked on a card: that card and, synced, the others
   lastRoom = room;
   const rooms = [room, ...followers(room)];
-  if (PLAY.on && (SYNC || PLAY.rooms.includes(room))) { PLAY.at = at; PLAY.rooms = SYNC ? recRooms() : [room]; }  // playing: it goes on from there
+  if (PLAY.on && (SYNC || PLAY.rooms.includes(room))) { PLAY.at = at; PLAY.rooms = SYNC ? recRooms() : [room]; for (const F of Object.values(FV)) F.jump = true; }  // playing: it goes on from there
   const all = rooms.map((r) => capShow(r, at));
   renderCams();
   Promise.all(all).then(() => renderCams());
@@ -85,14 +85,14 @@ function setSync(on) {
 // holds the one shown; the next ±15 min window is fetched 5 min before the end of the current one, at high speeds 3 s
 // of real time before). In a gap in a camera's footage (VID_MAX× or less): its latest capture image, greyed, "no
 // footage" (no capture image at all: its last frame, greyed). A stretch where no camera playing has anything is
-// skipped. Pause holds the pictures; ■ (or the end of the period, or now) stops: the cards back on the capture's still
+// skipped, unless nothing comes after it in the period (the clock goes on then). Pause holds the pictures; ■ (or the end of the period, or now) stops: the cards back on the capture's still
 // of that moment. A moment picked on a timeline while playing: playing goes on from there.
 // A camera's own clips: between two of them, the capture's images (no "no footage": such a camera records only what it
 // notices); the next one is loaded a little before the clock reaches it. An event with a clip plays from the clip's start.
 // Sound: at 1×, Frigate's footage of the camera last used, unless muted (its sound button, remembered). A browser may
 // refuse it (nothing tapped yet): the film goes on muted and the button says so, until the next tap on it.
 const SPEEDS = [1, 2, 4, 8, 15, 30, 60, 120, 240], VID_MAX = 8;
-const PLAY = { on: false, paused: false, at: 0, rooms: [], speed: 1, timer: 0, last: 0, hold: false, busy: {}, mode: {}, gap: {}, muted: false, refused: false };
+const PLAY = { on: false, paused: false, at: 0, rooms: [], speed: 1, timer: 0, last: 0, hold: false, grab: false, busy: {}, mode: {}, gap: {}, muted: false, refused: false };
 try { PLAY.muted = localStorage.getItem("vigie_play_muted") === "1"; } catch (_) {}
 try { PLAY.speed = +localStorage.getItem("vigie_play_speed") || 1; } catch (_) {}
 if (!SPEEDS.includes(PLAY.speed)) PLAY.speed = 1;
@@ -106,6 +106,7 @@ function preload(path) {
 }
 const playing = (room) => PLAY.on && PLAY.rooms.includes(room);
 const playVidOn = (room) => playing(room) && PLAY.mode[room] === "vid";  // its card shows the video
+const playHeld = () => PLAY.paused || PLAY.grab;  // the pictures held: paused, or the viewer's film bar pressed (grab: film_bar.js)
 function playButtons() { if ($("zoom").open) zoomCtlPaint(); }  // the viewer's controls (the cards' are in their markup)
 function playStart(room = lastRoom) {
   if (!room || !recRooms().includes(room)) return;
@@ -116,7 +117,7 @@ function playStart(room = lastRoom) {
   let at = (viewOf(room).t ? clipStart(room, viewOf(room).t) : cursorOf(room)) || t0;
   if (at < t0 || at >= Math.min(t1, nowS()) - 10) at = t0;  // live or outside the period: from its start
   clearInterval(PLAY.timer);
-  Object.assign(PLAY, { on: true, paused: false, at, rooms, last: performance.now(), hold: false, mode: {}, gap: {} });
+  Object.assign(PLAY, { on: true, paused: false, at, rooms, last: performance.now(), hold: false, grab: false, mode: {}, gap: {} });
   rooms.forEach((r) => capShow(r, at));
   PLAY.timer = setInterval(playTick, 250);
   playTick();
@@ -129,7 +130,7 @@ function playPause() {
 function playToggle(room) { if (PLAY.on && (!room || PLAY.rooms.includes(room))) playPause(); else playStart(room); }
 function playStop() {
   if (!PLAY.on) return;
-  PLAY.on = false; clearInterval(PLAY.timer);
+  PLAY.on = false; PLAY.grab = false; clearInterval(PLAY.timer);
   for (const r of Object.keys(FV)) vidDrop(r);
   PLAY.mode = {}; PLAY.gap = {};
   renderCams();
@@ -156,6 +157,7 @@ function wantsVid(r) {
   const c = cardOf(r);
   return PLAY.speed <= VID_MAX && recorded(c) && hasFootage(r, PLAY.at) && !vidBad(r, PLAY.at);
 }
+const BACK_LEAD = 180;  // going back past what is loaded: what is before is loaded too, for the next steps back
 function playVid(r) {  // its footage at the clock
   const v = view[r], sp = PLAY.speed;
   v.cap.at = PLAY.at; v.cap.i = -1;
@@ -163,14 +165,19 @@ function playVid(r) {  // its footage at the clock
   const clip = clipAt(footCam(r), PLAY.at);
   const dur = F?.video.duration, past = F?.ready && dur > 0 && (F.video.ended || vodTime(F, PLAY.at) > dur - 1);  // beyond what it loaded
   if (clip && !clipLoaded(F, clip)) { clipLoad(r, clip); F = FV[r]; }
-  else if (!clip && (!F || F.s == null || PLAY.at < F.s - 1 || PLAY.at > F.e - 3 || past)) { vidLoad(r, PLAY.at); F = FV[r]; }
-  else if (F.ready && !F.waiting && Math.abs(vodClock(F, F.video.currentTime) - PLAY.at) > Math.max(3, 2 * sp)) F.video.currentTime = vodTime(F, PLAY.at);
+  else if (!clip && (!F || F.s == null || PLAY.at < F.s - 1 || PLAY.at > F.e - 3 || past)) {
+    if (!(PLAY.grab && F?.waiting && !F.ready && F.s != null && !F.clip && Date.now() - F.since < VID_WAIT)) {  // dragging: one load at a time
+      vidLoad(r, PLAY.at, F && F.s != null && PLAY.at < F.s ? Math.max(BACK_LEAD, filmWide()) : 0);
+      F = FV[r];
+    }
+  }
+  else if (F.ready && !F.waiting && !(F.jump && F.video.seeking) && (F.jump || Math.abs(vodClock(F, F.video.currentTime) - PLAY.at) > Math.max(3, 2 * sp))) { F.jump = false; F.video.currentTime = vodTime(F, PLAY.at); }
   const vid = F.video;
   if (vid.playbackRate !== sp) vid.playbackRate = sp;
   if (F.hls) F.hls.config.maxBufferLength = 30 * sp;
   const mute = !heard(r);
   if (vid.muted !== mute) vid.muted = mute;
-  if (PLAY.paused) { if (!vid.paused) vid.pause(); }
+  if (playHeld()) { if (!vid.paused) vid.pause(); }
   else if (vid.paused && (F.hls || (F.clip && F.fed && !vid.ended))) vid.play().catch((e) => {
     if (e?.name !== "NotAllowedError" || vid.muted) return;  // interrupted (a load, a pause): the next tick plays it
     PLAY.refused = true; vid.muted = true; vid.play().catch(() => {});
@@ -215,6 +222,34 @@ function playImg(r) {  // its capture images at the clock (or Frigate's frames, 
   if (pick >= 0 && L[pick].t !== v.cap.at) { v.cap.at = L[pick].t; v.cap.i = pick; return true; }
   return false;
 }
+function playSpans() {  // the stretches where a camera playing has something to show
+  return PLAY.rooms.flatMap((r) => {
+    const c = cardOf(r), caps = c?.capture ? (c.captures || []).map((k) => [k.t0, k.t1 ?? nowS()]) : [];
+    return recorded(c) && (PLAY.speed <= VID_MAX || !c.capture) ? [...caps, ...footSpans(r)] : caps;
+  });
+}
+function skipTo(at, spans = playSpans()) {  // in a stretch where no camera playing has anything: where the next one with something starts, if it is in the period (null: there is none, the clock goes on through it)
+  if (!spans.length || spans.some(([a, b]) => at >= a && at <= b)) return null;
+  const next = Math.min(...spans.map(([a]) => a).filter((a) => a > at));
+  return next < Math.min(tlRange()[1], nowS()) ? next : null;
+}
+// Back / forward by SKIP_REAL s of playing at the speed chosen (5 s at 1×, 10 s at 2×…), playing or paused.
+const SKIP_REAL = 5;
+const skipBy = () => SKIP_REAL * PLAY.speed;
+const skipTip = (d) => (d < 0 ? $t`Back ${dur(skipBy())}` : $t`Forward ${dur(skipBy())}`);
+const canSkip = (room) => playing(room);
+function playSkip(room, d) {  // d: -1 back, +1 forward
+  if (!canSkip(room)) return;
+  let at = PLAY.at + d * skipBy();
+  const spans = playSpans();
+  if (d < 0 && skipTo(at, spans) != null) {  // into an empty stretch: over it (the clock would only come back)
+    const from = Math.min(PLAY.at, ...spans.map(([a]) => a).filter((a) => a > at));
+    const prev = spans.filter(([, b]) => b < at).sort((x, y) => y[1] - x[1])[0];
+    at = prev ? Math.max(prev[0], prev[1] - (from - at)) : from;
+  }
+  capGoto(room, Math.max(tlRange()[0], at));
+  playTick();
+}
 function playTick() {
   if (!PLAY.on) return;
   const nowMs = performance.now(), dt = (nowMs - PLAY.last) / 1000;
@@ -223,16 +258,8 @@ function playTick() {
   PLAY.rooms = PLAY.rooms.filter((r) => view[r]?.cap);  // a card sent live or to an event leaves
   if (!PLAY.rooms.length) return playStop();
   for (const r of Object.keys(FV)) if (!PLAY.rooms.includes(r)) vidDrop(r);
-  if (!PLAY.paused && !PLAY.hold) PLAY.at += dt * PLAY.speed;
-  // a stretch where no camera playing has anything: on to the next one
-  const spans = PLAY.rooms.flatMap((r) => {
-    const c = cardOf(r), caps = c?.capture ? (c.captures || []).map((k) => [k.t0, k.t1 ?? nowS()]) : [];
-    return recorded(c) && (PLAY.speed <= VID_MAX || !c.capture) ? [...caps, ...footSpans(r)] : caps;
-  });
-  if (spans.length && !spans.some(([a, b]) => PLAY.at >= a && PLAY.at <= b)) {
-    const next = spans.map(([a]) => a).filter((a) => a > PLAY.at).sort((x, y) => x - y)[0];
-    if (next != null) PLAY.at = next;
-  }
+  if (!playHeld() && !PLAY.hold) PLAY.at += dt * PLAY.speed;
+  PLAY.at = skipTo(PLAY.at) ?? PLAY.at;
   if (PLAY.at >= end) { PLAY.at = end; playStop(); return; }
   for (const r of PLAY.rooms) {
     const vid = wantsVid(r);
@@ -240,7 +267,7 @@ function playTick() {
     PLAY.mode[r] = vid ? "vid" : "img";
     if (PLAY.mode[r] === "vid") { PLAY.gap[r] = false; playVid(r); } else playImg(r);
   }
-  PLAY.hold = !PLAY.paused && PLAY.rooms.some((r) => PLAY.mode[r] === "vid" && vidHolding(r));
+  PLAY.hold = !playHeld() && PLAY.rooms.some((r) => PLAY.mode[r] === "vid" && vidHolding(r));
   renderCams();
 }
 function playPaint() {  // the clock on the cards showing their video, in place (the card's markup stays the same)
@@ -254,8 +281,8 @@ function playControls(c, v, ev) {  // a card on a moment (a capture image, Friga
   const mine = playing(c.room), on = mine && !PLAY.paused, snd = soundLook(c.room);
   return `<span class="pctl"><button data-pplay="${c.room}" aria-label="${on ? $t("Pause") : $t("Play")}">${ic(on ? "pause" : "play")}</button>`
     + `<button class="pspeed" data-pspeed="${c.room}" aria-label="${$t("Speed")}">${PLAY.speed}×</button>`
-    + (snd ? `<button data-pmute="${c.room}" class="psound ${snd[2]}" aria-label="${snd[1]}" data-tipid="snd-${esc(c.room)}" data-tip="${snd[1]}">${ic(snd[0])}</button>` : "")
-    + (mine ? `<button data-pstop="${c.room}" aria-label="${$t("Stop")}">${ic("stop")}</button>` : "") + `</span>`;
+    + (mine ? `<button data-pstop="${c.room}" aria-label="${$t("Stop")}">${ic("stop")}</button>` : "") + `</span>`
+    + (snd ? `<span class="pctl r"><button data-pmute="${c.room}" class="psound ${snd[2]}" aria-label="${snd[1]}" data-tipid="snd-${esc(c.room)}" data-tip="${snd[1]}">${ic(snd[0])}</button></span>` : "");  // the sound: bottom right
 }
 // The speed: a menu under its button (the cards' and the viewer's). 1× (with sound) to 8×: the footage; above:
 // the capture's images.

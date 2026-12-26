@@ -113,11 +113,13 @@ const tlRank = (e) => e.mode === "contact" ? 0.5 : e.mode === "area" ? (evSt(e) 
 function timelineHtml(c, hist, selT, win = null, capAt = undefined) {
   // hist: newest first. Markers are positioned by time; the most severe is drawn on top where they overlap.
   // Bounds: the last `hours`, or the period (#pbar), or `win` ([t0, t1], drawn like a period).
-  const now = nowS(), hours = tlHours(), sess = !PERIOD.last || !!win;
-  const [t0, t1] = win || tlRange(), span = t1 - t0;
+  // While it plays: a strip around the clock (film_bar.js).
+  const film = !win && filmRoom(c.room);
+  const now = nowS(), hours = tlHours(), sess = film || !PERIOD.last || !!win;
+  const [t0, t1] = film ? [filmCut(), filmCut() + 3 * filmWide()] : win || tlRange(), span = t1 - t0;
   const evs = hist.filter((e) => e.t >= t0 - 1 && e.t <= t1 + (sess ? 30 : 60)).sort((a, b) => tlRank(a) - tlRank(b));
   const pct = (t) => Math.max(0, Math.min(100, (t - t0) / span * 100));
-  const bands = capBands(c, t0, t1, now, pct, capAt);
+  const bands = film ? "" : capCursor(c, t0, t1, pct, capAt);
   const tlData = c.capture || recorded(c) ? ` data-room="${c.room}" data-t0="${t0}" data-t1="${t1}"` : "";  // a click: the capture (or Frigate's frame) at that moment
   const marks = evs.map((e) => {
     const st = evSt(e);
@@ -125,10 +127,14 @@ function timelineHtml(c, hist, selT, win = null, capAt = undefined) {
     return `<button class="m ${minor ? "minor " : ""}${e.pending ? "pending " : ""}${e.t === selT ? "sel" : ""}" style="left:${pct(e.t).toFixed(2)}%;--c:var(--st-${st})"`
       + ` data-tl="${c.room}" data-t="${e.t}" data-tipid="tl-${c.room}-${e.t}" data-tip-html="${esc(tlTip(e))}"></button>`;
   }).join("");
-  const motion = capAt === undefined ? motionMarks(c, t0, t1, pct) + tlHealth(c, t0, t1, pct) : "";  // the cards' timelines, not the viewer's
+  const motion = zoneRecord(c, t0, t1, pct);
   const zb = zoneBands(t0, t1, pct);
+  const skips = win ? "" : filmSkips(c.room), box = `<div class="tlb">${skips}`;
+  if (film) {
+    return `<div class="tlb film">${skips}<div class="tl"${tlData}>${filmHtml(zb + motion + marks + filmEdges(pct), t0, c.room)}</div><div class="tlaxis">${filmAxis(t0, t1, pct)}</div></div>`;
+  }
   if (sess) {
-    return `<div class="tlb"><div class="tl"${tlData}>${zb}${bands}${motion}${marks}</div><div class="tlaxis">${niceAxis(t0, t1, pct)}</div></div>`;
+    return `${box}<div class="tl"${tlData}>${zb}${bands}${motion}${marks}</div><div class="tlaxis">${niceAxis(t0, t1, pct)}</div></div>`;
   }
   // Axis: ticks every 30 min (hour labels) up to 4 h, hourly beyond; labels thinned so they never touch.
   const tickStep = hours <= 4 ? 1800 : 3600, labelEvery = hours <= 4 ? 3600 : hours <= 8 ? 3600 : hours <= 16 ? 7200 : 10800;
@@ -139,11 +145,13 @@ function timelineHtml(c, hist, selT, win = null, capAt = undefined) {
     ticks.push(`<span class="tick" style="left:${x.toFixed(2)}%"></span>` + (label && x > 4 && x < 86 ? `<span style="left:${x.toFixed(2)}%;top:4px">${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}</span>` : ""));
   }
   const axis = `<div class="tlaxis">${ticks.join("")}<span class="last" style="left:100%;top:4px;opacity:.7">${$t("now")}</span></div>`;
-  return `<div class="tlb"><div class="tl"${tlData}>${zb}${bands}${motion}${marks}</div>${axis}</div>`;
+  return `${box}<div class="tl"${tlData}>${zb}${bands}${motion}${marks}</div>${axis}</div>`;
 }
 
-function capBands(c, t0, t1, now, pct, capAt = undefined) {
-  // The capture on a timeline: a line at the image shown; hatching where nothing records, missing footage (recGaps).
+// What was recorded of a zone, the same on its card's timeline and on the viewer's bar (tid: a prefix for the tooltips' ids
+// there): hatching where nothing records, missing footage (recGaps), its sensors' key points, its camera's health.
+const zoneRecord = (c, t0, t1, pct, tid = "") => (recGaps(c, t0, t1, pct) + motionMarks(c, t0, t1, pct) + tlHealth(c, t0, t1, pct)).replace(/data-tipid="/g, `data-tipid="${tid}`);
+function capCursor(c, t0, t1, pct, capAt = undefined) {  // a line at the image shown
   // capAt: the capture moment shown (the viewer's); undefined: the card's, null: none
   const v = view[c.room] || {};
   let curT = capAt;
@@ -152,8 +160,7 @@ function capBands(c, t0, t1, now, pct, capAt = undefined) {
     curT = !v.t && v.cap && showsStill(c, W ? W.L : null, v.cap.at) ? v.cap.at  // Frigate's frame: the moment clicked, not the nearest capture image
       : W && W.L.length ? W.L[capNearest(W.L, v.cap.at)].t : null;
   }
-  const cur = curT != null && curT >= t0 && curT <= t1 ? `<span class="capcur" style="left:${pct(curT).toFixed(2)}%"></span>` : "";
-  return cur + recGaps(c, t0, t1, pct);
+  return curT != null && curT >= t0 && curT <= t1 ? `<span class="capcur" style="left:${pct(curT).toFixed(2)}%"></span>` : "";
 }
 // Where a camera has nothing to show, and where Frigate's footage is missing (footage.js reads it):
 // - a capture image or Frigate's footage: the plain track;
@@ -168,7 +175,7 @@ function privSpans(room) {  // the stretches the camera health (health.js) says 
   const D = TLH.data, bins = D?.rooms[room];
   return bins ? bins.flatMap((b, i) => (b?.p ? [[D.since + i * D.step, D.since + (i + 1) * D.step]] : [])) : [];
 }
-function recGaps(c, t0, t1, pct, tid = "") {  // tid: a prefix for the tooltips' ids (the viewer's bar)
+function recGaps(c, t0, t1, pct) {
   if (!c.capture && !c.frigate) return "";  // nothing records it: nothing to say
   const now = nowS(), end = Math.min(t1, now);
   if (end <= t0) return "";
@@ -184,10 +191,10 @@ function recGaps(c, t0, t1, pct, tid = "") {  // tid: a prefix for the tooltips'
     if (to > from) miss = spanMissing(spanMerge([...foot, ...unread, ...privSpans(c.room)], 0), from, to);  // not recorded while private: no fault
   }
   return hatch.join("") + miss.map(([a, b]) => `<span class="nofoot" style="${box(a, b)}"`
-    + ` data-tipid="${tid}nf-${c.room}-${Math.round(a)}" data-tip="${esc(`${$t("Frigate footage missing")} · ${b - a < 120 ? `${hhmmss(a)} → ${hhmmss(b)}` : `${hm(a)} → ${hm(b)}`} (${dur(b - a)})`)}"></span>`).join("");
+    + ` data-tipid="nf-${c.room}-${Math.round(a)}" data-tip="${esc(`${$t("Frigate footage missing")} · ${b - a < 120 ? `${hhmmss(a)} → ${hhmmss(b)}` : `${hm(a)} → ${hm(b)}`} (${dur(b - a)})`)}"></span>`).join("");
 }
 function tlAt(tl, x) {  // the moment under x on a timeline (its data-t0 / data-t1: the times at its edges)
-  const r = tl.getBoundingClientRect(), t0 = +tl.dataset.t0, t1 = +tl.dataset.t1;
+  const r = tl.getBoundingClientRect(), film = tl.closest(".film"), t0 = film ? FB.pos - filmHalf() : +tl.dataset.t0, t1 = film ? FB.pos + filmHalf() : +tl.dataset.t1;
   return t0 + Math.max(0, Math.min(1, (x - r.left) / (r.width || 1))) * (t1 - t0);
 }
 // The time under the pointer over a camera's timeline or the period bar, just above it, with a film where the camera has
@@ -196,6 +203,7 @@ const tlHov = document.createElement("div");
 tlHov.className = "tlhov"; tlHov.hidden = true;
 document.body.append(tlHov);
 document.addEventListener("pointermove", (ev) => {
+  if (tlDrag?.film) { tlHov.hidden = true; return; }  // a strip dragged says its own moment
   const drag = !!tlDrag?.moved && ev.isPrimary;  // footage.js: the drag goes on wherever the pointer is
   const tl = drag ? tlOf(tlDrag.room) : ev.pointerType !== "touch" && ev.target.closest?.(".cam .tl[data-room], #ptrack");
   const r = tl && tl.getBoundingClientRect(), x = !tl ? 0 : Math.max(r.left, Math.min(r.right, ev.clientX));

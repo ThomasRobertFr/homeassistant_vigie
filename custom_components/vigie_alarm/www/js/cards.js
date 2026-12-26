@@ -225,6 +225,7 @@ ${sensorLine(z)}</h3>
     </div>`);
   }
   paintCards([...cams, ...zones].map((c) => c.room), htmls, tls);
+  if (FB.any) filmPlace();  // their strips, where the clock is (film_bar.js)
   footAttach();  // the playing videos back in their cards
   lvSync();  // the live videos: opened, closed, back in their cards (stream.js)
   for (const c of cams) paintLive(c.room, false);

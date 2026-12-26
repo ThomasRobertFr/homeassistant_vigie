@@ -21,6 +21,7 @@ function tlRange() {  // [start, end] of the camera timelines
 let pDrag = null, pSnap = { s: false, e: false }, pAnim = 0, pFrame = 0;
 // In a camera's viewer the bar shows the period alone, edge to edge (no window, no handles; drag the hour axis to slide
 // it); the zoom-out button (24 h around) widens it to edit the period as on the page, the zoom-in one goes back. pWide: widened.
+// While a video plays there, it shows the moments around the clock instead: film_bar.js.
 let pWide = false;
 const zoomFit = () => !!zoomBarRoom() && !pWide;
 function periodDay(t) {  // "Today", "Yesterday", "Thu 27 Nov"
@@ -141,8 +142,9 @@ addEventListener("scroll", updatePbarStuck, { passive: true });
 
 function drawBar() {
   if (!S) return;
-  const tr = $("ptrack"), [s, e] = tlRange(), span = PV.b - PV.a, now = nowS();
-  const pct = (t) => (t - PV.a) / span * 100, cl = (x) => Math.max(-1, Math.min(101, x)), f = (x) => x.toFixed(2);
+  const film = filmSync();  // a video playing in the viewer: a strip around the clock (film_bar.js)
+  const tr = $("ptrack"), [s, e] = tlRange(), va = film ? filmCut() : PV.a, vb = film ? va + 3 * filmWide() : PV.b, span = vb - va, now = nowS();
+  const pct = (t) => (t - va) / span * 100, cl = (x) => Math.max(-1, Math.min(101, x)), f = (x) => x.toFixed(2);
   let h = "";
   for (const x of S.sessions || []) for (const g of sessionSegments(x)) {  // sessions, cut by their spans (timeline.js)
     const a = pct(g.t0), b = pct(g.t1);
@@ -152,15 +154,14 @@ function drawBar() {
       + (g.span ? ` data-pspan="${g.span.t0}"` : "") + ` data-tipid="pb-${id}" data-tip-html="${esc(segTip(x, g))}">`
       + `<span class="nm">${w > 1.5 ? L.icon : ""} ${w > 9 ? esc(L.name) : ""}</span></div>`;
   }
-  for (let m = dayStart(PV.a) + 86400; m < PV.b; m = dayStart(m + 90000)) h += `<div class="mid" style="left:${f(pct(m))}%"></div>`;
+  for (let m = dayStart(va) + 86400; m < vb; m = dayStart(m + 90000)) h += `<div class="mid" style="left:${f(pct(m))}%"></div>`;
   const zr = zoomBarRoom(), zc = zr && cardOf(zr);  // in a camera's viewer: that zone's timeline
   tr.classList.toggle("zt", !!zc);
   let marks = "";
   if (zc) {
     const sel = Z.evT, capAt = pDrag?.scrub ?? ZS.show ?? (Z.capt ? Z.capt.at : Z.foot || null);  // the capture image, or the footage's moment (footage.js); a drag: under the pointer
-    h += recGaps(zc, PV.a, PV.b, pct, "z") + tlHealth(zc, PV.a, PV.b, pct).replace(/data-tipid="/g, 'data-tipid="z');  // as on the card
-    if (capAt != null) h += `<span class="capcur" style="left:${f(pct(capAt))}%"></span>`;
-    marks = motionMarks(zc, PV.a, PV.b, pct).replace(/data-tipid="/g, 'data-tipid="z')  // its sensors' key points, under its events, as on the card
+    if (capAt != null && !film) h += `<span class="capcur" style="left:${f(pct(capAt))}%"></span>`;
+    marks = zoneRecord(zc, va, vb, pct, "z")  // under its events, as on the card
       + [...(zc.history || [])].filter((ev) => { const x = pct(ev.t); return x >= -1 && x <= 101; }).sort((p, q) => tlRank(p) - tlRank(q)).map((ev) => {
       const st = evSt(ev), minor = st === "trace" || st === "false_positive" || st === "area";
       return `<span class="zm${minor ? " minor" : ""}${ev.pending ? " pending" : ""}${ev.t === sel ? " sel" : ""}" style="left:${f(pct(ev.t))}%;--c:var(--st-${st})"`
@@ -177,11 +178,12 @@ function drawBar() {
   const a = pct(s), b = pct(e), fit = zoomFit();  // the period: outside dimmed, a window, two handles (not in the fitted viewer)
   $("pbar").classList.toggle("zfit", fit);
   for (const w of document.querySelectorAll("#pbar .p-wide")) {  // zoom out (24 h around), or in the widened viewer: back to the period alone
-    const inn = !!(zr && pWide), t = inn ? $t("Zoom in: the period only") : $t("Zoom out: 24 h around");
+    const inn = !!(zr && (pWide || FB.full));
+    const t = FB.full ? $t("Zoom in: around the moment played") : film ? $t("Zoom out: the whole period") : inn ? $t("Zoom in: the period only") : $t("Zoom out: 24 h around");
     if (w.dataset.tip !== t) { w.dataset.tip = t; w.setAttribute("aria-label", t); w.innerHTML = ic(inn ? "magnify-plus-outline" : "magnify-minus-outline"); }
   }
-  if (!fit) h += `<div class="dim" style="left:0;width:${f(Math.max(0, cl(a)))}%"></div><div class="dim" style="left:${f(Math.min(100, cl(b)))}%;right:0"></div>`
-    + `<div class="win" data-pdrag="m" style="left:${f(cl(a))}%;width:${f(cl(b) - cl(a))}%"></div>`
+  if (!fit || film) h += `<div class="dim" style="left:0;width:${f(Math.max(0, cl(a)))}%"></div><div class="dim" style="left:${f(Math.min(100, cl(b)))}%;right:0"></div>`;
+  if (!fit) h += `<div class="win" data-pdrag="m" style="left:${f(cl(a))}%;width:${f(cl(b) - cl(a))}%"></div>`
     + `<div class="h${pSnap.s ? " snap" : ""}${a < 0 ? " off" : ""}" data-pdrag="s" tabindex="0" role="slider" aria-label="${$t("start of the period")}" aria-valuetext="${hm(s)}" style="left:${f(Math.max(0, Math.min(100, a)))}%"></div>`
     + `<div class="h${pSnap.e ? " snap" : ""}${b > 100 ? " off" : ""}" data-pdrag="e" tabindex="0" role="slider" aria-label="${$t("end of the period")}" aria-valuetext="${PERIOD.live ? $t("now") : hm(e)}" style="left:${f(Math.max(0, Math.min(100, b)))}%"></div>`;
   h += marks;  // the viewer's markers on top of everything: a click opens the event, a drag moves what is under it (pointerdown)
@@ -189,11 +191,13 @@ function drawBar() {
     if (pDrag.kind !== "e") h += `<span class="bubble" style="left:${f(Math.max(4, Math.min(96, a)))}%">${hm(s)}</span>`;
     if (pDrag.kind !== "s") h += `<span class="bubble" style="left:${f(Math.max(4, Math.min(96, b)))}%">${PERIOD.live ? $t("now") : hm(e)}</span>`;
   }
-  if (tr.dataset.html === h) return;  // unchanged: the hover (tooltips) and the focus stay
+  if (film) h = filmHtml(h, va);
+  if (tr.dataset.html === h) { if (film) filmPlace(); return; }  // unchanged: the hover (tooltips) and the focus stay
   const focused = document.activeElement?.closest?.("#ptrack") ? document.activeElement.dataset.pdrag : null;
   tr.dataset.html = h; tr.innerHTML = h;
   if (focused) tr.querySelector(`[data-pdrag="${focused}"]`)?.focus();
-  $("paxis").innerHTML = niceAxis(PV.a, PV.b, pct, fit);  // fitted: the period's start and end labelled at the edges
+  $("paxis").innerHTML = film ? filmAxis(va, vb, pct) : niceAxis(va, vb, pct, fit);  // fitted: the period's start and end labelled at the edges
+  if (film) filmPlace();
   keepTip();
 }
 
@@ -211,7 +215,7 @@ const pRedraw = () => { if (!pFrame) pFrame = requestAnimationFrame(() => { pFra
 $("ptrack").addEventListener("pointerdown", (ev) => {
   if (ev.button > 0) return;
   let kind = ev.target.closest("[data-pdrag]")?.dataset.pdrag || null;
-  if (ev.target.closest("[data-zt], .mk")) {  // a marker (the viewer): a drag moves the handle or the window under it; a click stays the marker's
+  if (ev.target.closest("[data-zt], .mk, .hl, .nofoot")) {  // a marker (the viewer): a drag moves the handle or the window under it; a click stays the marker's
     const under = ev.target.ownerDocument.elementsFromPoint(ev.clientX, ev.clientY).find((el) => el.dataset?.pdrag);
     kind = under ? under.dataset.pdrag : null;
   }
@@ -275,6 +279,7 @@ document.querySelectorAll("#pbar [data-nudge]").forEach((b) => b.addEventListene
   if (b.dataset.nudge === "s") setPeriod(s + d, e); else setPeriod(s, Math.max(e + d, s + MIN_SPAN));
 }));
 document.querySelectorAll("#pbar .p-wide").forEach((b) => b.onclick = () => {  // the 24 h around the period (the next change re-fits)
+  if (filmable()) { filmFull(); return; }  // a video playing: the whole period, or around the clock
   if (zoomBarRoom()) {  // the viewer: zoom out widens the bar (window, handles), zoom in fits it to the period again
     pWide = !pWide;
     if (!pWide) { fitBar(); drawBar(); return; }
