@@ -221,6 +221,8 @@ Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name o
 
 - **At the top, the switches:** sounds, the loud camera alarm sound, house privacy (on by default; while it is off, an open-eye pill in the header says the cameras keep capturing), the silent alarm, visitor mode. Hover a title for what it does. [Modes](modes.md)
 - **Below, the configuration editor**, as a form or as YAML. [Editing the configuration](configuration.md#editing-the-configuration)
+  - **The form's sections** are grouped by subject: the house, arming and daily life, the alarm going off, messages, the vision model, pictures and storage, general.
+  - **YAML**, on a section, a zone or a hazard, edits that part alone as YAML. [Editing the configuration](configuration.md#editing-the-configuration)
   - **Apply now:** shows while something saved isn't used yet. Vigie starts again on it, without a restart of Home Assistant.
   - **To change in the configuration:** after an update, a card at the top lists the old forms and the values to fix. [Upgrading](upgrading.md)
   - **Search:** keeps the settings whose name or help match the words typed; `required` keeps those that must be set.

@@ -22,8 +22,16 @@ What each setting changes in Vigie's behaviour: [How it works](how-it-works.md).
 
 **Vigie tools › Settings** shows the configuration in two ways:
 
-- **Form:** a card per section and a field per setting, with its help, default and limits. The search box keeps the settings whose name or help matches. Type `required` to see only the settings that must be set.
+- **Form:** a card per section, grouped by subject (the house, arming, messages, the vision model…), and a field per setting, with its help, default and limits. The search box keeps the settings whose name or help matches. Type `required` to see only the settings that must be set.
 - **YAML:** the whole configuration as one text, each setting with its help as a comment. **Check** tests it, **Save** saves it.
+
+**One part as YAML:** in the form, the **YAML** button of a section, of a section inside it, or of a zone or a hazard and its own sections, shows that part alone as YAML, with what you changed and haven't saved. **Save** saves it with the form's other changes.
+
+- **Keep its first line,** the part's key (`exit:`, `living_room:`…): only that key goes there. To rename a zone, edit `zones` or the whole YAML.
+- **A section whose key is removed or commented out** takes its defaults again, or is off. A zone or a hazard is removed with its **✕** only.
+- **Form** goes back to the fields, and drops what you changed in the YAML and haven't saved.
+
+In both, the syntax is coloured, the lines are numbered, and the line Vigie refuses is marked. Tab indents; Shift+Tab leaves the box.
 
 Short forms (`frigate: true`, `notify: [notify.mobile_app_phone]`, an empty `contacts:`) are accepted in the YAML. Vigie saves them written out, so the form and the YAML show each setting.
 

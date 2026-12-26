@@ -8,6 +8,9 @@ runs or not: a configuration Vigie refused at startup is fixed here.
   restore (an older revision)}: checked as a start would and more strictly (core/tolerance.py), and no secret newly written as a value (nothing
   saved if Vigie refuses it), saved (config_store.py). Vigie goes on with the settings it started with. Answers
   what `vigie_alarm/config` does, plus `changed`.
+  With `changes`, or alone: parts {path: YAML text}, the sections, zones… edited as YAML (core/document.py with_part), put
+  in after the changes, the inner ones first.
+- `vigie_alarm/config_yaml` {path, changes, parts}: that part as YAML, with what is not saved yet. Nothing is checked.
 - `vigie_alarm/config_check`: the same without saving (`changed` as a save would).
 - `vigie_alarm/config_apply`: Vigie alone starts again (its config entry is reloaded) on the saved configuration, or starts if
   it wasn't running. There is no alarm for a moment and what runs in the background is cut, hence the refusals (REFUSALS, the
@@ -47,6 +50,7 @@ def async_setup_config_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_config)
     websocket_api.async_register_command(hass, ws_config_save)
     websocket_api.async_register_command(hass, ws_config_check)
+    websocket_api.async_register_command(hass, ws_config_yaml)
     websocket_api.async_register_command(hass, ws_config_apply)
 
 
@@ -74,6 +78,9 @@ def _new_doc(store: ConfigStore, msg: dict) -> tuple[dict, str]:
 
 
 def _asked_doc(store: ConfigStore, msg: dict) -> tuple[dict, str]:
+    parts = msg.get("parts") or {}
+    if parts and ("yaml" in msg or "restore" in msg):
+        raise ConfigError("parts go with changes only")
     if "yaml" in msg:
         doc = document.load(msg["yaml"], "the YAML")
         if not isinstance(doc, dict):
@@ -101,7 +108,10 @@ def _asked_doc(store: ConfigStore, msg: dict) -> tuple[dict, str]:
             for k in new:  # an entry the form gave back as it showed it: kept as written (night: false, …)
                 if k in old and new[k] == document.from_form(node.item, document.form_value(node.item, old[k])):
                     new[k] = old[k]
-    return document.with_changes(store.doc, changes), "panel"
+    doc = document.with_changes(store.doc, changes)
+    for path in sorted(parts, key=lambda p: -p.count(".")):
+        doc = document.with_part(doc, path, parts[path])
+    return doc, "panel"
 
 
 def _summary(old: dict, new: dict, paths: set[str]) -> str:
@@ -124,7 +134,8 @@ async def ws_config(hass: HomeAssistant, connection, msg: dict[str, Any]) -> Non
     connection.send_result(msg["id"], _result(hass))
 
 
-_EDIT = {vol.Exclusive("changes", "what"): dict, vol.Exclusive("yaml", "what"): str,
+_PARTS = {vol.Optional("parts"): {str: str}}
+_EDIT = {**_PARTS, vol.Exclusive("changes", "what"): dict, vol.Exclusive("yaml", "what"): str,
          vol.Exclusive("restore", "what"): int}
 
 
@@ -140,6 +151,19 @@ async def ws_config_check(hass: HomeAssistant, connection, msg: dict[str, Any]) 
         connection.send_error(msg["id"], "invalid", str(err))
         return
     connection.send_result(msg["id"], {"changed": sorted(document.changed_paths(store.doc, doc))})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "vigie_alarm/config_yaml", vol.Required("path"): str,
+                                  vol.Optional("changes"): dict, **_PARTS})
+@websocket_api.async_response
+async def ws_config_yaml(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    try:
+        text = document.render_part(_new_doc(hass.data[DATA_CONFIG], msg)[0], msg["path"])
+    except ConfigError as err:
+        connection.send_error(msg["id"], "invalid", str(err))
+        return
+    connection.send_result(msg["id"], {"yaml": text})
 
 
 @websocket_api.require_admin

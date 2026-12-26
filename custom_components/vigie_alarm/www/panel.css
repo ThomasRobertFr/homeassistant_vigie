@@ -72,6 +72,8 @@
   .cfg-error { border: 2px solid var(--bad); margin-bottom: 10px; }
   .card.cfg-warnings { border: 1px solid var(--warn); margin-bottom: 10px; overflow-wrap: anywhere; } .cfg-warnings ul { margin: 6px 0; padding-left: 20px; }
   .cfg-hist { margin: 0 4px 10px; } .cfg-hist button { padding: 2px 10px; }
+  .cfg-group > h3 { font-size: 14px; font-weight: 600; color: var(--muted); margin: 20px 4px 8px; } .cfg-group:first-child > h3 { margin-top: 6px; }
+  .cf-ic { align-self: center; display: grid; color: var(--accent); }
   .cfg-sec { margin-bottom: 10px; } .cfg-sec.off { opacity: .75; }
   .cfg-sec > summary { cursor: pointer; list-style: none; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
   .cfg-sec > summary::-webkit-details-marker { display: none; }
@@ -96,7 +98,7 @@
   .cf-head code { font-weight: 600; }
   .cf-unset { padding: 2px 6px; margin-left: auto; } .cf-unset .mdi { width: 14px; height: 14px; }
   .cf-help { margin: 2px 0 6px; max-width: 900px; }
-  .cf-input input[type=text], .cf-input input[type=number], .cf-input select, .cf-input textarea, #cfg-yaml {
+  .cf-input input[type=text], .cf-input input[type=number], .cf-input select, .cf-input textarea {
     font: inherit; padding: 5px 9px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
     background: var(--panel); color: var(--text); box-sizing: border-box; }
   .cf-input input[type=text], .cf-input textarea { width: min(100%, 760px); }
@@ -197,8 +199,30 @@
     .mg-row .mg-chev { grid-column: 3; grid-row: 1; }
     .mg-edit { padding-left: 14px; } .mg-f { grid-template-columns: 1fr; gap: 2px; }
   }
-  textarea.mono, #cfg-yaml { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
-  #cfg-yaml { width: 100%; height: calc(100vh - 220px); min-height: 400px; tab-size: 2; white-space: pre; }
+  /* a YAML box (yaml.js): the coloured text under a transparent textarea, in one scrolling box */
+  .ye { --y-key: color-mix(in srgb, #1080ff 68%, var(--text)); --y-str: color-mix(in srgb, #17a34a 68%, var(--text));  /* towards the text: read on light and dark */
+    --y-num: color-mix(in srgb, #ee7a10 68%, var(--text)); --y-const: color-mix(in srgb, #9a5cff 68%, var(--text)); --y-tag: color-mix(in srgb, #e8408a 68%, var(--text));
+    display: flex; overflow: auto; max-height: 70vh; background: var(--panel); border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+    border-radius: 8px; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .ye:focus-within { border-color: var(--accent); }
+  .ye-nums { position: sticky; left: 0; z-index: 1; flex: none; height: max-content; min-height: 100%; box-sizing: border-box; padding: 8px 8px 8px 10px; text-align: right;
+    color: var(--muted); background: var(--panel); border-right: 1px solid var(--line); user-select: none; }
+  .ye-nums .bad { color: #fff; background: var(--bad); border-radius: 4px; box-shadow: 0 0 0 2px var(--bad); }
+  .ye-code { position: relative; flex: 1 0 auto; height: max-content; min-height: 100%; }
+  .ye .ye-ta, .ye pre { margin: 0; border: 0; padding: 8px 12px; font: inherit; letter-spacing: normal; tab-size: 2; white-space: pre; box-sizing: border-box; }
+  .ye pre { width: max-content; min-width: 100%; color: var(--text); pointer-events: none; }
+  .ye .ye-ta { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; border-radius: 0; resize: none; overflow: hidden; outline: none; box-shadow: none;
+    background: transparent; color: transparent; caret-color: var(--text); }
+  .ye .ye-ta::selection { color: transparent; background: color-mix(in srgb, var(--accent) 30%, transparent); }
+  .y-key { color: var(--y-key); } .y-str { color: var(--y-str); } .y-num { color: var(--y-num); } .y-const { color: var(--y-const); }
+  .y-tag { color: var(--y-tag); } .y-com, .y-punc { color: var(--muted); }
+  .cfg-body > .ye { height: calc(100vh - 220px); min-height: 400px; max-height: none; }
+  .cf-yaml { margin: 8px 0; } .cf-yaml.changed > .ye { border-color: var(--accent); } .cf-yaml.bad > .ye { border-color: var(--bad); }
+  .as-yaml > :not(summary, legend, .cf-yaml) { display: none !important; }
+  .cf-yamlbtn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; font-size: 12px; margin-left: auto; align-self: center; }
+  .cf-yamlbtn + .cf-toggle, .cf-yamlbtn + .cf-unset { margin-left: 0 !important; }
+  .cf-item .cf-yamlbtn, .cf-sub.off > legend > .cf-yamlbtn { display: none; }  /* a list's item has no path of its own */
+  textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
   .sess.more .ico { background: none; }
   header h1 { font-size: 18px; font-weight: 600; margin: 0 8px 0 2px; display: flex; align-items: center; gap: 8px; }
   main { padding: 6px 16px 48px; max-width: 1400px; margin: 0 auto; }

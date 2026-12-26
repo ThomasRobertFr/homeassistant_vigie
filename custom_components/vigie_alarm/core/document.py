@@ -10,6 +10,8 @@ The document is the configuration's raw mapping, in the layout of core/schema.py
 - current(document): an older document in the current shape, short forms written out: every document from outside (the
   Store, its history, a pasted YAML) goes through it once, before it is shown, saved or parsed.
 - expand(document): the short forms written out (notify: [...], frigate: true…), so the form and the YAML show them.
+- render_part(document, path), with_part(document, path, text): one section, one zone or a part of it as YAML, its key
+  first, as in the whole text; and the document with that text in its place.
 - dump(value): one value as YAML (a value edited in a YAML box).
 - new_literal(old, new): where a new document writes a secret's value instead of a reference (a save refuses it).
 - with_changes(document, {path: value}): a new document, a None value removing the key, OFF setting it to null
@@ -29,7 +31,7 @@ from .config import ConfigError
 from .messages import MessageError, migrate
 from .schema import SCHEMA, Node, entry_of, node_at
 
-__all__ = ["SECRET", "OFF", "secret", "secret_key", "load", "current", "expand", "resolve", "dump", "render", "get", "with_changes",
+__all__ = ["SECRET", "OFF", "secret", "secret_key", "load", "current", "expand", "resolve", "dump", "render", "part_paths", "render_part", "with_part", "get", "with_changes",
            "changed_paths", "same", "secret_keys", "new_literal", "form_value", "from_form"]
 
 SECRET = "!secret"
@@ -566,3 +568,57 @@ def render(doc: Any) -> str:
         if k not in known:
             lines += ["", *_kv(str(k), v, "")]
     return "\n".join(lines) + "\n"
+
+
+def part_paths(doc: Any) -> list[str]:
+    """Every part the form can show as YAML: the sections, the settings written in YAML, each zone and hazard, and their
+    own sections."""
+    def inside(nodes: tuple, path: str) -> Iterator[str]:
+        for n in nodes:
+            if n.kind == "section":
+                yield f"{path}.{n.key}"
+                yield from inside(n.children, f"{path}.{n.key}")
+
+    out = [n.path for n in SCHEMA if n.kind in ("section", "yaml")]
+    for n in SCHEMA:
+        if n.kind == "section":
+            out += inside(n.children, n.path)
+        elif n.widget == "keyed" and n.item is not None:
+            for key in get(doc, n.path) or {}:
+                out += [f"{n.path}.{key}", *inside(n.item.children, f"{n.path}.{key}")]
+    return out
+
+
+def render_part(doc: Any, path: str) -> str:
+    """One part of the configuration as YAML, its key first ("exit:"…): a section or a top-level setting as the whole
+    text writes it, comments included; a zone, a hazard or a part of one, its value alone. Raises ConfigError."""
+    node = node_at(path)
+    if node is None:
+        raise ConfigError(f"{path}: not a setting")
+    if entry_of(path) is None:
+        return "\n".join(_render((node,), doc, "", False)) + "\n"
+    key, here = path.rsplit(".", 1)[1], get(doc, path, _MISSING)
+    return ("\n".join(_comment(node.help, "") + [f"# {key}:"]) if here is _MISSING else dump({key: here})) + "\n"
+
+
+def with_part(doc: dict, path: str, text: str) -> dict:
+    """A copy of `doc` with the part at `path` replaced by its YAML (render_part's, edited): its key and nothing else.
+    Its key left out or commented out: removed (its defaults, or off), but for a zone or a hazard, which is never
+    removed here. As written, order included: what the whole text would give. Raises ConfigError."""
+    key, whole_entry = path.rsplit(".", 1)[-1], entry_of(path) == path
+    new = load(text, path)
+    if new is None:
+        new = {}
+    if not isinstance(new, dict) or secret_key(new) is not None:
+        raise ConfigError(f"{path}: expected its key first: {key}:")
+    other = next((str(k) for k in new if k != key), None)
+    if other is not None:
+        raise ConfigError(f"{path}: only {key}: goes here, at the start of its line (not {other}:)")
+    if key not in new:
+        if whole_entry:
+            raise ConfigError(f"{path}: its key {key}: is missing (remove it with its button in the form)")
+        return with_changes(doc, {path: None})
+    out = with_changes(doc, {path: {}})  # checks the path and makes the sections around it
+    parent = get(out, path.rsplit(".", 1)[0]) if "." in path else out
+    parent[key] = {} if whole_entry and new[key] is None else new[key]
+    return out

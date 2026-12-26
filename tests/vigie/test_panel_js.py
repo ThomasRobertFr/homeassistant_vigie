@@ -126,8 +126,8 @@ load({json.dumps(str(ROOT / "www" / "js" / "config.js"))}, "\\n;CFG = CFG0; glob
 const click = (t) => Promise.all(on.click.map((f) => f({{ preventDefault() {{}}, target: {{ closest: (q) => q.includes("#cfg-editor button") ? t : null, matches: () => false }} }})));
 (async () => {{
   await new Promise((ok) => setTimeout(ok, 20));  // the page's own first load is over
-  const garden = {{ dataset: {{ section: "garden", to: "remove" }} }};
-  await click(garden); await click({{ dataset: {{ section: "whatsapp", to: "remove" }} }});
+  const garden = {{ closest: () => null, dataset: {{ section: "garden", to: "remove" }} }};
+  await click(garden); await click({{ closest: () => null, dataset: {{ section: "whatsapp", to: "remove" }} }});
   const before = sent.length, shown = garden.textContent;
   await click({{ id: "cfg-save", dataset: {{}} }});
   ctx.fixed(); els["cfg-save"].disabled = true;
@@ -176,6 +176,30 @@ const settle = () => new Promise((ok) => setImmediate(ok));
 
 def page(script):
     return node(f"const JS = {json.dumps(str(ROOT / 'www' / 'js'))};" + DOM + script)
+
+
+def test_every_settings_section_has_a_group_and_an_icon():
+    from vigie_core.schema import SCHEMA
+
+    out = page("""
+ctx.VIEW = "live";
+js("core", "config");
+console.log(JSON.stringify([V("CFG_GROUPS").flatMap((g) => Object.entries(g.icons)), Object.keys(V("MDI"))]));
+""")
+    icons, known = out
+    assert sorted(k for k, _ in icons) == sorted(n.key for n in SCHEMA)  # each once, none unknown
+    assert {i for _, i in icons} <= set(known)
+
+
+def test_a_section_in_no_group_is_still_shown():
+    out = page("""
+ctx.VIEW = "live";
+js("core", "config");
+V(`CFG = { schema: ["panel", "brand_new", "zones"].map((k) => ({ key: k, path: k, kind: "text" })), values: {}, present: [], off: [] }`);
+const html = V("cfgForm()");
+console.log(JSON.stringify([...html.matchAll(/<h3>(.*?)<|data-sec="(.*?)"/g)].map((m) => m[1] || m[2])));
+""")
+    assert out == ["The house", "zones", "General", "panel", "Other", "brand_new"]
 
 
 LOST = "{ type: 'result', success: false, error: { code: 3, message: 'Connection lost' } }"
@@ -1200,3 +1224,32 @@ const shown = () => els["cfg-editor"].innerHTML.includes("cfg-apply");
     assert out["before"] and out["unsaved"] == 0 and out["sent"] == [False, False, True] and out["asked"] == 1
     assert out["said"] == ["Applying the settings: only while the alarm is disarmed", "load", "load"]
     assert out["during"] == [True] * 3 and out["after"] == [False, False, False]
+
+
+def test_the_coloured_yaml_is_the_text_itself():
+    """Every character kept, on the whole demo configuration and on what a line-by-line reading could trip on."""
+    from vigie_core import document as D
+
+    house = Path(__file__).resolve().parents[2] / "tools" / "vigie_ui" / "house" / "vigie.yaml"
+    odd = ["", "\n", "a: |\n  # not a comment: {x}\n\n  <b>&amp;\nb: 1", 'a: "x # y: z" # c', "a: 'it''s'", 'a: "over\n  lines" # c', "{a: [1, b}, ]: '", 'k: "open',
+           "a#b: c#d", "- - x: !secret key", "\ta: 1  ", "url: http://x:80/#a", "a: >-\r\n  b\r\n", "%: @ ` ! & * ?", "é: ☃ 🚨"]
+    texts = [D.render(D.load(house.read_text())), *odd]
+    out = page(f"""
+js("core", "yaml");
+const plain = (h) => h.replace(/<span class="y-[a-z]+">|<\\/span>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+console.log(JSON.stringify({json.dumps(texts)}.map((t) => plain(ctx.yamlHtml(t)))));
+""")
+    assert out == texts
+
+
+def test_yaml_is_coloured_by_what_it_is():
+    out = page("""
+js("core", "yaml");
+const of = (t) => [...ctx.yamlHtml(t).matchAll(/y-([a-z]+)">([^<]*)</g)].map((m) => `${m[1]} ${m[2]}`);
+console.log(JSON.stringify([of("- code: !secret my_key  # why"), of("t: |\\n  a: 1 # b\\nn: 90"), of("x: {on: true, l: [1, light.a]}"), of("m: over # c"),
+  ctx.yamlLine("exit:\\n  home: 1\\n  # away: 2\\n  away: 3", "exit.away"), ctx.yamlLine("a:\\n  c: 1\\nb:\\n  c: 1", "b.c"), ctx.yamlLine("a: 1", "z")]));
+""")
+    assert out == [["punc -", "key code", "punc :", "tag !secret", "tag my_key", "com # why"],
+                   ["key t", "punc :", "punc |", "str   a: 1 # b", "key n", "punc :", "num 90"],
+                   ["key x", "punc :", "punc {", "key on", "punc :", "const true", "punc ,", "key l", "punc :", "punc [", "num 1", "punc ,", "punc ]", "punc }"],
+                   ["key m", "punc :", "com # c"], 4, 4, 0]

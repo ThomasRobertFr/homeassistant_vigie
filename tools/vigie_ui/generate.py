@@ -251,6 +251,7 @@ def make(doc: dict, cfg: Any, ents: dict, week: sim.Week, pool: dict, label: str
         "now": now, "since": week.start, "label": label,
         "config": config_result(doc, True, {"revision": 1, "saved_at": now - 5 * 86400, "source": "panel",
                                             "startup_error": "", "pending": [], "history": []}),
+        "config_parts": {p: document.render_part(doc, p) for p in document.part_paths(doc)},  # each part as YAML
         "setup": {**setup, "saved": None},
         "state": state,
         "sessions": sessions,

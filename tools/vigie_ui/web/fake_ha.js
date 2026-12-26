@@ -88,7 +88,8 @@
   }
 
   function configSave(msg) {
-    const changed = msg.changes ? Object.keys(msg.changes) : ["(yaml)"];
+    const changed = msg.changes ? [...Object.keys(msg.changes), ...Object.keys(msg.parts || {})] : ["(yaml)"];
+    Object.assign(D.config_parts, msg.parts);
     const here = Object.entries(msg.changes || {}), section = (p) => !config.schema.some((n) => n.path === p && n.kind !== "section");
     const on = here.filter(([p, v]) => v && typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length && section(p)).map(([p]) => p);
     const present = [...new Set([...(config.present || []).filter((p) => msg.changes?.[p] !== null), ...on])];
@@ -239,6 +240,7 @@
       ? { url: `media/footage/${m.room}/footage.m3u8` } : null),
     "vigie_alarm/state": (m) => moreCameras(state(m)),
     "vigie_alarm/config": () => config,
+    "vigie_alarm/config_yaml": (m) => ({ yaml: m.parts?.[m.path] ?? D.config_parts[m.path] ?? `${m.path.split(".").pop()}:\n` }),
     "vigie_alarm/config_check": (m) => ({ changed: m.changes ? Object.keys(m.changes) : [] }),
     "vigie_alarm/config_apply": () => (config = { ...config, status: { ...config.status, pending: [] } }),
     "vigie_alarm/config_save": configSave,

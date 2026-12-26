@@ -181,6 +181,30 @@ async def test_edit_and_save(hass: HomeAssistant, hass_storage, hass_ws_client):
     assert setup["result"]["saved"] == 11 and [z["key"] for z in setup["result"]["zones"]] == ["living", "kitchen"]
 
 
+async def test_a_part_edited_as_yaml(hass: HomeAssistant, hass_storage, hass_ws_client):
+    """Shown with what isn't saved yet, saved in one revision with the form's changes, and checked like them."""
+    await _start(hass, hass_storage)
+    client, store = await hass_ws_client(hass), hass.data["vigie_alarm_config"]
+    changes = {"summary.every": 90}
+    r = await _ws(client, type="vigie_alarm/config_yaml", path="summary", changes=changes)
+    assert r["success"] and "\n  every: 90\n" in r["result"]["yaml"] and store.revision == 1, r
+    text = (await _ws(client, type="vigie_alarm/config_yaml", path="zones.living"))["result"]["yaml"]
+    parts = {"zones.living": text.replace("Front door", "Main door"), "alarm.exit": "exit:\n  away: 45\n"}
+    r = await _ws(client, type="vigie_alarm/config_yaml", path="alarm", parts=parts)  # a part inside another
+    assert "    away: 45\n" in r["result"]["yaml"] and "code: !secret alarm_code" in r["result"]["yaml"]
+    r = await _ws(client, type="vigie_alarm/config_save", revision=1, changes=changes, parts=parts)
+    assert r["success"] and r["result"]["changed"] == ["alarm.exit.away", "summary.every", "zones"], r
+    assert store.revision == 2 and store.doc["zones"]["living"]["contacts"][0]["name"] == "Main door"
+
+    for bad, said in (({"alarm": "alarm:\n  codes: [{name: Bob, code: '9876'}]\n"}, "!secret"), ({"alarm": "alarm:\n  entry: 9999\n"}, "alarm."),
+                      ({"zones.living": ""}, "zones.living"), ({"zones.other": "other: {}"}, "zones.other")):
+        r = await _ws(client, type="vigie_alarm/config_save", revision=2, changes={}, parts=bad)
+        assert not r["success"] and r["error"]["code"] == "invalid" and said in r["error"]["message"], r
+        assert "9876" not in str(r)
+    r = await _ws(client, type="vigie_alarm/config_save", revision=2, restore=1, parts=parts)
+    assert not r["success"] and store.revision == 2
+
+
 async def test_a_refused_configuration_keeps_the_editor(hass: HomeAssistant, hass_storage, hass_ws_client):
     await _start(hass, hass_storage, VIGIE_YAML.replace("entry: {zone: living}", "entry: {zone: {garage: 1}}"))
     assert "vigie_alarm" not in hass.data
@@ -337,7 +361,7 @@ async def test_without_vigie_each_command_says_the_alarm_is_off(hass: HomeAssist
     assert "vigie_alarm" not in hass.data
     client = await hass_ws_client(hass)
     from custom_components.vigie_alarm import panel
-    settings = {"config", "config_check", "config_save", "config_apply", "setup"}
+    settings = {"config", "config_check", "config_save", "config_apply", "config_yaml", "setup"}
     fields = {"capture_images": {"room": "living", "at": 1}, "camera_health": {"since": 0, "until": 60, "step": 60},
               "image": {"room": "living"}, "frigate_still": {"room": "living", "t": 1},
               "frigate_vod": {"room": "living", "start": 1, "end": 2}, "set_flag": {"flag": "sounds", "on": True},
@@ -350,6 +374,8 @@ async def test_without_vigie_each_command_says_the_alarm_is_off(hass: HomeAssist
     assert "the alarm is off" in panel.NOT_RUNNING
     r = await _ws(client, type="vigie_alarm/config")
     assert r["success"] and not r["result"]["running"]
+    r = await _ws(client, type="vigie_alarm/config_yaml", path="zones.living")
+    assert r["success"] and r["result"]["yaml"].startswith("living:")
     r = await _ws(client, type="vigie_alarm/config_check", yaml=VIGIE_YAML)
     assert r["success"]
     r = await _ws(client, type="vigie_alarm/config_save", revision=1, yaml=VIGIE_YAML)

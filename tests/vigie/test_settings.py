@@ -529,3 +529,41 @@ def test_the_stuck_detection_settings_are_dropped():
         {"entity": "binary_sensor.a", "check": True}, {"entity": "binary_sensor.b"}]}}}
     assert migrate(out) == (out, False)
     assert migrate({"person_check": {"stuck_reset_after": 60}}) == ({}, True)
+
+
+# --------------------------------------------------------------------------- one part as YAML
+
+_DEMO = Path(__file__).resolve().parents[2] / "tools" / "vigie_ui" / "house" / "vigie.yaml"
+PARTED = D.current(D.load(_DEMO.read_text()))
+
+
+@pytest.mark.parametrize("path", D.part_paths(PARTED))
+def test_a_part_saved_as_it_is_shown_changes_nothing(path):
+    text = D.render_part(PARTED, path)
+    key = path.rsplit(".", 1)[-1]
+    first = next(ln for ln in text.split("\n") if not ln.startswith("# ") or ln.startswith(f"# {key}:"))
+    assert first.removeprefix("# ").startswith(f"{key}:")
+    assert D.same(D.current(D.with_part(PARTED, path, text)), PARTED)
+
+
+def test_a_part_is_replaced_as_written():
+    doc = {"alarm": {"entry": 30, "exit": {"away": 60}}, "zones": {"a": {"name": "A"}, "b": {"name": "B"}}}
+    assert D.with_part(doc, "alarm.exit", "exit:\n  away: 90\n")["alarm"] == {"entry": 30, "exit": {"away": 90}}
+    assert "exit" not in D.with_part(doc, "alarm.exit", "# exit:\n#   away: 90\n")["alarm"]
+    assert list(D.with_part(doc, "zones", "zones:\n  b: {name: B}\n  a: {name: A}\n")["zones"]) == ["b", "a"]
+    out = D.with_part(doc, "zones.a", "a:\n  name: New\n  camera: {image: camera.a}\n")
+    assert out["zones"] == {"a": {"name": "New", "camera": {"image": "camera.a"}}, "b": {"name": "B"}}
+    assert D.with_part(out, "zones.a.camera", "")["zones"]["a"] == {"name": "New"}
+    assert D.with_part(doc, "zones.a", "a:\n")["zones"]["a"] == {}
+    assert D.with_part(doc, "sounds.chime", "chime:\n  zigbee: null\n")["sounds"] == {"chime": {"zigbee": None}}
+    assert doc["zones"]["a"] == {"name": "A"}  # a copy
+
+
+@pytest.mark.parametrize("path, text, said", [
+    ("zones.a", "c:\n  name: A\n", "zones.a: only a: goes here"), ("zones.a", "", "zones.a: its key a: is missing"),
+    ("alarm.exit", "exit: {}\nentry: 3\n", "alarm.exit: only exit:"), ("alarm.exit", "- 1", "alarm.exit: expected its key"),
+    ("alarm.exit", "exit: [", "alarm.exit: not valid YAML"), ("zones.c", "c: {}", "zones.c: no zones entry"), ("nope", "nope: 1", "nope: not a setting"),
+])
+def test_a_part_that_is_not_its_own_is_refused(path, text, said):
+    with pytest.raises(C.ConfigError, match=said):
+        D.with_part({"alarm": {}, "zones": {"a": {}}}, path, text)
