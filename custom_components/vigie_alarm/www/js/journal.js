@@ -369,6 +369,10 @@ function renderSessionDialog() {
   renderTimeline(evs, $("tl-body"), sessionFilter);
 }
 
+function detailInSight() {  // its heading just under the top bar (panel.css scroll-margin-top)
+  hdrRoom();  // now: a band may have just been drawn there, not measured yet
+  $("sess-detail").scrollIntoView({ behavior: "smooth", block: "start" });
+}
 function openJournal(id, toggle = false, scroll = true) {
   if (toggle && (id === "system" ? journalTab === "system" : journalTab === "sessions" && selectedSession === id && selectedSpan == null)) return closeJournal();  // a span of it selected: its session card opens the whole session
   if (id === "system") leavePeriod();
@@ -381,7 +385,7 @@ function openJournal(id, toggle = false, scroll = true) {
   }
   $("sess-dlg-head").dataset.key = ""; $("sess-dlg-body").dataset.key = "";
   renderJournal(); renderCams(); load();
-  if (scroll) requestAnimationFrame(() => $("sess-detail").scrollIntoView({ behavior: "smooth", block: "nearest" }));
+  if (scroll) requestAnimationFrame(detailInSight);
 }
 function openSpan(sid, t0, toggle = false, scroll = true) {  // a span's card (or its band on the period bar): its events, the period it alone
   if (toggle && journalTab === "sessions" && selectedSession === sid && selectedSpan === t0) return closeJournal();
@@ -393,7 +397,7 @@ function openSpan(sid, t0, toggle = false, scroll = true) {  // a span's card (o
   if (i.kind === "alarm") footIncident(t0);  // the cameras recorded by Frigate: on its start, ▶ to watch it (footage.js)
   $("sess-dlg-head").dataset.key = ""; $("sess-dlg-body").dataset.key = "";
   renderJournal(); renderCams(); load();
-  if (scroll) requestAnimationFrame(() => $("sess-detail").scrollIntoView({ behavior: "smooth", block: "nearest" }));
+  if (scroll) requestAnimationFrame(detailInSight);
 }
 function leavePeriod() {  // the open session or span goes: back to the live period, if the period came from it
   if (selectedSpan != null || (PERIOD.sid && PERIOD.sid === selectedSession)) lastHours({ render: false });

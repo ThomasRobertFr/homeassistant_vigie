@@ -10,17 +10,19 @@
 </head>
 <body>
 <header>
-  <button id="h-alarm" class="pill" data-tipid="h-alarm">…</button>
-  <span id="h-person" class="pill ico-only" data-tipid="h-person">…</span>
-  <span id="h-internet" class="pill ico-only" data-tipid="h-internet">…</span>
-  <span id="h-extra" style="display:contents"></span>
+  <span id="h-pills">  <!-- on a phone: one line, scrolled sideways -->
+    <button id="h-alarm" class="pill" data-tipid="h-alarm">…</button>
+    <span id="h-person" class="pill ico-only" data-tipid="h-person">…</span>
+    <span id="h-internet" class="pill ico-only" data-tipid="h-internet">…</span>
+    <span id="h-extra" style="display:contents"></span>
+  </span>
   <nav id="tabs" class="tabs tools-only" role="tablist">
     <button data-tab="overview" role="tab"><span data-ic="shield-home"></span> Overview</button>
     <button data-tab="settings" role="tab"><span data-ic="cog"></span> Settings</button>
     <button data-tab="monitor" role="tab"><span data-ic="timeline-clock-outline"></span> Monitoring</button>
     <button data-tab="tests" role="tab"><span data-ic="play"></span> Tests</button>
   </nav>
-  <span style="flex:1"></span>
+  <span class="h-grow"></span>
   <span id="tl-rng" class="rng main-only">  <!-- the timelines: pin the period bar, synced cursors -->
     <button id="tl-period" data-tipid="tl-period" data-tip="Pin timeline" aria-label="Pin timeline"><span data-ic="timeline-clock-outline"></span></button>
     <button id="tl-sync" data-tipid="tl-sync" data-tip="Keep cursors in sync" aria-label="Keep cursors in sync"><span data-ic="format-horizontal-align-center"></span></button>
@@ -39,7 +41,7 @@
   <div id="pbar-top"></div>
   <div id="pbar" class="pcard">
     <div class="phead">
-      <button id="p-goto" class="pbtn ico" data-tipid="p-goto" data-tip="Go to a date and time" aria-label="Go to a date and time" aria-expanded="false"><span data-ic="calendar-range"></span></button>
+      <button id="p-goto" class="pbtn ico" data-tipid="p-goto" data-tip="Go to a date and time" aria-label="Go to a date and time" aria-haspopup="dialog" aria-expanded="false"><span data-ic="calendar-range"></span></button>
       <span class="when" id="p-when"></span>
       <span class="muted small" id="p-dur"></span>
       <span id="p-match"></span>
@@ -48,7 +50,6 @@
       <span id="p-pb" class="rng"></span>
       <button class="pbtn ico p-wide d" data-tipid="p-wide-d" aria-label="Zoom out: 24 h around" data-tip="Zoom out: 24 h around"><span data-ic="magnify-minus-outline"></span></button>
     </div>
-    <form id="p-goto-form" class="p-goto" hidden><input type="datetime-local" id="p-goto-t" required aria-label="Date and time"><button class="primary">Go</button><span id="p-goto-hint" class="muted small"></span></form>
     <div class="prow">
       <div class="nudge l"><button data-nudge="s" data-d="-1" data-tipid="nudge-s" data-tip="Start 1 h earlier" aria-label="Start 1 h earlier"><span data-ic="chevron-double-left"></span></button></div>
       <div class="ptrack-wrap">
@@ -156,7 +157,7 @@
       <button id="t-wa-test"><span data-ic="broadcast"></span> Message my chat</button></span>
       <div class="tsub" id="t-wa-chats"></div></div>
     <div class="trow needs-drive"><span class="tname">Google Drive <span class="muted small">a small file to the folder's tests sub-folder</span></span>
-      <span class="trow-acts"><button data-svc="drive_test" data-confirm="Upload a small test file to Drive?" data-label="Drive test upload"><span data-ic="cloud-upload-outline"></span> Test upload</button></span></div>
+      <span class="trow-acts"><button data-svc="drive_test" data-confirm="Upload a small test file to Drive?" data-yes="Upload" data-label="Drive test upload"><span data-ic="cloud-upload-outline"></span> Test upload</button></span></div>
   </div>
 
   <details class="tadv">
@@ -185,13 +186,13 @@
         <select id="t-msg-vol"><option value="0.2">20 %</option><option value="0.1">10 %</option><option value="0.3">30 %</option><option value="0.5">50 %</option></select>
         <button id="t-msg-go"><span data-ic="account-voice"></span> Play</button></span></div>
       <div class="trow needs-llm"><span class="tname">Incident summary <span class="risk">AI call</span> <span class="muted small tsub">of the last 15 min of pictures, sent to your phone</span></span>
-        <span class="trow-acts"><button data-svc="summary_test" data-confirm="Ask the strong model for a summary of the last 15 min of pictures? It is notified to your phone (one AI call)."><span data-ic="brain"></span> Summarize</button></span></div>
+        <span class="trow-acts"><button data-svc="summary_test" data-confirm="Ask the strong model for a summary of the last 15 min of pictures? It is notified to your phone (one AI call)." data-yes="Ask"><span data-ic="brain"></span> Summarize</button></span></div>
       <div class="trow" id="t-wa-adv" hidden><span class="tname">WhatsApp</span>
-        <span class="trow-acts"><button id="t-wa-visitor" hidden data-label="WhatsApp test (visitor chats)" data-svc="whatsapp_test" data-data='{"chat":"visitor"}' data-confirm="Send a test message in every visitor chat? Their members will see it."><span data-ic="broadcast"></span> Test the visitor chats <span class="risk">others see it</span></button>
+        <span class="trow-acts"><button id="t-wa-visitor" hidden data-label="WhatsApp test (visitor chats)" data-svc="whatsapp_test" data-data='{"chat":"visitor"}' data-confirm="Send a test message in every visitor chat? Their members will see it." data-yes="Send"><span data-ic="broadcast"></span> Test the visitor chats <span class="risk">others see it</span></button>
         <select id="t-wa-sess"></select><button id="t-wa-replay"><span data-ic="motion-play-outline"></span> Replay to my chat</button></span></div>
       <div class="trow"><span class="tname">Camera privacy <span class="muted small tsub">all cameras at once</span></span>
-        <span class="trow-acts"><button data-svc="privacy" data-data='{"on":true,"all":true}' data-confirm="Make all cameras private?"><span data-ic="eye-off-outline"></span> All private</button>
-        <button data-svc="privacy" data-data='{"on":false,"all":true}' data-confirm="Make all cameras active?"><span data-ic="eye-outline"></span> All active</button></span></div>
+        <span class="trow-acts"><button data-svc="privacy" data-data='{"on":true,"all":true}' data-confirm="Make all cameras private?" data-yes="Make all private"><span data-ic="eye-off-outline"></span> All private</button>
+        <button data-svc="privacy" data-data='{"on":false,"all":true}' data-confirm="Make all cameras active?" data-yes="Make all active"><span data-ic="eye-outline"></span> All active</button></span></div>
     </div>
   </details>
   </section>
@@ -211,12 +212,23 @@
     <button value="pictures" class="danger"><b>Session and pictures</b><span class="small muted">Also the capture images of its alarm on Home Assistant, and its incidents' Drive folders (to Drive's bin, 30 days to restore)</span></button>
     <button value="cancel" autofocus><b>Cancel</b></button>
   </form></dialog>
-<dialog id="zoom"><div id="zoom-top"></div><div class="zmedia"><div id="zoom-pz" class="zpz"><img id="zoom-img" alt="">
-  <button class="zpzreset" id="zoom-pzreset" title="Whole picture" hidden><span data-ic="magnify-minus-outline"></span> ×1</button></div><video id="zoom-vid" playsinline hidden></video><div class="zgone" id="zoom-gone" hidden></div>
+<dialog id="sure-dlg" role="alertdialog" aria-labelledby="sure-q" aria-describedby="sure-more"><b id="sure-q"></b><p id="sure-more" class="muted"></p>
+  <div class="sure-acts"><button id="sure-no">Cancel</button><button id="sure-yes"></button></div></dialog>
+<dialog id="sensors-dlg" class="sheet"></dialog>
+<dialog id="goto-dlg" class="sheet" aria-label="Go to a date and time">
+  <div class="sheet-h"><button id="goto-prev" class="pbtn ico" aria-label="Earlier month"><span data-ic="chevron-left"></span></button><b id="goto-month"></b>
+    <button id="goto-next" class="pbtn ico" aria-label="Later month"><span data-ic="chevron-right"></span></button><span class="grow"></span>
+    <button class="dlg-close sheet-x" aria-label="Close"><span data-ic="close"></span></button></div>
+  <div id="goto-cal"></div>
+  <div class="g-row"><b id="goto-day"></b><span class="grow"></span><button data-gmin="-1" aria-label="One minute earlier">−</button><b id="goto-time"></b><button data-gmin="1" aria-label="One minute later">+</button></div>
+  <div class="g-hours"><div id="goto-bar" class="tl" role="slider" tabindex="0" aria-label="Time of day"></div><div id="goto-axis" class="tlaxis"></div></div>
+  <div id="goto-hint" class="muted small"></div></dialog>
+<dialog id="zoom" tabindex="-1"><div id="zoom-top"></div><div class="zmedia"><div id="zoom-pz" class="zpz"><img id="zoom-img" alt="">
+  <button class="zpzreset" id="zoom-pzreset" title="Whole picture" hidden><span data-ic="magnify-minus-outline"></span> ×1</button></div><div id="zoom-vz" class="zpz zvz" hidden><video id="zoom-vid" playsinline hidden></video></div><div class="zgone" id="zoom-gone" hidden></div>
   <div class="zbot"><div class="zctl" id="zoom-ctl" hidden><button id="zc-play" aria-label="Play / pause"><span data-ic="play"></span></button>
     <span class="zc-time" id="zc-time">0:00 / 0:00</span><input type="range" id="zc-seek" min="0" max="1000" value="0" aria-label="Position">
-    <button id="zc-speed" class="zc-speed" aria-label="Speed" hidden></button><button id="zc-stop" aria-label="Stop" hidden><span data-ic="stop"></span></button>
-    <button id="zc-mute" aria-label="Sound on / off"><span data-ic="volume-high"></span></button>
+    <button id="zc-speed" class="zc-speed" aria-label="Speed" hidden></button>
+    <button id="zc-mute" aria-label="Sound on / off"><span data-ic="volume-high"></span></button><button id="zc-stop" aria-label="Stop" hidden><span data-ic="stop"></span></button>
     <button id="zc-full" aria-label="Full screen"><span data-ic="fullscreen"></span></button></div><div class="znote" id="zoom-note"></div><div class="zthumbs" id="zoom-thumbs"></div></div>
   <div class="zbar"><span id="zoom-cap" class="zpills"></span><span style="flex:1"></span>
   <a id="zoom-open" target="_blank" rel="noopener"><span data-ic="open-in-new"></span></a><button class="dlg-close" id="zoom-close"><span data-ic="close"></span></button></div>
@@ -230,17 +242,22 @@
 <!-- include js/tooltip.js -->
 <!-- include js/header.js -->
 <!-- include js/alarm.js -->
+<!-- include js/sensors.js -->
 <!-- include js/cards.js -->
 <!-- include js/live.js -->
 <!-- include js/timeline.js -->
   <!-- include js/footage.js -->
 <!-- include js/stream.js -->
 <!-- include js/playback.js -->
+<!-- include js/sheet.js -->
+<!-- include js/sure.js -->
 <!-- include js/period_bar.js -->
 <!-- include js/journal.js -->
 <!-- include js/viewer.js -->
 <!-- include js/pinchzoom.js -->
 <!-- include js/clicks.js -->
+<!-- include js/hold.js -->
+<!-- include js/goto.js -->
 <!-- include js/metrics.js -->
 <!-- include js/health.js -->
 <!-- include js/settings.js -->

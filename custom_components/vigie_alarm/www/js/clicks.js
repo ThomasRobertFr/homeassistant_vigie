@@ -1,17 +1,21 @@
 // ---- One click handler for everything drawn again at each poll (cards, timelines, journal, tests buttons).
-document.addEventListener("click", (ev) => {
+const runSvc = (b) => run(b.dataset.label || b.textContent.trim(), () => svc(b.dataset.svc, b.dataset.data ? JSON.parse(b.dataset.data) : {}));  // a [data-svc] button's
+document.addEventListener("click", async (ev) => {
   const t = ev.target;
-  const pb = t.closest("[data-pplay], [data-pspeed], [data-pstop]");  // a card's playing controls (playback.js)
+  const pb = t.closest("[data-pplay], [data-pspeed], [data-pmute], [data-pstop]");  // a card's playing controls (playback.js)
   if (pb) {
     const d = pb.dataset;
     if (d.pplay) playToggle(d.pplay);
     else if (d.pspeed) speedMenu(pb);
+    else if (d.pmute) soundToggle(d.pmute);
     else playStop();
     return;
   }
   if (t.matches(".cam .view :is(img, video)") && playing(t.closest(".cam").dataset.room)) { zoomFollow(t.closest(".cam").dataset.room); return; }  // playing: the viewer follows it
-  const camdev = t.closest("[data-camdev]");
-  if (camdev) { openCameraDevice(camdev.dataset.camdev); return; }
+  const sensors = t.closest("[data-sensors]");  // a zone's sensors: its list
+  if (sensors) { sensorsOpen(sensors.dataset.sensors); return; }
+  const place = t.closest("[data-haentity]");  // a sensor's page in Home Assistant
+  if (place) { sheetClose("sensors-dlg"); openEntity(place.dataset.haentity); return; }
   if (t.matches(".cam .view video.lvid.on")) {  // a live video (stream.js): the viewer on it
     const room = t.closest(".cam").dataset.room;
     openViewer([{ src: "", kind: "host" }], 0, { room, live: true }); liveViewerOpened(room);
@@ -60,42 +64,9 @@ document.addEventListener("click", (ev) => {
     renderJournal();
   } else if (b.dataset.calls) {
     showCalls(b.dataset.calls.split(","));
-  } else if (b.dataset.nav && b.dataset.dir !== "live" && STEP_ALL && capRooms().includes(b.dataset.nav) && !view[b.dataset.nav].cap) {
-    // every image, from an event or live: the capture image just before / after that moment
-    const room = b.dataset.nav, v = view[room], older = +b.dataset.dir > 0, t0 = v.t, at = t0 || lastPictureAt(room) || nowS();
-    if (!t0 && !older) return;
-    lastRoom = room;
-    loadCapImages(room, at).then((W) => {
-      const i = older ? W.L.findLastIndex((x) => x.t < at) : W.L.findIndex((x) => x.t > at);
-      if (i < 0 || v.t !== t0 || v.cap) return;  // none, or the card moved meanwhile
-      v.t = 0; v.img = 0; v.imgSet = false; v.cap = { at: W.L[i].t, i };
-      renderCams(); syncOthers(room);
-    });
-  } else if (b.dataset.nav && b.dataset.dir !== "live" && !STEP_ALL && view[b.dataset.nav].cap) {
-    // events only, from a capture image: the event before / after it
-    const room = b.dataset.nav, v = view[room], older = +b.dataset.dir > 0;
-    const nb = adjEventAt(room, v.cap.at, older ? -1 : 1);
-    if (nb) { v.cap = null; v.t = nb.t; v.img = 0; v.imgSet = false; renderCams(); syncOthers(room); }
-    else if (older && camHist(room).length <= 25) load();  // the oldest one loaded: fetch the older events
-  } else if (b.dataset.nav && view[b.dataset.nav].cap) {  // browsing the capture: one image at a time
-    const room = b.dataset.nav, v = view[room], cap = v.cap;
-    if (b.dataset.dir === "live") { v.cap = null; renderCams(); syncOthers(room); return; }
-    lastRoom = room;
-    capStep(room, room, { at: cap.at, i: cap.i ?? 0 }, -Number(b.dataset.dir)).then((n) => {
-      if (n && view[room].cap === cap) {
-        cap.at = n.at; cap.i = n.i;
-        if (PLAY.on && PLAY.rooms.includes(room)) PLAY.at = n.at;
-        renderCams(); syncOthers(room);
-      }
-    });
   } else if (b.dataset.nav) {
-    const room = b.dataset.nav, hist = [...(S.cameras.find((c) => c.room === room).history || [])].reverse();
-    const v = view[room];
-    let idx = v.t ? hist.findIndex((h) => h.t === v.t) + 1 : 0;
-    idx = b.dataset.dir === "live" ? 0 : Math.max(0, Math.min(hist.length, idx + Number(b.dataset.dir)));
-    v.t = idx ? hist[idx - 1].t : 0; v.img = 0; v.imgSet = false;
-    renderCams(); syncOthers(room);
-    if (idx && hist.length <= 25) load();  // fetch the older events
+    const room = b.dataset.nav;
+    if (b.dataset.dir === "live") { toLive(room); renderCams(); syncOthers(room); } else stepCard(room, +b.dataset.dir);
   } else if (b.dataset.sl) {
     jumpToEvent(b.dataset.ss, b.dataset.sl);
   } else if (b.dataset.tl) {
@@ -109,17 +80,61 @@ document.addEventListener("click", (ev) => {
     }
   } else if (b.dataset.priv) {
     const on = b.dataset.on === "true";
-    if (on && !confirm($t`Make the ${roomName(b.dataset.priv)} camera private? It stops watching until the alarm's situation next changes.`)) return;
+    if (on && !await sure($t`Make the ${roomName(b.dataset.priv)} camera private? It stops watching until the alarm's situation next changes.`, $t("Make private"))) return;
     run(on ? $t`${roomName(b.dataset.priv)} private` : $t`${roomName(b.dataset.priv)} active`, () => svc("privacy", { on, rooms: [b.dataset.priv] }));
   } else if (b.dataset.svc) {
-    if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
-    run(b.dataset.label || b.textContent.trim(), () => svc(b.dataset.svc, b.dataset.data ? JSON.parse(b.dataset.data) : {}));
+    if (b.dataset.confirm && !await sure(b.dataset.confirm, b.dataset.yes)) return;
+    runSvc(b);
   } else if (b.dataset.closed) {
     const name = label(b.dataset.closed);
-    if (!confirm($t`Mark ${name} closed? Only if it really is: its "closed" message was lost. Vigie takes it as closed until it next opens.`)) return;
+    if (!await sure($t`Mark ${name} closed? Only if it really is: its "closed" message was lost. Vigie takes it as closed until it next opens.`, $t("Mark closed"))) return;
+    sheetClose("sensors-dlg");  // what comes of it is said on the page
     run($t`${name} marked closed`, () => svc("mark_closed", { entity: b.dataset.closed }));
   }
 });
+
+// A card's ◀ (dir 1: older) or ▶ (-1): a click, ← →, a swipe, and again and again while held (hold.js). From event to event,
+// or through every capture image (the arrows button). A promise, settled once the picture is shown; false: none further.
+async function stepCard(room, dir) {
+  const v = viewOf(room), older = dir > 0, c = S.cameras.find((x) => x.room === room);
+  if (!c) return false;
+  if (STEP_ALL && capRooms().includes(room) && !v.cap) {  // every image, from an event or live: the capture image just before / after that moment
+    const t0 = v.t, at = t0 || lastPictureAt(room) || nowS();
+    if (!t0 && !older) return false;
+    lastRoom = room;
+    const W = await loadCapImages(room, at), i = older ? W.L.findLastIndex((x) => x.t < at) : W.L.findIndex((x) => x.t > at);
+    if (i < 0 || v.t !== t0 || v.cap) return false;  // none, or the card moved meanwhile
+    v.t = 0; v.img = 0; v.imgSet = false; v.cap = { at: W.L[i].t, i };
+  } else if (!STEP_ALL && v.cap) {  // events only, from a capture image: the event before / after it
+    const at = v.cap.at, next = () => adjEventAt(room, at, older ? -1 : 1), nb = next();
+    if (!nb) return older && camHist(room).length <= 25 ? load().then(() => !!next()) : false;  // the oldest one loaded: fetch the older events
+    v.cap = null; v.t = nb.t; v.img = 0; v.imgSet = false;
+  } else if (v.cap) {  // browsing the capture: one image at a time
+    const cap = v.cap;
+    lastRoom = room;
+    const n = await capStep(room, room, { at: cap.at, i: cap.i ?? 0 }, -dir);
+    if (!n || v.cap !== cap) return false;
+    cap.at = n.at; cap.i = n.i;
+    if (PLAY.on && PLAY.rooms.includes(room)) PLAY.at = n.at;
+  } else {
+    const hist = camHist(room), was = v.t ? hist.findIndex((h) => h.t === v.t) + 1 : 0;
+    const idx = Math.max(0, Math.min(hist.length, was + dir));
+    if (idx === was) return false;
+    v.t = idx ? hist[idx - 1].t : 0; v.img = 0; v.imgSet = false;
+    if (idx && hist.length <= 25) load();  // fetch the older events
+  }
+  renderCams(); syncOthers(room);
+  return cardShown(room);
+}
+async function cardShown(room) {  // its picture signed, then loaded (or missing)
+  for (let k = 0; k < 60; k++) {
+    const view = document.querySelector(`.cam[data-room="${room}"] .view`), img = view?.querySelector(":scope > img");
+    if (img) return img.decode().catch(() => {}).then(() => true);
+    if (!view?.querySelector(":scope > .noimg.ghost")) return true;
+    await sleep(50);
+  }
+  return true;
+}
 
 // ← → on the page (no dialog open, not in a field or on the period bar's handles): the card last clicked steps, as
 // its ◀ ▶ do (so they follow the arrows button); a zone without a camera steps through its events.
@@ -132,7 +147,7 @@ document.addEventListener("keydown", (ev) => {
   const room = keyRoom || lastRoom, left = ev.key === "ArrowLeft";
   if (!room) return;
   const b = document.querySelector(`.cam[data-room="${room}"] .step.${left ? "prev" : "next"}`);
-  if (b) { ev.preventDefault(); if (!b.disabled) b.click(); return; }
+  if (b) { ev.preventDefault(); if (!b.disabled) stepCard(room, left ? 1 : -1); return; }
   const z = cardOf(room);
   if (!z?.history?.length) return;
   ev.preventDefault();

@@ -267,7 +267,7 @@
     "config/area_registry/list": () => D.areas,
     "config/device_registry/list": () => D.devices,
     "config/entity_registry/list_for_display": () => D.entities_display,
-    "config/entity_registry/get": () => { throw { code: "demo", message: "not in the demo" }; },
+    "config/entity_registry/get": (m) => ({ entity_id: m.entity_id, device_id: null }),
     "call_service": (m) => {
       if (houseService(m.domain, m.service, m.service_data || {})) return { context: {} }; toast(`Demo: ${m.domain}.${m.service} isn't run`); return { context: {} }; },
   };

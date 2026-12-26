@@ -364,7 +364,7 @@ function hRebin(hist, edges, limits) {  // a histogram's counts between coarser 
   return out;
 }
 const hBarName = (k, limits, unit, sign = "") => !k ? $t`up to ${sign}${limits[0]} ${unit}` : k === limits.length ? $t`over ${sign}${limits[k - 1]} ${unit}` : $t`${sign}${limits[k - 1]} to ${sign}${limits[k]} ${unit}`;
-const hAxis = (limits, unit, from = "0", sign = "") => `<div class="h-ends muted"><span style="left:0">${from}</span>${limits.map((l, k) => limits.length > 9 && k % 2 ? "" : `<span style="left:${(100 * (k + 1) / (limits.length + 1)).toFixed(2)}%">${sign}${l}</span>`).join("")}<span style="left:100%">${unit}</span></div>`;  // each limit (one in two when there are many) under the line, between two bars
+const hAxis = (limits, unit, from = "0", sign = "") => `<div class="h-ends muted"><span style="left:0">${from}</span>${limits.map((l, k) => limits.length > 9 && k % 2 === (String(limits.at(-1)).length < 4 ? 1 : 0) ? "" : `<span style="left:${(100 * (k + 1) / (limits.length + 1)).toFixed(2)}%">${sign}${l}</span>`).join("")}<span style="left:100%">${unit}</span></div>`;  // each limit (one in two when there are many; not the last if it is so long that it would run into the unit) under the line, between two bars
 function hChart(hist, edges, limits, unit) {  // the share of each bar over it
   const v = hRebin(hist, edges, limits), n = hSum(v), max = Math.max(1, ...v);
   return `<div class="h-big">${v.map((x, k) => `<div data-tipid="hb-${unit}${limits[0]}-${k}" data-tip="${esc(`${hBarName(k, limits, unit)}: ${x.toLocaleString(LOC)}${x ? ` (${hPercent(x / n)})` : ""}`)}">`

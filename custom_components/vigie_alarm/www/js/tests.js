@@ -20,9 +20,9 @@ function renderDrill() {  // at each poll
 
 const risk = (txt) => ` <span class="risk">${esc(txt)}</span>`;
 const trow = (name, acts, extra = "") => `<div class="trow"><span class="tname">${name}${extra}</span><span class="trow-acts">${acts.join("")}</span></div>`;
-// a button for the generic [data-svc] handler (clicks.js): `label` names it in the toasts
+// a button for the generic [data-svc] handler (clicks.js): `label` names it in the toasts, `ask`: asked before a sound is played
 const svcBtn = (svc, data, icon, text, { ask = "", label = "" } = {}) => `<button data-svc="${svc}"${data ? ` data-data='${esc(JSON.stringify(data))}'` : ""}`
-  + `${ask ? ` data-confirm="${esc(ask)}"` : ""}${label ? ` data-label="${esc(label)}"` : ""}>${ic(icon)} ${esc(text)}</button>`;
+  + `${ask ? ` data-confirm="${esc(ask)}" data-yes="${$t("Play it")}"` : ""}${label ? ` data-label="${esc(label)}"` : ""}>${ic(icon)} ${esc(text)}</button>`;
 
 // Can I hear it: a row per zone, in the configuration's order (the Overview tab's): its chimes, its voice, the garden warning
 // (outdoors zone), its alarm sound. test_sounds' targets (core/service_options.py).
@@ -99,7 +99,7 @@ function renderCapResult() {
     : now - capAsk.t < 30 ? `<span class="muted small">${$t("starting…")}</span>` : `<span class="pill fx bad">${$t("not started: see the journal")}</span>`;
   if (el.dataset.k !== html) { el.innerHTML = html; el.dataset.k = html; }
 }
-$("t-cams").addEventListener("click", (ev) => {
+$("t-cams").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button");
   if (!b) return;
   if (b.dataset.tres) { ev.stopPropagation(); openEvent(b.dataset.tres, asked[b.dataset.tres].ev); return; }
@@ -110,11 +110,12 @@ $("t-cams").addEventListener("click", (ev) => {
     return;
   }
   const svc = b.dataset.svc, cams = (S?.cameras || []).map((c) => c.room);
-  // (capture phase: before the generic handler in clicks.js, which then calls the service)
   const ask = { person_check: $t("Ask the AI to check this camera now (one AI call)?"), check_cameras: $t("Ask the strong model to check every camera now (one AI call per camera)?"),
     garden_check: $t("Ask the AI to check the garden now (one AI call)? If the garden is being watched, its answer counts."),
     capture_test: S?.drive ? $t("Capture for 60 s, sent to Drive as during an alarm?") : $t("Capture for 60 s?") }[svc];
-  if (ask && !confirm(ask)) { ev.stopPropagation(); return; }
+  if (!ask) return;
+  ev.stopPropagation();  // (capture phase: before the generic handler in clicks.js)
+  if (!await sure(ask, svc === "capture_test" ? $t("Capture") : $t("Ask"))) return;
   if (svc === "person_check") askedCheck([JSON.parse(b.dataset.data).room]);
   else if (svc === "check_cameras") askedCheck(cams);
   else if (svc === "capture_test") {
@@ -124,6 +125,7 @@ $("t-cams").addEventListener("click", (ev) => {
     renderCapResult();
   }
   else if (svc === "garden_check") askedCheck((S?.cameras || []).filter((c) => c.garden).map((c) => c.room));
+  runSvc(b);
 }, true);
 
 let filled = false;
@@ -152,34 +154,34 @@ function fillSelects() {
   $("t-notif").innerHTML = Object.entries(T.notifications).map(([k, txt]) => `<option value="${esc(k)}">${esc(txt)}</option>`).join("");
 }
 
-$("t-sim").onclick = () => {
+$("t-sim").onclick = async () => {
   const room = $("t-scn-room").hidden ? undefined : $("t-scn-room").value;
-  if (!confirm($t`Simulate “${$("t-scn").selectedOptions[0].text}”${room ? ` (${$("t-scn-room").selectedOptions[0].text})` : ""}? The engine reacts as to the real thing (alarm: ${stateWord(S?.alarm?.state)}).`)) return;
+  if (!await sure($t`Simulate “${$("t-scn").selectedOptions[0].text}”${room ? ` (${$("t-scn-room").selectedOptions[0].text})` : ""}? The engine reacts as to the real thing (alarm: ${stateWord(S?.alarm?.state)}).`, $t("Simulate"))) return;
   run($t("Simulation"), () => svc("simulate", { scenario: $("t-scn").value, ...(room ? { room } : {}) }));
 };
-$("t-msg-go").onclick = () => {
+$("t-msg-go").onclick = async () => {
   const key = $("t-msg").value, spk = $("t-msg-spk").value, volume = +$("t-msg-vol").value;
-  if (spk === "garden" && !confirm($t("Play it on the garden camera? It is heard OUTDOORS (neighbours, street)."))) return;
+  if (spk === "garden" && !await sure($t("Play it on the garden camera? It is heard OUTDOORS (neighbours, street)."), $t("Play it"))) return;
   run($t`Message on ${$("t-msg-spk").selectedOptions[0].text}`, () => svc("test_message", { message: key, speaker: spk, volume }));
 };
-$("t-notif-go").onclick = () => {
+$("t-notif-go").onclick = async () => {
   const kind = $("t-notif").value;
-  if (!confirm($t`Send the test notification “${$("t-notif").selectedOptions[0].text}” to your phone? Alarm ones ring on the alarm channel.`)) return;
+  if (!await sure($t`Send the test notification “${$("t-notif").selectedOptions[0].text}” to your phone? Alarm ones ring on the alarm channel.`, $t("Send"))) return;
   run($t("Test notification"), () => svc("test_notification", { kind }));
 };
 $("t-drill-cheap").onchange = () => { if (S) renderDrill(); };
-$("t-drill-go").onclick = () => {
+$("t-drill-go").onclick = async () => {
   const cheap = $("t-drill-cheap").checked;
-  if (!confirm($t`Start a 3-minute alarm rehearsal? The cameras open (they move), the AI checks every camera (at once, then 10 s, 15 s, 30 s… after the last person seen) and makes summaries${cheap ? $t(" with the cheaper models") : $t(" (about $0.25)")}, you get 🧪 notifications, and what the neighbours would get goes to your WhatsApp test chat. No siren, voice, blind or light. Anything real (arming, disarming, leaving home) stops it at once.`)) return;
+  if (!await sure($t`Start a 3-minute alarm rehearsal? The cameras open (they move), the AI checks every camera (at once, then 10 s, 15 s, 30 s… after the last person seen) and makes summaries${cheap ? $t(" with the cheaper models") : $t(" (about $0.25)")}, you get 🧪 notifications, and what the neighbours would get goes to your WhatsApp test chat. No siren, voice, blind or light. Anything real (arming, disarming, leaving home) stops it at once.`, $t("Start"))) return;
   run($t("Rehearsal"), () => svc("drill", { action: "start", minutes: 3, cheap }));
 };
 $("t-drill-stop").onclick = () => run($t("Rehearsal stopped"), () => svc("drill", { action: "stop" }));
-$("t-wa-test").onclick = () => {
-  if (confirm($t("Send a test message to your own WhatsApp chat?"))) run($t("WhatsApp test (my chat)"), () => svc("whatsapp_test", { chat: "test" }));
+$("t-wa-test").onclick = async () => {
+  if (await sure($t("Send a test message to your own WhatsApp chat?"), $t("Send"))) run($t("WhatsApp test (my chat)"), () => svc("whatsapp_test", { chat: "test" }));
 };
-$("t-wa-replay").onclick = () => {
+$("t-wa-replay").onclick = async () => {
   const session = $("t-wa-sess").value;
-  if (!confirm(session ? $t("Replay what the alert groups would have got from this alarm, to your own WhatsApp chat?")
-    : $t("No alarm yet: a live run (start message, an AI summary of the last 15 min, the disarm message) to your own WhatsApp chat?"))) return;
+  if (!await sure(session ? $t("Replay what the alert groups would have got from this alarm, to your own WhatsApp chat?")
+    : $t("No alarm yet: a live run (start message, an AI summary of the last 15 min, the disarm message) to your own WhatsApp chat?"), $t("Send"))) return;
   run($t("WhatsApp replay"), () => svc("whatsapp_simulate", session ? { session } : {}));
 };

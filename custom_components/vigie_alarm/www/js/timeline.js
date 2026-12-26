@@ -60,7 +60,7 @@ function zoneBands(t0, t1, pct) {  // a zone timeline's sessions as the period b
   // line, its icon and name (the name where the band is wide enough: the card is a third of the bar)
   return sessionsIn(t0, t1).flatMap((x) => sessionSegments(x).map((g) => {
     const L = segLook(x, g), a = pct(g.t0), w = Math.max(0, pct(g.t1) - a);
-    return `<span class="ss" style="left:${a.toFixed(2)}%;width:${w.toFixed(2)}%;--c:${L.c}"><span class="nm">${w > 2 ? L.icon : ""} ${w > 20 ? esc(L.name) : ""}</span></span>`;
+    return `<span class="ss${g.span ? " sp" : ""}" style="left:${a.toFixed(2)}%;width:${w.toFixed(2)}%;--c:${L.c}"><span class="nm">${w > 2 ? L.icon : ""} ${w > 20 ? esc(L.name) : ""}</span></span>`;
   })).join("");
 }
 function spanStrip(t0, t1, pct) {  // the line under the session band's alarm lane: its spans, each in its colour (nothing while just armed)
@@ -190,19 +190,21 @@ function tlAt(tl, x) {  // the moment under x on a timeline (its data-t0 / data-
   const r = tl.getBoundingClientRect(), t0 = +tl.dataset.t0, t1 = +tl.dataset.t1;
   return t0 + Math.max(0, Math.min(1, (x - r.left) / (r.width || 1))) * (t1 - t0);
 }
-// The time under the pointer over a camera's timeline or the period bar, just above it (a mouse: a touch has no hover).
+// The time under the pointer over a camera's timeline or the period bar, just above it (a finger: while it drags along the camera's).
 const tlHov = document.createElement("div");
 tlHov.className = "tlhov"; tlHov.hidden = true;
 document.body.append(tlHov);
 document.addEventListener("pointermove", (ev) => {
-  const tl = ev.pointerType !== "touch" && ev.target.closest?.(".cam .tl[data-room], #ptrack");
-  const r = tl && tl.getBoundingClientRect();
-  const t = !tl ? 0 : tl.id === "ptrack" ? PV.a + Math.max(0, Math.min(1, (ev.clientX - r.left) / (r.width || 1))) * (PV.b - PV.a) : tlAt(tl, ev.clientX);
+  const drag = !!tlDrag?.moved && ev.isPrimary;  // footage.js: the drag goes on wherever the pointer is
+  const tl = drag ? tlOf(tlDrag.room) : ev.pointerType !== "touch" && ev.target.closest?.(".cam .tl[data-room], #ptrack");
+  const r = tl && tl.getBoundingClientRect(), x = !tl ? 0 : Math.max(r.left, Math.min(r.right, ev.clientX));
+  let t = !tl ? 0 : tl.id === "ptrack" ? PV.a + (x - r.left) / (r.width || 1) * (PV.b - PV.a) : tlAt(tl, x);
+  if (drag) t = Math.min(t, nowS());
   if (!tl || t > nowS()) { tlHov.hidden = true; return; }
   const host = tl.closest("dialog") || document.body;  // the viewer is in the top layer
   if (tlHov.parentNode !== host) host.append(tlHov);
   tlHov.textContent = hhmmss(t);
-  tlHov.style.left = `${ev.clientX}px`; tlHov.style.top = `${r.top}px`;
+  tlHov.style.left = `${x}px`; tlHov.style.top = `${r.top}px`;
   tlHov.hidden = false;
 }, { passive: true });
 document.addEventListener("pointerleave", () => { tlHov.hidden = true; });

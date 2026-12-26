@@ -31,6 +31,8 @@
   header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px;
     background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
     position: sticky; top: 0; z-index: 5; }
+  #h-pills { display: contents; }
+  .h-grow { flex: 1; }
   header .pill.ico-only { padding: 6px 9px; }
   header button.pill { border: 0; cursor: pointer; }
   header a.pill { text-decoration: none; color: inherit; }
@@ -143,7 +145,7 @@
   .cf-entry > summary > .mdi { transition: transform .15s; } .cf-entry[open] > summary > .mdi { transform: rotate(90deg); }
   .cf-entry > .cf-part { margin-top: 8px; }
   /* the messages and notifications editor (messages.js): a row per kind, opened in place */
-  .mg-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 2px; }
+  .mg-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 2px; } .mg-bar .seg { max-width: 100%; flex-wrap: wrap; border-radius: 18px; }
   .mg-grp { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 12px 6px 4px; }
   .mg-row { display: grid; grid-template-columns: 46px 160px minmax(0, 1fr) auto 18px; gap: 10px; align-items: center;
     padding: 5px 6px; border-radius: 12px; cursor: pointer; }
@@ -273,7 +275,7 @@
   .h-head .hint { margin-left: auto; }
   /* a row: the camera in a line, then its strip. Over them all, what the figures are for and the selection's buttons (a
      fixed height: nothing moves when they show). */
-  .h-bar { display: flex; align-items: center; gap: 8px; height: 26px; margin-top: 6px; white-space: nowrap; } .h-bar b { font-weight: 600; }
+  .h-bar { display: flex; align-items: center; gap: 8px; height: 26px; margin-top: 6px; white-space: nowrap; } .h-bar b { font-weight: 600; } .h-bar > :is(b, .h-tipdrag) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .h-bar > .h-figs { margin-left: auto; } .h-bar > .h-btns:not([hidden]) + .h-figs { margin-left: 2px; }
   .h-bar .h-btns { margin-left: auto; display: flex; gap: 6px; } .h-bar button { padding: 2px 12px; }
   .h-row { margin: 1px -8px 0; padding: 3px 8px 2px; border-radius: 12px; }
@@ -356,6 +358,7 @@
   .h-det .pill.sm { display: inline-block; height: 18px; box-sizing: border-box; font-size: 11px; line-height: 16px;
     padding: 1px 8px; vertical-align: middle; }  /* fits its 20 px line, whatever the font */
   .h-dhead { display: flex; align-items: center; gap: 8px; height: 28px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; }
+  @media (max-width: 700px) { .h-dhead { height: auto; min-height: 28px; flex-wrap: wrap; gap: 0 8px; white-space: normal; } }
   .card { background: var(--panel); border: 0; border-radius: var(--r-card); padding: 14px 16px; }
   .card h3 { font-size: 15px; margin: 0 0 8px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
   .big { font-size: 20px; font-weight: 600; }
@@ -378,8 +381,8 @@
   .pill.eng-off { color: var(--muted); background: transparent; border: 1px solid var(--line); padding: 3px 11px; }
   .eng-row { display: grid; grid-template-columns: 18px 96px minmax(0, 1fr); gap: 6px; align-items: baseline; font-size: 12px; padding: 3px 0; }
   .eng-row .mdi { width: 16px; height: 16px; align-self: start; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--muted); }
-  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+  .dot { --dot: var(--muted); width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--dot); }
+  .dot.ok { --dot: var(--ok); } .dot.warn { --dot: var(--warn); } .dot.bad { --dot: var(--bad); }
   button { font: inherit; color: inherit; border: 0; background: var(--soft); border-radius: var(--r-chip);
     padding: 6px 14px; cursor: pointer; transition: background .15s, color .15s; }
   button:hover { background: var(--soft2); }
@@ -409,15 +412,37 @@
     mask-image: linear-gradient(to left, transparent, #000 24px); -webkit-mask-image: linear-gradient(to left, transparent, #000 24px); }
   .cambox { background: var(--panel); border-radius: var(--r-card); display: flex; flex-direction: column; }
   .cam h3 .down { color: var(--bad); font-weight: 600; }
-  /* Status on the right of the heading: camera (ping), siren, doors and windows; each an icon and its dot(s). */
-  .cam h3 .status { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 16px; padding-right: 6px; }
-  .cam h3 .status.tight { gap: 11px; }  /* with smoke or leak detectors: more to fit */
-  .cam h3 .status.tight .doors { gap: 6px; }
-  @media (max-width: 700px) { .cam h3:has(.status.tight) { flex-wrap: wrap; row-gap: 4px; } .cam h3:has(.status.tight) .name { flex: 1 1 auto; } }
-  .cam h3 .grp { display: inline-flex; align-items: center; gap: 5px; color: var(--text); }
+  /* The zone's sensors on the right of the heading (sensors.js), on one line: per group, an icon and its dots, or a dot per look
+     and how many share it. All of it opens the zone's list. */
+  .cam h3 .status { flex: none; margin: -4px 0 -4px auto; display: inline-flex; align-items: center; gap: 14px; min-height: 32px; padding: 0 8px; background: none; font-weight: 400; }
+  .cam h3 .status:hover { background: var(--soft2); --under: var(--soft2); }
+  .cam h3 .grp { display: inline-flex; align-items: center; gap: 6px; }
   .cam h3 .grp > svg { width: 16px; height: 16px; flex: none; }
-  .cam h3 .grp > .dot { width: 11px; height: 11px; }
-  .cam h3 .grp.link { cursor: pointer; }
+  .cam h3 .grp > .dot { width: 11px; height: 11px; flex: none; }
+  .cam h3 .grp > .dot + .dot, .cam h3 .grp > .n + .dot { margin-left: 3px; }
+  .cam h3 .grp > .n { font-size: 12px; margin-left: -1px; font-variant-numeric: tabular-nums; }
+  /* several sensors in one dot: others behind it (shadows, the front one first), each paler, a gap of the background between
+     them; then the front one's glow, if any */
+  .cam h3 .dot:is(.two, .many) { --u: var(--under, var(--panel)); --d1: color-mix(in srgb, var(--dot) 60%, var(--u)); --d2: color-mix(in srgb, var(--dot) 38%, var(--u));
+    --halo: 0 0 0 0 transparent; margin-right: 4px; box-shadow: 0 0 0 1.5px var(--u), 5px 0 0 0 var(--d1), var(--halo); }
+  .cam h3 .dot.many { margin-right: 9px; box-shadow: 0 0 0 1.5px var(--u), 5px 0 0 0 var(--d1), 5px 0 0 1.5px var(--u), 10px 0 0 0 var(--d2), var(--halo); }
+  .cam h3 .dot:is(.two, .many).incident { --halo: 0 0 10px 4px var(--glow-inc); } .cam h3 .dot:is(.two, .many).incident.lostnow { --halo: 0 0 10px 4px var(--glow-lost); }
+  .cam h3 .dot:is(.two, .many).armed { --halo: 0 0 10px 4px var(--glow, var(--warn)); }
+  @media (max-width: 460px) { .cam h3 .status { gap: 9px; padding: 0 5px; } .cam h3 .grp { gap: 5px; } .cam h3 .grp > .dot + .dot, .cam h3 .grp > .n + .dot { margin-left: 1px; } }
+  @media (max-width: 340px) { .cam h3 { gap: 5px; } .cam h3 .status { gap: 5px; padding: 0 2px; } .cam h3 .grp { gap: 3px; } }
+  /* its list */
+  #sensors-dlg ul { list-style: none; margin: 0; padding: 0 16px 12px; }
+  #sensors-dlg li { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 4px 0; }
+  #sensors-dlg li + li { border-top: 1px solid color-mix(in srgb, var(--text) 7%, transparent); }
+  #sensors-dlg li > .mdi { width: 18px; height: 18px; color: var(--muted); }
+  #sensors-dlg li > .dot { width: 11px; height: 11px; flex: none; }
+  #sensors-dlg li button { flex: none; }
+  @media (max-width: 460px) {  /* "Mark closed" under the name: beside it, the two buttons would squeeze it */
+    #sensors-dlg li:has([data-closed]) { flex-wrap: wrap; row-gap: 4px; padding-block: 8px; }
+    #sensors-dlg li:has([data-closed]) .sn-t { flex-basis: calc(100% - 120px); }
+    #sensors-dlg [data-closed] { order: 1; margin-left: 53px; }
+  }
+  .sn-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; overflow-wrap: anywhere; } .sn-t b { font-weight: 500; }
   .dot.incident.lostnow { box-shadow: 0 0 0 2px var(--panel), 0 0 10px 4px var(--glow-lost); }
   .cam h3 .doors { display: inline-flex; gap: 10px; align-items: center; }
   .cam h3 .doors .dot { width: 11px; height: 11px; padding: 0; border: 0; }
@@ -433,17 +458,22 @@
   .cam .view .tag { background: rgba(0,0,0,.5); color: #fff; font-size: 12px;
     border-radius: var(--r-chip); padding: 0 10px; min-height: 22px; box-sizing: border-box; display: flex; align-items: center; gap: 6px;  /* min-height: the same box with the live dot alone as with its age beside it */
     backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  .cam .view button.tag { cursor: pointer; font: inherit; font-size: 12px; position: relative; }
+  .cam .view button.tag::after { content: ""; position: absolute; inset: -8px -6px; }  /* a finger's target */
+  .cam .view button.tag:hover { background: rgba(0,0,0,.75); }
   .cam .noimg { width: 100%; aspect-ratio: 16/9; border-radius: var(--r-card); background: var(--soft); display: flex;
     align-items: center; justify-content: center; color: var(--muted); font-size: 13px; text-align: center; padding: 8px; }
   .cam .view:has(.noimg.private) .tag { background: none; backdrop-filter: none; -webkit-backdrop-filter: none; color: var(--muted); }  /* privacy: only the grey dot on the blank image */
-  .cam .noimg.ghost { background: none; color: transparent; }
-  .cam .noimg.private .mdi { width: 44px; height: 44px; opacity: .35; }  /* privacy mode: no live image, a dim eye-off */
+  .cam .noimg.ghost { background: none; color: transparent; }  /* the picture is being signed/loaded: the previous one stays visible behind */
+  .cam .noimg.ghost.blank { background: var(--soft); }  /* nothing behind: no picture before, or probably none coming (cards.js pictureLikely) */
+  .noimg-ic { display: inline-flex; padding: 8px; }
+  :is(.noimg-ic, .cam .noimg.private) .mdi { width: 44px; height: 44px; opacity: .35; }  /* a dim icon: no picture (barred image), no camera (barred camera), privacy (eye-off) */
   .cam .view.stale > img { filter: brightness(.45) grayscale(.6); }  /* a captured camera whose pushes stopped: its last picture (no opacity: the same picture is the view's background) */
-  .cam .zonebox { padding: 12px 14px; background: var(--soft); border-radius: var(--r-card); color: var(--muted); font-size: 13px; }  /* the picture is being signed/loaded: the previous one stays visible behind */
   .cam .view button { backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
   /* ◀ ▶ sit on the picture; ⟲ goes back to live */
   .cam .view button.step { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(0,0,0,.45); color: #fff;
     border-radius: 50%; width: 34px; height: 34px; padding: 0; line-height: 34px; font-size: 13px; opacity: .6; transition: opacity .15s, background .15s; }
+  :is(.cam .view button.step, #zoom .znav) { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }  /* held (hold.js): no selection, no menu */
   .cam .view:hover button.step { opacity: 1; }
   .cam .view button.step:hover:not(:disabled) { background: rgba(0,0,0,.75); }
   .cam .view button.step:disabled { opacity: 0; pointer-events: none; }
@@ -493,7 +523,7 @@
   /* the capture (all the time; thinned after retention.full): a click anywhere on the timeline (not on a
      marker) shows the image nearest that moment; where it has none (privacy mode, camera unreachable, purged): grey
      hatching; the frame shown: a line */
-  .tl[data-room] { cursor: pointer; }
+  .tl[data-room] { cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; }  /* a finger drags along it (footage.js) */
   .tl .capgap { position: absolute; top: 4px; bottom: 4px; border-radius: 3px;
     background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 16%, transparent) 0 2px, transparent 2px 6px);
     background-size: 100cqw 100%; background-position-x: calc(var(--l) * -1cqw); }  /* --l: the block's left edge in % of the track: the stripes line up across blocks */
@@ -512,6 +542,7 @@
     background: rgba(0,0,0,.5); color: #fff; font: inherit; font-size: 12px; display: grid; place-items: center; }
   .view .pctl button:hover { background: rgba(0,0,0,.75); }
   .view .pctl button .mdi { width: 16px; height: 16px; fill: currentColor; }
+  :is(.pctl, .zctl) button.none .mdi { opacity: .4; }  /* a recording without sound */
   .view .pctl .pspeed { font-variant-numeric: tabular-nums; }
   /* a gap in the footage while playing: "no footage" in the tag */
   .tag .nofoot-t { color: var(--warn); }
@@ -565,10 +596,6 @@
   .phead .when { font-weight: 600; font-variant-numeric: tabular-nums; }
   .phead .grow { flex: 1; }
   .pbtn { padding: 4px 9px; background: none; }
-  .p-goto { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin: 0 2px 8px; }
-  .p-goto[hidden] { display: none; }
-  .p-goto input::-webkit-calendar-picker-indicator { filter: invert(.5); }  /* seen on a dark theme too */
-  .p-goto input { font: inherit; color: var(--text); background: var(--soft); border: 0; border-radius: 10px; padding: 6px 10px; }
   .pbtn:hover { background: var(--soft); }
   .pbtn.ico { padding: 4px 7px; line-height: 0; color: var(--muted); }  /* icon only (live, zoom), its tooltip says what */
   .pbtn.ico .mdi { width: 20px; height: 20px; }
@@ -581,7 +608,7 @@
   .ptrack-wrap .tlaxis { margin: 2px 0 0; }
   .ptrack { position: relative; height: 28px; border-radius: 12px; background: var(--soft); overflow: hidden; container-type: inline-size; touch-action: none;
     user-select: none; -webkit-user-select: none; cursor: crosshair; }
-  .ptrack .future { position: absolute; top: 0; bottom: 0; right: 0;
+  :is(.ptrack, #goto-bar) .future { position: absolute; top: 0; bottom: 0; right: 0;
     background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text) 6%, transparent) 0 3px, transparent 3px 7px); }
   .ptrack .nowl { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); opacity: .7; }
   .ptrack.zt .nowl { width: 0; margin: 0; background: none; border-left: 1px dashed var(--muted); opacity: 1; }  /* the viewer: now, not the image shown (its line is blue) */
@@ -642,14 +669,30 @@
     .when .dl { display: none; }
     .when .ds { display: inline; }
     #p-pb { background: none; padding: 0; }
-    #p-pb > button { padding: 3px 6px; }
-    #tl-rng > button, #tl-img > button { padding: 3px 8px; }
     .prow { flex-wrap: wrap; }
     .ptrack-wrap { order: -1; flex-basis: 100%; }
     .nudge { margin: 0 0 4px; }
     .p-wide.d { display: none; }
     .p-wide.m { display: inline-flex; margin: 0 auto 4px; }  /* below the bar, between the two extend buttons */
+    main #pbar.stuck :is(.nudge, .p-wide.m) { display: none; }  /* stuck: without its last row, whose height the page keeps */
+    main #pbar.stuck { margin-bottom: calc(6px + var(--pbar-row, 0px)); }
+    /* a band's text and its button on one line; with two buttons, they take the next one */
+    .band { padding: 6px 8px 6px 14px; gap: 6px 10px; }
+    .band .t { min-width: 90px; }
+    .band:has(button + button) .t { min-width: calc(100% - 40px); }
+    .band button + button, .band button:has(+ button) { flex: 1; }
   }
+  /* A phone, either way up: the status pills on one line, scrolled sideways, the timelines' and images' buttons always in
+     sight at its right and large enough for a finger */
+  @media (max-width: 700px), (max-height: 500px) {
+    #h-pills { display: flex; gap: 5px; flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-right: 12px; mask-image: linear-gradient(to left, transparent, #000 14px); -webkit-mask-image: linear-gradient(to left, transparent, #000 14px); }
+    #h-pills::-webkit-scrollbar { display: none; }
+    #h-pills .pill { flex: none; }
+    .h-grow { display: none; }
+    header .rng { padding: 0; }
+    :is(#tl-rng, #tl-img, #p-pb) > button { padding: 3px 8px; min-width: 34px; min-height: 32px; justify-content: center; }
+  }
+  @media (max-height: 500px) { header { padding-block: 7px; gap: 6px 8px; } .band { padding-block: 5px; } .band button { padding-block: 7px; } }
 
   /* Session band (in the session pop-up): one lane per camera plus the alarm lane, sharing one time axis */
   .sband { background: var(--soft); border-radius: var(--r-inner); padding: 8px 12px 4px; margin: 0 0 12px; }
@@ -673,7 +716,7 @@
   .sess:active { transform: scale(.99); }
   .sess.sel { background: var(--tint); box-shadow: 0 0 0 2px var(--accent); }
   .sess.sel .ico { background: var(--panel); color: var(--accent); }
-  .sessdet { margin-top: 34px; }
+  .sessdet { margin-top: 34px; scroll-margin-top: calc(var(--hdr-h, 64px) + var(--pbar-h, 0px) + 8px); }  /* under the top bar and the pinned period bar */
   .sessdet .dlg-head { padding: 0 4px 10px; }
   .sess .ico { width: 42px; height: 42px; flex: none; border-radius: 50%; display: flex; align-items: center; justify-content: center;
     font-size: 19px; background: var(--soft); }
@@ -717,7 +760,7 @@
   .tname { flex: 1 1 200px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .tname .tsub, .trow > .tsub { flex-basis: 100%; }
   .trow-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .trow-acts select { max-width: 320px; }
+  .trow-acts { max-width: 100%; } .trow-acts select { max-width: min(320px, 100%); }
   .tres { display: inline-flex; gap: 6px; align-items: center; }
   .tres:empty { display: none; }
   .drill-state { margin-top: 8px; } .drill-state:empty { display: none; }
@@ -763,6 +806,46 @@
   .dlg-close { width: 36px; height: 36px; padding: 0; border-radius: 50%; background: var(--panel); flex: none; font-size: 15px; }
   .dlg-body { padding: 0 16px 16px; overflow-y: auto; }
   .dlg-body > .card { padding: 12px 14px; }
+  /* A small window opened by a button (sheet.js): a bubble by it, a sheet at the bottom of a phone */
+  dialog.sheet { position: fixed; margin: 0; width: 340px; max-width: calc(100vw - 16px); border-radius: 24px; background: var(--panel); box-shadow: 0 8px 34px rgba(0,0,0,.3); overflow-y: auto; }
+  dialog.sheet[open] { display: block; }
+  dialog.sheet::backdrop { background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .sheet-h { position: sticky; top: 0; z-index: 1; background: var(--panel); display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 12px 6px 18px; font-size: 16px; }
+  .sheet .dlg-close { background: var(--soft); }
+  /* going to a date (goto.js) */
+  #goto-dlg .grow { flex: 1; }
+  #goto-month { min-width: 9em; text-align: center; } #goto-month::first-letter { text-transform: uppercase; }
+  #goto-dlg .sheet-h { justify-content: flex-start; gap: 2px; padding-left: 10px; }
+  #goto-cal { display: grid; grid-template-columns: repeat(7, 1fr); padding: 0 12px; }
+  .g-wd { text-align: center; font-size: 11.5px; color: var(--muted); }
+  #goto-cal button { position: relative; height: 38px; padding: 0 0 6px; border-radius: 12px; background: none; font-variant-numeric: tabular-nums; }
+  #goto-cal button:hover:not(:disabled) { background: var(--soft); }
+  #goto-cal button.today { color: var(--accent); font-weight: 700; }
+  #goto-cal button[aria-pressed=true] { background: var(--tint); box-shadow: inset 0 0 0 2px var(--accent); font-weight: 600; }
+  #goto-cal i { position: absolute; left: 0; right: 0; bottom: 5px; display: flex; justify-content: center; gap: 3px; }
+  #goto-cal u { width: 5px; height: 5px; border-radius: 50%; }
+  .g-row { display: flex; align-items: center; gap: 6px; padding: 10px 14px 6px 18px; }
+  .g-row button { width: 38px; height: 34px; padding: 0; font-size: 18px; line-height: 1; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+  #goto-time { min-width: 3.2em; text-align: center; font-size: 16px; font-variant-numeric: tabular-nums; }
+  .g-hours { padding: 0 18px; }
+  #goto-bar { height: 34px; border-radius: 12px; background-color: var(--soft); cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+  #goto-bar .capcur { width: 3px; }
+  #goto-bar .ss.sp { min-width: 4px; background: color-mix(in srgb, var(--c) 45%, transparent); }  /* an incident of a few minutes, still seen in a day */
+  #goto-hint { padding: 2px 18px 14px; min-height: 34px; }
+  @media (max-width: 700px) { #goto-cal button { height: 42px; } .g-row button { width: 46px; height: 40px; } #goto-bar { height: 40px; } #goto-hint { min-height: 52px; } }
+  @media (max-height: 500px) { #goto-cal button { height: 32px; padding-bottom: 4px; } #goto-cal i { bottom: 3px; } #goto-dlg .sheet-h { padding-block: 6px 2px; } .g-row { padding-block: 4px; } #goto-hint { min-height: 0; padding-bottom: 8px; } }
+  @media (max-width: 700px) {
+    dialog.sheet { inset: auto 0 0 0; width: 100%; max-width: none; max-height: 80dvh; border-radius: 24px 24px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+    dialog.sheet::backdrop { background: rgba(0,0,0,.3); }
+  }
+  /* "Are you sure?" (sure.js) */
+  #sure-dlg { width: min(420px, 92vw); padding: 22px; border-radius: 28px; background: var(--panel); overflow-y: auto; }
+  #sure-q { font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; }
+  #sure-more { margin: 8px 0 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+  .sure-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+  .sure-acts button { padding: 10px 18px; border-radius: 99px; font-weight: 600; }
+  #sure-yes.danger { background: var(--bad); color: var(--panel); }
+  @media (max-width: 460px) { .sure-acts button { flex: 1; } }
   /* Deleting a session: three stacked choices */
   #del-dlg { width: min(480px, 94vw); }
   .del-opts { display: flex; flex-direction: column; gap: 8px; }
@@ -773,25 +856,24 @@
   #zoom { width: min(1100px, 96vw); background: var(--panel); border-radius: 28px; overflow-y: auto; overscroll-behavior: contain; }  /* the whole viewer scrolls, not just its text */
   #zoom[open] { display: flex; flex-direction: column; }
   .zmedia { position: relative; background: #000; flex: none; }
-  .zpz > img, .zmedia > video { display: block; width: 100%; max-height: 78vh; object-fit: contain; background: #000; }
-  .zmedia > video { aspect-ratio: 16/9; }  /* its frame before the clip loads */
+  .zpz > img, .zvz > video { display: block; width: 100%; max-height: 78vh; object-fit: contain; background: #000; }
+  .zvz > video { aspect-ratio: 16/9; }  /* its frame before the clip loads */
   /* missing (a 404): a grey block, the picture's frame, instead of the browser's broken image */
   .zmedia > .zgone { display: flex; width: 100%; aspect-ratio: 16/9; max-height: 78vh; align-items: center; justify-content: center;
     background: var(--soft); color: var(--muted); font-size: 14px; text-align: center; padding: 16px; }
-  .zmedia > .zgone[hidden], .zmedia > .gone { display: none; }
+  .zmedia > .zgone[hidden], .zmedia > .gone, .zvz > .gone { display: none; }
   .zth.gone { display: inline-block; cursor: default; }
-  #zoom:not(.cam) :is(.zpz > img, .zmedia > video) { max-height: 90vh; }
+  #zoom:not(.cam) :is(.zpz > img, .zvz > video) { max-height: 90vh; }
   /* the picture's zoom (pinchzoom.js): the box clips it; pinch and double-tap are ours, so the box lets the browser
      scroll vertically only, and nothing at all while zoomed (a drag pans) */
   .zpz { position: relative; overflow: hidden; touch-action: pan-y; }
   .zpz.pzon { touch-action: none; cursor: grab; }
   .zpz.pzon:active { cursor: grabbing; }
-  :is(.zpz > img, .cam .view > img, .cam .view > video.fvid, .cam .view > video.lvid, .zmedia > video) { transform-origin: 0 0; -webkit-user-drag: none; user-select: none; }
-  :is(.zpz > img, .cam .view > img, .cam .view > video.fvid, .cam .view > video.lvid, .zmedia > video).pz-anim { transition: transform .2s ease; }
-  .zmedia > video.lvid { position: static; opacity: 1; aspect-ratio: 16/9; border-radius: 0; cursor: default; }  /* a live video brought to the viewer (stream.js lvHost) */
-  .zmedia > video.fvid { position: static; opacity: 1; aspect-ratio: 16/9; border-radius: 0; }  /* a camera's footage brought to the viewer (viewer.js zoomHost) */
-  .zmedia.pzon { overflow: hidden; }  /* the viewer's zoomed video (pinchzoom.js), clipped to its frame */
-  #zoom .zmedia.pzon > video { touch-action: none; cursor: grab; }
+  :is(.zpz > img, .cam .view > img, .cam .view > video.fvid, .cam .view > video.lvid, .zvz > video) { transform-origin: 0 0; -webkit-user-drag: none; user-select: none; }
+  :is(.zpz > img, .cam .view > img, .cam .view > video.fvid, .cam .view > video.lvid, .zvz > video).pz-anim { transition: transform .2s ease; }
+  .zvz > video.lvid { position: static; opacity: 1; aspect-ratio: 16/9; border-radius: 0; cursor: default; }  /* a live video brought to the viewer (stream.js lvHost) */
+  .zvz > video.fvid { position: static; opacity: 1; aspect-ratio: 16/9; border-radius: 0; }  /* a camera's footage brought to the viewer (viewer.js zoomHost) */
+  #zoom .zvz.pzon > video { touch-action: none; cursor: grab; }
   .cam .view.pzon { overflow: hidden; touch-action: none; }  /* a zoomed card: its picture clipped to the card's rounded box */
   .zpz.pzon { background: #000; }  /* grown taller than the picture (a phone held upright): black around it */
   .zpz.pz-anim { transition: height .2s ease; }
@@ -807,10 +889,12 @@
   #zoom #pbar { position: static; box-shadow: none; margin: 0; }
   #zoom #tl-sync { display: none; }
   #zoom.cam .zmedia { border-radius: 28px; overflow: hidden; }
-  @media (min-aspect-ratio: 3/4) { #zoom.cam :is(.zpz > img, .zmedia > video) { max-height: 72vh; } }
+  @media (min-aspect-ratio: 3/4) { #zoom.cam :is(.zpz > img, .zvz > video, .zmedia > .zgone) { max-height: min(72vh, var(--zoom-h, 90vh) - var(--ztop-h, 0px) - 10px); } }  /* what is left under the bar (--ztop-h: viewer.js) */
+  #zoom:focus { outline: none; }
+  @media (max-height: 500px) { #zoom { --zoom-h: 97dvh; max-height: 97dvh; } #zoom .pcard { padding: 6px 12px 2px; } #zoom .phead { margin-bottom: 3px; } }  /* a phone on its side */
   /* swipe surfaces: a horizontal swipe steps, vertical scrolling and pinch-zoom stay the browser's */
   .zmedia { touch-action: pan-y pinch-zoom; }
-  .zmedia > video { touch-action: pan-y; }  /* its pinch is ours (pinchzoom.js) */
+  .zvz > video { touch-action: pan-y; }  /* its pinch is ours (pinchzoom.js) */
   .cam .view { touch-action: pan-y; }  /* its pinch is ours (pinchzoom.js) */
   #zoom .zbar { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px;
     color: #fff; background: linear-gradient(rgba(0,0,0,.55), transparent); font-size: 13px; pointer-events: none; }
@@ -842,10 +926,10 @@
   #zoom .zctl .mdi { width: 20px; height: 20px; }
   #zoom .zctl input { flex: 1; min-width: 0; accent-color: var(--accent); cursor: pointer; }
   #zoom .zctl input[hidden] { display: none; }
-  #zoom .zctl.tp { justify-self: start; padding-right: 4px; }  /* playing a camera: ▶, speed, ■ only (the period bar above seeks, the title says the time) */
+  #zoom .zctl.tp { justify-self: start; padding-right: 4px; }  /* playing a camera: ▶, speed, sound, ■ only (the period bar above seeks, the title says the time) */
   #zoom .zctl.tp .zc-time { display: none; }
   #zoom .zbot .zctl button.zc-speed { width: auto; min-width: 34px; padding: 0 8px; border-radius: 17px; font: inherit; font-size: 13px; color: inherit; font-variant-numeric: tabular-nums; }
-  #zoom .zmedia > video { cursor: pointer; }
+  #zoom .zvz > video { cursor: pointer; }
   #zoom .znote { min-width: 0; max-width: 50%; padding: 10px 12px; color: #fff; font-size: 13px; line-height: 1.45; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     text-shadow: 0 1px 2px rgba(0,0,0,.9), 0 0 8px rgba(0,0,0,.7); }  /* readable on any picture without a box */
   #zoom .znote.open, #zoom .zthumbs { background: rgba(0,0,0,.55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
@@ -868,18 +952,24 @@
   @media (max-aspect-ratio: 3/4) {
     #zoom { height: 96dvh; max-height: 96dvh; }
     #zoom .zmedia { display: grid; grid-template-columns: minmax(0, 1fr); }  /* row 1: the picture and its arrows (their containing block), 2: the pills, 3: the text */
-    #zoom .zmedia > :is(.zpz, video, .zgone), #zoom .znav { grid-row: 1 / 2; grid-column: 1 / 2; }  /* both lines: an absolute item's "auto" end is the padding edge, not row 1's */
-    #zoom :is(.zpz > img, .zmedia > video), #zoom:not(.cam) :is(.zpz > img, .zmedia > video) { max-height: 72dvh; }
+    #zoom .zmedia > :is(.zpz, .zgone), #zoom .znav { grid-row: 1 / 2; grid-column: 1 / 2; }  /* both lines: an absolute item's "auto" end is the padding edge, not row 1's */
+    #zoom :is(.zpz > img, .zvz > video), #zoom:not(.cam) :is(.zpz > img, .zvz > video) { max-height: 72dvh; }
     #zoom.cam { height: auto; }  /* the two boxes as tall as they are */
     #zoom .zbar { display: contents; }
     #zoom .zbar > span:not(.zpills) { display: none; }
     #zoom-close, #zoom-open { position: absolute; top: 8px; width: 36px; height: 36px; padding: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
     #zoom-close { right: 8px; } #zoom-open { right: 52px; background: rgba(0,0,0,.5); }
     #zoom .zpills { grid-row: 2; padding: 12px 14px 0; background: var(--panel); }
-    #zoom .zbot { position: static; grid-row: 3; padding: 0; display: flex; flex-direction: column; align-items: stretch; background: var(--panel); }  /* a clip's controls, the text, then the thumbnails */
+    #zoom .zbot { display: contents; }  /* its children are rows of their own: the text, the thumbnails; the controls over the picture */
+    #zoom .znote { grid-row: 3; }
+    #zoom .zthumbs { grid-row: 4; }
     #zoom .znote, #zoom .znote.open, #zoom .znote:has(+ .zthumbs:not(:empty)), #zoom .znote.open:has(+ .zthumbs:not(:empty)) { max-width: none; padding: 8px 14px 6px; margin: 0; border-radius: 0;
       background: none; backdrop-filter: none; -webkit-backdrop-filter: none; color: var(--text); white-space: normal; text-overflow: clip; cursor: default; text-shadow: none; }
-    #zoom .zctl { margin: 8px 14px 0; }  /* under the pills, before the text */
+    /* over the picture's bottom: a clip's, a bar across it; a camera's, round buttons at the left, as on the cards */
+    #zoom .zctl { grid-row: 1 / 2; grid-column: 1 / 2; align-self: end; z-index: 1; margin: 0 12px 12px; }
+    #zoom .zctl.tp { justify-self: start; padding: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+    #zoom .zbot .zctl.tp button { background: rgba(0,0,0,.5); }
+    #zoom .zbot .zctl.tp button:hover { background: rgba(0,0,0,.75); }
     #zoom .zthumbs, #zoom .znote + .zthumbs, #zoom .znote.open + .zthumbs { padding: 6px 14px 0; border-radius: 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
     #zoom .zmedia { background: var(--panel); padding-bottom: 14px; }  /* the same margin under the last row (pills, text or thumbnails) */
   }
@@ -894,10 +984,8 @@
   .live { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #e53935; vertical-align: middle;
     animation: live 1.4s ease-in-out infinite; }
   @keyframes live { 0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(229,57,53,.7); } 50% { opacity: .45; box-shadow: 0 0 0 4px rgba(229,57,53,0); } }
-  button.live { padding: 0; border: 0; background: #e53935; width: 12px; height: 12px; border-radius: 50%; cursor: default; }
-  button.live[data-priv] { cursor: pointer; }
   .live.off { background: #9a9a93; animation: none; box-shadow: none; }  /* not answering */
-  button.live.private { background: #9a9a93; animation: none; box-shadow: none; }
+  .live.private { background: #9a9a93; animation: none; box-shadow: none; }
   button.mini { border: 0; background: none; padding: 0 3px; margin: 0; font-size: 13px; line-height: 1; vertical-align: baseline; border-radius: 6px; }
   button.mini:hover { background: var(--soft2); }
   /* Glow: what is watched in the current state, armed or during an incident (see contactTrigger / cameraTrigger) */
@@ -941,7 +1029,8 @@
   .tg-row { display: flex; gap: 14px; align-items: center; padding: 10px 6px; border-radius: 16px; cursor: pointer; }
   .tg-row:hover { background: var(--soft); }
   div.tg-row { cursor: default; }
-  .tg-row + .tg-row { border-top: 1px solid color-mix(in srgb, var(--text) 7%, transparent); }
+  .tg-row + .tg-row { position: relative; }
+  .tg-row + .tg-row::before { content: ""; position: absolute; top: 0; left: 6px; right: 6px; height: 1px; background: color-mix(in srgb, var(--text) 7%, transparent); }  /* straight: a border would follow the rounded corners */
   .tg-ic { width: 36px; height: 36px; border-radius: 50%; background: var(--soft); display: grid; place-items: center; flex: none; }
   .tg-t { display: flex; flex-direction: column; flex: 1; min-width: 0; cursor: help; }
   .tg-for { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
@@ -975,7 +1064,7 @@
   .hchip > div { min-width: 0; overflow-wrap: anywhere; } .hchip > .grow { flex: 1; }
   .zones { grid-template-columns: repeat(auto-fill, minmax(min(550px, 100%), 1fr)); align-items: start; }
   @media (max-width: 560px) { .zones { grid-template-columns: minmax(0, 1fr); } }
-  @media (max-width: 460px) { #setup-mode { width: 100%; box-sizing: border-box; } #setup-mode button { flex: auto; justify-content: center; padding-inline: 6px; gap: 4px; } }
+  @media (max-width: 460px) { #setup-mode { width: 100%; box-sizing: border-box; display: grid; grid-template-columns: 1fr 1fr; border-radius: 22px; } #setup-mode button { justify-content: center; padding-inline: 4px; white-space: nowrap; } }  /* two rows of two */
   .zcard h3 { flex-wrap: wrap; font-size: 16px; }
   .setup-go { padding: 2px 6px; margin-left: auto; align-self: start; } .setup-go .mdi { width: 16px; height: 16px; }
   .zadd { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 80px; cursor: pointer;
@@ -991,6 +1080,7 @@
   .zsec-h { display: flex; align-items: center; gap: 6px; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; margin-bottom: 2px; }
   .zrow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 4px 2px; border-top: 1px solid color-mix(in srgb, var(--text) 6%, transparent); }
   .zrow .dot { flex: none; }
+  .zfx { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }  /* what it does: at the right, on its own lines too */
   .zname { min-width: 0; overflow-wrap: anywhere; }
   .tag { font-size: 11px; color: var(--muted); background: var(--soft); border-radius: 6px; padding: 0 6px; }
   .pill.fx { font-size: 11.5px; padding: 2px 9px; }

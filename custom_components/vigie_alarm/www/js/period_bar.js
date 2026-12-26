@@ -105,22 +105,38 @@ function renderPeriod() {  // the bar and its live button (with renderCams: ever
     b.disabled = isS ? up && s + HOUR > e - MIN_SPAN : up ? PERIOD.live : e - HOUR < s + MIN_SPAN;
   });
   drawBar();
+  gotoPaint();
 }
 // Pinned (the header's timeline-clock button, once in period mode), the bar sticks under the header; once stuck (the marker just
 // above it went under the header), it gets a shadow.
+// Not on a phone on its side: too low for it. On a phone upright it sticks without its last row (« 🔍 »), whose height the
+// page keeps (--pbar-row), so nothing moves when it does. --pbar-h: what it covers under the header (0 when it doesn't
+// stick), for what scrolls to just under it (the journal's detail).
 let hdrH = 0, pPinned = false;
+const lowMQ = matchMedia("(max-height: 500px)");
 function updatePbarStuck() {
-  const bar = $("pbar"), tb = $("tl-period");
-  bar.classList.toggle("pinned", pPinned);
+  const bar = $("pbar"), tb = $("tl-period"), sticks = pPinned && !lowMQ.matches;
+  bar.classList.toggle("pinned", sticks);
   tb.classList.toggle("on", pPinned);
   tb.classList.toggle("pinned", pPinned);
-  bar.classList.toggle("stuck", pPinned && !!bar.offsetParent && $("pbar-top").getBoundingClientRect().top < hdrH + 4);  // the bar (2 px below the marker) sticks 6 px under the header
+  bar.classList.toggle("stuck", sticks && !!bar.offsetParent && $("pbar-top").getBoundingClientRect().top < hdrH + 4);  // the bar (2 px below the marker) sticks 6 px under the header
+  pbarRoom();
 }
-new ResizeObserver(() => {
+function pbarRoom() {
+  const bar = $("pbar"), root = document.documentElement.style, sticks = bar.classList.contains("pinned");
+  if (bar.closest("#zoom") || !bar.offsetParent) return;  // in a camera's viewer: the page's comes back with it
+  const row = bar.classList.contains("stuck") ? 0 : bar.querySelector(".prow").getBoundingClientRect().bottom - bar.querySelector(".ptrack-wrap").getBoundingClientRect().bottom;
+  if (!bar.classList.contains("stuck")) root.setProperty("--pbar-row", `${row}px`);
+  root.setProperty("--pbar-h", sticks ? `${Math.ceil(bar.offsetHeight - (phoneMQ.matches ? row : 0)) + 6}px` : "0px");
+}
+new ResizeObserver(pbarRoom).observe($("pbar"));
+lowMQ.addEventListener("change", updatePbarStuck);
+function hdrRoom() {
   hdrH = document.querySelector("header").offsetHeight;
   document.documentElement.style.setProperty("--hdr-h", `${hdrH}px`);
   updatePbarStuck();
-}).observe(document.querySelector("header"));
+}
+new ResizeObserver(hdrRoom).observe(document.querySelector("header"));
 addEventListener("scroll", updatePbarStuck, { passive: true });
 
 function drawBar() {
@@ -295,7 +311,7 @@ $("paxis").addEventListener("pointercancel", pPanEnd);
 $("tl-period").onclick = () => { pPinned = !pPinned; updatePbarStuck(); };  // pins / unpins the bar to the top
 
 // Go to a date and a time (the calendar button): the period moves around that moment, its length kept, and every camera
-// shows it, synced or not; in a camera's viewer, that camera alone. Under the field, what is still kept of that moment.
+// shows it, synced or not; in a camera's viewer, that camera alone. The window that picks it: goto.js.
 function gotoMoment(t, { rooms = recRooms(), center = true } = {}) {
   const [a, b] = tlRange(), len = b - a, now = nowS();
   t = Math.min(t, now);
@@ -306,33 +322,6 @@ function gotoMoment(t, { rooms = recRooms(), center = true } = {}) {
   renderCams(); load();
   return Promise.all(shown).then(() => renderCams());
 }
-function gotoHint(age) {  // what the retention keeps of a moment `age` s old, in words
-  const R = S?.storage?.rules;
-  if (!R) return "";
-  return age <= R.full ? $t("Every image is kept.")
-    : age <= R.thin_until ? $t`One image per camera every ${engSpan(R.thin_every)}, and those of events.`
-    : age <= R.keep ? $t("Only the pictures of events and incidents are left.")
-    : $t("Nothing is left of that time.");
-}
-const localInput = (t) => { const d = new Date(t * 1000), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
-function gotoShow(on) {
-  $("p-goto-form").hidden = !on;
-  $("p-goto").setAttribute("aria-expanded", String(on));
-  if (!on) return;
-  const now = Date.now() / 1000, f = $("p-goto-t"), room = zoomBarRoom(), [a, b] = tlRange();
-  f.min = localInput(Math.min(S?.sessions?.[0]?.started ?? now, now - 86400)); f.max = localInput(now);
-  f.value = localInput((room ? zoomMoment() : lastRoom && cursorOf(lastRoom)) || (PERIOD.live ? now : (a + b) / 2));
-  $("p-goto-hint").textContent = gotoHint(now - new Date(f.value) / 1000);
-  f.focus({ preventScroll: true });
-}
-$("p-goto").onclick = () => gotoShow($("p-goto-form").hidden);
-$("p-goto-t").oninput = (ev) => { $("p-goto-hint").textContent = ev.target.value ? gotoHint((Date.now() - new Date(ev.target.value)) / 1000) : ""; };
-$("p-goto-form").onsubmit = (ev) => {
-  ev.preventDefault();
-  gotoShow(false);
-  gotoMoment(new Date($("p-goto-t").value) / 1000);
-};
-$("p-goto-form").addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); gotoShow(false); $("p-goto").focus(); } });
 
 // The live button: back to the live preset, the last `panel.timeline_hours` (3 h), its start sliding with now,
 // and every card's cursor back to now (live), the film stopped.

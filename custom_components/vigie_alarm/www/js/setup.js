@@ -190,7 +190,7 @@ const hazardFx = (w) => w.voice == null && w.sirens == null ? `<span class="pill
     w.sirens != null ? `${$t("sirens")} ${w.sirens ? $t`after ${w.sirens} s` : $t("at once")}` : ""].filter(Boolean).join(" · ")}</span>`;
 function zoneCard(z, mode) {
   const rows = (title, icon, items) => items.length ? `<div class="zsec"><div class="zsec-h muted small">${ic(icon)} ${title}</div>${items.join("")}</div>` : "";
-  const row = (x, name, tags, fx) => `<div class="zrow">${stateDot(x, tags.includes("contact") ? "contact" : "")}<span class="zname">${name}</span>${tags.filter((t) => t !== "contact").map((t) => `<span class="tag">${t}</span>`).join("")}<span class="grow"></span>${fx}</div>`;
+  const row = (x, name, tags, fx) => `<div class="zrow">${stateDot(x, tags.includes("contact") ? "contact" : "")}<span class="zname">${name}</span>${tags.filter((t) => t !== "contact").map((t) => `<span class="tag">${t}</span>`).join("")}<span class="zfx">${fx}</span></div>`;
   const cam = z.camera;
   const camFx = [cam?.check ? `<span class="tag">${$t("checks")}</span>` : "", cam?.summary ? `<span class="tag">${$t("summaries")}</span>` : "",
     cam?.capture ? `<span class="tag">${$t("capture")}</span>` : ""].join("");  // the configuration's flags
@@ -234,12 +234,12 @@ document.querySelectorAll("#setup-mode [data-mode]").forEach((b) => b.onclick = 
 
 // ---- Links to Settings
 const setupGo = (path, tip) => `<button class="setup-go" data-goto="${esc(path)}" data-tip="${esc(tip)}">${ic("cog")}</button>`;
-document.addEventListener("click", (ev) => {
+document.addEventListener("click", async (ev) => {
   const t = ev.target.closest?.("#setup-zones [data-goto], #setup-house [data-goto], #setup-saved button");
   if (!t) return;
   ev.stopPropagation();
   if (t.dataset.goto) cfgGoto(t.dataset.goto);
-  else if (t.dataset.zoneRestart && confirm($t("Restart Home Assistant now? The alarm is back in its state once it has restarted."))) {
+  else if (t.dataset.zoneRestart && await sure($t("Restart Home Assistant now? The alarm is back in its state once it has restarted."), $t("Restart"))) {
     run($t("Restarting Home Assistant"), () => haSvc("homeassistant", "restart"), { cuts: true });
   }
 });

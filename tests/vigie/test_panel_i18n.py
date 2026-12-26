@@ -13,7 +13,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2] / "custom_components" / "vigie_alarm"
 JS = ROOT / "www" / "js"
 # Shown as they are: names, units, symbols.
-SAME = {"HD", "LLM", "WhatsApp", "Google Drive", "YAML", "Vigie", "~$0.25", "×1", "0:00 / 0:00", "1 h", "2 h", "3 h", "…",
+SAME = {"HD", "LLM", "WhatsApp", "Google Drive", "YAML", "Vigie", "~$0.25", "×1", "0:00 / 0:00", "1 h", "2 h", "3 h", "…", "+", "−",
         "10 %", "20 %", "30 %", "50 %"}
 
 
@@ -62,7 +62,7 @@ def used() -> dict[str, str]:
 
 
 class _Html(HTMLParser):
-    ATTRS = ("data-tip", "aria-label", "title", "placeholder", "data-confirm", "data-label")
+    ATTRS = ("data-tip", "aria-label", "title", "placeholder", "data-confirm", "data-yes", "data-label")
 
     def __init__(self):
         super().__init__()

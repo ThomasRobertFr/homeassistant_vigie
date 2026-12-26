@@ -16,7 +16,7 @@ const vm = require("vm"), fs = require("fs");
 let now = 1e12;
 class El { dispatchEvent() {} }
 const ctx = { HTMLElement: El, CustomEvent: class {}, Event: class {}, console, URLSearchParams, location: { search: "" },
-  setInterval: (f) => (ctx.tick = f, 1), clearInterval() {}, Date: class extends Date { static now() { return now; } },
+  setInterval: (f) => (ctx.tick = f, 1), clearInterval() {}, addEventListener() {}, Date: class extends Date { static now() { return now; } },
   document: { body: { classList: { add() {} } }, createElement: () => ({}) }, ic: (x) => x, esc: (x) => x, $t: (x, ...v) => typeof x === "string" ? x : String.raw({ raw: x }, ...v), $n: (n, a, b) => (n === 1 ? a : b).replace("#", n), LOC: "en-GB",
   classes: {}, customElements: { define(n, c) { ctx.classes[n] = c; }, get: (n) => n === "bubble-card" || undefined, whenDefined: () => new Promise(() => {}) } };
 ctx.window = ctx; vm.createContext(ctx);
@@ -92,7 +92,7 @@ def test_a_section_turned_on_is_saved_with_its_fields():
     out = node(f"""
 const on = {{}}, els = {{}}, sent = [];
 const el = (id) => els[id] ||= {{ dataset: {{}}, disabled: id === "cfg-save", setAttribute() {{}}, querySelectorAll: () => [], scrollIntoView() {{}}, classList: {{ toggle() {{}}, add() {{}} }} }};
-Object.assign(ctx, {{ $: el, VIEW: "tools", toast() {{}}, confirm: () => true, when: String, CSS: {{ escape: (x) => x }},
+Object.assign(ctx, {{ $: el, VIEW: "tools", toast() {{}}, sure: async () => true, when: String, CSS: {{ escape: (x) => x }},
   ws: async (m) => {{ if (m.type === "vigie_alarm/config_save") sent.push(JSON.parse(JSON.stringify(m))); return ctx.CFG0; }} }});
 Object.assign(ctx.document, {{ addEventListener: (k, f) => (on[k] ||= []).push(f), querySelectorAll: () => [],
   querySelector: (q) => q.includes("data-section") ? {{ closest: () => el("section") }} : null }});
@@ -118,7 +118,7 @@ def test_sections_turned_off_wait_for_save_while_something_is_to_fix():
     out = node(f"""
 const els = {{}}, on = {{}}, sent = [];
 const el = (id) => els[id] ||= {{ dataset: {{}}, disabled: id === "cfg-save", setAttribute() {{}}, querySelectorAll: () => [], classList: {{ toggle() {{}}, add() {{}} }} }};
-Object.assign(ctx, {{ $: el, VIEW: "tools", toast() {{}}, when: String, confirm: () => true,
+Object.assign(ctx, {{ $: el, VIEW: "tools", toast() {{}}, when: String, sure: async () => true,
   ws: async (m) => {{ if (m.type === "vigie_alarm/config_save") sent.push(JSON.parse(JSON.stringify(m)).changes); return ctx.CFG0; }} }});
 Object.assign(ctx.document, {{ addEventListener: (k, f) => (on[k] ||= []).push(f), querySelectorAll: () => [], querySelector: () => null }});
 ctx.CFG0 = {{ schema: [], values: {{}}, present: [], off: [], yaml: "", running: true, status: {{ revision: 3, history: [], warnings: ["garden: x", "whatsapp: x"] }} }};
@@ -738,6 +738,24 @@ console.log(JSON.stringify({{
     assert out == {"hidden": [True] * 5, "shown": [False] * 11}
 
 
+def test_a_moment_without_a_picture_waits_on_a_blank_view():
+    """Clicking where nothing was recorded never shows the live picture, or the last one, while the page asks."""
+    text = (ROOT / "www" / "js" / "cards.js").read_text()
+    body = text[text.index("function pictureLikely("):text.index("const cardOf = ")]
+    out = node(f"""
+let footage = false;
+const lastLive = {{}}, hasFootage = () => footage, nowS = () => 5000;
+{body}
+const c = {{ room: "z", timing: {{ every: 10 }}, captures: [{{ t0: 1000, t1: 2000 }}, {{ t0: 4000, t1: null }}] }};
+const out = [1500, 2005, 3000, 4500].map((t) => pictureLikely(c, t));
+out.push(pictureLikely({{ room: "z" }}, 1500), pictureLikely(c, 1500, true));
+footage = true; out.push(pictureLikely(c, 3000), pictureLikely(c, 3000, true));
+lastLive.z = true; out.push(pictureLikely(c, 3000, true));
+console.log(JSON.stringify(out));
+""")
+    assert out == [True, True, False, True, False, False, True, True, False]
+
+
 def test_the_keypad_says_a_failure_where_it_shows_no_key(keypad):
     """Arming, skipping the delay, arming again after a visit, "I've seen it": said without the keys, gone once the state changes."""
     out = keypad("""
@@ -922,3 +940,142 @@ def test_the_pages_keypad_is_the_cards():
     used = {m for part in (cards[:cards.index("class VigieKeypadCard")], cards[cards.index("class VigiePlainKeypad"):cards.index("const PLAIN_KEYPAD_CSS")])
             for m in re.findall(r"mdi:([a-z-]+)", part)}
     assert used <= known, used - known
+
+
+def test_holding_an_arrow_steps_at_its_own_pace_and_never_ahead_of_the_pictures():
+    """Each step: [when, in ms]. A release, the last picture and a picture that never comes end or pace the hold."""
+    out = page("""
+js("core", "hold");
+const run = async (takes, { release = Infinity, last = Infinity } = {}) => {  // takes: ms until each step's picture is shown
+  const t0 = now, at = [];
+  let done = false;
+  const queue = [];
+  ctx.sleep = (ms) => new Promise((ok) => queue.push([now + ms, ok]));
+  V("holdSteps")(() => { at.push(now - t0); return at.length >= last ? Promise.resolve(false) : new Promise((ok) => queue.push([now + takes, () => ok(true)])); },
+    () => now - t0 < release).then(() => { done = true; });
+  for (let i = 0; i < 400 && !done; i++) {
+    await settle();
+    if (!queue.length) break;
+    queue.sort((a, b) => a[0] - b[0]);
+    const [t, f] = queue.shift();
+    now = Math.max(now, t); f();
+  }
+  return { at, done };
+};
+(async () => {
+  console.log(JSON.stringify([await run(10, { release: 300 }), await run(10, { release: 800 }), await run(300, { release: 1100 }),
+    await run(10, { last: 3 }), await run(1e6, { release: 5000 })]));
+})();
+""")
+    assert out[0] == {"at": [0], "done": True}  # a tap
+    assert out[1] == {"at": [0, 400, 520, 640, 760], "done": True}
+    assert out[2] == {"at": [0, 400, 700, 1000], "done": True}  # slow pictures: one after the other
+    assert out[3] == {"at": [0, 400, 520], "done": True}  # none further
+    assert out[4] == {"at": [0, 4000], "done": True}  # never shown: not waited for longer
+
+
+def test_a_zones_sensors_stay_on_one_line():
+    """Up to 3: a dot each; more: a dot per look and how many share it, the worst first."""
+    out = page("""
+js("core", "sensors");
+const dots = (...looks) => V("dotGroups")(looks.map((look) => ({ look }))).map((d) => [d.look, d.items.length]);
+console.log(JSON.stringify([dots("ok", "warn", "ok"), dots("ok", "ok", "ok", "ok", "ok"),
+  dots("ok armed", "ok", "byp", "warn", "ok armed", "bad", "warn incident", "ok"), dots("ok", "ok", "bad", "bad incident lostnow")]));
+""")
+    assert out[0] == [["ok", 1], ["warn", 1], ["ok", 1]]
+    assert out[1] == [["ok", 5]]
+    assert out[2] == [["bad", 1], ["warn incident", 1], ["warn", 1], ["byp", 1], ["ok armed", 2], ["ok", 2]]
+    assert out[3] == [["bad incident lostnow", 1], ["bad", 1], ["ok", 2]]
+
+
+def test_the_days_and_hours_of_going_to_a_date(monkeypatch):
+    """Weeks from Monday, days of 23 and 25 h, the same time of day on another day, a dot per kind of incident."""
+    monkeypatch.setenv("TZ", "Europe/Paris")
+    out = page("""
+const D = Date;
+js("core", "state", "timeline");
+Object.assign(ctx, { nowS: () => now / 1000, HOUR: 3600, lastRoom: null });
+js("goto");
+const at = (...a) => new D(...a).getTime() / 1000, days = (y, m) => V("monthDays")(at(y, m, 1));
+const span = (d) => (V("nextDay")(d) - d) / 3600;
+now = at(2026, 11, 12, 18, 10) * 1000;
+ctx.set = (s) => V("S = null, (x) => { S = x; }")(s);
+ctx.set({ sessions: [
+  { id: "a", started: at(2026, 11, 10, 22), ended: at(2026, 11, 11, 7), incidents: [{ kind: "alarm", level: 3, t0: at(2026, 11, 10, 23, 50), t1: at(2026, 11, 11, 0, 20) }] },
+  { id: "b", started: at(2026, 11, 12, 9), ended: null, incidents: [{ kind: "visit", t0: at(2026, 11, 12, 10), t1: at(2026, 11, 12, 11) }, { kind: "garden", level: 1, t0: at(2026, 11, 12, 18), t1: null }] }] });
+const kinds = (d) => V("dayKinds")(at(2026, 11, d), at(2026, 11, d + 1));
+console.log(JSON.stringify({
+  dec: [days(2026, 11).findIndex((x) => x != null), days(2026, 11).filter((x) => x != null).length],
+  feb: [days(2027, 1).findIndex((x) => x != null), days(2027, 1).filter((x) => x != null).length],
+  oct: days(2026, 9).filter((x) => x != null).length,
+  hours: [span(at(2026, 2, 29)), span(at(2026, 9, 25)), span(at(2026, 11, 12))],
+  same: V("sameTime")(at(2026, 11, 12, 18, 6), at(2026, 2, 29)) === at(2026, 2, 29, 18, 6),
+  kinds: [9, 10, 11, 12].map(kinds) }));
+""")
+    assert out["dec"] == [1, 31]  # 1 December 2026: a Tuesday
+    assert out["feb"] == [0, 28] and out["oct"] == 31
+    assert out["hours"] == [23, 25, 24]
+    assert out["same"] is True
+    assert out["kinds"] == [[], ["var(--bad)"], ["var(--bad)"], ["var(--st-possible_human)", "var(--span-visit)"]]
+
+
+def test_a_held_arrow_stops_on_release_even_once_its_button_is_gone():
+    """Each step redraws the card and replaces the pressed button: the cards' box has the pointer, so the release arrives."""
+    out = page("""
+js("core");
+const on = {}, queue = [], captured = [];
+ctx.document.addEventListener = (k, f) => { (on[k] ||= []).push(f); };
+ctx.sleep = (ms) => new Promise((ok) => queue.push([now + ms, ok]));
+for (const id of ["cams", "zoom", "goto-dlg"]) ctx.document.getElementById(id).setPointerCapture = () => captured.push(id);
+let steps = 0, drawn = null;
+const button = () => ({ dataset: { nav: "kitchen", dir: "1" }, closest() { return this; }, setPointerCapture() { captured.push("the button"); } });
+ctx.stepCard = async (room, dir) => { steps++; drawn = button(); return true; };  // the card is drawn again
+js("hold");
+const fire = (k, ev = {}) => { const e = { isPrimary: true, button: 0, pointerId: 1, stopped: false, stopPropagation() { this.stopped = true; }, preventDefault() {}, ...ev }; on[k].forEach((f) => f(e)); return e; };
+const pass = async (ms) => { for (const end = now + ms;;) {
+  for (let i = 0; i < 5; i++) await settle();
+  queue.sort((a, b) => a[0] - b[0]);
+  if (!queue.length || queue[0][0] > end) { now = end; return; }
+  const [t, ok] = queue.shift(); now = Math.max(now, t); ok();
+} };
+(async () => {
+  const first = drawn = button();
+  fire("pointerdown", { target: first });
+  await pass(700);
+  const held = steps, replaced = drawn !== first;
+  fire("pointerup", { target: ctx.document.getElementById("cams") });
+  const swallowed = [1, 1].map((detail) => fire("click", { target: drawn, detail }).stopped);  // the click that follows; not another one
+  await pass(3000);
+  const after = steps;
+  fire("pointerdown", { target: button() }); fire("pointercancel"); await pass(2000);
+  const keyboard = fire("click", { target: drawn, detail: 0 }).stopped;
+  console.log(JSON.stringify({ captured, held, replaced, after, swallowed, cancelled: steps, keyboard }));
+})();
+""")
+    assert out["captured"] == ["cams", "cams"] and out["replaced"]
+    assert out["held"] == out["after"] == 4  # at 0, 400, 520 and 640 ms, none after the release
+    assert out["cancelled"] == 5
+    assert out["swallowed"] == [True, False] and out["keyboard"] is False
+
+
+def test_a_question_is_answered_once():
+    """sure(): the question apart from what it implies; Cancel, Escape and the backdrop say no; asked again, the first is a no."""
+    out = page("""
+const on = {};
+Object.assign(els, { "sure-dlg": { open: false, showModal() { this.open = true; }, close() { this.open = false; }, addEventListener: (k, f) => { on[k] = f; } } });
+for (const id of ["q", "more", "yes", "no"]) els["sure-" + id] = { focus() { els.focused = id; } };
+ctx.hideTip = () => {};
+js("core", "sure");
+(async () => {
+  const out = [], sure = V("sure");
+  let p = sure("Drop it? It is lost.", "Drop", { danger: true });
+  out.push(els["sure-q"].textContent, els["sure-more"].textContent, els.focused);
+  els["sure-yes"].onclick(); out.push(await p, els["sure-dlg"].open);
+  p = sure("Abandonner ?", "Oui"); out.push(els["sure-q"].textContent, els["sure-more"].hidden, els.focused);
+  els["sure-dlg"].open = false; on.close(); out.push(await p);
+  p = sure("One?", "Yes"); const q = sure("Two?", "Yes"); out.push(await p);
+  on.click({ target: els["sure-dlg"] }); out.push(await q);
+  console.log(JSON.stringify(out));
+})();
+""")
+    assert out == ["Drop it?", "It is lost.", "no", True, False, "Abandonner\u00a0?", True, "yes", False, False, False]

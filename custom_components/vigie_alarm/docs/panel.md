@@ -32,8 +32,8 @@ The live images and Frigate's frames they show are refused to other users too.
 | Part | Shows |
 |---|---|
 | **Top bar** | The alarm state (a click opens [the keypad](#the-alarm-at-hand)), who is home, the internet (with an internet ping configured). While they apply: the alarm's sirens and their time left, tampering, the silent alarm, the latest burglary likelihood, the garden watch, bypassed contacts. **?** opens this documentation |
-| **Period bar** | The time shown: live by default (the last `panel.timeline_hours`). Its calendar button [goes to a date and a time](#going-to-a-date-and-a-time) |
-| **Cameras** | One card per zone: its picture, its sirens, contacts, smoke and leak detectors (green: nothing; red and glowing: on; red: no answer), and a timeline of its events. A zone without a camera has its timeline only. A zone with [`hide_empty`](configuration.md#zones) shows only while it has something to show |
+| **Period bar** | The time shown: live by default (the last `panel.timeline_hours`). Its calendar button [goes to a date and a time](#going-to-a-date-and-a-time). The **Pin timeline** button of the top bar keeps it in sight while you scroll (not on a phone held sideways, too low for it) |
+| **Cameras** | One card per zone: its picture, [its sensors](#a-zones-sensors), and a timeline of its events. A zone without a camera has a barred camera in place of the picture; an event picked on its timeline is described there. A zone with [`hide_empty`](configuration.md#zones) shows only while it has something to show |
 | **Journal** | One entry per arm session (its mode, times and counts), each followed by its parts: a countdown, the alarm, the garden watch, a visit. A fire or a leak has an entry of its own: the detectors, whether someone has seen it, what didn't shut off |
 
 #### On a camera's picture
@@ -43,17 +43,34 @@ The live images and Frigate's frames they show are refused to other users too.
   - on a past event, that event's status.
 - **Bottom right:** the event's LLM check, images and clip, or "not answering" (at once for a camera whose ping fails; its dot is then grey), or "backup image" when its usual image fails or is frozen (`camera.fallback`).
 
+**◀ and ▶** step through its events, or every capture image (the arrows button of the top bar). Hold one to step again and again, on a card or in the viewer.
+
 **A camera that stopped answering** shows the last picture it took, dimmed, with its time and when it was lost. A click opens it in the viewer, where ← goes back through the ones before. If it was lost while armed, that picture stays on its "Camera unreachable" event in the journal, as long as the journal is kept (`retention.keep`). A private camera shows nothing.
 
 When every camera Vigie captures falls silent (Vigie or Home Assistant restarted), the page asks for the live images again, every 15 s at most.
 
-An event without a picture of its own (a camera back online) shows the nearest capture image.
+An event without a picture of its own (a camera back online) shows the nearest capture image. A moment with no picture at all shows a barred image; hover it for the reason.
 
-The dot of a live picture also makes the camera private, or shows it again. The yellow dot of an open contact marks it closed, for one whose "closed" message was lost. Both ask first.
+A click on the live pill (the dot and its age) makes the camera private, or shows it again. It asks first.
+
+#### A zone's sensors
+
+At the right of a zone's name: its camera, its sirens and speakers, its contacts, its smoke and leak detectors. Each group has an icon, then a dot per sensor.
+
+| Dot | Means |
+|---|---|
+| Green | Reachable, closed, nothing detected |
+| Yellow | Open |
+| Red | No answer; glowing on a detector: it detects something |
+| Grey | Bypassed: the alarm ignores it |
+
+With more than 3 sensors in a group, those that look the same are drawn as a small stack of dots, followed by their number. The ones in trouble come first.
+
+**A click opens the zone's list:** each sensor by its name, its state and since when. From there, mark an open contact closed (for one whose "closed" message was lost; it asks first), or open any sensor in Home Assistant: its device's page, or its own window when it has no device. With a mouse, hovering a dot names its sensors.
 
 #### Timelines
 
-A timeline shows the zone's events: person checks coloured by verdict, doors, presence sensors, tampering, Vigie's actions. Hover it for the time; drag along it to see the moments under the pointer.
+A timeline shows the zone's events: person checks coloured by verdict, doors, presence sensors, tampering, Vigie's actions. Hover it for the time; drag along it, with the mouse or a finger, to see the moments under the pointer.
 
 An arm session is a band, on the period bar and on every timeline. Where something happened in it, that part of the band takes its colour, icon and name.
 
@@ -76,9 +93,16 @@ Hover a line for the details. Under a hatched part, a line means the camera was 
 
 #### Going to a date and a time
 
-The calendar button of the period bar opens a date and a time to pick. **Go** moves the period around that moment, its length unchanged, and every camera shows it, cursors in sync or not. In a camera's viewer, that camera alone. The bar's live button comes back to now.
+The calendar button of the period bar opens a month. A dot under a day is a kind of incident it had (the alarm, the garden watch, a visit), in its colour.
 
-Under the date, Vigie says what is left of it: every image, one per camera every so often, or only those of events and incidents ([`retention`](configuration.md#disk-use)).
+- **A day:** click it. The time of day stays.
+- **The time:** click or drag on the day's bar, which shows its sessions and incidents, or use **−** and **+** (a minute each; hold them for more).
+- **An incident:** click it on the bar to go to its start.
+- **Keyboard:** the arrows move from day to day, Enter picks one.
+
+The period moves around that moment, its length unchanged, and every camera shows it, cursors in sync or not. In a camera's viewer, that camera alone. The window stays open to adjust: close it with ✕, Escape or a click outside. The bar's live button comes back to now.
+
+At the bottom, Vigie says what is left of that time: every image, one per camera every so often, or only those of events and incidents ([`retention`](configuration.md#disk-use)).
 
 #### From a notification
 
@@ -104,7 +128,8 @@ A card showing a past moment has its controls at the bottom left:
 | Control | Does |
 |---|---|
 | ▶ / ❚❚ | Plays, or holds the picture. **Space** does the same on the card last used |
-| Speed | **Footage** (1× with sound, 2×, 4×, 8×) plays Frigate's video. **Images** (15× to 240×) steps through the capture's images |
+| Speed | **Footage** (1×, with sound, 2×, 4×, 8×) plays Frigate's video. **Images** (15× to 240×) steps through the capture's images |
+| Sound | At 1×, while Frigate's video plays: mutes it, or makes this camera the one you hear. Remembered in this browser. Greyed: this recording has no sound. The browser may refuse the sound until you tap the button |
 | ■ | Stops, back on the capture image of that moment |
 
 - **Every camera together:** with **Keep cursors in sync** on, they all play on the same clock.
@@ -112,7 +137,7 @@ A card showing a past moment has its controls at the bottom left:
 - **Without footage,** a camera shows its capture images, at any speed. In a gap, its latest one stays, tagged "no footage", until the video comes back.
 - **Empty stretches,** where no camera playing has anything, are skipped.
 
-**In the viewer:** a click on a playing card opens it there, still playing, with the same controls. Click or drag the period bar to move, click the video to pause, and use the bar's live button to go back to live.
+**In the viewer:** a click on a playing card opens it there, still playing, with the same controls, over the picture. Click or drag the period bar to move, click the video to pause, and use the bar's live button to go back to live.
 
 #### Live video
 
@@ -134,7 +159,7 @@ In the viewer or on a camera card, also while it plays:
 | Move around | Drag | Drag |
 | Back to the whole picture | The ×N button | The ×N button |
 
-The zoom stays on the same spot while you step through a camera's pictures. While a picture is zoomed, a swipe moves it; the arrow buttons still step.
+On a phone held upright, the viewer's picture or video grows taller with the zoom. The zoom stays on the same spot while you step through a camera's pictures. While a picture is zoomed, a swipe moves it; the arrow buttons still step.
 
 #### The glow
 

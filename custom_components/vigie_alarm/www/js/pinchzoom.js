@@ -1,5 +1,5 @@
-// ---- Zoom into a picture: the viewer's (#zoom-pz holds #zoom-img), the viewer's video (#zoom-vid: Frigate's footage,
-// a clip; its own zoom, back to the whole picture with each new footage) and each camera card's (.cam .view > img, and
+// ---- Zoom into a picture: the viewer's (#zoom-pz holds #zoom-img), the viewer's video (#zoom-vz holds
+// it: #zoom-vid for a clip, else a camera's footage or live video, brought there; its own zoom, back to the whole picture with each new footage) and each camera card's (.cam .view > img, and
 // its playing footage, video.fvid, zoomed with it).
 // Pinch with two fingers, drag with one finger while zoomed; with a mouse, ctrl + wheel (a trackpad's pinch) and a
 // drag. The viewer also zooms ×2.5 where double-tapped (again: back to the whole picture), or double-clicked; a card
@@ -9,7 +9,7 @@
 // card keeps its zoom across the page's redraws (renderCams calls pzCards). While zoomed a drag pans, so the swipes
 // stop stepping (viewer.js asks pzZoomedAt); the arrow buttons still step.
 // On a phone held upright a wide picture is a thin strip: once a gesture ends, the viewer's box grows down to the
-// zoom's height (the picture's height × the zoom), at most the screen below it, and shrinks back with the zoom. Never
+// zoom's height (the picture's or the video's height × the zoom), at most the screen below it, and shrinks back with the zoom. Never
 // during a gesture: the picture stays under the fingers. A card keeps its size.
 //
 // A target T: {box, img, els, st, viewer}; st = {s, x, y}: the scale and translation (px, transform-origin 0 0) of the
@@ -20,7 +20,7 @@ const PZC = {};
 const PZ_MAX = 8, PZ_TAP = 2.5;
 const pzBox = $("zoom-pz"), pzImg = $("zoom-img"), pzBtn = $("zoom-pzreset");
 const PZV = { box: pzBox, img: pzImg, st: PZ, viewer: true };
-const pzVid = $("zoom-vid"), PZV2 = { box: pzVid.parentElement, img: pzVid, st: { s: 1, x: 0, y: 0 }, viewer: true, vid: true };
+const pzVid = $("zoom-vid"), PZV2 = { box: $("zoom-vz"), img: pzVid, st: { s: 1, x: 0, y: 0 }, viewer: true, vid: true };
 const pzOn = (st = PZ) => st.s > 1.01;
 pzImg.draggable = false;  // a mouse drag pans, it doesn't carry the picture away
 function pzCardT(view) {  // a card's picture as a target (none while it shows no picture): its footage's video when on
@@ -34,9 +34,7 @@ function pzCardT(view) {  // a card's picture as a target (none while it shows n
 function pzTarget(el) {  // the zoomable picture under an element
   if (!el?.closest) return null;
   if (el.closest("#zoom-pz")) return PZV;
-  const zv = el.closest(".zmedia > video");  // the viewer's clip, or a camera's footage brought there (footage.js)
-  if (zv) { PZV2.img = zv; PZV2.els = [zv]; return PZV2; }
-  if (el.matches?.(".zpzreset") && el.parentElement === PZV2.box) return PZV2;
+  if (el.closest("#zoom-vz")) return PZV2;
   const v = el.closest(".cam .view");
   return v ? pzCardT(v) : null;
 }
@@ -55,14 +53,14 @@ function pzClamp(T) {  // the picture covers the box where it can, centred where
   st.x = fit(st.x, c.w, c.ox, c.cw); st.y = fit(st.y, c.h, c.oy, c.ch);
 }
 const pzTall = matchMedia("(max-aspect-ratio: 3/4)");  // a phone held upright (the viewer's own layout switch, panel.css)
-function pzGrow() {  // the viewer box's height for the zoom: grown when zoomed upright, else the picture's own
-  const ih = pzImg.offsetHeight;
+function pzGrow(T) {  // the viewer box's height for the zoom: grown when zoomed upright, else the picture's own
+  const ih = T.img.offsetHeight;
   let H = 0;
-  if (pzOn() && pzTall.matches && ih) {
-    const room = Math.min(innerHeight * 0.72, innerHeight - pzBox.getBoundingClientRect().top - 12);
-    H = Math.min(Math.max(ih, room), PZ.s * ih);
+  if (pzOn(T.st) && pzTall.matches && ih) {
+    const room = Math.min(innerHeight * 0.72, innerHeight - T.box.getBoundingClientRect().top - 12);
+    H = Math.min(Math.max(ih, room), T.st.s * pzContent(T).ch);  // (without the bands around it)
   }
-  pzBox.style.height = H > ih + 4 ? `${Math.round(H)}px` : "";
+  T.box.style.height = H > ih + 4 ? `${Math.round(H)}px` : "";
 }
 function pzButton(T) {  // the ×N button: the viewer's is in the page; a card's is made when needed (the card's markup
   // stays the same, so a zoom doesn't redraw it)
@@ -79,7 +77,7 @@ function pzButton(T) {  // the ×N button: the viewer's is in the page; a card's
 function pzApply(T = PZV, anim = false) {
   const st = T.st, on = pzOn(st);
   if (!on) { st.s = 1; st.x = 0; st.y = 0; }
-  if (T.viewer && !T.vid && !pzPtrs.size) pzGrow();  // (not during a gesture)
+  if (T.viewer && !pzPtrs.size) pzGrow(T);  // (not during a gesture)
   if (on) pzClamp(T);
   T.box.classList.toggle("pz-anim", anim);
   for (const el of T.els || [T.img]) {
@@ -114,7 +112,7 @@ const pzAt = (T, ev) => { const r = T.box.getBoundingClientRect(); return [ev.cl
 const pzPtrs = new Map();  // the pointers down on the picture: id -> [x, y] in the box
 const pzDown = new Map();  // and where each went down (a tap moves less than 10 px)
 let pzT = null, pzCur = null;  // the box and the target of the gesture going on
-let pzG = null, pzTap = null, pzDragged = 0, pzType = "";  // the gesture; the last tap (a double-tap); when a drag ended; the last pointer's type
+let pzG = null, pzTap = null, pzDragged = 0, pzPinched = false, pzType = "";  // the gesture; the last tap (a double-tap); when a drag ended; the last pointer's type
 function pzStart() {  // the gesture from the pointers down now: a pinch (two), a pan (one, zoomed), or nothing
   const p = [...pzPtrs.values()], st = pzCur.st;
   if (p.length >= 2) {
@@ -158,6 +156,7 @@ function pzEnd(ev) {
   const T = pzCur, at = pzPtrs.get(ev.pointerId), at0 = pzDown.get(ev.pointerId), g = pzG;
   pzPtrs.delete(ev.pointerId); pzDown.delete(ev.pointerId);
   if (g && (g.pinch || g.moved)) pzDragged = Date.now();
+  if (g?.pinch) pzPinched = true;
   if (T === PZV && ev.type === "pointerup" && ev.pointerType !== "mouse" && !pzPtrs.size && !(g && (g.pinch || g.moved))
       && Math.hypot(at[0] - at0[0], at[1] - at0[1]) < 10) {  // a tap on the viewer's picture: the second one of a double-tap?
     const now = Date.now(), t = pzTap;
@@ -166,9 +165,9 @@ function pzEnd(ev) {
       if (pzOn()) pzReset(PZ.key, true); else pzZoomAt(PZ_TAP, at[0], at[1], true);
     } else pzTap = { t: now, x: at[0], y: at[1] };
   }
-  if (g?.pinch && !pzPtrs.size && T.st.s < 1.1) T.st.s = 1;  // pinched (nearly) back out: the whole picture
+  if (g?.pinch && T.st.s < 1.1) T.st.s = 1;  // pinched (nearly) back out: the whole picture
   pzStart();  // one finger left after a pinch: it pans on
-  if (!pzPtrs.size) { pzT = null; if (g) pzApply(T, true); }  // the gesture's over (the viewer's box to the zoom's height)
+  if (!pzPtrs.size) { pzT = null; if (g || pzPinched) pzApply(T, true); pzPinched = false; }  // the gesture's over (the viewer's box to the zoom's height)
 }
 document.addEventListener("pointerup", pzEnd);
 document.addEventListener("pointercancel", pzEnd);

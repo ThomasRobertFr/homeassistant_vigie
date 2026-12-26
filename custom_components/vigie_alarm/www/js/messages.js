@@ -175,7 +175,7 @@ function mgMark(root, rel) {
   row?.classList.add("bad");
   return row;
 }
-document.addEventListener("click", (ev) => {
+document.addEventListener("click", async (ev) => {
   const t = ev.target, root = mgRoot(t);
   if (!root) return;
   const n = cfgNode(root.dataset.path), ui = MG_UI[n.path];
@@ -235,7 +235,7 @@ document.addEventListener("click", (ev) => {
     const spk = (S?.tests?.speakers || []), targets = o.speakers?.length ? o.speakers : [];
     const to = targets.find((z) => spk.includes(z)) || [CFG.values["entry.zone"], ...spk].find((z) => z && spk.includes(z));
     if (!to) { toast($t("No speaker to say it on")); return; }
-    if (to === "garden" && !confirm($t("Play it on the garden camera? It is heard OUTDOORS (neighbours, street)."))) return;
+    if (to === "garden" && !await sure($t("Play it on the garden camera? It is heard OUTDOORS (neighbours, street)."), $t("Play it"))) return;
     run($t`${key} on ${mgZoneName(to)}`, () => svc("test_message", { message: key, speaker: to, ...(o.volume != null ? { volume: o.volume } : {}) }));
     return;
   } else return;

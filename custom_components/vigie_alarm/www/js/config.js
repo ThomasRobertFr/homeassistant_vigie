@@ -120,17 +120,24 @@ function cfgPopShow(input) {
       + g.ids.slice(0, 400).map((e) => `<div class="cf-opt${e === cur ? " cur" : ""}" data-v="${esc(e)}">`
         + `<div>${esc(cfgEntityLabel(e, g.withArea === true, false))}</div><div class="cf-oid">${esc(e)}</div></div>`).join("")).join("")
     + (groups.length ? "" : `<div class="cf-none muted small">${words.length ? $t("No match: Enter keeps what is typed if it is an entity id") : $t("No match")}</div>`);
-  const r = input.getBoundingClientRect(), below = innerHeight - r.bottom - 12, above = r.top - 12;
+  pop.hidden = false;
+  cfgPopFor = input;
+  cfgPopPlace();
+}
+function cfgPopPlace() {  // under its field, or over it where there is more room; again when the window changes (a phone's keyboard)
+  const input = cfgPopFor, pop = document.getElementById("cf-pop"), r = input.getBoundingClientRect();
+  if (r.bottom < 0 || r.top > innerHeight) return cfgPopHide();  // its field is out of sight
+  const below = innerHeight - r.bottom - 12, above = r.top - 12;
   const w = Math.min(innerWidth - 12, Math.max(r.width, 460));  // wide enough for a name, its device and area
   pop.style.left = Math.max(6, Math.min(r.left, innerWidth - w - 6)) + "px";
   pop.style.width = w + "px";
   const up = below < 200 && above > below;
-  pop.style.maxHeight = Math.max(160, up ? above : below) + "px";
+  pop.style.maxHeight = Math.max(Math.min(160, innerHeight - 12), up ? above : below) + "px";
   pop.style.top = up ? "" : r.bottom + 2 + "px";
   pop.style.bottom = up ? innerHeight - r.top + 2 + "px" : "";
-  pop.hidden = false;
-  cfgPopFor = input;
 }
+let cfgResized = 0;
+addEventListener("resize", () => { cfgResized = Date.now(); if (cfgPopFor) cfgPopPlace(); });
 function cfgPopHide() { const pop = document.getElementById("cf-pop"); if (pop) pop.hidden = true; cfgPopFor = null; }
 function cfgPick(input, v) {
   input.dataset.value = v;
@@ -188,7 +195,10 @@ document.addEventListener("focusout", (ev) => {
   else { input.value = cfgShown(input); delete input.dataset.typed; }
   if (cfgPopFor === input) cfgPopHide();
 });
-document.addEventListener("scroll", (ev) => { if (cfgPopFor && !ev.target.closest?.("#cf-pop")) cfgPopHide(); }, true);
+document.addEventListener("scroll", (ev) => { 
+  if (!cfgPopFor || ev.target.closest?.("#cf-pop")) return;
+  if (Date.now() - cfgResized < 1000) cfgPopPlace(); else cfgPopHide();  // the keyboard just opened: the browser scrolls to the field
+}, true);
 // An area (a zone's): HA's areas; empty, the zone's key.
 const cfgAreaPick = {
   html: (n, v, id, ctx) => {
@@ -610,7 +620,7 @@ document.addEventListener("click", async (ev) => {
   if (!t) return;
   if (t.dataset.cfgMode) {
     if (t.dataset.cfgMode === cfgMode) return;
-    if (!$("cfg-save").disabled && !confirm($t("Drop the changes not saved?"))) return;
+    if (!$("cfg-save").disabled && !await sure($t("Drop the changes not saved?"), $t("Drop"), { danger: true })) return;
     cfgMode = t.dataset.cfgMode;
     cfgEdits = {};
     renderConfig();
@@ -634,7 +644,7 @@ document.addEventListener("click", async (ev) => {
       return;
     }
     if (!$("cfg-save").disabled) { toast($t("Save or undo your changes first: turning a section on or off redraws the form")); return; }
-    if ((to === "remove" || to === "off") && !confirm($t`Turn ${path} off? Its settings are removed (the history keeps them).`)) return;
+    if ((to === "remove" || to === "off") && !await sure($t`Turn ${path} off? Its settings are removed (the history keeps them).`, $t("Turn off"), { danger: true })) return;
     if (to === "on") {
       cfgEdits = { [path]: {} };  // first: its fields are set in it
       renderConfig($t`${esc(path)} is on once saved: fill its required settings, then Save.`);
@@ -646,7 +656,7 @@ document.addEventListener("click", async (ev) => {
     }
     cfgSave({ changes: { [path]: to === "off" ? false : null } });
   } else if (t.dataset.restore) {
-    if (confirm($t`Go back to revision ${t.dataset.restore}? It is checked and saved as a new revision.`)) cfgSave({ restore: +t.dataset.restore });
+    if (await sure($t`Go back to revision ${t.dataset.restore}? It is checked and saved as a new revision.`, $t("Go back"))) cfgSave({ restore: +t.dataset.restore });
   } else if (t.id === "cfg-chg") {
     cfgOnlyChanged = !cfgOnlyChanged;
     cfgMarks();
@@ -663,7 +673,7 @@ document.addEventListener("click", async (ev) => {
       $("cfg-note").innerHTML = `<span class="ok">${$t("Vigie accepts it.")}</span> ${$t`If saved: ${esc(cfgResult(r))}`}`;
     } catch (e) { $("cfg-note").innerHTML = `<span class="err">${$t`Refused: ${esc(errText(e))}`}</span>`; }
   } else if (t.id === "cfg-restart") {
-    if (confirm($t("Restart Home Assistant now? The alarm is back in its state once it has restarted."))) {
+    if (await sure($t("Restart Home Assistant now? The alarm is back in its state once it has restarted."), $t("Restart"))) {
       run($t("Restarting Home Assistant"), () => haSvc("homeassistant", "restart"), { cuts: true });
     }
   }
@@ -694,7 +704,7 @@ function cfgAddFromArea(list) {
   toast(add.length ? $t`${add.length} added from ${cfgAreaName(ctx.area)}` : $t`Nothing more in ${cfgAreaName(ctx.area)} fits this list`);
   if (add.length) cfgChanged(list);
 }
-document.addEventListener("click", (ev) => {
+document.addEventListener("click", async (ev) => {
   const t = ev.target.closest?.(".cf-part button");
   if (!t) return;
   const d = t.dataset;
@@ -733,7 +743,7 @@ document.addEventListener("click", (ev) => {
     cfgChanged(keyed);
   } else if (d.keyedDel) {
     const entry = t.closest(".cf-entry"), keyed = entry.parentElement;
-    if (!confirm($t`Remove ${entry.dataset.entry}? (The history keeps it once saved.)`)) return;
+    if (!await sure($t`Remove ${entry.dataset.entry}? (The history keeps it once saved.)`, $t("Remove"), { danger: true })) return;
     entry.remove();
     keyed.classList.add("changed");  // gone: the collection is marked
     cfgChanged(keyed);
@@ -752,10 +762,10 @@ document.addEventListener("change", (ev) => {
 });
 // Settings opened at a path: "arming" (its section), "alarm.codes" (a setting), "zones.living" (a zone, open),
 // "zones.+" (the zones' new key). From the Overview tab's ⚙ buttons.
-function cfgGoto(path) {
+async function cfgGoto(path) {
   if (!CFG) return;
   if (cfgMode !== "form") {
-    if ($("cfg-save") && !$("cfg-save").disabled && !confirm($t("Drop the YAML changes not saved?"))) return;
+    if ($("cfg-save") && !$("cfg-save").disabled && !await sure($t("Drop the YAML changes not saved?"), $t("Drop"), { danger: true })) return;
     cfgMode = "form";
     cfgEdits = {};
     renderConfig();

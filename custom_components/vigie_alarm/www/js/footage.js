@@ -120,7 +120,7 @@ function stillFetch(room, st) {
 // one to the other (vodClock, vodTime). The video sits in its card over the still (footAttach), or in the viewer while
 // the viewer follows that camera (viewer.js zoomHost: `hosted`). Nothing is fetched before ▶.
 const VOD_MAX = 6 * 3600, VID_WAIT = 8000;
-const FV = {};  // room -> {video, hls, s, e, pieces, ready, waiting, since: ms it started waiting, bad: [a, b] that failed, poster, hosted, tok}
+const FV = {};  // room -> {video, hls, s, e, pieces, ready, waiting, since: ms it started waiting, bad: [a, b] that failed, silent: what was loaded has no sound, poster, hosted, tok}
 let hlsP = null;
 function loadHls() {
   if (window.Hls) return Promise.resolve(window.Hls);
@@ -153,7 +153,7 @@ function vidOf(room) {  // the camera's video element (made once)
   if (F) return F;
   const video = document.createElement("video");
   video.className = "fvid"; video.playsInline = true; video.preload = "auto"; video.muted = true;
-  F = FV[room] = { video, hls: null, s: null, e: 0, pieces: [], ready: false, waiting: false, since: 0, bad: null, poster: "", hosted: false, tok: 0 };
+  F = FV[room] = { video, hls: null, s: null, e: 0, pieces: [], ready: false, waiting: false, since: 0, bad: null, silent: false, poster: "", hosted: false, tok: 0 };
   video.addEventListener("playing", () => { F.ready = true; F.waiting = false; });
   video.addEventListener("waiting", () => { if (!F.waiting) { F.waiting = true; F.since = Date.now(); } });
   video.addEventListener("canplay", () => { F.waiting = false; });
@@ -176,6 +176,9 @@ async function vidLoad(room, at) {  // its footage from `at` (a new playlist)
     F.hls = new Hls({ maxBufferLength: 30 * Math.max(1, PLAY.speed), backBufferLength: 30,
                       xhrSetup: (xhr) => { if (auth?.accessToken) xhr.setRequestHeader("Authorization", `Bearer ${auth.accessToken}`); } });
     F.hls.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal) fail(); });
+    F.hls.on(Hls.Events.BUFFER_CODECS, (_e, d) => {  // the recording's tracks (one with both: its codecs, "video,audio")
+      F.silent = !d.audio && !/mp4a|opus|ac-3|ec-3|flac/i.test(`${d.audiovideo?.codec || ""},${d.audiovideo?.levelCodec || ""}`);
+    });
     F.hls.loadSource(r.url);
     F.hls.attachMedia(F.video);
   } catch (_) { fail(); }
@@ -210,23 +213,38 @@ function footAttach() {  // after the cards are drawn: each video back in its ca
 const FOOT_STEP = 10;  // the viewer's ← → on Frigate's frames (viewer.js)
 
 // ---- Dragging along a card's timeline (Frigate cameras and captured ones): the moment under the pointer, as a click
-// would show it, at most every DRAG_EVERY ms (a Frigate frame: one request in flight, the newest waiting).
+// would show it, at most every DRAG_EVERY ms (a Frigate frame: one request in flight, the newest waiting), then where it
+// is released. It may start on a mark (a finger often lands on one); a tap there, without moving, opens the mark. The
+// card is redrawn meanwhile: the pointer is captured by the cards' box, which stays, or its release would be lost.
 const DRAG_EVERY = 120;
-let tlDrag = null;
+let tlDrag = null, tlDragged = 0;  // tlDragged: when the last one ended
+const tlOf = (room) => document.querySelector(`.cam[data-room="${room}"] .tl[data-room]`);  // as drawn now
 document.addEventListener("pointerdown", (ev) => {
-  const tl = !ev.target.closest(".m, .mk") && ev.target.closest?.(".cam .tl[data-room]");
+  if (!ev.isPrimary) return;  // a second finger changes nothing
+  const tl = ev.target.closest?.(".cam .tl[data-room]");
   tlDrag = tl && ev.button === 0 ? { room: tl.dataset.room, x: ev.clientX, at: 0, moved: false } : null;
 });
 document.addEventListener("pointermove", (ev) => {
-  if (!tlDrag || !(ev.buttons & 1) || Math.abs(ev.clientX - tlDrag.x) < 4 && !tlDrag.moved) return;
-  tlDrag.moved = true;
+  if (!tlDrag || !ev.isPrimary || !(ev.buttons & 1) || Math.abs(ev.clientX - tlDrag.x) < 4 && !tlDrag.moved) return;
+  if (!tlDrag.moved) { tlDrag.moved = true; try { $("cams").setPointerCapture(ev.pointerId); } catch (_) {} }
   if (Date.now() - tlDrag.at < DRAG_EVERY) return;
-  const tl = document.querySelector(`.cam[data-room="${tlDrag.room}"] .tl[data-room]`);  // the timeline may have been redrawn
-  if (!tl) return;
   tlDrag.at = Date.now();
-  capGoto(tlDrag.room, Math.min(tlAt(tl, ev.clientX), nowS()));
+  tlDragTo(ev.clientX);
 });
-document.addEventListener("pointerup", () => { tlDrag = null; });
+function tlDragTo(x) {
+  const tl = tlOf(tlDrag.room);
+  if (tl) capGoto(tlDrag.room, Math.min(tlAt(tl, x), nowS()));
+}
+document.addEventListener("pointerup", (ev) => {
+  if (!tlDrag || !ev.isPrimary) return;
+  if (tlDrag.moved) { tlDragged = Date.now(); tlDragTo(ev.clientX); }
+  tlDrag = null;
+  if (ev.pointerType === "touch") tlHov.hidden = true;
+});
+document.addEventListener("pointercancel", (ev) => { if (ev.isPrimary) { tlDrag = null; tlHov.hidden = true; } });  // the browser scrolls the page instead
+document.addEventListener("click", (ev) => {  // a drag isn't a click: not on the mark it started on
+  if (Date.now() - tlDragged < 100 && ev.target.closest?.("#cams")) { ev.stopPropagation(); ev.preventDefault(); }
+}, true);
 
 // ---- An incident opened (journal.js openSpan): each camera recorded by Frigate shows its start on its card (its
 // capture image or Frigate's frame), its ▶ playing the incident from there.

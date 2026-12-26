@@ -20,9 +20,9 @@ document.querySelectorAll("[data-visitor]").forEach((b) => b.onclick = () => {
   const minutes = +b.dataset.visitor;
   run($t`Visitor mode for ${minutes / 60} h`, () => ws({ type: "vigie_alarm/set_quiet", mode: "visit", minutes }));
 });
-$("h-sounds").onchange = (ev) => {
-  const on = ev.target.checked;
-  if (on && !confirm($t("Turn sounds on? The sirens will really sound during an alarm."))) { ev.target.checked = false; return; }
+$("h-sounds").onchange = async (ev) => {
+  const box = ev.target, on = box.checked;
+  if (on && !await sure($t("Turn sounds on? The sirens will really sound during an alarm."), $t("Turn on"))) { box.checked = false; return; }
   run(on ? $t("Sounds on") : $t("Sounds muted"), () => ws({ type: "vigie_alarm/set_flag", flag: "sounds", on }));
 };
 $("h-camera-loud").onchange = (ev) => {

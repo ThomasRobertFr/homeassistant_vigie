@@ -63,8 +63,9 @@ function openViewer(items, idx = 0, { room = null, live = false, cap = [], pills
     ? `<span class="zth zv" data-zi="${i}"><video src="${esc(it.src)}" muted preload="metadata"></video><b>${ic("play")}</b></span>`
     : `<img class="zth" data-zi="${i}" src="${esc(it.src)}" alt="" onerror="this.outerHTML='<span class=&quot;zth gone&quot; data-zi=&quot;${i}&quot;></span>'">`).join("");  // gone: a grey tile
   showZoom();
-  if (!$("zoom").open) $("zoom").showModal();
+  if (!$("zoom").open) { $("zoom").showModal(); $("zoom").focus(); }  // the viewer itself, not its first link
   zoomTakeBar(!!room && !!cardOf(room));
+  thumbShow();
   if (zoomBarRoom()) $("tl-step").hidden = !capRooms().includes(room);  // only a camera the capture takes has images between its events
 }
 async function openZoom(img) {  // a journal picture or an LLM call's image, with its neighbours
@@ -168,10 +169,19 @@ async function openFootage(room, at, orElse = null) {  // the viewer on Frigate'
   if (!url && orElse) return orElse();
   openViewer([url ? { src: url, kind: "img", cap: "" } : { src: "", kind: "none", cap: "" }], 0, { room, cap: [roomName(room), when(t)], foot: t });
 }
+let thumbAt = "";
+function thumbShow() {  // the selected thumbnail in sight, once per picture: its row scrolls, not the page
+  const row = $("zoom-thumbs"), on = row.querySelector(".zth.on"), key = `${Z.tok} ${Z.evT} ${Z.idx}`;
+  if (!on || !$("zoom").open || key === thumbAt) return;
+  thumbAt = key;
+  const r = row.getBoundingClientRect(), o = on.getBoundingClientRect();
+  row.scrollLeft += o.left + o.width / 2 - (r.left + r.width / 2);
+}
+new ResizeObserver(() => $("zoom").style.setProperty("--ztop-h", `${$("zoom-top").offsetHeight}px`)).observe($("zoom-top"));  // the bar over the picture
 function showZoom() {
   const it = Z.items[Z.idx]; if (!it) return;
   const img = $("zoom-img"), vid = $("zoom-vid"), isVid = it.kind === "video", host = it.kind === "host", none = it.kind === "none";
-  $("zoom-pz").hidden = isVid || host || none; vid.hidden = !isVid; zoomGone(none || (!!it.src && it.src === goneSrc));  // the same src again: no new error event
+  $("zoom-pz").hidden = isVid || host || none; $("zoom-vz").hidden = !isVid && !host; vid.hidden = !isVid; zoomGone(none || (!!it.src && it.src === goneSrc));  // the same src again: no new error event
   $("zoom-ctl").hidden = !(isVid || zoomTransport()); zoomCtlPaint();
   if (host || none) { /* the camera's footage, its card's video brought here (zoomHost); nothing recorded at that moment */ }
   else if (isVid) { if (vid.getAttribute("src") !== it.src) { pzVidReset(); vid.src = it.src; vid.play().catch(() => {}); } }
@@ -179,6 +189,7 @@ function showZoom() {
   $("zoom-open").hidden = !it.src;  // a live video, Frigate's footage playing: no file to open
   if (it.src) $("zoom-open").href = it.src;
   document.querySelectorAll("#zoom-thumbs .zth").forEach((x) => x.classList.toggle("on", +x.dataset.zi === Z.idx));
+  thumbShow();
   const tag = Z.live ? document.querySelector(`.cam[data-room="${Z.room}"] .view .tag`)?.textContent.trim() : "";
   const pill = (t) => `<span class="zp">${esc(t)}</span>`;
   const pos = [it.cap, Z.items.length > 1 ? `${Z.idx + 1}/${Z.items.length}` : ""].filter(Boolean).join(" · ");
@@ -198,55 +209,71 @@ function zoomGone(on) {
   goneSrc = on ? it?.src || "" : "";
   g.hidden = !on; $("zoom-pz").classList.toggle("gone", on); $("zoom-vid").classList.toggle("gone", on);
   if (!on) return;
-  g.textContent = it?.kind === "none" ? $t("no footage or capture image at this time") : it?.kind === "video" ? $t("clip not available (deleted or not saved)") : NO_IMAGE;
+  g.innerHTML = noImgIcon(it?.kind === "none" ? $t("no footage or capture image at this time") : it?.kind === "video" ? $t("clip not available (deleted or not saved)") : NO_IMAGE);
   if (!zoomTransport()) $("zoom-ctl").hidden = true;
 }
 for (const el of [$("zoom-img"), $("zoom-vid")])  // only the item still shown (not one stepped away from, nor a cleared src)
   el.addEventListener("error", () => { const src = el.getAttribute("src"); if (src && src === Z.items[Z.idx]?.src) zoomGone(true); });
-function stepZoom(d) {
+const zoomShown = () => ($("zoom-pz").hidden ? Promise.resolve(true) : $("zoom-img").decode().catch(() => {}).then(() => true));
+async function stepZoom(d) {  // a promise, settled once the picture is shown; false: none further (hold.js)
   if (Z.follow && PLAY.on) playStop();  // ← → during the film: it stops on the image shown, then steps
   const all = stepAll();
-  if (Z.room && Z.foot) { openFootage(Z.room, Math.min(nowS() - 15, Z.foot + d * FOOT_STEP)); return; }  // a Frigate frame
+  if (Z.room && Z.foot) {
+    const at = Math.min(nowS() - 15, Z.foot + d * FOOT_STEP);
+    if (d > 0 && at <= Z.foot) return false;
+    await openFootage(Z.room, at);
+    return zoomShown();
+  }  // a Frigate frame
   if (Z.room && Z.capt && !all) {  // a capture image, events only: the event before / after it
-    const nb = adjEventAt(Z.room, Z.capt.at, d);
-    if (nb) openEvent(Z.room, nb, d < 0 ? "last" : "first");
-    else if (d < 0 && camHist(Z.room).length <= 25) load();  // the oldest one loaded: fetch the older events
-    return;
+    const room = Z.room, at = Z.capt.at, next = () => adjEventAt(room, at, d), nb = next();
+    if (!nb) return d < 0 && camHist(room).length <= 25 ? load().then(() => !!next()) : false;  // the oldest one loaded: fetch the older events
+    await openEvent(room, nb, d < 0 ? "last" : "first");
+    return zoomShown();
   }
   if (all && !Z.capt) {  // an event or live, every image: the capture image just before / after that moment
-    if (Z.live && d > 0) return;
+    if (Z.live && d > 0) return false;
     const room = Z.room, at = Z.live ? nowS() : Z.evT, tok = Z.tok;
-    loadCapImages(room, at, "z:" + room).then((W) => {
-      if (tok !== Z.tok || !W.L.length) return;
-      const i = d < 0 ? W.L.findLastIndex((x) => x.t < at) : W.L.findIndex((x) => x.t > at);
-      if (i >= 0) openCapture(room, { at: W.L[i].t, i });
-    });
-    return;
+    const W = await loadCapImages(room, at, "z:" + room), i = d < 0 ? W.L.findLastIndex((x) => x.t < at) : W.L.findIndex((x) => x.t > at);
+    if (tok !== Z.tok || i < 0) return false;
+    await openCapture(room, { at: W.L[i].t, i });
+    return zoomShown();
   }
   if (Z.room && Z.capt) {  // a capture image, every image: the older / newer one
-    const room = Z.room, tok = Z.tok;
-    capStep("z:" + room, room, Z.capt, d).then((n) => { if (n && tok === Z.tok) openCapture(room, n); });
-    return;
+    const room = Z.room, tok = Z.tok, n = await capStep("z:" + room, room, Z.capt, d);
+    if (!n || tok !== Z.tok) return false;
+    await openCapture(room, n);
+    return zoomShown();
   }
   if (Z.room) {  // a camera: within the event, then on to the older / newer event; no wrapping
     const j = Z.idx + d;
-    if (!Z.live && j >= 0 && j < Z.items.length) { Z.idx = j; showZoom(); return; }
-    const nb = adjEvent(Z.room, Z.live ? 0 : Z.evT, d);
-    if (nb) openEvent(Z.room, nb, d < 0 ? "last" : "first");
-    else if (d < 0 && camHist(Z.room).length <= 25) load();  // the oldest one loaded: fetch the older events (as the card's ◀)
-    return;
+    if (!Z.live && j >= 0 && j < Z.items.length) { Z.idx = j; showZoom(); return zoomShown(); }
+    const room = Z.room, t = Z.live ? 0 : Z.evT, next = () => adjEvent(room, t, d), nb = next();
+    if (!nb) return d < 0 && camHist(room).length <= 25 ? load().then(() => !!next()) : false;  // the oldest one loaded: fetch the older events (as the card's ◀)
+    await openEvent(room, nb, d < 0 ? "last" : "first");
+    return zoomShown();
   }
-  if (Z.items.length > 1) { Z.idx = (Z.idx + d + Z.items.length) % Z.items.length; showZoom(); }
+  if (Z.items.length < 2) return false;
+  Z.idx = (Z.idx + d + Z.items.length) % Z.items.length; showZoom();
+  return zoomShown();
 }
 function zoomFollow(room) {  // the viewer on a camera playing (a click on its card): it follows the playing
   openViewer([{ src: "", kind: "host", cap: "" }], 0, { room, cap: [roomName(room), hhmmss(PLAY.at)], foot: PLAY.at });
   Z.follow = true;
   followZoom();
 }
-function zoomCtlPaint() {  // the viewer's controls playing its camera: ▶ / ❚❚, the clock, the speed, ■ (no seek: the period bar is it)
+function zoomCtlPaint() {  // the viewer's controls playing its camera: ▶ / ❚❚, the clock, the speed, the sound, ■ (no seek: the period bar is it)
   const tp = zoomTransport(), ctl = $("zoom-ctl");
   ctl.classList.toggle("tp", tp);
-  $("zc-seek").hidden = tp; $("zc-speed").hidden = !tp; $("zc-mute").hidden = tp; $("zc-full").hidden = tp || !$("zoom-vid").requestFullscreen && !$("zoom-vid").webkitEnterFullscreen;
+  $("zc-seek").hidden = tp; $("zc-speed").hidden = !tp; $("zc-full").hidden = tp || !$("zoom-vid").requestFullscreen && !$("zoom-vid").webkitEnterFullscreen;
+  const snd = tp ? soundLook(Z.room) : null, mute = $("zc-mute"), key = snd ? snd.join("|") : tp ? "" : "clip";
+  mute.hidden = tp && !snd;
+  if (mute.dataset.look !== key) {
+    mute.dataset.look = key;
+    mute.classList.toggle("none", snd?.[2] === "none");
+    mute.setAttribute("aria-label", snd ? snd[1] : $t("Sound on / off"));
+    if (snd) { mute.innerHTML = ic(snd[0]); mute.dataset.tipid = "zc-mute"; mute.dataset.tip = snd[1]; if (tipEl === mute) showTip(mute); }
+    else { delete mute.dataset.tip; delete mute.dataset.tipid; mute.innerHTML = ic($("zoom-vid").muted ? "volume-off" : "volume-high"); }
+  }
   if (!tp) { $("zc-stop").hidden = true; return; }
   const mine = playing(Z.room), on = mine && !PLAY.paused, icon = on ? "pause" : "play";
   if ($("zc-play").dataset.ic !== icon) { $("zc-play").dataset.ic = icon; $("zc-play").innerHTML = ic(icon); }
@@ -317,7 +344,7 @@ $("zoom-note").onclick = (ev) => {
   if (noteFits(n)) return;  // opening a one-line text would only move it
   n.classList.toggle("open");
 };
-// A clip: our own controls in the bottom stack (right of the thumbnails, never under them): play, time, seek, sound, full
+// A clip: our own controls in the bottom stack (right of the thumbnails, never under them; on a phone held upright, over the picture): play, time, seek, sound, full
 // screen (the clip alone, with the browser's controls while there: ours stay behind; an iPhone: its own player).
 // A click on the clip or Space plays / pauses it.
 {
@@ -336,10 +363,10 @@ $("zoom-note").onclick = (ev) => {
   $("zc-speed").onclick = (ev) => speedMenu(ev.currentTarget);
   $("zc-stop").onclick = () => playStop();
   vid.addEventListener("click", () => { if (!vid.controls) toggle(); });  // full screen: the browser's controls do it
-  $("zoom").addEventListener("click", (ev) => { if (ev.target.matches?.(".zmedia > video.fvid") && playing(Z.room)) playPause(); });  // the camera's footage: pause
+  $("zoom").addEventListener("click", (ev) => { if (ev.target.matches?.(".zvz > video.fvid") && playing(Z.room)) playPause(); });  // the camera's footage: pause
   seek.oninput = () => { if (vid.duration) vid.currentTime = seek.value / 1000 * vid.duration; };
   seek.onchange = () => seek.blur();
-  $("zc-mute").onclick = () => { vid.muted = !vid.muted; };
+  $("zc-mute").onclick = () => { if (zoomTransport()) soundToggle(Z.room); else vid.muted = !vid.muted; };
   const fs = vid.requestFullscreen ? () => vid.requestFullscreen().catch(() => { fsOn = false; }) : vid.webkitEnterFullscreen ? () => vid.webkitEnterFullscreen() : null;
   $("zc-full").hidden = !fs;
   let fsOn = false, fsLeft = 0;  // ours: the Escape that leaves full screen may reach the viewer before the browser says it left
@@ -366,13 +393,13 @@ $("zoom").addEventListener("close", () => {
   lvHost(null);
   const vid = $("zoom-vid"); vid.pause(); vid.removeAttribute("src"); vid.load();
   zoomTakeBar(false);  // the period bar and the controls back in the page
-  $("zoom-img").removeAttribute("src"); $("zoom-thumbs").innerHTML = "";
+  $("zoom-img").removeAttribute("src"); $("zoom-thumbs").innerHTML = ""; thumbAt = "";
   pzReset(null);  // the next opening starts on the whole picture
   Z = { ...Z0(), tok: Z.tok + 1 };  // an event still being signed won't reopen the viewer
   hdRoom = null;  // its HD frames stop; the card goes back to its own polling
   document.body.append(tip); tip.hidden = true; tipEl = null;
 });
-// Swipes (a phone): on a card's picture they press its ◀ ▶; in the viewer they step like ← → (not while the picture
+// Swipes (a phone): on a card's picture they step as its ◀ ▶ do; in the viewer they step like ← → (not while the picture
 // is zoomed: a drag pans it, pinchzoom.js). Left = newer / next.
 let swipe = null, swallowClick = 0;
 document.addEventListener("touchstart", (ev) => {
@@ -392,7 +419,7 @@ document.addEventListener("touchend", (ev) => {
   if (s.zoom) { if ($("zoom").open) stepZoom(d); return; }
   // the card may have been redrawn during the swipe: its buttons, found again
   const b = document.querySelector(`.cam[data-room="${s.room}"] .view .step.${d > 0 ? "next" : "prev"}`);
-  if (b && !b.disabled) b.click();
+  if (b && !b.disabled) stepCard(s.room, -d);
 }, { passive: true });
 document.addEventListener("click", (ev) => {  // a swipe isn't a tap: no viewer opening on its way
   if (Date.now() - swallowClick < 400 && ev.target.closest?.(".cam .view img, #zoom .zmedia")) { ev.stopPropagation(); ev.preventDefault(); }

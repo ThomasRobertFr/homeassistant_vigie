@@ -87,8 +87,11 @@ function setSync(on) {
 // footage" (no capture image at all: its last frame, greyed). A stretch where no camera playing has anything is
 // skipped. Pause holds the pictures; ■ (or the end of the period, or now) stops: the cards back on the capture's still
 // of that moment. A moment picked on a timeline while playing: playing goes on from there.
+// Sound: at 1×, Frigate's footage of the camera last used, unless muted (its sound button, remembered). A browser may
+// refuse it (nothing tapped yet): the film goes on muted and the button says so, until the next tap on it.
 const SPEEDS = [1, 2, 4, 8, 15, 30, 60, 120, 240], VID_MAX = 8;
-const PLAY = { on: false, paused: false, at: 0, rooms: [], speed: 1, timer: 0, last: 0, hold: false, busy: {}, mode: {}, gap: {} };
+const PLAY = { on: false, paused: false, at: 0, rooms: [], speed: 1, timer: 0, last: 0, hold: false, busy: {}, mode: {}, gap: {}, muted: false, refused: false };
+try { PLAY.muted = localStorage.getItem("vigie_play_muted") === "1"; } catch (_) {}
 try { PLAY.speed = +localStorage.getItem("vigie_play_speed") || 1; } catch (_) {}
 if (!SPEEDS.includes(PLAY.speed)) PLAY.speed = 1;
 const preImg = new Map();  // signed url -> Image (preloaded)
@@ -161,12 +164,30 @@ function playVid(r) {  // its footage at the clock
   const vid = F.video;
   if (vid.playbackRate !== sp) vid.playbackRate = sp;
   if (F.hls) F.hls.config.maxBufferLength = 30 * sp;
-  const mute = sp !== 1 || r !== lastRoom;  // sound: real time, the card last used only
+  const mute = !heard(r);
   if (vid.muted !== mute) vid.muted = mute;
   if (PLAY.paused) { if (!vid.paused) vid.pause(); }
-  else if (vid.paused && F.hls) vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
+  else if (vid.paused && F.hls) vid.play().catch((e) => {
+    if (e?.name !== "NotAllowedError" || vid.muted) return;  // interrupted (a load, a pause): the next tick plays it
+    PLAY.refused = true; vid.muted = true; vid.play().catch(() => {});
+  });
   vid.classList.toggle("on", F.ready); vid.classList.remove("frozen");
   return true;
+}
+const heard = (r) => PLAY.speed === 1 && r === lastRoom && !PLAY.muted && !PLAY.refused;  // real time, the camera last used only
+function soundLook(r) {  // its sound button (null: none, nothing to hear): [icon, what a tap does, class]
+  if (PLAY.speed !== 1 || !playVidOn(r)) return null;
+  if (FV[r]?.silent) return ["volume-off", $t("No sound in this recording"), "none"];
+  if (heard(r)) return ["volume-high", $t("Mute"), ""];
+  return ["volume-off", PLAY.refused && !PLAY.muted ? $t("The browser refused the sound: tap to hear it") : $t("Hear this camera"), ""];
+}
+function soundToggle(r) {  // heard: muted; else heard, it alone
+  if (!playVidOn(r) || FV[r]?.silent) return;
+  PLAY.muted = heard(r);
+  PLAY.refused = false;
+  if (!PLAY.muted) lastRoom = r;
+  try { localStorage.setItem("vigie_play_muted", PLAY.muted ? "1" : "0"); } catch (_) {}
+  playTick();
 }
 function playImg(r) {  // its capture images at the clock (or Frigate's frames, for a camera the capture doesn't take)
   const v = view[r], c = cardOf(r), F = FV[r];
@@ -220,11 +241,12 @@ function playPaint() {  // the clock on the cards showing their video, in place 
     if (el) el.textContent = hhmmss(PLAY.at);
   }
 }
-function playControls(c, v, ev) {  // a card on a moment (a capture image, Frigate's frame, an event): ▶ / ❚❚, the speed, ■ while playing
+function playControls(c, v, ev) {  // a card on a moment (a capture image, Frigate's frame, an event): ▶ / ❚❚, the speed, the sound, ■ while playing
   if ((!v.cap && !ev) || !(c.capture || c.frigate)) return "";
-  const mine = playing(c.room), on = mine && !PLAY.paused;
+  const mine = playing(c.room), on = mine && !PLAY.paused, snd = soundLook(c.room);
   return `<span class="pctl"><button data-pplay="${c.room}" aria-label="${on ? $t("Pause") : $t("Play")}">${ic(on ? "pause" : "play")}</button>`
     + `<button class="pspeed" data-pspeed="${c.room}" aria-label="${$t("Speed")}">${PLAY.speed}×</button>`
+    + (snd ? `<button data-pmute="${c.room}" class="psound ${snd[2]}" aria-label="${snd[1]}" data-tipid="snd-${esc(c.room)}" data-tip="${snd[1]}">${ic(snd[0])}</button>` : "")
     + (mine ? `<button data-pstop="${c.room}" aria-label="${$t("Stop")}">${ic("stop")}</button>` : "") + `</span>`;
 }
 // The speed: a menu under its button (the cards' and the viewer's). 1× (with sound) to 8×: Frigate's footage; above:
