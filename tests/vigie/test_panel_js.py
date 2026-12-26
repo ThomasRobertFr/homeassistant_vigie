@@ -162,7 +162,7 @@ const click = (t) => Promise.all(on.click.map((f) => f({{ preventDefault() {{}},
 DOM = """
 const els = {}, timers = [], mk = (id) => ({ id, children: [], dataset: {}, style: {}, textContent: "", innerHTML: "", hidden: false,
   className: "", classList: { on: {}, toggle(c, v) { this.on[c] = !!v; }, add(c) { this.on[c] = true; }, remove(c) { this.on[c] = false; } },
-  setAttribute(k, v) { this[k] = v; },
+  setAttribute(k, v) { this[k] = v; }, addEventListener() {},
   append(...xs) { xs.forEach((x) => { this.children.push(x); x.parent = this; }); }, remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); } });
 Object.assign(ctx.document, { body: mk("body"), createElement: () => mk(), getElementById: (id) => els[id] ||= mk(id), querySelectorAll: () => [],
   querySelector: () => null, addEventListener() {} });
@@ -214,7 +214,7 @@ Object.assign(ctx, {{ showFeatures() {{}}, fillSelects() {{}}, render() {{}}, re
   journalTab: "", selectedSession: null, liveSubscribe() {{}}, liveRetry() {{}}, MON: {{}},
   hassConnection: {{ conn: {{ subscribeEvents: async () => () => {{}}, sendMessagePromise: async (m) => {{ if (answer.code) throw answer; return answer; }} }} }} }});
 ctx.parent = {{ hassConnection: ctx.hassConnection }};
-js("link", "boot");
+js("link", "alarm", "boot");
 const seen = () => ({{ error: els.error.textContent, off: !!ctx.document.body.classList.on.stopped, pill: els["h-alarm"]?.innerHTML.includes("Alarm off") || false,
   verdict: els["s-verdict"]?.innerHTML.includes("the alarm is off") || false }});
 (async () => {{
@@ -801,7 +801,7 @@ let send = async () => ({ alarm: { state: "armed_away" } });
 Object.assign(ctx, { showFeatures() {}, fillSelects() {}, render() { ctx.document.getElementById("h-alarm").innerHTML = "armed"; }, periodFetchRange: () => null,
   journalTab: "", selectedSession: null, liveSubscribe() {}, liveRetry() {}, MON: {},
   parent: { hassConnection: { conn: { subscribeEvents: async () => () => {}, sendMessagePromise: (m) => send(m) } } } });
-js("link", "boot");
+js("link", "alarm", "boot");
 const seen = () => [!!ctx.document.body.classList.on.unsure, els["h-alarm"].innerHTML.replace(/<.*> /, "")];
 (async () => {
   await settle(); const out = [seen()];
@@ -892,3 +892,33 @@ V("(x) => { S = x; }")({ cameras: [], sessions: [{ id: "s1", incidents: [{ kind:
 """)
     assert out == ["/vigie_alarm?moment=x", ["s1", 1000], "/vigie_alarm", ["fire"], "/vigie_alarm",
                    "What this notification was about is no longer in the journal"]
+
+
+def test_the_bands_say_what_needs_someone_now():
+    out = page("""
+js("core", "state", "alarm");
+Object.assign(ctx, { cfgHass: () => ({ states: { "alarm_control_panel.vigie": { attributes: { trigger_reason: "Door <b>" } } } }) });
+V("(x) => { S = x; }")({ hazards: [], contacts: [{ entity: "d", label: "Door", state: "on" }, { entity: "w", label: "Window", state: "off" }], zone_info: [] });
+const show = (alarm, hazards = [], arm_mode = "armed_away") => { V("(h) => { S.hazards = h; }")(hazards); V("(a) => { S.alarm = a; }")(alarm);
+  const said = ctx.renderBands(alarm, { arm_mode }), html = els.bands.innerHTML;
+  return [said, [...html.matchAll(/data-band="(\\w+)"/g)].map((m) => m[1]), [...html.matchAll(/<b>([^<]*)</g)].map((m) => m[1]), html.includes("Door <b>")]; };
+const leak = { key: "leak", name: "Water leak", labels: ["Sink"], warning: true };
+console.log(JSON.stringify([show({ state: "disarmed" }), show({ state: "armed_night" }), show({ state: "arming", since: 1, delay: 60 }), show({ state: "pending", since: 1, delay: 60 }),
+  show({ state: "triggered" }), show({ state: "disarmed" }, [leak]), show({ state: "triggered" }, [{ ...leak, warning: false }])]));
+""")
+    assert out == [[False, [], [], False], [False, [], [], False], [True, ["skip", "cancel"], ["Arming · Away"], False],
+                   [True, ["open"], ["Countdown"], False], [True, ["open"], ["ALARM"], False], [False, ["seen"], ["Water leak"], False],
+                   [True, ["open"], ["Water leak", "ALARM"], False]]
+
+
+def test_the_pages_keypad_is_the_cards():
+    """alarm.js drives vigie-alarm-keypad-plain by these names, and draws its icons itself."""
+    cards = (ROOT / "cards" / "vigie-alarm-cards.js").read_text()
+    alarm = (ROOT / "www" / "js" / "alarm.js").read_text()
+    for name in ("_cancelling", "_error", "_sig", "_key("):
+        assert name in alarm and name in cards, name
+    assert 'define("vigie-alarm-keypad-plain"' in cards and 'id="dots"' in cards
+    known = set(page('js("core"); console.log(JSON.stringify(Object.keys(V("MDI"))));'))
+    used = {m for part in (cards[:cards.index("class VigieKeypadCard")], cards[cards.index("class VigiePlainKeypad"):cards.index("const PLAIN_KEYPAD_CSS")])
+            for m in re.findall(r"mdi:([a-z-]+)", part)}
+    assert used <= known, used - known

@@ -24,7 +24,8 @@ function render() {
   applyTheme();
   const e = S.engine, a = S.alarm || {}, now = Date.now() / 1000;
   const [al, ac, ai] = ALARM[a.state] || [a.state, "", "shield-outline"];
-  $("h-alarm").className = "pill ico-only " + ac; $("h-alarm").innerHTML = ic(ai);  // the icon alone, coloured; the words in the tooltip
+  const banded = renderBands(a, e);  // the state said in the band: the icon alone
+  $("h-alarm").className = `pill ${banded ? "ico-only " : ""}${ac}`; $("h-alarm").innerHTML = ic(ai) + (banded ? "" : ` ${esc(al)}`);
   $("h-alarm").dataset.tip = `${al}${a.state === "armed_custom_bypass" ? ` (${sessionName({ mode: e.arm_mode })})` : ""}${a.since ? $t` since ${when(a.since)}` : ""}${a.changed_by ? ` · ${$t`by ${a.changed_by}`}` : ""}`;
   const p = S.person?.state;
   $("h-person").className = "pill ico-only " + (p === "home" ? "ok" : "");
@@ -48,9 +49,6 @@ function render() {
 function renderHeaderExtra(e, a, now) {
   // What matters during an incident or a fault, as short pills (the details are in their tooltips).
   const out = [], pill = (cls, html, tip) => out.push(`<span class="pill ${cls}"${tip ? ` data-tipid="pill-${out.length}" data-tip="${esc(tip)}"` : ""}>${html}</span>`);
-  for (const h of S.hazards || []) pill("bad", `${hazardIcon([h.key])} ${esc(h.name)}`,
-    h.labels.join(", ") + (h.warning ? `\n${$t("The house is being warned: “I've seen it”, on the keypad card, stops it")}` : ""));
-  if (a.state === "pending" && a.delay) pill("warn", `${ic("timer-sand")} ${leftClock(a.since + a.delay)}`);
   if (e.incident) {
     pill(e.sirens_on ? "bad" : "info", `${ic(e.incident_night ? "weather-night" : "alarm-light")} ${ic(e.sirens_on ? "volume-high" : "volume-off")}`
       + (e.sustain_until && e.sustain_until > now ? ` ${leftClock(e.sustain_until)}` : ""),

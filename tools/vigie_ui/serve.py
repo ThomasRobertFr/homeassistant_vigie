@@ -100,7 +100,7 @@ def serve(port: int) -> None:
                     return self.send(panel_html().encode(), TYPES[".html"])
                 if path == "/cards.html":  # the dashboard cards, for the docs' screenshot
                     return self.send((WEB / "cards.html").read_bytes(), TYPES[".html"])
-                if path == "/vigie-alarm-cards.js":
+                if path in ("/vigie-alarm-cards.js", "/vigie_panel_cards.js"):  # beside the page too: its keypad (panel.py CardsScript)
                     return self.send((VIGIE / "cards" / "vigie-alarm-cards.js").read_bytes(), TYPES[".js"])
                 if path in ("/clock.js", "/fake_ha.js"):
                     return self.send((WEB / path[1:]).read_bytes(), TYPES[".js"])
@@ -142,6 +142,7 @@ def export(out: Path) -> None:
     shutil.copytree(HOUSE / "pictures", out / "media" / "demo")
     shutil.copytree(HOUSE / "footage", out / "media" / "footage")
     shutil.copy(VIGIE / "www" / "vendor" / "hls.light.min.js", out / "vigie_panel_hls.js")
+    shutil.copy(VIGIE / "cards" / "vigie-alarm-cards.js", out / "vigie_panel_cards.js")
     print(f"{out}: " + " · ".join(f"{f.name} {f.stat().st_size / 1e6:.1f} MB" for f in sorted(out.glob("data*.json"))))
 
 

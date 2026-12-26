@@ -34,6 +34,25 @@
   header .pill.ico-only { padding: 6px 9px; }
   header button.pill { border: 0; cursor: pointer; }
   header a.pill { text-decoration: none; color: inherit; }
+  /* What needs someone now (alarm.js): the last line of the top bar, so it stays in sight */
+  #bands { flex: 1 0 100%; display: flex; flex-direction: column; gap: 6px; }
+  #bands:empty { display: none; }
+  .band { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 9px 10px 9px 16px; border-radius: 22px; }
+  .band.bad { background: var(--bad); color: #fff; }
+  .band.warn { background: color-mix(in srgb, var(--warn) 22%, var(--panel)); }
+  .band > .mdi { width: 24px; height: 24px; }
+  .band.warn > .mdi { color: var(--warn); }
+  .band .t { flex: 1; min-width: 150px; display: flex; flex-direction: column; line-height: 1.3; }
+  .band .t > b { font-size: 15px; }
+  .band .t > span { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .band button { padding: 9px 16px; border-radius: 99px; font-weight: 600; background: var(--panel); color: var(--text); }
+  .band button:disabled { opacity: .6; }
+  #alarm-dlg { width: min(360px, 94vw); padding: 16px; background: var(--panel); overflow: auto;
+    --primary-text-color: var(--text); --secondary-text-color: var(--muted); --secondary-background-color: var(--soft2); --card-background-color: var(--panel);
+    --ha-card-background: var(--panel); --primary-color: var(--accent); --error-color: var(--bad); --warning-color: var(--warn); --disabled-color: var(--off); }
+  #alarm-dlg-close { position: absolute; top: 14px; right: 14px; z-index: 1; }
+  #alarm-dlg-body { min-height: 120px; margin-top: 34px; }  /* under the close button */
+  #alarm-dlg-body > * { display: block; outline: none; }
   .cfg { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; }
   /* the configuration's settings (Vigie tools): saved and applied live */
   .cfg-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -392,6 +411,9 @@
   .cam h3 .down { color: var(--bad); font-weight: 600; }
   /* Status on the right of the heading: camera (ping), siren, doors and windows; each an icon and its dot(s). */
   .cam h3 .status { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 16px; padding-right: 6px; }
+  .cam h3 .status.tight { gap: 11px; }  /* with smoke or leak detectors: more to fit */
+  .cam h3 .status.tight .doors { gap: 6px; }
+  @media (max-width: 700px) { .cam h3:has(.status.tight) { flex-wrap: wrap; row-gap: 4px; } .cam h3:has(.status.tight) .name { flex: 1 1 auto; } }
   .cam h3 .grp { display: inline-flex; align-items: center; gap: 5px; color: var(--text); }
   .cam h3 .grp > svg { width: 16px; height: 16px; flex: none; }
   .cam h3 .grp > .dot { width: 11px; height: 11px; }

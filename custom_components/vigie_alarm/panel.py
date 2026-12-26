@@ -19,7 +19,8 @@ the saved configuration):
   by `/api/vigie_alarm/image/…` with signed URLs), `vigie_alarm/capture_images` (one camera's capture around a
   moment, for its timeline), `vigie_alarm/frigate_still` (the frame of a camera's Frigate footage at a second,
   fetched from Frigate by `/api/vigie_alarm/frigate/…` with signed URLs; frigate.py), `vigie_alarm/frigate_vod` (the
-  HLS playlist of a camera's footage over a span, for the player; hls.js is served beside the page, HLS_URL).
+  HLS playlist of a camera's footage over a span, for the player; hls.js is served beside the page, HLS_URL,
+  and so are the dashboard cards, for the page's keypad, CARDS_BESIDE_URL).
 - `vigie_alarm/camera_health`: the cameras' health in bins (health.py, core/cam_metrics.py), for the Monitoring tab's
   Camera health card and the camera timelines' health line.
 - `vigie_alarm/llm_calls` (the call log, on demand), `vigie_alarm/events` (the last public events, on demand), `vigie_alarm/set_flag`, `vigie_alarm/set_quiet` (the
@@ -49,7 +50,7 @@ from homeassistant.components.http.auth import async_sign_path
 from homeassistant.components.http.decorators import require_admin
 from homeassistant.core import HomeAssistant, callback
 
-from .const import DATA_CONFIG, DOMAIN, HLS_URL, PAGE_URL, PANEL_URL, TOOLS_PANEL_URL
+from .const import CARDS_BESIDE_URL, DATA_CONFIG, DOMAIN, HLS_URL, PAGE_URL, PANEL_URL, TOOLS_PANEL_URL
 from .core.config import MAX_TIMELINE_HOURS
 from .core.frigate import still_path, vod_path
 from .core.const import VIGIE_ALARM
@@ -129,9 +130,23 @@ class HlsScript(HomeAssistantView):
         return web.Response(body=body, content_type="text/javascript", headers={"Cache-Control": "public, max-age=86400"})
 
 
+class CardsScript(HomeAssistantView):
+    """The dashboard cards' script (cards/), beside the page: the page's keypad is theirs (www/js/alarm.js). No data in it."""
+
+    url = CARDS_BESIDE_URL
+    name = "vigie:cards"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        path = Path(__file__).parent / "cards" / "vigie-alarm-cards.js"
+        body = await request.app["hass"].async_add_executor_job(path.read_bytes)
+        return web.Response(body=body, content_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+
 def async_setup_panel(hass: HomeAssistant) -> None:
     hass.http.register_view(PanelPage())
     hass.http.register_view(HlsScript())
+    hass.http.register_view(CardsScript())
     hass.http.register_view(LiveImage())
     hass.http.register_view(FrigateStill())
     frontend.async_register_built_in_panel(

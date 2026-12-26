@@ -97,6 +97,19 @@ function doorDot(d) {
   return open ? `<button class="dot ${cls}${glow}" data-closed="${esc(d.entity)}" ${attrs}></button>` : `<span class="dot ${cls}${glow}" ${attrs}></span>`;
 }
 
+// A zone's smoke, leak… detectors, after its doors: an icon per hazard and a dot per detector. Green: nothing; red and glowing:
+// on now; red alone: it doesn't answer.
+function detectorChips(c) {
+  const by = {};
+  for (const d of c.detectors || []) (by[d.hazard] ||= []).push(d);
+  const dot = (d) => {
+    const on = d.state === "on", off = d.state === "off", name = d.name || roomName(c.room);
+    const what = on ? $t("it detects something") : off ? $t("nothing detected") : $t(d.state || "unknown");
+    return `<span class="dot ${off ? "ok" : "bad"}${on ? " incident lostnow" : ""}" data-tipid="det-${esc(d.entity)}" data-tip="${esc(`${name} · ${what}${d.since ? $t` since ${when(d.since)}` : ""}`)}"></span>`;
+  };
+  return Object.entries(by).map(([k, ds]) => `<span class="grp">${hazardIcon([k])}<span class="doors">${ds.map(dot).join("")}</span></span>`).join("");
+}
+
 function presign(hist, idx) {
   // Sign (not draw) the pictures of the events around the one shown, so ◀ ▶ and a click on the timeline find them ready.
   for (const i of [idx - 2, idx - 1, idx, idx + 1, idx + 2]) {
@@ -216,7 +229,7 @@ function renderCams() {
     const prev = img === LIVE_IMG || privLive ? null : lastLoaded[c.room];  // live: paintLive sets it
     return `<div class="card cam${camGlow}" data-room="${c.room}">
       <h3><span class="emo">${roomIcon(c.room, "camera-outline")}</span><span class="name">${esc(roomName(c.room))}</span>
-<span class="status">${camChip(c, lost)}${sirenChip(c)}${doors.length ? `<span class="grp">${ic("door")}<span class="doors">${doors.map(doorDot).join("")}</span></span>` : ""}</span></h3>
+<span class="status${c.detectors?.length ? " tight" : ""}">${camChip(c, lost)}${sirenChip(c)}${doors.length ? `<span class="grp">${ic("door")}<span class="doors">${doors.map(doorDot).join("")}</span></span>` : ""}${detectorChips(c)}</span></h3>
       <div class="cambox"><div class="view${stale ? " stale" : ""}${gap ? " gap" : ""}"${prev ? ` style="background-image:url('${esc(prev)}')"` : ""}>${privLive ? `<div class="noimg private">${ic("eye-off-outline")}</div>` : img === LIVE_IMG ? `<img class="liveimg" alt="">` : img ? `<img src="${esc(img)}" alt=""${lastPic ? ` data-last="${lastPic.t}"` : ""} onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:'${NO_IMAGE}'}))">` : waiting ? `<div class="noimg ghost"></div>` : `<div class="noimg">${capNoImg || (ev ? $t("no image for this event") : $t("no live image"))}</div>`}
         <span class="ttop"><span class="tag">${ev || v.cap ? tag : `${liveMarker(c, priv, stale)} ${tag}`}${gap ? ` · <span class="nofoot-t">${ic("alert-outline")} ${$t("no footage")}</span>` : ""}</span>${v.cap ? "" : ev ? evStatusPill(ev) : livePills(det)}</span>
         ${(() => { const b = v.cap ? "" : ev ? evMediaPill(ev) : (stale ? `<span class="evpill warn">${lastPic && c.ping?.state === "off" ? $t`lost at ${esc(when(c.ping.since))}` : $t("not answering")}</span>` : "") + backupPill(c) + lvPill(c.room); return b ? `<span class="evpills">${b}</span>` : ""; })()}
@@ -240,7 +253,7 @@ function renderCams() {
     const doors = S.contacts.filter((d) => d.area === z.room);
     htmls.push(`<div class="card cam zone" data-room="${z.room}">
       <h3><span class="emo">${roomIcon(z.room)}</span><span class="name">${esc(roomName(z.room))}</span>
-<span class="status">${sirenChip(z)}${doors.length ? `<span class="grp">${ic("door")}<span class="doors">${doors.map(doorDot).join("")}</span></span>` : ""}</span></h3>
+<span class="status${z.detectors?.length ? " tight" : ""}">${sirenChip(z)}${doors.length ? `<span class="grp">${ic("door")}<span class="doors">${doors.map(doorDot).join("")}</span></span>` : ""}${detectorChips(z)}</span></h3>
       <div class="zonebox">${ev ? tlTip(ev) : $t("No camera in this zone: its doors and events below.")}</div>
       <!--TL-->
     </div>`);

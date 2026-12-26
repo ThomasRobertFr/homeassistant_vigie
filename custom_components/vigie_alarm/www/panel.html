@@ -10,7 +10,7 @@
 </head>
 <body>
 <header>
-  <span id="h-alarm" class="pill" data-tipid="h-alarm">…</span>
+  <button id="h-alarm" class="pill" data-tipid="h-alarm">…</button>
   <span id="h-person" class="pill ico-only" data-tipid="h-person">…</span>
   <span id="h-internet" class="pill ico-only" data-tipid="h-internet">…</span>
   <span id="h-extra" style="display:contents"></span>
@@ -30,6 +30,7 @@
     <button id="hd-only" data-tipid="hd-only" data-tip="Only HD images" aria-label="Only HD images">HD</button>
   </span>
   <a id="h-help" class="pill ico-only" href="https://www.thomas-robert.fr/ha/vigie/" target="_blank" rel="noopener" data-tip="Documentation" aria-label="Documentation"><span data-ic="help-circle-outline"></span></a>
+  <div id="bands"></div>  <!-- what needs you now: a fire, a leak, a delay, the alarm (alarm.js) -->
 </header>
 <main>
   <div id="error" class="err"></div>
@@ -201,6 +202,7 @@
 <div id="tip" hidden></div>
 <dialog id="calls-dlg"><div class="dlg-head"><span class="ico"><span data-ic="robot-outline"></span></span><div class="t"><b id="calls-dlg-title">LLM</b></div>
   <button class="dlg-close" id="calls-dlg-close"><span data-ic="close"></span></button></div><div class="dlg-body"><div class="card calls" id="calls-dlg-body"></div></div></dialog>
+<dialog id="alarm-dlg" aria-label="Alarm"><button class="dlg-close" id="alarm-dlg-close" aria-label="Close"><span data-ic="close"></span></button><div id="alarm-dlg-body"></div></dialog>
 <dialog id="del-dlg"><div class="dlg-head"><span class="ico"><span data-ic="delete-outline"></span></span><div class="t"><b>Delete this session?</b>
   <span class="small muted" id="del-dlg-sub"></span></div></div>
   <form method="dialog" class="dlg-body del-opts">
@@ -227,6 +229,7 @@
 <!-- include js/events.js -->
 <!-- include js/tooltip.js -->
 <!-- include js/header.js -->
+<!-- include js/alarm.js -->
 <!-- include js/cards.js -->
 <!-- include js/live.js -->
 <!-- include js/timeline.js -->

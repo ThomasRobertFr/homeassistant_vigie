@@ -526,6 +526,8 @@ def test_the_panel_knows_a_detector_is_on():
     states = {CELLAR: {"entity": CELLAR, "state": "on"}}
     out = panel_state(cfg, lambda e: states.get(e), lambda e: None, SessionManager(), run, {}, 1000.0)
     assert {z["room"]: z["detecting"] for z in out["zones"]} == {"kitchen": False, "cellar": True}
+    by = {z["room"]: [(d["hazard"], d.get("state")) for d in z["detectors"]] for z in out["zones"]}
+    assert by["cellar"] == [("leak", "on")]
     assert {z["key"]: z["hide_empty"] for z in out["zone_info"]} == {"kitchen": False, "cellar": True}
 
 

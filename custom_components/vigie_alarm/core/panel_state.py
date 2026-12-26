@@ -39,6 +39,11 @@ def zone_sensors(cfg: Any, state_of: StateOf, zone: str) -> list[dict]:
     return [{"kind": s.kind, "check": s.check, **(state_of(s.entity) or {})} for s in cfg.zones[zone].sensors]
 
 
+def zone_detectors(cfg: Any, state_of: StateOf, zone: str) -> list[dict]:
+    """A zone's smoke, leak… detectors for its card: {hazard, name (as configured), entity, state, since}."""
+    return [{**(state_of(d.entity) or {}), "hazard": d.hazard, "name": d.name} for d in cfg.zones[zone].detectors]
+
+
 def check_state(cfg: Any, state_of: StateOf, zone: str) -> Optional[dict]:
     """The state of the zone's sensors that start its camera's check: one that is on, else the first; None
     without any (the page: what the camera watches)."""
@@ -128,11 +133,11 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
             "garden": room == cfg.garden.zone,
             "captures": run["captures"].get(room, []),  # the stretches of capture images on disk: bands on the timeline
             "sirens": zone_sirens(cfg, state_of, room),
-            "detecting": detecting(room),
+            "detecting": detecting(room), "detectors": zone_detectors(cfg, state_of, room),
         })
     # the zones without a camera: a card with their doors, sirens and timeline (doors, area events), no picture
     zones = [{"room": key, "sirens": zone_sirens(cfg, state_of, key), "sensors": zone_sensors(cfg, state_of, key),
-              "history": timeline(key), "detecting": detecting(key)}
+              "history": timeline(key), "detecting": detecting(key), "detectors": zone_detectors(cfg, state_of, key)}
              for key, z in cfg.zones.items() if z.camera is None]
     contacts = [{**(state_of(e) or {}), "label": label, "kind": contact_kind(label), "main": e in cfg.main_doors, "area": area_of(e)}
                 for e, label in [*cfg.main_doors.items(), *cfg.other_contacts.items()]]

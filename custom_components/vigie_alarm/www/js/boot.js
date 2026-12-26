@@ -53,6 +53,7 @@ function setStopped(why) {  // Vigie isn't running: the alarm is off, whatever t
   stopped = why;
   document.body.classList.toggle("stopped", !!why);
   if (!why) return;
+  bandsPut("");
   $("h-alarm").className = "pill bad"; $("h-alarm").innerHTML = `${ic("shield-off-outline")} ${$t("Alarm off")}`;
   $("h-alarm").dataset.tip = why;
   $("h-extra").innerHTML = "";
@@ -68,6 +69,7 @@ function setUnsure(why) {
   unsure = why;
   document.body.classList.toggle("unsure", !!why);
   if (!why) return;
+  bandsPut("");
   $("h-alarm").className = "pill warn"; $("h-alarm").innerHTML = `${ic("help-circle-outline")} ${$t("Alarm state unknown")}`;
   $("h-alarm").dataset.tip = $t`${why}. Last answer at ${hhmmss(freshAt / 1000)}`;
   $("h-extra").innerHTML = "";
@@ -97,6 +99,5 @@ let eventLoadTimer = null;
   addEventListener("pagehide", () => liveSubscribe(false), { once: true });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) shownAt = Date.now(); liveSubscribe(!document.hidden); });
   setInterval(() => { if (!document.hidden) { load(); liveRetry(); } }, 3000);
-  setInterval(() => { if (!document.hidden) { tickAgo(); checkFresh(); }
-    document.querySelectorAll("[data-left]").forEach((el) => { const x = +el.dataset.left - Date.now() / 1000; el.textContent = el.dataset.fmt === "clock" ? clock(x) : dur(x); }); }, 1000);
+  setInterval(() => { if (!document.hidden) { tickAgo(); checkFresh(); } tickLeft(); }, 1000);
 })();

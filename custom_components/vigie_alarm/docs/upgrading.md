@@ -165,6 +165,7 @@ Nothing to change in your settings, unless someone who isn't a Home Assistant ad
 - **The garden watch without internet** gives its warning at the first detection, and goes no further until the model answers again.
 - **A tap on a notification opens the panel on what it is about.** "Alarm over" used to open the Drive folder: it is now a button of the notification. The panel is for admins only: list the other phones in [`notify.without_panel`](configuration.md#notifications), and theirs still opens Drive.
 - **The panel follows your Home Assistant user's language,** French or English.
+- **The panel can arm and disarm,** with the same codes as the keypad card.
 
 ## How long old forms are accepted
 

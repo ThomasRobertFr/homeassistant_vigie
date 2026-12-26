@@ -3,6 +3,7 @@
 // writes (settings, actions) change only this page's memory, until it is reloaded.
 /* global DEMO */
 (function () {
+  let ha = null;  // <home-assistant>, made last
   const D = DEMO;  // the moment's data (generate.py)
   const now = () => Date.now() / 1000;  // the demo's clock (clock.js)
   const CAPTURE_WINDOW = 900;  // const.py: s each side of a moment, for vigie_alarm/capture_images
@@ -185,6 +186,41 @@
   // as HLS only (no WebRTC in the demo), its fake footage played as the stream; it ends after 40 s and the panel opens
   // it again, as when Home Assistant's stream stops.
   const liveCam = (entity) => D.state.cameras.find((c) => c.live === entity);
+  // The alarm and a leak, played in this page (the keypad and the bands): arm, skip the delay, disarm with any code of 4 digits,
+  // "I've seen it". ?leak: the kitchen's leak detector is on.
+  const ALARM = "alarm_control_panel.vigie";
+  let armTimer = 0;
+  function setAlarm(state, mode, delay) {
+    const t = now();
+    D.state.alarm = { ...D.state.alarm, state, since: t, delay: delay || null, changed_by: "Demo", bypassed_sensors: [] };
+    D.state.engine = { ...D.state.engine, arm_mode: mode, ...(state === "disarmed" ? { level: 0, incident: null, sirens_on: false, capture: null, lost: [] } : {}) };
+    hassAlarm();
+  }
+  function hassAlarm() {
+    const a = D.state.alarm, st = { ...ha.hass.states }, on = (D.state.hazards || [])[0];
+    st[ALARM] = { ...st[ALARM], entity_id: ALARM, state: a.state, attributes: { ...st[ALARM]?.attributes, arm_mode: D.state.engine.arm_mode, delay: a.delay,
+      expires_at: a.delay ? a.since + a.delay : null, bypassed_sensors: a.bypassed_sensors, trigger_reason: a.state === "triggered" ? "Kitchen window 1" : null } };
+    st["binary_sensor.vigie_hazard_leak"] = { state: on ? "on" : "off", attributes: on ? { name: on.name, labels: on.labels, warning: on.warning } : {} };
+    ha.hass = { ...ha.hass, states: st };
+  }
+  function houseService(domain, service, data) {
+    if (domain === "button" && data.entity_id === "button.vigie_hazard_seen") {
+      D.state.hazards = D.state.hazards.map((h) => ({ ...h, warning: false }));
+      hassAlarm();
+      return true;
+    }
+    if (domain !== "alarm_control_panel") return false;
+    clearTimeout(armTimer);
+    if (service === "alarm_disarm") {
+      if (!/^\d{4,}$/.test(data.code || "")) throw { code: "service_validation_error", message: "Wrong code", translation_domain: "vigie_alarm", translation_key: "code_wrong" };
+      setAlarm("disarmed", null);
+      return true;
+    }
+    const mode = service.replace("alarm_arm_", "armed_"), again = D.state.alarm.state === "arming" && D.state.engine.arm_mode === mode;
+    if (again) setAlarm(mode, mode);
+    else { setAlarm("arming", mode, 60); armTimer = setTimeout(() => setAlarm(mode, mode), 60000); }
+    return true;
+  }
   const handlers = {
     "camera/capabilities": (m) => ({ frontend_stream_types: liveCam(m.entity_id)?.frigate ? ["hls"] : [], two_way_audio: false }),
     "camera/stream": (m) => {
@@ -232,7 +268,8 @@
     "config/device_registry/list": () => D.devices,
     "config/entity_registry/list_for_display": () => D.entities_display,
     "config/entity_registry/get": () => { throw { code: "demo", message: "not in the demo" }; },
-    "call_service": (m) => { toast(`Demo: ${m.domain}.${m.service} isn't run`); return { context: {} }; },
+    "call_service": (m) => {
+      if (houseService(m.domain, m.service, m.service_data || {})) return { context: {} }; toast(`Demo: ${m.domain}.${m.service} isn't run`); return { context: {} }; },
   };
 
   const conn = {
@@ -256,7 +293,13 @@
   // <home-assistant>.hass: the states (entity names, the settings' pickers)
   const states = {};
   for (const s of D.states) states[s.entity_id] = s;
-  const ha = document.querySelector("home-assistant") || document.body.appendChild(document.createElement("home-assistant"));
-  ha.hass = { states, user: { is_admin: true, name: "Demo" }, language: "en", locale: { language: "en" } };
+  ha = document.querySelector("home-assistant") || document.body.appendChild(document.createElement("home-assistant"));
+  ha.hass = { states, user: { is_admin: true, name: "Demo" }, language: "en", locale: { language: "en" },
+    callService: async (domain, service, data, target) => { if (!houseService(domain, service, { ...data, ...target })) toast(`Demo: ${domain}.${service} isn't run`); } };
+  if (new URLSearchParams(location.search).has("leak")) {
+    const z = [...D.state.cameras, ...D.state.zones].find((x) => (x.detectors || []).some((d) => d.hazard === "leak")), d = z?.detectors.find((x) => x.hazard === "leak");
+    if (d) { d.state = "on"; d.since = now() - 40; D.state.hazards = [{ key: "leak", name: "Water leak", labels: [d.name || z.room], warning: true }]; }
+  }
+  hassAlarm();
   ha.addEventListener("hass-more-info", (ev) => toast(`Demo: ${ev.detail?.entityId} (no Home Assistant here)`));
 })();
