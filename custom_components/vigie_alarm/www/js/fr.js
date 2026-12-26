@@ -227,6 +227,7 @@ const FR = {
   "Speed": "Vitesse",
   "No sound in this recording": "Pas de son dans cet enregistrement",
   "Mute": "Couper le son",
+  "Open the clip's file": "Ouvrir le fichier du clip",
   "The browser refused the sound: tap to hear it": "Le navigateur a refusé le son : touchez pour l'entendre",
   "Hear this camera": "Écouter cette caméra",
   "Stop": "Arrêter",

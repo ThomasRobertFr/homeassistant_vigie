@@ -80,6 +80,8 @@ An arm session is a band, on the period bar and on every timeline. Where somethi
 | Red line along the bottom | Image requests failed, or the camera's ping was down |
 | Amber line along the bottom | Capture slots were skipped, or Frigate's footage is missing |
 
+The time under the pointer has a film beside it where the camera has video at that second: Frigate's footage, or a clip of its own.
+
 Hover a line for the details. Under a hatched part, a line means the camera was failing; without one, it was private or Vigie wasn't running. The whole history is in [Camera health](#camera-health).
 
 **Clicking:**
@@ -87,7 +89,7 @@ Hover a line for the details. Under a hatched part, a line means the camera was 
 | Click on | Shows |
 |---|---|
 | A timeline | The capture at that moment |
-| A camera's picture | The viewer: the event's pictures, its clip and the vision model's answer |
+| A camera's picture | The viewer: the event's pictures, its clip's file and the vision model's answer |
 | A session's band, or its journal entry | The whole session: its events, and every timeline set to it |
 | A part of a band (a countdown, the alarm…), or its journal entry | That part alone |
 
@@ -121,6 +123,18 @@ With `camera.frigate` set ([Vigie with Frigate](frigate.md)), Frigate's footage 
 
 In the viewer, ← → move by 10 s through Frigate's frames.
 
+#### Cameras that upload their own clips
+
+With `camera.recordings` set (a doorbell, by FTP), each clip is an event on the timeline, with its length ("Camera's own recording · 46 s"), and plays like Frigate's footage:
+
+- **▶ on its event** starts at the clip's beginning, which is often a few seconds before the camera's picture.
+- **▶ from another moment** plays the clip when the clock is in one, the capture's images between two. Such a camera only records what it notices, so a gap isn't marked.
+- **In the viewer,** ▶ plays it too. The film in the title opens the file itself.
+- **A clip that is gone,** or in a format the browser can't play (H.265 in some), leaves the capture's images.
+- **A new clip** shows about a minute after its end.
+
+A camera that Frigate records too plays Frigate's footage.
+
 #### Playing a past moment
 
 A card showing a past moment has its controls at the bottom left:
@@ -128,13 +142,13 @@ A card showing a past moment has its controls at the bottom left:
 | Control | Does |
 |---|---|
 | ▶ / ❚❚ | Plays, or holds the picture. **Space** does the same on the card last used |
-| Speed | **Footage** (1×, with sound, 2×, 4×, 8×) plays Frigate's video. **Images** (15× to 240×) steps through the capture's images |
-| Sound | At 1×, while Frigate's video plays: mutes it, or makes this camera the one you hear. Remembered in this browser. Greyed: this recording has no sound. The browser may refuse the sound until you tap the button |
+| Speed | **Footage** (1×, with sound, 2×, 4×, 8×) plays the video: Frigate's, or the camera's own clip. **Images** (15× to 240×) steps through the capture's images |
+| Sound | At 1×, while a video plays: mutes it, or makes this camera the one you hear. Remembered in this browser. Greyed: this recording has no sound. The browser may refuse the sound until you tap the button |
 | ■ | Stops, back on the capture image of that moment |
 
 - **Every camera together:** with **Keep cursors in sync** on, they all play on the same clock.
 - **To move while playing,** click a timeline: it goes on from there.
-- **Without footage,** a camera shows its capture images, at any speed. In a gap, its latest one stays, tagged "no footage", until the video comes back.
+- **Without footage,** a camera shows its capture images, at any speed. In a gap in Frigate's footage, its latest one stays, tagged "no footage", until the video comes back.
 - **Empty stretches,** where no camera playing has anything, are skipped.
 
 **In the viewer:** a click on a playing card opens it there, still playing, with the same controls, over the picture. Click or drag the period bar to move, click the video to pause, and use the bar's live button to go back to live.

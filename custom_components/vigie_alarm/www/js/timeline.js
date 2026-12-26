@@ -118,7 +118,7 @@ function timelineHtml(c, hist, selT, win = null, capAt = undefined) {
   const evs = hist.filter((e) => e.t >= t0 - 1 && e.t <= t1 + (sess ? 30 : 60)).sort((a, b) => tlRank(a) - tlRank(b));
   const pct = (t) => Math.max(0, Math.min(100, (t - t0) / span * 100));
   const bands = capBands(c, t0, t1, now, pct, capAt);
-  const tlData = c.capture || c.frigate ? ` data-room="${c.room}" data-t0="${t0}" data-t1="${t1}"` : "";  // a click: the capture (or Frigate's frame) at that moment
+  const tlData = c.capture || recorded(c) ? ` data-room="${c.room}" data-t0="${t0}" data-t1="${t1}"` : "";  // a click: the capture (or Frigate's frame) at that moment
   const marks = evs.map((e) => {
     const st = evSt(e);
     const minor = st === "trace" || st === "false_positive" || st === "area";
@@ -190,7 +190,8 @@ function tlAt(tl, x) {  // the moment under x on a timeline (its data-t0 / data-
   const r = tl.getBoundingClientRect(), t0 = +tl.dataset.t0, t1 = +tl.dataset.t1;
   return t0 + Math.max(0, Math.min(1, (x - r.left) / (r.width || 1))) * (t1 - t0);
 }
-// The time under the pointer over a camera's timeline or the period bar, just above it (a finger: while it drags along the camera's).
+// The time under the pointer over a camera's timeline or the period bar, just above it, with a film where the camera has
+// footage at that second, Frigate's or a clip of its own (the period bar: the viewer's camera) (a finger: while it drags along the camera's).
 const tlHov = document.createElement("div");
 tlHov.className = "tlhov"; tlHov.hidden = true;
 document.body.append(tlHov);
@@ -203,7 +204,8 @@ document.addEventListener("pointermove", (ev) => {
   if (!tl || t > nowS()) { tlHov.hidden = true; return; }
   const host = tl.closest("dialog") || document.body;  // the viewer is in the top layer
   if (tlHov.parentNode !== host) host.append(tlHov);
-  tlHov.textContent = hhmmss(t);
+  const room = tl.id === "ptrack" ? zoomBarRoom() : tl.dataset.room;
+  tlHov.innerHTML = hhmmss(t) + (room && hasFootage(room, t) ? ` ${ic("filmstrip")}` : "");
   tlHov.style.left = `${x}px`; tlHov.style.top = `${r.top}px`;
   tlHov.hidden = false;
 }, { passive: true });

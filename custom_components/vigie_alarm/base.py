@@ -112,6 +112,8 @@ class VigieBase:
     _rec_seen: dict[str, set[str]]
     _scanning_recordings: bool
     _frame_tried: set[str]
+    _span_tried: set[str]
+    _ffmpeg_missing: bool
     quiet: Quiet  # off, the silent alarm or a visit, and until when (core/visit.py)
     _saved_visit: Optional[dict]  # the visit in the Store, for start() (Engine.resume_visit)
     visitor_watch: VisitorWatch

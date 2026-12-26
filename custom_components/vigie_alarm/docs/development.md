@@ -77,7 +77,7 @@ generator or the house changes. Writes (settings, actions) stay in the page.
 
 | Path in `tools/vigie_ui/` | What it is |
 |---|---|
-| `house/` | The demo house: its Vigie configuration (`vigie.yaml`), its entities (`entities.yaml`: names, areas, devices, states at the start), its cameras' pictures by hour (`pictures/<zone>/HH_i.jpg`, blurred), the fake Frigate footage of its living room (`footage/<zone>/`: 40 s of HLS with a faint noise as its sound, played from any moment). |
+| `house/` | The demo house: its Vigie configuration (`vigie.yaml`), its entities (`entities.yaml`: names, areas, devices, states at the start), its cameras' pictures by hour (`pictures/<zone>/HH_i.jpg`, blurred), the fake Frigate footage of its living room (`footage/<zone>/`: 40 s of HLS with a faint noise as its sound, played from any moment) and the one clip its garden camera uploads each time (`footage/garden/clip.mp4`). |
 | `sim.py`, `texts.py` | The week's script and its simulator: inputs fed to `core/engine.py` and `core/sessions.py` with a fake clock, the commands carried out as the HA layer would (camera events, vision model calls with Vigie's prompts, journal lines, motion sensors). `texts.py`: what the vision model answers. `sim.keep()` keeps the week as it stood at a moment. |
 | `generate.py` | The week turned into what the panel asks, by `core/panel_state.py` and `core/setup.py`; only the running Vigie's counters (requests, storage, uploads, WhatsApp) are made up. |
 | `serve.py` | The local server; `--out <dir>` writes the same as static files (a hosted demo). |

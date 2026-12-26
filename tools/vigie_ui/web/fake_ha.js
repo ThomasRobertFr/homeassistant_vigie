@@ -18,7 +18,7 @@
   function history(room, count, cutoff, until) {
     const both = allHistory[room] || [], hi = until == null ? Infinity : until;
     const first = count > 0 ? Math.max(0, both.length - count) : both.length;
-    return both.filter((e, i) => i >= first || (cutoff <= (e.t || 0) && (e.t || 0) <= hi));
+    return both.filter((e, i) => i >= first || (cutoff <= Math.max(e.t || 0, e.clip?.[1] || 0) && (e.t || 0) <= hi));
   }
 
   const settings = { sounds_on: D.state.sounds_on, camera_loud: D.state.camera_loud, quiet: { ...D.state.quiet } };

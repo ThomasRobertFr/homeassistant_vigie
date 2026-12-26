@@ -96,6 +96,7 @@ zones:
     camera:
       image: camera.garden_direct
       hd: camera.garden
+      recordings: /media/cameras/garden_clips   # it uploads a clip of what it notices (one fake clip in the demo)
       ping: binary_sensor.garden_camera_ping
       led: switch.garden_camera_led
       privacy:

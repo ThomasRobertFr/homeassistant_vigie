@@ -26,11 +26,12 @@ _MISSING = object()
 def history_window(events, doors, areas, count: int, cutoff: float, until: Optional[float] = None) -> list[dict]:
     """The last `count` camera events, door events and area events (core/area.py) together (◀ ▶ from
     the live image: the same kinds before the timeline's start as on it), plus every one between `cutoff`
-    and `until` (the timeline; `until` None: up to now)."""
+    and `until` (the timeline; `until` None: up to now), or whose clip still runs at `cutoff`."""
     both = sorted([*events, *doors, *areas], key=lambda e: e.get("t", 0))  # stable: a recording stays after the events that followed it
     hi = float("inf") if until is None else until
     first = max(0, len(both) - count) if count > 0 else len(both)
-    return [e for i, e in enumerate(both) if i >= first or cutoff <= e.get("t", 0) <= hi]
+    return [e for i, e in enumerate(both)
+            if i >= first or e.get("t", 0) <= hi and cutoff <= max(e.get("t", 0), (e.get("clip") or [0, 0])[1])]
 
 
 def zone_sensors(cfg: Any, state_of: StateOf, zone: str) -> list[dict]:
@@ -116,6 +117,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
             "live": None if cam.live == "image" and run["images"].get(room, {}).get("failing") else live_stream(cam.live, cam.image, cam.hd),
             "frigate": run.get("frigate", {}).get(room),  # {instance, camera}: its Frigate footage (core/frigate.py)
             "recorded": cam.frigate is not None,  # Frigate should record it, found or not
+            "clips": cam.recordings is not None,  # it uploads its own clips: its recording events' `clip` say when
             "footage_failing": run.get("footage_failing", {}).get(room),  # since when Frigate hasn't answered (None: it does)
             # what the panel needs to tell a slow camera from one not answering (live.js)
             "timing": {"every": run["images"].get(room, {}).get("every") or cfg.capture_pace(room)[0], "hd_every": cfg.capture_pace(room)[1],

@@ -386,6 +386,53 @@ const round = async () => { ctx.ensureFootage(); for (let i = 0; i < 20; i++) { 
     assert out[:3] == [1, 1, 2] and 600 <= out[3] <= 670 and out[4]  # then the last 10 min, and what passed since
 
 
+CLIPS = """
+ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
+for (const id of ["tl-step", "hd-only", "tl-period"]) Object.assign(ctx.document.getElementById(id), { before() {}, after() {} });
+ctx.zoomBarRoom = () => null; ctx.cardOf = (room) => ctx.S.cameras.find((c) => c.room === room);
+js("core", "timeline", "footage", "playback");
+const rec = (t, a, b, path) => ({ t, why: "recording", clip: [a, b], video: path });
+const yard = { room: "yard", clips: true, capture: true, captures: [{ t0: 0, t1: null }],
+  history: [rec(105, 100, 140, "/media/1.mp4"), rec(136, 136, 180, "/media/2.mp4"), { t: 300, why: "recording", video: "/media/3.mp4" }, rec(503, 500, 540, "/media/4.mp4")] };
+ctx.S = { cameras: [yard, { room: "hall", clips: true, frigate: { instance: "f", camera: "hall" }, history: yard.history }, { room: "plain", capture: true, history: [] }] };
+"""
+
+
+def test_a_cameras_own_clips_are_its_footage():
+    out = page(CLIPS + """
+const at = (t) => V("clipAt")(yard, t)?.path || null;
+const hall = ctx.S.cameras[1], start = V("clipStart"), has = V("hasFootage");
+console.log(JSON.stringify({ at: [99, 100, 135, 138, 180, 310, 520].map(at), next: V("clipAfter")(yard, 180).path, none: V("clipAfter")(yard, 500),
+  start: [start("yard", 105), start("yard", 300), start("yard", 7)], has: [has("yard", 120), has("yard", 200), has("plain", 120)],
+  hall: [V("clipAt")(hall, 120), has("hall", 120), start("hall", 105)], rec: V("recRooms")(), spans: V("footSpans")("yard") }));
+""")
+    assert out["at"] == [None, "/media/1.mp4", "/media/1.mp4", "/media/2.mp4", None, None, "/media/4.mp4"]  # overlapping: the last started
+    assert out["next"] == "/media/4.mp4" and out["none"] is None
+    assert out["start"] == [100, 300, 7]  # a clip's first second; no span known, no such event: the moment itself
+    assert out["has"] == [True, False, False]
+    assert out["hall"] == [None, False, 105]  # Frigate records it too: Frigate's footage plays, not its clips
+    assert out["rec"] == ["yard", "hall", "plain"] and out["spans"] == [[100, 140], [136, 180], [500, 540]]
+
+
+def test_a_clip_the_browser_cant_play_leaves_the_capture():
+    out = page(CLIPS + """
+const on = {}, video = { style: {}, videoWidth: 4, videoHeight: 3, addEventListener: (e, f) => { (on[e] = on[e] || []).push(f); }, pause() {}, remove() {}, removeAttribute() {}, load() {} };
+ctx.document.createElement = () => video; ctx.document.querySelector = () => null;
+ctx.ws = async () => ({ path: "/signed" });
+(async () => {
+  const PLAY = V("PLAY"); Object.assign(PLAY, { speed: 1, at: 120 });
+  const out = [V("wantsVid")("yard")];
+  await V("clipLoad")("yard", V("clipAt")(yard, 120));
+  on.loadedmetadata.forEach((f) => f()); out.push(video.src, video.currentTime);
+  on.error.forEach((f) => f()); out.push(V("wantsVid")("yard"));
+  PLAY.at = 520; out.push(V("wantsVid")("yard"));  // the next one is tried
+  PLAY.speed = 15; out.push(V("wantsVid")("yard"));  // that fast: the capture's images
+  console.log(JSON.stringify(out));
+})();
+""")
+    assert out == [True, "/signed", 20, False, True, False]
+
+
 def test_a_tooltip_shows_its_text_as_written():
     """data-tip is text, a help's <…> included; data-tip-html (an event, a session, an entity) escapes what it is given."""
     out = page("""
@@ -746,7 +793,7 @@ def test_a_moment_without_a_picture_waits_on_a_blank_view():
 let footage = false;
 const lastLive = {{}}, hasFootage = () => footage, nowS = () => 5000;
 {body}
-const c = {{ room: "z", timing: {{ every: 10 }}, captures: [{{ t0: 1000, t1: 2000 }}, {{ t0: 4000, t1: null }}] }};
+const c = {{ room: "z", frigate: {{}}, timing: {{ every: 10 }}, captures: [{{ t0: 1000, t1: 2000 }}, {{ t0: 4000, t1: null }}] }};
 const out = [1500, 2005, 3000, 4500].map((t) => pictureLikely(c, t));
 out.push(pictureLikely({{ room: "z" }}, 1500), pictureLikely(c, 1500, true));
 footage = true; out.push(pictureLikely(c, 3000), pictureLikely(c, 3000, true));

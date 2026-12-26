@@ -105,6 +105,7 @@ function camExtraInfo(ev) {
   const frigate = ev.source === "frigate";
   if (ev.why && !frigate) parts.push(WHY_TEXT[ev.why] || ev.why);
   if (frigate || ev.frigate_id) parts.push(parts.length ? $t("detected by Frigate") : $t("Detected by Frigate"));
+  if (ev.clip) parts.push(dur(ev.clip[1] - ev.clip[0]));  // its clip's length
   if (ev.mode === "contact") parts.push((ev.contacts || []).map((c) => `${hm(c.t)}:${String(Math.floor(c.t % 60)).padStart(2, "0")} ${c.state === "off" ? $t`${c.label} closed` : $t`${c.label} opened`}`).join(", "));
   if (ev.gap != null && ev.frames?.length > 1) parts.push($t`vs ${dur(ev.gap)} earlier`);
   if (ev.source && ev.source !== "direct" && !frigate) parts.push($t`from ${ev.source}`);

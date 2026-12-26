@@ -5,7 +5,8 @@
 // event, a click elsewhere the capture's image at that moment. ← → past an event's first or last picture go on to the
 // older or newer event (swipes too, on a phone). An event or a capture image outside the period moves the period to
 // it (same length). Its controls play this camera here (playback.js: the period bar is where playing moves), as the
-// card's do; a clip (a doorbell's) has its own (play, time, seek, sound, full screen).
+// card's do: a camera's own clip is played so too, from its event, whose title then links to the file. A clip ▶ can't play
+// (its span not known yet, no picture beside it) stays an item with its own controls (play, time, seek, sound, full screen).
 // The header's arrows button (#tl-step, playback.js) comes along too: ← → from event to event, or through every capture image.
 const Z0 = () => ({ items: [], idx: 0, room: null, live: false, cap: [], pills: "", tail: "", evT: 0, capt: null, foot: 0, follow: false, tok: 0 });
 let Z = Z0();
@@ -41,7 +42,7 @@ function zoomTransport() {  // the viewer on a camera's moment (not a clip): its
 }
 function zoomPlayPrep() {  // ▶ in the viewer: the camera's card on the viewer's moment, the viewer follows the playing
   if (!$("zoom").open || !Z.room || !recRooms().includes(Z.room)) return;
-  const room = Z.room, at = zoomMoment();
+  const room = Z.room, at = Z.evT ? clipStart(room, Z.evT) : zoomMoment();
   lastRoom = room;
   if (at) capShow(room, at); else toLive(room);  // live: from the period's start
   if (Z.live) { Z.live = false; hdRoom = null; lvHost(null); }  // its HD frames or live video stop: the film's images now
@@ -88,12 +89,14 @@ async function openEvent(room, ev, at = "def") {  // at: "def" (its usual first 
   const name = (i) => files[i] === ev.frigate_thumb ? "Frigate" : i === files.length - 1 && ev.hd ? "HD" : (ev.mode === "check" || ev.mode === "garden") && files.length > 1
     ? (i === files.length - 1 ? $t("latest") : f0(i).endsWith("_strip.jpg") ? $t("last seconds") : $t("previous")) : "";
   const items = files.map((f, i) => ({ src: urls[i], kind: "img", cap: name(i) })).filter((x) => x.src);
-  if (vurl) items.push({ src: vurl, kind: "video", cap: "" });
-  if (!items.length) { if (capRooms().includes(room) || cardOf(room)?.frigate) zoomEventMoment(room, ev.t); return; }  // no picture of its own: the capture's nearest
+  const played = vurl && items.length && ev.clip && clipAt(footCam(room), ev.clip[0]);  // ▶ plays it (playback.js)
+  if (vurl && !played) items.push({ src: vurl, kind: "video", cap: "" });
+  const file = played ? `<a class="zp" href="${esc(vurl)}" target="_blank" rel="noopener" data-tipid="zfile" data-tip="${$t("Open the clip's file")}" aria-label="${$t("Open the clip's file")}">${ic("filmstrip")} ${dur(ev.clip[1] - ev.clip[0])}</a>` : "";
+  if (!items.length) { if (recRooms().includes(room)) zoomEventMoment(room, ev.t); return; }  // no picture of its own: the capture's nearest
   const imgs = items.filter((x) => x.kind === "img");
   const first = at === "first" ? 0 : at === "last" ? items.indexOf(imgs[imgs.length - 1] || items[items.length - 1])
     : items.findIndex((x) => x.src === urls[def]);
-  openViewer(items, first < 0 ? 0 : first, { room, cap: [roomName(room), when(ev.t)], pills: camStatusPill(ev), tail: evCallsBtn(ev), note: evNote(ev), evT: ev.t });
+  openViewer(items, first < 0 ? 0 : first, { room, cap: [roomName(room), when(ev.t)], pills: camStatusPill(ev), tail: file + evCallsBtn(ev), note: evNote(ev), evT: ev.t });
 }
 async function openCapture(room, n) {  // the viewer on one capture image: n = {at, i} in the viewer's window
   const tok = ++Z.tok;
@@ -122,10 +125,10 @@ function zoomPickEvent(t) {  // a marker on the viewer's bar: that event, here (
 }
 function zoomPickMoment(at) {  // the viewer's bar elsewhere: the capture's image nearest that moment (Frigate's frame where it has
   // none near and has footage there); a promise, settled once shown
-  const room = Z.room, c = room && cardOf(room);
+  const room = Z.room;
   tip.hidden = true; tipEl = null;
   if (Z.follow && playing(room)) { capGoto(room, Math.min(at, nowS())); return Promise.resolve(); }  // playing: it goes on from there
-  if (!room || !(capRooms().includes(room) || c?.frigate)) return Promise.resolve();
+  if (!room || !recRooms().includes(room)) return Promise.resolve();
   return openMoment(room, Math.min(at, nowS()), () => room === Z.room);
 }
 function openMoment(room, at, wanted = () => true) {  // the viewer on a camera's moment, as zoomPickMoment says; `wanted`: still, once the images are listed

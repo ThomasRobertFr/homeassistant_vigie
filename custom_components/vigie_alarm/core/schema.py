@@ -208,7 +208,8 @@ _ZONE = Node(key="", path=_Z, kind="section", children=(
                  "private itself (Vigie takes and shows no image, Frigate doesn't record it).",
                  _hint(_fields(C.PrivacyCam, f"{_Z}.camera.privacy"), "switch", suggest=["switch"])),
         _node(f"{_Z}.camera.recordings", "yaml", "The camera's own uploads, shown as traces: a folder, or {path, "
-              "folders, time} (strftime patterns of its day sub-folders and file names)."),
+              "folders, time} (strftime patterns of its day sub-folders and file names). With `reindex: true`, "
+              "Vigie rewrites each new clip with its index first, so it opens faster in the panel."),
         _section(f"{_Z}.camera.frigate", "Its continuous footage in a Frigate video recorder: the panel's footage "
                  "line and player, and a copy of each incident's footage. true or {} turns it on.",
                  _fields(C.FrigateCam, f"{_Z}.camera.frigate"), optional=True),

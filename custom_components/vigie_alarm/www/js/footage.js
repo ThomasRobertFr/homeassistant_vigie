@@ -80,7 +80,25 @@ function ensureFootage() {
     return;  // one request at a time, the others follow
   }
 }
-const hasFootage = (room, t) => (FOOT.by[room]?.spans || []).some(([a, b]) => t >= a - 1 && t <= b + 1);
+// The other source: the clips a camera uploads itself (`clips` in vigie_alarm/state), each on its recording event (`clip`:
+// [start, end], `video`: the file). A camera Frigate records too plays Frigate's.
+const footCam = (room) => (S?.cameras || []).find((c) => c.room === room);
+const recorded = (c) => !!(c?.frigate || c?.clips);  // its card plays videos of the past
+const clipLists = new WeakMap();  // a camera's history -> its clips (the history is new at each poll)
+function clipsOf(c) {  // [{a, b, path}], by their start
+  if (!c?.clips || c.frigate || !c.history) return [];
+  let L = clipLists.get(c.history);
+  if (!L) clipLists.set(c.history, L = c.history.filter((e) => e.clip && e.video).map((e) => ({ a: e.clip[0], b: e.clip[1], path: e.video })).sort((x, y) => x.a - y.a));
+  return L;
+}
+const clipAt = (c, t) => clipsOf(c).findLast((k) => t >= k.a && t < k.b) || null;  // two overlap: the one that started last
+const clipAfter = (c, t) => clipsOf(c).find((k) => k.a > t) || null;
+function clipStart(room, t) {  // an event's moment -> where ▶ starts: its clip's first second (a few before its picture), if it has one
+  const c = footCam(room), e = c?.clips && !c.frigate ? (c.history || []).find((h) => h.t === t) : null;
+  return e?.clip ? e.clip[0] : t;
+}
+const footSpans = (room) => { const c = footCam(room); return c?.clips && !c.frigate ? clipsOf(c).map((k) => [k.a, k.b]) : FOOT.by[room]?.spans || []; };
+const hasFootage = (room, t) => { const c = footCam(room); return c?.clips && !c.frigate ? !!clipAt(c, t) : (FOOT.by[room]?.spans || []).some(([a, b]) => t >= a - 1 && t <= b + 1); };
 const footMaybe = (room, t) => hasFootage(room, t)  // footage there, or not read yet
   || !(FOOT.by[room]?.seen || []).some(([a, b]) => t >= a && t <= b);
 
@@ -113,14 +131,15 @@ function stillFetch(room, st) {
     });
 }
 
-// ---- The footage's videos, played by playback.js (its clock): one <video> per camera, fed by hls.js (www/vendor/,
+// ---- The footage's videos, played by playback.js (its clock): one <video> per camera. A camera's own clip: its file, as it
+// is (`clip`: its path; its one piece is its span). Frigate's footage: fed by hls.js (www/vendor/,
 // loaded on the first play, served beside the page) from Frigate's HLS playlist of [a moment, the end of the timelines'
 // window] (at most VOD_MAX s; vigie_alarm/frigate_vod), its requests carrying the token of the connection the page
 // borrows. The playlist skips the gaps in the footage, so the video's time isn't the clock's: the footage's spans map
 // one to the other (vodClock, vodTime). The video sits in its card over the still (footAttach), or in the viewer while
 // the viewer follows that camera (viewer.js zoomHost: `hosted`). Nothing is fetched before ▶.
 const VOD_MAX = 6 * 3600, VID_WAIT = 8000;
-const FV = {};  // room -> {video, hls, s, e, pieces, ready, waiting, since: ms it started waiting, bad: [a, b] that failed, silent: what was loaded has no sound, poster, hosted, tok}
+const FV = {};  // room -> {video, hls, clip: the path of the clip loaded, fed: its file is in the video (not the previous clip's any more), s, e, pieces, ready, waiting, since: ms it started waiting, bad: [a, b] that failed, silent: what was loaded has no sound, poster, hosted, tok}
 let hlsP = null;
 function loadHls() {
   if (window.Hls) return Promise.resolve(window.Hls);
@@ -153,11 +172,28 @@ function vidOf(room) {  // the camera's video element (made once)
   if (F) return F;
   const video = document.createElement("video");
   video.className = "fvid"; video.playsInline = true; video.preload = "auto"; video.muted = true;
-  F = FV[room] = { video, hls: null, s: null, e: 0, pieces: [], ready: false, waiting: false, since: 0, bad: null, silent: false, poster: "", hosted: false, tok: 0 };
+  F = FV[room] = { video, hls: null, clip: "", fed: false, s: null, e: 0, pieces: [], ready: false, waiting: false, since: 0, bad: null, silent: false, poster: "", hosted: false, tok: 0 };
   video.addEventListener("playing", () => { F.ready = true; F.waiting = false; });
   video.addEventListener("waiting", () => { if (!F.waiting) { F.waiting = true; F.since = Date.now(); } });
-  video.addEventListener("canplay", () => { F.waiting = false; });
+  for (const e of ["canplay", "ended"]) video.addEventListener(e, () => { F.waiting = false; });  // ended: a clip's last frame, held till the clock leaves it
+  video.addEventListener("error", () => { if (F.clip) { F.bad = [F.s, F.e]; F.waiting = false; } });  // gone, or a codec the browser can't play: the capture
   return F;
+}
+const clipLoaded = (F, k) => !!F && F.clip === k.path && F.s === k.a;
+async function clipLoad(room, clip) {  // one of its own clips, from the clock (ahead of it: from its start)
+  const F = vidOf(room), tok = ++F.tok;
+  F.video.pause();
+  Object.assign(F, { clip: clip.path, fed: false, s: clip.a, e: clip.b, pieces: [[clip.a, clip.b]], ready: false, waiting: true, since: Date.now(),
+                     poster: document.querySelector(`.cam[data-room="${room}"] .view > img`)?.getAttribute("src") || F.poster });
+  const url = await mediaUrl(clip.path);
+  if (F.tok !== tok) return;  // stopped, or another clip, meanwhile
+  if (!url) { F.bad = [F.s, F.e]; F.waiting = false; return; }
+  F.video.src = url; F.fed = true;
+  F.video.addEventListener("loadedmetadata", () => {
+    if (F.tok !== tok) return;
+    F.video.style.aspectRatio = `${F.video.videoWidth} / ${F.video.videoHeight}`;  // whole in the viewer, whatever its shape
+    F.video.currentTime = vodTime(F, PLAY.at);
+  }, { once: true });
 }
 async function vidLoad(room, at) {  // its footage from `at` (a new playlist)
   const F = vidOf(room), s = Math.floor(at), e = Math.max(s + 60, Math.min(s + VOD_MAX, tlRange()[1], nowS() - 15)), tok = ++F.tok;
@@ -197,6 +233,7 @@ function vidDrop(room) {
   delete FV[room];
   F.tok++; clearInterval(F.refresh);
   try { F.hls?.destroy(); } catch (_) {}
+  if (F.clip) { F.clip = ""; F.video.removeAttribute("src"); F.video.load(); }  // its download stops
   F.video.remove();
 }
 function footAttach() {  // after the cards are drawn: each video back in its card, just above the still (same task: it doesn't pause)
@@ -246,8 +283,8 @@ document.addEventListener("click", (ev) => {  // a drag isn't a click: not on th
   if (Date.now() - tlDragged < 100 && ev.target.closest?.("#cams")) { ev.stopPropagation(); ev.preventDefault(); }
 }, true);
 
-// ---- An incident opened (journal.js openSpan): each camera recorded by Frigate shows its start on its card (its
+// ---- An incident opened (journal.js openSpan): each camera with footage shows its start on its card (its
 // capture image or Frigate's frame), its ▶ playing the incident from there.
 function footIncident(t0) {
-  for (const c of frigateCams()) capShow(c.room, Math.min(t0, nowS()));
+  for (const c of (S?.cameras || []).filter((x) => x.frigate || (x.clips && x.capture))) capShow(c.room, Math.min(t0, nowS()));
 }

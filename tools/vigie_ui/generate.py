@@ -35,6 +35,7 @@ from core.setup import entities as setup_entities, setup_view  # noqa: E402
 HERE = Path(__file__).resolve().parent
 HOUSE = HERE / "house"
 END = datetime(2026, 12, 12, 21, 37, 49)  # the week's end, local time: a Saturday evening
+CLIP_LENGTH = 40  # s: house/footage/<zone>/clip.mp4
 SEED = 7  # the week's random choices: another seed, another week with the same script
 MOMENTS = {"": "Calm", "alarm": "Alarm"}  # the demo page's picker: the end of the week, the break-in's alarm (18:10)
 WA_CHATS = [{"kind": "alert", "id": "…0001@g.us", "name": "Neighbours", "members": 4},
@@ -184,10 +185,29 @@ def running(cfg: Any, week: sim.Week, lookup: dict, story: Any, pool: dict) -> d
         "images": {r: images(r) for r in rooms},
         "presence": {r for r in rooms if f"binary_sensor.vigie_presence_{r}" in lookup},
         "captures": {r: bands(r) for r in rooms},
-        "timelines": story.timelines([*cfg.zones]),
+        "timelines": add_clips(cfg, week, story.timelines([*cfg.zones])),
         "frigate": {r: {"instance": "frigate", "camera": c.frigate.camera or r}
                     for r, c in cfg.cameras.items() if c.frigate is not None},  # fake_ha.js answers its footage
     }
+
+
+def add_clips(cfg: Any, week: sim.Week, timelines: dict) -> dict:
+    """The clips the cameras with `recordings` upload: one at a pulse of their own sensors, at most one per 15 min,
+    all the same file (house/footage/<zone>/clip.mp4), each as the event recordings.py makes of it."""
+    for room, cam in cfg.cameras.items():
+        if cam.recordings is None:
+            continue
+        last, events = 0.0, timelines[room][0]
+        for t in sorted(r["lu"] for s in cfg.zones[room].sensors for r in week.motion.get(s.entity, ()) if r["s"] == "on"):
+            if t - last < 900 or t + CLIP_LENGTH > week.end:
+                continue
+            last, at = t, round(t) - 5 + 0.25  # the camera keeps a few seconds before what it noticed
+            shot = datetime.fromtimestamp(at + 5).strftime("%Y%m%d_%H%M%S")
+            events.append({"t": at, "done": at + CLIP_LENGTH, "kind": "camera", "room": room, "mode": "recording", "why": "recording",
+                           "status": "trace", "frames": [f"/media/cameras/{room}_{shot}.jpg"],
+                           "video": f"/media/footage/{room}/clip.mp4", "clip": [at, at + CLIP_LENGTH]})
+        events.sort(key=lambda e: e["t"])
+    return timelines
 
 
 # ---------------------------------------------------------------------- one moment

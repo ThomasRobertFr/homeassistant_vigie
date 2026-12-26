@@ -1,6 +1,6 @@
 """A camera's own recordings -> events: file grouping, config, and the session cap."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 import yaml
@@ -116,6 +116,7 @@ def test_config_recordings_layout():
     ({"path": "/media/x", "time": "%s"}, "time: %s is not supported"),
     ({"path": "/media/x", "pattern": "x"}, "unknown key"),
     ({"path": "/config/x"}, "expected a folder under /media"),
+    ({"path": "/media/x", "reindex": "often"}, "recordings.reindex"),
 ])
 def test_config_recordings_layout_errors(value, match):
     raw = yaml.safe_load(yaml.safe_dump(RAW))
@@ -171,3 +172,36 @@ def test_session_cap_drops_pictures_with_nothing_in_them_first():
     assert len(events) == 5
     assert sum(e.get("status") == "human" for e in events) == 1  # the real event stayed
     assert not any(e.get("room") == "doorbell" and e is events[0] for e in events)  # the oldest picture went first
+
+
+def test_a_clips_span_is_its_own():
+    """From the clip's name, not its event's time (a picture may come first), and the length ffmpeg reads."""
+    said = "Input #0, mov,mp4, from 'x.mp4':\n  Duration: 00:01:41.98, start: 0.000000, bitrate: 4229 kb/s"
+    assert E.clip_length(said) == pytest.approx(101.98)
+    assert E.clip_length("Duration: N/A, bitrate: N/A") == 0 == E.clip_length("x.mp4: No such file or directory")
+    tz = timezone.utc
+    start = datetime(2026, 11, 27, 16, 21, 2, tzinfo=tz).timestamp()
+    assert E.clip_span("Front door_00_20261127162102.mp4", E.DEFAULT_TIME, tz, 42.5) == [start, start + 42.5]
+    assert E.clip_span("Front door_00_20261127162102.mp4", E.DEFAULT_TIME, tz, 0) is None
+    assert E.clip_span("clip.mp4", E.DEFAULT_TIME, tz, 42) is None
+
+
+def test_a_clip_running_as_the_window_starts_is_in_it():
+    from vigie_core.panel_state import history_window
+    evs = [{"t": 10.0, "clip": [5.0, 50.0]}, {"t": 20.0}, {"t": 60.0}, {"t": 200.0, "clip": [195.0, 240.0]}]
+    assert [e["t"] for e in history_window(evs, (), (), 0, 40.0, 100.0)] == [10.0, 60.0]
+
+
+def test_config_recordings_reindex():
+    raw = yaml.safe_load(yaml.safe_dump(RAW))
+    for value, on in (("/media/x", False), ({"path": "/media/x"}, False), ({"path": "/media/x", "reindex": True}, True)):
+        raw["zones"]["street"]["camera"]["recordings"] = value
+        assert E.parse_config(raw).cameras["street"].recordings_reindex is on
+
+
+def test_the_same_media():
+    a = "#tb 0: 1/90000\n#codec_id 0: h264\n0, 0, 0, 1, 10, aa\n1, 0, 0, 1, 5, bb\n0, 1, 1, 1, 10, cc\n"
+    other_order = "#tb 0: 1/90000\n#codec_id 0: h264\n0, 0, 0, 1, 10, aa\n0, 1, 1, 1, 10, cc\n1, 0, 0, 1, 5, bb\n"
+    assert E.same_media(a, a) and E.same_media(a, other_order) and E.same_media(a, a.replace("cc", "cc, S=1, 10, dd"))
+    assert not E.same_media(a, a.replace("cc", "cd")) and not E.same_media(a, a.rsplit("0, 1", 1)[0])  # a packet altered, lost
+    assert not E.same_media(a, a.replace("0, 1, 1", "0, 2, 2")) and not E.same_media("", "")  # moved in time; nothing read

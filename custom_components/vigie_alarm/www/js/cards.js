@@ -25,7 +25,7 @@ function showsStill(c, capL, at) {
 function pictureLikely(c, at, still) {  // still: Frigate's frame is awaited; it may not have it, so never over the live picture
   if (still) return hasFootage(c.room, at) && !lastLive[c.room];
   const slack = c.timing?.every || 10;
-  return hasFootage(c.room, at) || (c.captures || []).some((k) => at >= k.t0 - slack && at <= (k.t1 ?? nowS()) + slack);
+  return (!!c.frigate && hasFootage(c.room, at)) || (c.captures || []).some((k) => at >= k.t0 - slack && at <= (k.t1 ?? nowS()) + slack);
 }
 const cardOf = (room) => S.cameras.find((c) => c.room === room) || (S.zones || []).find((z) => z.room === room);
 const zoneOnly = (room) => !S.cameras.some((c) => c.room === room);  // a zone without a camera

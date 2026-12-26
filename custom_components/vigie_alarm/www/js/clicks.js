@@ -45,7 +45,7 @@ document.addEventListener("click", async (ev) => {
   if (mk) {  // a motion key point: the capture's image at its start
     const room = mk.dataset.mk;
     const c = S.cameras.find((x) => x.room === room);
-    if (c?.capture || c?.frigate) capGoto(room, +mk.dataset.t);
+    if (c?.capture || recorded(c)) capGoto(room, +mk.dataset.t);
     return;
   }
   const tlc = !t.closest(".m") && t.closest(".cam .tl[data-room]");

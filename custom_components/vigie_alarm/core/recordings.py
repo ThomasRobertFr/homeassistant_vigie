@@ -15,7 +15,7 @@ from __future__ import annotations
 import functools
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import Optional
 
 DEFAULT_FOLDERS = "%Y/%m/%d"  # the day sub-folder under `recordings.path` ("": the files are in `path` itself)
@@ -74,6 +74,30 @@ def parse_recording_name(name: str, time: str = DEFAULT_TIME) -> Optional[tuple[
         except ValueError:
             continue
     return None
+
+
+def clip_span(name: str, time: str, tz: tzinfo, length: float) -> Optional[list[float]]:
+    """[start, end] (epoch) of a clip `length` s long, from the time in its own name: its event's time may be an
+    earlier picture's. None: no time in the name, or no length."""
+    got = parse_recording_name(name, time)
+    if got is None or length <= 0:
+        return None
+    start = got[0].replace(tzinfo=tz).timestamp()
+    return [start, start + length]
+
+
+def clip_length(said: str) -> float:
+    """A clip's length in s, from what `ffmpeg -i <clip>` says of it (0: unknown)."""
+    m = re.search(r"Duration: (\d+):(\d\d):(\d\d(?:\.\d+)?)", said)
+    return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else 0.0
+
+
+def same_media(a: str, b: str) -> bool:
+    """Whether two files hold the same video and sound, from what ffmpeg's framehash says of each: a line per packet
+    (its stream, times, size and SHA-256), in any order, and the streams' own (codec, size, sample rate). A packet's
+    side data (`, S=…`: how much of the last sound to play) depends on the file's packaging: left out."""
+    said = [sorted(line.split(", S=")[0] for line in x.splitlines()) for x in (a, b)]
+    return "\n0," in a and said[0] == said[1]
 
 
 def recording_subs(days: list[datetime], folders: str = DEFAULT_FOLDERS) -> list[str]:

@@ -277,6 +277,8 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self._rec_seen: dict[str, set[str]] = {}  # camera -> recording files already turned into events
         self._scanning_recordings = False
         self._frame_tried: set[str] = set()  # clips a frame was already asked from (this run)
+        self._span_tried: set[str] = set()  # clips whose length was already asked (this run)
+        self._ffmpeg_missing = False  # said once (recordings.py)
         self._incident_saved: Optional[str] = None  # incident id last written to the Store
         self._last_trigger_reason = ""
         self._save_handle: Optional[Callable[[], None]] = None  # the Store write due (journal._save)

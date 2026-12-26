@@ -6,7 +6,10 @@ from __future__ import annotations
 import asyncio
 import itertools
 import os
+import shutil
+import subprocess
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,10 +17,11 @@ pytest.importorskip("pytest_homeassistant_custom_component")
 
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 from homeassistant.helpers import entity_registry as er  # noqa: E402
+from homeassistant.util import dt as dt_util  # noqa: E402
 from test_config_store import _custom  # noqa: E402,F401
 from test_ha_safety import house  # noqa: E402,F401
 
-from custom_components.vigie_alarm import cameras, capture, sources  # noqa: E402
+from custom_components.vigie_alarm import cameras, capture, recordings, sources  # noqa: E402
 from custom_components.vigie_alarm.core import RecordEvent, Verdict, live_image  # noqa: E402
 
 JPEG = b"\xff\xd8\xff"
@@ -394,3 +398,100 @@ async def test_a_lost_camera_leaves_its_last_picture(yard):
     assert ev["event"] == "camera_lost" and os.path.isfile(ev["last_image"]) and time.time() - ev["last_image_t"] < 5
     assert ev["last_image"] in media_paths(v.sessions.sessions, prefix=v.cfg.storage.root)
     assert v.area_events["yard"][-1]["last_image"] == ev["last_image"]
+
+
+async def test_an_uploaded_clip_gets_its_span(hass, house, monkeypatch, tmp_path):
+    """New or from before an update: its start from its name, its length from ffmpeg, asked once."""
+    v, *_ = house
+    asked = []
+
+    async def ffmpeg(*args):
+        asked.append(args)
+        return 1, "" if "broken" in args[-1] else "  Duration: 00:00:42.50, start: 0.000000"
+
+    async def no_frame(*_a):
+        return False
+
+    monkeypatch.setattr(v, "_ffmpeg", ffmpeg)
+    monkeypatch.setattr(v, "_grab_frame", no_frame)
+    start = int(time.time()) - 300
+    stamp = lambda t: dt_util.as_local(dt_util.utc_from_timestamp(t)).strftime("%Y%m%d%H%M%S")  # noqa: E731
+    for f in (f"door_{stamp(start)}.mp4", f"door_{stamp(start - 4)}.jpg", f"broken_{stamp(start - 200)}.mp4", f"old_{stamp(start - 9000)}.mp4"):
+        (tmp_path / f).write_bytes(b"x")
+        os.utime(tmp_path / f, (start + 50,) * 2)
+    old = str(tmp_path / f"old_{stamp(start - 9000)}.mp4")
+    v._rec_seen["yard"] = {old}
+    v._history_add("yard", {"t": start - 9000, "why": "recording", "mode": "recording", "status": "trace", "video": old, "files": [old]})
+    for _ in range(2):
+        await v._scan_room("yard", str(tmp_path), [""], "%Y%m%d%H%M%S")
+    clips = {os.path.basename(e["video"]).split("_")[0]: (e["t"], e.get("clip")) for e in v.history["yard"] if e.get("video")}
+    assert clips["door"] == (start - 4, [start, start + 42.5])  # its picture came first: the event's time isn't the clip's
+    assert clips["old"][1] == [start - 9000, start - 9000 + 42.5]
+    assert clips["broken"][1] is None and len(asked) == 3
+
+
+async def test_clips_without_home_assistants_ffmpeg(hass, house, tmp_path, caplog):
+    """Its integration not loaded: the clips are events all the same, the look ends, and it is said once."""
+    v, *_ = house
+    hass.data.pop("ffmpeg", None)
+    start = int(time.time()) - 900
+    for i in range(3):
+        f = tmp_path / f"door_{dt_util.as_local(dt_util.utc_from_timestamp(start + 200 * i)):%Y%m%d%H%M%S}.mp4"
+        f.write_bytes(b"x")
+        os.utime(f, (start + 200 * i + 50,) * 2)
+    for _ in range(2):
+        await v._scan_room("yard", str(tmp_path), [""], "%Y%m%d%H%M%S")
+    clips = [e for e in v.history["yard"] if e.get("video")]
+    assert len(clips) == 3 and not any(e.get("clip") or e.get("frames") for e in clips)
+    assert caplog.text.count("ffmpeg integration isn't loaded") == 1
+    assert "ffmpeg gave no image" not in caplog.text and "no length read" not in caplog.text
+
+
+@pytest.fixture
+def clip(hass, monkeypatch, tmp_path):
+    """A real clip as a Reolink writes them (fragmented, no index), 300 s ago, and HA's ffmpeg."""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    start = int(time.time()) - 300
+    f = tmp_path / f"door_{dt_util.as_local(dt_util.utc_from_timestamp(start)):%Y%m%d%H%M%S}.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x48:r=10:d=3", "-f", "lavfi", "-i", "sine=d=3",
+                    "-g", "10", "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov", str(f)], check=True)
+    os.utime(f, (start + 50,) * 2)
+    monkeypatch.setattr("homeassistant.components.ffmpeg.get_ffmpeg_manager", lambda _h: SimpleNamespace(binary="ffmpeg"))
+    return f
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_a_new_clip_is_reindexed(hass, house, clip, on):
+    v, *_ = house
+    before, dated = clip.read_bytes(), clip.stat().st_mtime
+    await v._scan_room("yard", str(clip.parent), [""], "%Y%m%d%H%M%S", on)
+    (ev,), after = [e for e in v.history["yard"] if e.get("video")], clip.read_bytes()
+    assert round(ev["clip"][1] - ev["clip"][0]) == 3 and ("reindexed" in ev) is on
+    assert b"moof" in before and (b"moof" in after) is not on and (after == before) is not on
+    if on:
+        assert after.index(b"moov") < after.index(b"mdat")
+    assert clip.stat().st_mtime == dated and not list(clip.parent.glob("*.part"))
+
+
+@pytest.mark.parametrize("why", ["differs", "fails", "full"])
+async def test_a_clip_not_proven_the_same_stays(hass, house, clip, monkeypatch, caplog, why):
+    v, *_ = house
+    before, real = clip.read_bytes(), v._ffmpeg
+
+    async def ffmpeg(*args):
+        if "+faststart" in args and why == "fails":
+            return 1, "No space left on device"
+        code, said = await real(*args)
+        return code, said.replace("a", "b") if why == "differs" and "framehash" in args and args[3].endswith(".part") else said
+
+    def full(*_a):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(v, "_ffmpeg", ffmpeg)
+    if why == "full":
+        monkeypatch.setattr(recordings, "_replace", full)
+    await v._scan_room("yard", str(clip.parent), [""], "%Y%m%d%H%M%S", True)
+    (ev,) = [e for e in v.history["yard"] if e.get("video")]
+    assert clip.read_bytes() == before and ev["clip"] and "reindexed" not in ev  # still played
+    assert "left as it is" in caplog.text and not list(clip.parent.glob("*.part"))
