@@ -1,0 +1,25 @@
+# The settings 2.4.0 brought, each with a value of its own.
+alarm: {codes: [{name: Me, code: !secret alarm_code}]}
+language: en
+notify: {targets: [notify.mobile_app_phone, notify.mobile_app_partner], without_panel: [notify.mobile_app_partner]}
+tts: {entity: tts.test}
+entry: {zone: living_room}
+notifications: {internet_recap: {enabled: false}}
+gemini: {api_key: !secret gemini_api_key, fast: [f], strong: [s]}
+tamper: {internet_ping: binary_sensor.main_link, internet_lost_after: 30}
+offline:
+  ping: binary_sensor.internet
+  after: 90
+  rule: {detections: 4, within: 60, on_for: 2, apart: 5}
+  joint: {enabled: false, detections: 5, within: 80, zones: 2}
+zones:
+  living_room:
+    contacts: [{entity: binary_sensor.front_door, name: Front door, main: true}]
+    speakers: [{entity: media_player.living_room, volume: 0.5}]
+    camera: {image: camera.living_room, recordings: {path: /media/living_room, reindex: true, events: person}}
+    sensors:
+      - {entity: binary_sensor.living_room_person, kind: person, check: true, offline: {detections: 2, within: 30, joint: false}}
+      - {entity: binary_sensor.living_room_nvr, kind: person, check: true, offline: trust}
+  cat_corner:
+    camera: {image: camera.cat_corner, recordings: {path: /media/cat_corner, events: false}}
+    sensors: [{entity: binary_sensor.cat_corner_person, kind: person, check: true, offline: record}]

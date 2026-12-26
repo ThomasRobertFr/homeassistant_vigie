@@ -220,7 +220,7 @@ While the internet is down, a cloud vision model can't check anything. Enough de
 ```yaml
 offline:
   rule: {detections: 3, within: 45}               # each sensor on its own
-  joint: {detections: 3, within: 90, zones: 1}    # all of them together
+  joint: {detections: 3, within: 45, zones: 1}    # all of them together
 zones:
   living_room:
     sensors:

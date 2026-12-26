@@ -132,6 +132,21 @@ def test_what_2_3_0_brought_is_accepted_as_it_is():
     assert (shut.entity, shut.to, shut.tries, shut.retry_every, leak.record_for) == ("valve.mains", "closed", 3, 20, 900)
 
 
+def test_what_2_4_0_brought_is_accepted_as_it_is():
+    doc, warnings, cfg = release("2.4.0")
+    assert warnings == [] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
+    off, (own, trust) = cfg.offline, cfg.zones["living_room"].sensors
+    assert cfg.notify.without_panel == ("notify.mobile_app_partner",) and not cfg.notifying("internet_recap")
+    assert cfg.online_pings == ("binary_sensor.main_link", "binary_sensor.internet") and cfg.offline_after == 90
+    assert (off.rule.detections, off.rule.within, off.rule.on_for, off.rule.apart) == (4, 60, 2, 5)
+    assert (off.joint.enabled, off.joint.detections, off.joint.within, off.joint.zones) == (False, 5, 80, 2)
+    assert (own.offline.mode, own.offline.detections, own.offline.within, own.offline.joint) == ("rule", 2, 30, False)
+    assert trust.offline.mode == "trust" and cfg.zones["cat_corner"].sensors[0].offline.mode == "record"
+    living, corner = cfg.cameras["living_room"], cfg.cameras["cat_corner"]
+    assert (living.recordings_reindex, living.recordings_events) == (True, "person")
+    assert (corner.recordings_reindex, corner.recordings_events) == (False, "")
+
+
 # --------------------------------------------------------------------------- checks stricter than 2.0.0's
 
 SIREN_2 = lambda r: r["zones"].update({"hall": {"sirens": ["siren.a", "siren.b"]}, "hall_2": {"sirens": ["siren.c"]}})  # noqa: E731
