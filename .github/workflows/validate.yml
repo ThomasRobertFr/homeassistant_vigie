@@ -16,6 +16,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: ffmpeg, for the tests on cameras' clips
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg
       - name: Tests, ruff, pyright, panel scripts
         run: ./tools/vigie_check.sh
 
