@@ -125,7 +125,7 @@ In the viewer, ← → move by 10 s through Frigate's frames.
 
 #### Cameras that upload their own clips
 
-With `camera.recordings` set (a doorbell, by FTP), each clip is an event on the timeline, with its length ("Camera's own recording · 46 s"), and plays like Frigate's footage:
+With `camera.recordings` set (a doorbell, by FTP), each clip is an event on the timeline, with its length ("Camera's own recording · 46 s"), and plays like Frigate's footage. With [`recordings.events: false`](configuration.md#cameras), it is footage only: a thin line along the bottom of the timeline instead of an event. Click the line, then ▶.
 
 - **▶ on its event** starts at the clip's beginning, which is often a few seconds before the camera's picture.
 - **▶ from another moment** plays the clip when the clock is in one, the capture's images between two. Such a camera only records what it notices, so a gap isn't marked.

@@ -9,6 +9,9 @@ A picture that comes after its event was recorded is added to it; a clip without
 frame taken from it with ffmpeg (`<day folder>/frames/`). Its clip's exact span goes on the event (`clip`:
 [start, end], its length read by ffmpeg): the panel plays it as the camera's footage there (www/js/footage.js).
 
+`recordings.events`: `person` or `motion` is written on the event (`detected`: a label, it triggers nothing). false: the
+clip is kept the same way as `footage` (core/sessions.py FOOTAGE), which no list of events shows and no session holds.
+
 `recordings.reindex`: before that, each new clip is rewritten with its index first (`_reindex`), nothing re-encoded: a
 browser opens it in one request instead of about twenty. The camera's file is only replaced by one proven to hold the same
 packets; its event (and its Drive upload, during an incident) never waits for it."""
@@ -30,7 +33,7 @@ from homeassistant.util import dt as dt_util
 
 from .base import VigieBase
 from .const import RECORDINGS_BACKFILL, RECORDINGS_LIVE, RECORDINGS_POLL
-from .core import STATUS_TRACE, Recording, clip_length, clip_span, group_recordings, recording_path, recording_subs, same_media, settled
+from .core import FOOTAGE, SENSOR_KINDS, STATUS_TRACE, Recording, clip_length, clip_span, group_recordings, is_recording, recording_path, recording_subs, same_media, settled
 from .util import _list_recordings, _remove
 
 _LOGGER = logging.getLogger(__package__)
@@ -45,7 +48,7 @@ class RecordingsMixin(VigieBase):
             return
         for room, hist in self.history.items():  # what a previous run already recorded
             for ev in hist:
-                if ev.get("why") == "recording":
+                if is_recording(ev):
                     self._rec_seen.setdefault(room, set()).update(ev.get("files") or ())
 
         @callback
@@ -64,7 +67,8 @@ class RecordingsMixin(VigieBase):
             for room, cam in self.cfg.cameras.items():
                 if cam.recordings:
                     subs = recording_subs([today - timedelta(days=1), today], cam.recordings_folders)
-                    await self._scan_room(room, cam.recordings, subs, cam.recordings_time, cam.recordings_reindex)
+                    await self._scan_room(room, cam.recordings, subs, cam.recordings_time, cam.recordings_reindex,
+                                          cam.recordings_events)
             # clips still in a history (the others can't come back: no unbounded growth)
             clips = {ev.get("video") for h in self.history.values() for ev in h if ev.get("video")}
             self._frame_tried &= clips
@@ -72,7 +76,8 @@ class RecordingsMixin(VigieBase):
         finally:
             self._scanning_recordings = False
 
-    async def _scan_room(self, room: str, base: str, subs: list[str], time_format: str, reindex: bool = False) -> None:
+    async def _scan_room(self, room: str, base: str, subs: list[str], time_format: str, reindex: bool = False,
+                         events: str = "recording") -> None:
         listing = await self.hass.async_add_executor_job(_list_recordings, base, subs)
         seen = self._rec_seen.setdefault(room, set())
         now = time.time()
@@ -89,7 +94,7 @@ class RecordingsMixin(VigieBase):
                 if old is not None:
                     self._extend_recording(old, base, sub, rec, now)
                 elif now - t <= RECORDINGS_BACKFILL:
-                    self._record_recording(room, base, sub, rec, t, now)
+                    self._record_recording(room, base, sub, rec, t, now, events)
         # Only the listed files (today's and yesterday's sub-folders) can come again: forget the others.
         listed = {recording_path(base, d, name) for d, name, _ in listing}
         self._rec_seen[room] = seen & listed
@@ -99,7 +104,7 @@ class RecordingsMixin(VigieBase):
     def _recording_event(self, room: str, paths: list[str]) -> Optional[dict]:
         """The recording event already holding one of these files."""
         for ev in reversed(self.history.get(room, ())):
-            if ev.get("why") == "recording" and any(p in (ev.get("files") or ()) for p in paths):
+            if is_recording(ev) and any(p in (ev.get("files") or ()) for p in paths):
                 return ev
         return None
 
@@ -121,16 +126,19 @@ class RecordingsMixin(VigieBase):
         if now - float(ev.get("t", 0)) <= RECORDINGS_LIVE and self.engine.capture:
             self._spawn(self._ensure_in_folder(new, self.engine.capture), "Drive upload")
 
-    def _record_recording(self, room: str, base: str, sub: str, rec: Recording, t: float, now: float) -> None:
+    def _record_recording(self, room: str, base: str, sub: str, rec: Recording, t: float, now: float,
+                          events: str = "recording") -> None:
         live = now - t <= RECORDINGS_LIVE  # an older one (after a restart) isn't part of what is happening now
         jpgs = [recording_path(base, sub, n) for n in (rec.jpg, *rec.extra) if n]
         mp4 = recording_path(base, sub, rec.mp4) if rec.mp4 else None
         files = [*jpgs, *([mp4] if mp4 else [])]
+        kind = "recording" if events else FOOTAGE
         self._history_add(room, {
-            "t": t, "done": rec.mtime, "mode": "recording", "why": "recording", "status": STATUS_TRACE,
+            "t": t, "done": rec.mtime, "mode": kind, "why": kind, "status": STATUS_TRACE,
             "frames": jpgs, "video": mp4, "files": files,
             "alarm": self.engine.state if live else None,
-        }, record_session=live and self.sessions.active is not None)  # an arm session's event (journal, band,
+            **({"detected": events} if events in SENSOR_KINDS else {}),
+        }, record_session=bool(events) and live and self.sessions.active is not None)  # an arm session's event (journal, band,
         # incident report); disarmed (about 200 a day), only on the camera's timeline
         if live and self.engine.capture:  # an incident runs: its evidence goes to the incident's folder
             self._spawn(self._ensure_in_folder(files, self.engine.capture), "Drive upload")
@@ -138,7 +146,7 @@ class RecordingsMixin(VigieBase):
     async def _clip_spans(self, room: str, time_format: str, reindex: bool) -> None:
         """Each clip's exact span, on its event: `clip` [start, end], read once. A new one is reindexed first: the panel
         plays it only once it has its span, so never while its file is replaced."""
-        todo = [ev for ev in reversed(self.history.get(room, ())) if ev.get("why") == "recording" and ev.get("video")
+        todo = [ev for ev in reversed(self.history.get(room, ())) if is_recording(ev) and ev.get("video")
                 and not ev.get("clip") and ev["video"] not in self._span_tried][:CLIP_SPANS_A_LOOK]
         found = False
         for ev in todo:
@@ -186,7 +194,7 @@ class RecordingsMixin(VigieBase):
         """A clip the camera sent no picture with: a frame from it (`<day folder>/frames/<clip>.jpg`), once."""
         for ev in list(self.history.get(room, ())):
             video = ev.get("video")
-            if ev.get("why") != "recording" or ev.get("frames") or not video or video in self._frame_tried:
+            if not is_recording(ev) or ev.get("frames") or not video or video in self._frame_tried:
                 continue
             self._frame_tried.add(video)
             d, name = os.path.split(video)

@@ -198,12 +198,14 @@ def add_clips(cfg: Any, week: sim.Week, timelines: dict) -> dict:
         if cam.recordings is None:
             continue
         last, events = 0.0, timelines[room][0]
+        kind = "recording" if cam.recordings_events else "footage"
+        typed = {"detected": cam.recordings_events} if cam.recordings_events in ("person", "motion") else {}
         for t in sorted(r["lu"] for s in cfg.zones[room].sensors for r in week.motion.get(s.entity, ()) if r["s"] == "on"):
             if t - last < 900 or t + CLIP_LENGTH > week.end:
                 continue
             last, at = t, round(t) - 5 + 0.25  # the camera keeps a few seconds before what it noticed
             shot = datetime.fromtimestamp(at + 5).strftime("%Y%m%d_%H%M%S")
-            events.append({"t": at, "done": at + CLIP_LENGTH, "kind": "camera", "room": room, "mode": "recording", "why": "recording",
+            events.append({"t": at, "done": at + CLIP_LENGTH, "kind": "camera", "room": room, "mode": kind, "why": kind, **typed,
                            "status": "trace", "frames": [f"/media/cameras/{room}_{shot}.jpg"],
                            "video": f"/media/footage/{room}/clip.mp4", "clip": [at, at + CLIP_LENGTH]})
         events.sort(key=lambda e: e["t"])

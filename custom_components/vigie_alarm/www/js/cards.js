@@ -37,6 +37,7 @@ function hiddenEmpty(c) {
   const v = viewOf(c.room), [t0, t1] = tlRange(), now = nowS(), cam = !zoneOnly(c.room);
   return !(v.t || v.cap || c.detecting || (cam && !isPrivate(c)) || S.engine.lost.includes(c.room)
     || (c.history || []).some((e) => e.t <= t1 + 60 && (e.end ?? e.t) >= t0)
+    || (c.footage || []).some((e) => e.clip[0] <= t1 && e.clip[1] >= t0)
     || (c.captures || []).some((k) => k.t0 <= t1 && (k.t1 ?? now) >= t0)
     || (c.sensors || []).some((s) => motionPoints(s.entity, t0, t1).length)
     || (c.sirens || []).some((s) => s.state === "unavailable")

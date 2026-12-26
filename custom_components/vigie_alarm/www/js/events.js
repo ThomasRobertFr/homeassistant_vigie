@@ -69,7 +69,7 @@ function camStatusMeta(ev) {
   if (ev.mode === "area") return areaMeta(ev);
   const seen = ev.source === "frigate" ? ev.label : ev.frigate_label;  // Frigate's detection (frigate.events), alone or with its pictures: no verdict to show
   if (ev.source === "frigate" || (ev.frigate_id && ev.status === "trace")) return { label: seen ? `Frigate · ${seen}` : "Frigate", icon: ic("video-outline"), cls: "" };
-  if (ev.status === "trace" && ev.mode === "recording") return { label: $t("Recording"), icon: ic("video-outline"), cls: "" };  // a camera's own (camera.recordings)
+  if (ev.status === "trace" && ev.mode === "recording") return { label: ev.detected ? `${$t("Recording")} · ${ev.detected === "person" ? $t("person") : $t("motion")}` : $t("Recording"), icon: ic("video-outline"), cls: "" };  // a camera's own (camera.recordings)
   if (ev.status === "trace" && ev.mode === "trace") return { label: $t("Snapshot"), icon: ic("camera-outline"), cls: "" };  // the periodic one
   if (ev.mode === "contact") return contactMeta(ev);  // a door or window opened or closed (doors.py)
   return CAM_STATUS[ev.status] || { label: ev.status || $t("Trace"), icon: ic("camera-outline"), cls: "" };

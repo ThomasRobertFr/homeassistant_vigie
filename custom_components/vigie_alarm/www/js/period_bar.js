@@ -215,13 +215,13 @@ const pRedraw = () => { if (!pFrame) pFrame = requestAnimationFrame(() => { pFra
 $("ptrack").addEventListener("pointerdown", (ev) => {
   if (ev.button > 0) return;
   let kind = ev.target.closest("[data-pdrag]")?.dataset.pdrag || null;
-  if (ev.target.closest("[data-zt], .mk, .hl, .nofoot")) {  // a marker (the viewer): a drag moves the handle or the window under it; a click stays the marker's
+  if (ev.target.closest("[data-zt], .mk, .ownclip, .hl, .nofoot")) {  // a marker (the viewer): a drag moves the handle or the window under it; a click stays the marker's
     const under = ev.target.ownerDocument.elementsFromPoint(ev.clientX, ev.clientY).find((el) => el.dataset?.pdrag);
     kind = under ? under.dataset.pdrag : null;
   }
   const [s, e] = tlRange();
   pAnim++;  // stops a re-fit in progress: the zoom stays put during the drag
-  pDrag = { kind, sess: ev.target.closest("[data-psess]")?.dataset.psess || null, span: ev.target.closest("[data-pspan]")?.dataset.pspan || null, zt: ev.target.closest("[data-zt]")?.dataset.zt || null, mk: ev.target.closest(".mk")?.dataset.t || null,
+  pDrag = { kind, sess: ev.target.closest("[data-psess]")?.dataset.psess || null, span: ev.target.closest("[data-pspan]")?.dataset.pspan || null, zt: ev.target.closest("[data-zt]")?.dataset.zt || null, mk: ev.target.closest(".mk, .ownclip.pick")?.dataset.t || null,
     x0: ev.clientX, left: $("ptrack").getBoundingClientRect().left, s0: s, e0: e, moved: false, w: $("ptrack").clientWidth || 1, va: PV.a, vb: PV.b };
   $("ptrack").setPointerCapture(ev.pointerId);
   if (kind) ev.target.closest("[data-pdrag]")?.focus?.({ preventScroll: true });

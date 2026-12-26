@@ -81,14 +81,14 @@ function ensureFootage() {
   }
 }
 // The other source: the clips a camera uploads itself (`clips` in vigie_alarm/state), each on its recording event (`clip`:
-// [start, end], `video`: the file). A camera Frigate records too plays Frigate's.
+// [start, end], `video`: the file), or in its camera's `footage` when it is no event (recordings.events: false). A camera Frigate records too plays Frigate's.
 const footCam = (room) => (S?.cameras || []).find((c) => c.room === room);
 const recorded = (c) => !!(c?.frigate || c?.clips);  // its card plays videos of the past
 const clipLists = new WeakMap();  // a camera's history -> its clips (the history is new at each poll)
 function clipsOf(c) {  // [{a, b, path}], by their start
   if (!c?.clips || c.frigate || !c.history) return [];
   let L = clipLists.get(c.history);
-  if (!L) clipLists.set(c.history, L = c.history.filter((e) => e.clip && e.video).map((e) => ({ a: e.clip[0], b: e.clip[1], path: e.video })).sort((x, y) => x.a - y.a));
+  if (!L) clipLists.set(c.history, L = [...c.history, ...(c.footage || [])].filter((e) => e.clip && e.video).map((e) => ({ a: e.clip[0], b: e.clip[1], path: e.video })).sort((x, y) => x.a - y.a));
   return L;
 }
 const clipAt = (c, t) => clipsOf(c).findLast((k) => t >= k.a && t < k.b) || null;  // two overlap: the one that started last

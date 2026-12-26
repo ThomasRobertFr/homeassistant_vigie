@@ -337,12 +337,14 @@ console.log(JSON.stringify({
   checked: say({ frigate_id: "1", frigate_label: "person", status: "pet", mode: "llm", why: "sensor_llm", sensor_name: "Occupancy", frames: ["a"],
     verdict: { model: "m", human: false } }),
   pictures: say({ frigate_id: "1", frigate_label: "person", status: "trace", mode: "evidence", why: "sensor_cooldown", frames: ["a"] }),
-  own: say({ status: "trace", mode: "recording", why: "recording" }) }));
+  own: say({ status: "trace", mode: "recording", why: "recording" }),
+  typed: say({ status: "trace", mode: "recording", why: "recording", detected: "person" }) }));
 """)
     assert out == {"alone": ["Frigate · person", "Detected by Frigate"],
                    "checked": ["Pet", "Occupancy · checked by the LLM · detected by Frigate · m"],
                    "pictures": ["Frigate · person", "LLM skipped: cooldown · detected by Frigate"],
-                   "own": ["Recording", "Camera's own recording"]}
+                   "own": ["Recording", "Camera's own recording"],
+                   "typed": ["Recording · person", "Camera's own recording"]}
 
 
 def test_a_frigate_error_hides_the_footage_for_a_minute_only():
@@ -436,6 +438,18 @@ console.log(JSON.stringify({ at: [99, 100, 135, 138, 180, 310, 520].map(at), nex
     assert out["has"] == [True, False, False]
     assert out["hall"] == [None, False, 105]  # Frigate records it too: Frigate's footage plays, not its clips
     assert out["rec"] == ["yard", "hall", "plain"] and out["spans"] == [[100, 140], [136, 180], [500, 540]]
+
+
+def test_clips_that_are_no_event_play_too():
+    out = page(CLIPS + """
+Object.assign(yard, { history: yard.history.slice(0, 1), footage: [{ clip: [500, 540], video: "/media/4.mp4" }] });
+const pct = (t) => t / 10, marks = V("clipMarks")(yard, 0, 1000, pct);
+console.log(JSON.stringify({ at: [120, 520, 600].map((t) => V("clipAt")(yard, t)?.path || null), next: V("clipAfter")(yard, 140).a,
+  marks, wide: V("clipMarks")(yard, 490, 560, (t) => t - 490), frigate: V("clipMarks")({ ...yard, frigate: {} }, 0, 1000, pct) }));
+""")
+    assert out["at"] == ["/media/1.mp4", "/media/4.mp4", None] and out["next"] == 500
+    assert out["marks"].count("ownclip") == 1 and "left:50.00%" in out["marks"] and 'data-t="500"' in out["marks"]
+    assert " pick" not in out["marks"] and " pick" not in out["wide"] and out["frigate"] == ""
 
 
 def test_a_clip_the_browser_cant_play_leaves_the_capture():

@@ -150,7 +150,16 @@ function timelineHtml(c, hist, selT, win = null, capAt = undefined) {
 
 // What was recorded of a zone, the same on its card's timeline and on the viewer's bar (tid: a prefix for the tooltips' ids
 // there): hatching where nothing records, missing footage (recGaps), its sensors' key points, its camera's health.
-const zoneRecord = (c, t0, t1, pct, tid = "") => (recGaps(c, t0, t1, pct) + motionMarks(c, t0, t1, pct) + tlHealth(c, t0, t1, pct)).replace(/data-tipid="/g, `data-tipid="${tid}`);
+const zoneRecord = (c, t0, t1, pct, tid = "") => (recGaps(c, t0, t1, pct) + clipMarks(c, t0, t1, pct) + motionMarks(c, t0, t1, pct) + tlHealth(c, t0, t1, pct)).replace(/data-tipid="/g, `data-tipid="${tid}`);
+function clipMarks(c, t0, t1, pct) {  // its own clips that are no event (recordings.events: false): a line along the bottom, where ▶ plays them.
+  // A narrow one takes the click (its start: too thin to aim at); in a wide one, the moment clicked.
+  if (c.frigate) return "";  // Frigate's footage plays
+  return (c.footage || []).filter((e) => e.clip[0] < t1 && e.clip[1] > t0).map(({ clip: [a, b] }) => {
+    const x = pct(Math.max(a, t0)), y = pct(Math.min(b, t1));
+    return `<span class="ownclip${y - x < 1.5 ? " pick" : ""}" style="left:${x.toFixed(2)}%;width:${(y - x).toFixed(2)}%" data-mk="${c.room}" data-t="${a}"`
+      + ` data-tipid="oc-${c.room}-${a}" data-tip="${esc(`${$t("Camera's own recording")} · ${hhmmss(a)} · ${dur(b - a)}`)}"></span>`;
+  }).join("");
+}
 function capCursor(c, t0, t1, pct, capAt = undefined) {  // a line at the image shown
   // capAt: the capture moment shown (the viewer's); undefined: the card's, null: none
   const v = view[c.room] || {};

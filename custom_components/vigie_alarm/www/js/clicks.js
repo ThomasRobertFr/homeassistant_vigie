@@ -43,7 +43,7 @@ document.addEventListener("click", async (ev) => {
   if (sh) { if (sh.dataset.span) openSpan(sh.dataset.sess, +sh.dataset.span, true); else openJournal(sh.dataset.sess, true); return; }
   const up = t.closest("[data-spanup]");  // a span's detail: back to its whole session
   if (up) { ev.preventDefault(); openJournal(up.dataset.spanup); return; }
-  const mk = t.closest(".cam .mk[data-mk]");
+  const mk = t.closest(".cam :is(.mk, .ownclip.pick)[data-mk]");
   if (mk) {  // a motion key point: the capture's image at its start
     const room = mk.dataset.mk;
     const c = S.cameras.find((x) => x.room === room);

@@ -29,7 +29,7 @@ STATUS = {"human": ("🔴", "Human"), "likely_human": ("🟠", "Likely human"), 
           "pet": ("🐱", "Pet"), "false_positive": ("🟢", "Nobody"), "trace": ("⚪", "Trace")}
 MODES = {"llm": "person check", "evidence": "camera detection", "trusted": "camera's person detection (trusted)",
          "visit": "camera's person detection (visitor mode)", "check": "camera check", "garden": "garden check",
-         "recording": "camera recording", "trace": "periodic snapshot", "contact": "door or window"}
+         "recording": "camera recording", "footage": "camera recording", "trace": "periodic snapshot", "contact": "door or window"}
 ALARM = {"arming": "🛡️ Arming", "armed": "🛡️ Armed", "rearmed": "🛡️ Back to armed", "resumed": "🔁 Resumed after a restart",
          "pending": "⏳ Countdown", "triggered": "🚨 Alarm triggered", "disarmed": "🔓 Disarmed", "closed_on_startup": "🔓 Closed at startup"}
 _UPDATED = "\x00UPDATED\x00"  # replaced after hashing: the page counts as changed only when its content does
@@ -142,7 +142,8 @@ class _Builder:
             verdict = ev.get("verdict")
             v: dict = verdict if isinstance(verdict, dict) else {}
             conf = f" {float(v['confidence']) * 100:.0f}%" if v.get("human") and v.get("confidence") is not None else ""
-            head = f'{dot} <b>{_e(room)}</b> · {_e(label)}{_e(conf)} <span class="muted">· {_e(MODES.get(ev.get("mode") or "", ev.get("mode") or ""))}</span>'
+            detected = f" ({ev['detected']})" if ev.get("detected") else ""  # recordings.events: person, motion
+            head = f'{dot} <b>{_e(room)}</b> · {_e(label)}{_e(conf)} <span class="muted">· {_e(MODES.get(ev.get("mode") or "", ev.get("mode") or ""))}{_e(detected)}</span>'
             if ev.get("burglary"):
                 head += " · 🔍 burglary signs"
             text = "".join(f"<div>{_e(x)}</div>" for x in (v.get("description"), v.get("changes") and f"Changes: {v['changes']}") if x)

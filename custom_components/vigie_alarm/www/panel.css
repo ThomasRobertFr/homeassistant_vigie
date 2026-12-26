@@ -588,6 +588,10 @@
   .tlhov[hidden] { display: none; }
   /* every gap in Frigate's footage (timeline.js recGaps): amber along the bottom, under the camera's health */
   :is(.tl, .ptrack) .nofoot { position: absolute; bottom: 0; height: 3px; min-width: 2px; border-radius: 1px; background: var(--warn); opacity: .85; }
+  /* a camera's own clips that are no event (timeline.js clipMarks) */
+  :is(.tl, .ptrack) .ownclip { position: absolute; bottom: 0; height: 4px; min-width: 3px; border-radius: 1px; background: var(--accent); opacity: .75; }
+  :is(.tl, .ptrack) .ownclip.pick { cursor: pointer; }
+  :is(.tl, .ptrack) .ownclip.pick::after { content: ""; position: absolute; inset: -9px -2px 0; }  /* easier to aim at */
   :is(.tl, .ptrack) .mk { position: absolute; bottom: 0; height: 13px; width: 7px; margin-left: -3px; cursor: pointer; }
   :is(.tl, .ptrack) .mk::before { content: ""; position: absolute; left: 2px; bottom: 0; width: 3px; height: 6px; border-radius: 2px 2px 0 0;
     background: color-mix(in srgb, var(--text) 10%, transparent); }  /* faint: where pulses pile up, they add up to a brighter patch */

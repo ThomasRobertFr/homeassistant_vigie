@@ -33,6 +33,7 @@ from .const import (
     LOGBOOK_NAME,
 )
 from .core import (
+    is_recording,
     QUIET_OFF,
     QUIET_MODES,
     QUIET_VISIT,
@@ -171,7 +172,7 @@ class JournalMixin(VigieBase):
 
         def gone(e: dict) -> bool:
             t = float(e.get("t") or 0)
-            return t < old or (e.get("why") == "recording" and t < old_rec)
+            return t < old or (is_recording(e) and t < old_rec)
 
         for store in (self.history, self.door_events, self.area_events):
             for room, entries in store.items():

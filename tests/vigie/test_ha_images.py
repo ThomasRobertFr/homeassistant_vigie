@@ -461,6 +461,27 @@ def clip(hass, monkeypatch, tmp_path):
     return f
 
 
+@pytest.mark.parametrize("events,mode,detected", [("recording", "recording", None), ("person", "recording", "person"), ("", "footage", None)])
+async def test_what_a_clip_becomes(hass, house, clip, monkeypatch, events, mode, detected):
+    """recordings.events: a typed event, or footage only: in no session, still sent to the incident's folder, never made twice."""
+    v, *_ = house
+    session, sent = [], []
+
+    async def to_folder(files, _folder):
+        sent.extend(files)
+
+    monkeypatch.setattr(type(v.sessions), "active", {"id": "s", "events": []})
+    monkeypatch.setattr(v.sessions, "record_event", session.append)
+    monkeypatch.setattr(v.engine, "capture", "incident_x")
+    monkeypatch.setattr(v, "_ensure_in_folder", to_folder)
+    for _ in range(2):
+        await v._scan_room("yard", str(clip.parent), [""], "%Y%m%d%H%M%S", False, events)
+    await hass.async_block_till_done()
+    (ev,) = [e for e in v.history["yard"] if e.get("video")]
+    assert (ev["mode"], ev.get("detected"), ev["status"]) == (mode, detected, "trace") and ev["clip"]
+    assert bool(session) is bool(events) and sent == [str(clip)]
+
+
 @pytest.mark.parametrize("on", [True, False])
 async def test_a_new_clip_is_reindexed(hass, house, clip, on):
     v, *_ = house

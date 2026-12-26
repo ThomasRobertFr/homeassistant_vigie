@@ -405,6 +405,7 @@ class Camera:
     recordings_folders: str = DEFAULT_FOLDERS  # their day sub-folders (strftime; "": none)
     recordings_time: str = DEFAULT_TIME  # the start time in their file names (strftime)
     recordings_reindex: bool = False  # each new clip rewritten with its index first (recordings.py `_reindex`)
+    recordings_events: str = "recording"  # what each becomes: "recording", "person" or "motion" events; "": footage only, no event
     frigate: Optional[FrigateCam] = None  # camera.frigate: its continuous footage in Frigate (None: none)
     # camera.timeouts (s), tuned for cameras slow to open a stream (capture.py's docstring): a still image given up after
     # `direct` (before the camera integration's own fallback at 4 s opens a whole stream); an HD frame after `hd`, then
@@ -1670,11 +1671,20 @@ def _visitors(raw: Any) -> Visitors:
     return visitors
 
 
-def _recordings(value: Any, where: str) -> tuple[Optional[str], str, str, bool]:
-    """A camera's `recordings`: a folder, or {path, folders, time, reindex} -> (folder, folders, time, reindex)."""
+def _recording_events(value: Any, where: str) -> str:
+    """`recordings.events`: true (a plain recording), false (footage only: "") or the type of its events."""
+    if value is True or value is False:
+        return "recording" if value else ""
+    if value not in SENSOR_KINDS:
+        raise ConfigError(f"{where}: expected true, false, {' or '.join(SENSOR_KINDS)}, got {value!r}")
+    return value
+
+
+def _recordings(value: Any, where: str) -> tuple[Optional[str], str, str, bool, str]:
+    """A camera's `recordings`: a folder, or {path, folders, time, reindex, events} -> (folder, folders, time, reindex, events)."""
     if not isinstance(value, dict):
-        return _folder(value, where), DEFAULT_FOLDERS, DEFAULT_TIME, False
-    _mapping(value, where, ("path", "folders", "time", "reindex"))
+        return _folder(value, where), DEFAULT_FOLDERS, DEFAULT_TIME, False, "recording"
+    _mapping(value, where, ("path", "folders", "time", "reindex", "events"))
     folders = str(value.get("folders", DEFAULT_FOLDERS) or "").strip("/")
     time = str(value.get("time") or DEFAULT_TIME)
     if err := check_time_format(folders, FOLDER_DIRECTIVES):
@@ -1687,7 +1697,8 @@ def _recordings(value: Any, where: str) -> tuple[Optional[str], str, str, bool]:
         raise ConfigError(f"{where}.time: needs the year, month, day, hour, minute and second")
     if value.get("path") in (None, ""):
         raise ConfigError(f"{where}.path: missing")
-    return _folder(value["path"], f"{where}.path"), folders, time, _flag(value.get("reindex", False), f"{where}.reindex")
+    return (_folder(value["path"], f"{where}.path"), folders, time, _flag(value.get("reindex", False), f"{where}.reindex"),
+            _recording_events(value.get("events", True), f"{where}.events"))
 
 
 def _frigate(value: Any, where: str, key: str) -> Optional[FrigateCam]:
@@ -1830,11 +1841,11 @@ def _camera(zone: Zone, c: Any, where: str) -> tuple[Camera, Optional[PrivacyCam
         priv = replace(priv, switch=logical_switch(zone.key), logical=True)
     else:
         vals["privacy_switch"] = priv.switch
-    rec_path, rec_folders, rec_time, rec_reindex = _recordings(c.get("recordings"), f"{where}.recordings")
+    rec_path, rec_folders, rec_time, rec_reindex, rec_events = _recordings(c.get("recordings"), f"{where}.recordings")
     vals.update(_read(Camera, c.get("timeouts"), f"{where}.timeouts", part="timeouts"))
     vals["frigate"] = _frigate(c.get("frigate"), f"{where}.frigate", zone.key)
     return Camera(key=zone.key, **vals, recordings=rec_path, recordings_folders=rec_folders,
-                  recordings_time=rec_time, recordings_reindex=rec_reindex, night=zone.night, check=zone.check, summary=zone.summary,
+                  recordings_time=rec_time, recordings_reindex=rec_reindex, recordings_events=rec_events, night=zone.night, check=zone.check, summary=zone.summary,
                   note=zone.note), priv
 
 

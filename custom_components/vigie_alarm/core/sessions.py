@@ -113,10 +113,19 @@ def detection_event(events: Iterable[dict], sensor: str, at: float) -> dict | No
     return min(found, key=lambda e: abs(float(e.get("t") or 0) - at), default=None)
 
 
+FOOTAGE = "footage"  # the type (`mode`, `why`) of a camera's own clip that is no event
+
+
 def is_recording(ev: dict) -> bool:
     """A camera's own recording (camera.recordings): in the arm session for the incident report only, never
     in the panel's journal, its band or the session's counts."""
-    return ev.get("why") == "recording"
+    return ev.get("why") in ("recording", FOOTAGE)
+
+
+def is_footage(ev: dict) -> bool:
+    """A clip kept as footage only (`recordings.events: false`): played on its camera's timeline, never shown as an
+    event nor in a session or an incident report."""
+    return ev.get("mode") == FOOTAGE
 
 
 def recompute_counts(session: dict) -> dict[str, int]:

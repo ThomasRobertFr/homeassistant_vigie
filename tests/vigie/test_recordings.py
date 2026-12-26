@@ -117,6 +117,8 @@ def test_config_recordings_layout():
     ({"path": "/media/x", "pattern": "x"}, "unknown key"),
     ({"path": "/config/x"}, "expected a folder under /media"),
     ({"path": "/media/x", "reindex": "often"}, "recordings.reindex"),
+    ({"path": "/media/x", "events": "cat"}, "recordings.events: expected true, false, person or motion"),
+    ({"path": "/media/x", "events": None}, "recordings.events"),
 ])
 def test_config_recordings_layout_errors(value, match):
     raw = yaml.safe_load(yaml.safe_dump(RAW))
@@ -197,6 +199,25 @@ def test_config_recordings_reindex():
     for value, on in (("/media/x", False), ({"path": "/media/x"}, False), ({"path": "/media/x", "reindex": True}, True)):
         raw["zones"]["street"]["camera"]["recordings"] = value
         assert E.parse_config(raw).cameras["street"].recordings_reindex is on
+
+
+def test_config_recordings_events():
+    raw = yaml.safe_load(yaml.safe_dump(RAW))
+    for value, kind in (("/media/x", "recording"), ({"path": "/media/x"}, "recording"), ({"path": "/media/x", "events": True}, "recording"),
+                        ({"path": "/media/x", "events": False}, ""), ({"path": "/media/x", "events": "person"}, "person")):
+        raw["zones"]["street"]["camera"]["recordings"] = value
+        assert E.parse_config(raw).cameras["street"].recordings_events == kind
+
+
+def test_footage_only_clips_are_no_events():
+    from vigie_core.panel_state import footage_clips
+    from vigie_core.report import extra_camera_events
+    foot = lambda a, b, **k: {"t": a, "room": "street", "mode": "footage", "why": "footage", "clip": [a, b], "video": f"/media/{a}.mp4", **k}  # noqa: E731
+    evs = [foot(5.0, 50.0), foot(60.0, 70.0), foot(80.0, 90.0, clip=None), foot(200.0, 240.0),
+           {"t": 65.0, "mode": "recording", "why": "recording", "clip": [65.0, 75.0], "video": "/media/e.mp4"}]
+    assert footage_clips(evs, 40.0, 100.0) == [{"clip": [5.0, 50.0], "video": "/media/5.0.mp4"}, {"clip": [60.0, 70.0], "video": "/media/60.0.mp4"}]
+    assert E.is_recording(evs[0]) and E.is_footage(evs[0]) and not E.is_footage(evs[-1])  # kept as long as a recording
+    assert [e["t"] for e in extra_camera_events([], {"street": evs}, {}, 0.0, 300.0)] == [65.0]
 
 
 def test_the_same_media():

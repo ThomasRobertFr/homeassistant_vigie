@@ -30,6 +30,7 @@ from homeassistant.util import dt as dt_util
 
 from .base import VigieBase
 from .core import (
+    is_recording,
     ARMED_NIGHT,
     FAILED,
     HELD,
@@ -279,7 +280,7 @@ class IncidentMixin(VigieBase):
                 continue  # summary: false (e.g. a camera that sees the street)
             for ev in [*self.history.get(room, ()), *self.door_events.get(room, ())]:
                 t = ev.get("t", 0)
-                if not since <= t <= until or ev.get("why") == "recording" and not ev.get("frames"):
+                if not since <= t <= until or is_recording(ev) and not ev.get("frames"):
                     continue
                 human = ev.get("status") in HUMAN_STATUSES
                 v = ev.get("verdict") or {}

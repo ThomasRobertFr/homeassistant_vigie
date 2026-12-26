@@ -136,7 +136,7 @@ for (const el of [$("ptrack"), $("paxis")]) {  // before period_bar.js's own (in
     if (ev.button > 0 || !ev.isPrimary || FB.drag) return;
     tlHov.hidden = true;
     const r = $("ptrack").getBoundingClientRect();
-    filmPress = { id: ev.pointerId, x: ev.clientX, left: r.left, w: r.width || 1, zt: ev.target.closest("[data-zt]")?.dataset.zt, mk: ev.target.closest(".mk")?.dataset.t };
+    filmPress = { id: ev.pointerId, x: ev.clientX, left: r.left, w: r.width || 1, zt: ev.target.closest("[data-zt]")?.dataset.zt, mk: ev.target.closest(".mk, .ownclip.pick")?.dataset.t };
     el.setPointerCapture(ev.pointerId);
     filmDragStart(Z.room, "bar", ev.clientX, r.width);
   });
