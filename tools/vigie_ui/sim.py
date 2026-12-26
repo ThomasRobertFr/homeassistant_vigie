@@ -279,7 +279,11 @@ class Sim:
                      detail=not isinstance(cmd, TriggerAlarm))
             self.handle(e.request(cmd, by="Vigie"))  # vigie.py _alarm_requests
         elif isinstance(cmd, RecordEvent):
-            self.sm.record_event(dict(cmd.event))
+            ev = dict(cmd.event)
+            if ev.get("event") == "camera_lost":  # vigie.py _execute: its last capture image
+                gone = self.offline[ev["room"]][-1][0]
+                ev.update(last_image=f"/media/demo/{ev['room']}/{datetime.fromtimestamp(gone).hour:02d}_0.jpg", last_image_t=gone - 3)
+            self.sm.record_event(ev)
         elif isinstance(cmd, PersonCheck):
             self.at(self.later(3, 6), lambda c=cmd, t0=self.t: self.person_check(c, c.at or t0))
         elif isinstance(cmd, Presence):

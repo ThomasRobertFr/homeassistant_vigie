@@ -235,6 +235,9 @@ class VigieBase:
         def _private(self, room: str) -> bool:
             ...
 
+        def last_picture(self, room: str) -> Optional[dict]:
+            ...
+
         def forget_images(self, room: str) -> None:
             ...
 

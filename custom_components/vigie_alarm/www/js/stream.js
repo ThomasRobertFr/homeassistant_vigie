@@ -76,8 +76,8 @@ function lvPill(room) {  // its stream is down: why, the images shown instead
   const f = lvFail[room];
   if (!f || lvUp(room) || !camOf(room)?.live) return "";
   const left = Math.max(0, Math.ceil((f.until - Date.now()) / 1000));
-  const tip = `Live video unavailable: ${f.why}. Vigie's images are shown instead${left ? `; trying again in ${dur(left)}` : ""}.`;
-  return `<span class="evpill" data-tipid="lv-${esc(room)}" data-tip="${esc(tip)}">${ic("alert-outline")} no live video</span>`;
+  const tip = $t`Live video unavailable: ${f.why}. Vigie's images are shown instead${left ? $t`; trying again in ${dur(left)}` : ""}.`;
+  return `<span class="evpill" data-tipid="lv-${esc(room)}" data-tip="${esc(tip)}">${ic("alert-outline")} ${$t("no live video")}</span>`;
 }
 
 async function lvOpen(room, entity) {
@@ -94,14 +94,14 @@ async function lvOpen(room, entity) {
     L.timers.push(setInterval(() => {  // its frames still coming?
       const n = video.getVideoPlaybackQuality?.().totalVideoFrames ?? -1;
       if (n !== frames || n < 0) { frames = n; since = Date.now(); }
-      else if (mine() && Date.now() - since > LV_FROZEN) lvDown(room, L, "the picture froze");
+      else if (mine() && Date.now() - since > LV_FROZEN) lvDown(room, L, $t("the picture froze"));
     }, 2000));
     scheduleCams();  // its card: the video over the images, its tag
   });
   // HA's HLS ends when its stream stops: opened again at once, unless it played only a moment (a failure then)
-  video.addEventListener("ended", () => { if (mine()) lvDown(room, L, "the video ended", Date.now() - L.started > 20000); });
-  video.addEventListener("error", () => { if (mine() && !L.pc) lvDown(room, L, "the video can't be played"); });
-  L.timers.push(setTimeout(() => { if (mine() && !L.up) lvDown(room, L, "no picture received"); }, LV_START));
+  video.addEventListener("ended", () => { if (mine()) lvDown(room, L, $t("the video ended"), Date.now() - L.started > 20000); });
+  video.addEventListener("error", () => { if (mine() && !L.pc) lvDown(room, L, $t("the video can't be played")); });
+  L.timers.push(setTimeout(() => { if (mine() && !L.up) lvDown(room, L, $t("no picture received")); }, LV_START));
   try {
     const cap = await ws({ type: "camera/capabilities", entity_id: entity });
     if (!mine()) return;
@@ -109,7 +109,7 @@ async function lvOpen(room, entity) {
     L.hlsOk = types.includes("hls");
     if (types.includes("web_rtc") && window.RTCPeerConnection && !lvFail[room]?.hls) await lvWebrtc(room, L);
     else if (L.hlsOk) await lvHls(room, L);
-    else throw new Error("this camera has no live video in Home Assistant");
+    else throw new Error($t("this camera has no live video in Home Assistant"));
   } catch (e) { lvDown(room, L, errText(e)); }
 }
 async function lvWebrtc(room, L) {
@@ -138,9 +138,9 @@ async function lvWebrtc(room, L) {
   pc.onconnectionstatechange = () => {
     if (!mine()) return;
     const st = pc.connectionState;
-    if (st === "failed" || st === "closed") lvDown(room, L, `the connection ${st}`);
+    if (st === "failed" || st === "closed") lvDown(room, L, $t("the connection failed"));
     else if (st === "disconnected")  // often back by itself
-      L.timers.push(setTimeout(() => { if (mine() && pc.connectionState === "disconnected") lvDown(room, L, "the connection was lost"); }, LV_DISCONNECT));
+      L.timers.push(setTimeout(() => { if (mine() && pc.connectionState === "disconnected") lvDown(room, L, $t("the connection was lost")); }, LV_DISCONNECT));
   };
   await pc.setLocalDescription(await pc.createOffer());
   if (cfg?.getCandidatesUpfront && pc.iceGatheringState !== "complete")  // the camera wants them all in the offer
@@ -152,9 +152,9 @@ async function lvWebrtc(room, L) {
   const unsub = await (await hassConn()).subscribeMessage((m) => {
     if (!mine()) return;
     if (m.type === "session") { sid = m.session_id; pending.splice(0).forEach(send); }
-    else if (m.type === "answer") pc.setRemoteDescription({ type: m.type, sdp: m.answer }).catch((e) => lvDown(room, L, e?.message || "bad answer"));
+    else if (m.type === "answer") pc.setRemoteDescription({ type: m.type, sdp: m.answer }).catch((e) => lvDown(room, L, e?.message || $t("bad answer")));
     else if (m.type === "candidate") pc.addIceCandidate(m.candidate).catch(() => {});
-    else if (m.type === "error") lvDown(room, L, m.message || m.code || "refused");
+    else if (m.type === "error") lvDown(room, L, m.message || m.code || $t("refused"));
   }, { type: "camera/webrtc/offer", entity_id: L.entity, offer: pc.localDescription.sdp });
   if (mine()) L.unsub = unsub;
   else Promise.resolve().then(unsub).catch(() => {});  // closed meanwhile: HA closes its session
@@ -163,15 +163,15 @@ async function lvHls(room, L) {
   const mine = () => LV[room] === L;
   const r = await ws({ type: "camera/stream", entity_id: L.entity, format: "hls" });
   if (!mine()) return;
-  if (!r?.url) throw new Error("no stream address from Home Assistant");
+  if (!r?.url) throw new Error($t("no stream address from Home Assistant"));
   const v = L.video;
   L.via = "HLS";
   if (v.canPlayType("application/vnd.apple.mpegurl")) { v.src = r.url; v.play().catch(() => {}); return; }  // Safari, iOS
   const Hls = await loadHls();
   if (!mine()) return;
-  if (!Hls.isSupported()) throw new Error("this browser can't play it");
+  if (!Hls.isSupported()) throw new Error($t("this browser can't play it"));
   L.hls = new Hls({ liveSyncDurationCount: 2, backBufferLength: 10 });  // the URL carries HA's own token
-  L.hls.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal && mine()) lvDown(room, L, `video error (${d.details})`); });
+  L.hls.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal && mine()) lvDown(room, L, $t`video error (${d.details})`); });
   L.hls.loadSource(r.url);
   L.hls.attachMedia(v);
   v.play().catch(() => {});

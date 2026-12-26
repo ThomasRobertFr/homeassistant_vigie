@@ -1182,3 +1182,21 @@ async def test_a_review_waits_for_the_check_going_on(seen):
     ev["pending"] = False
     await v._poll_reviews(["yard"])
     assert len(v.history["yard"]) == 1 and ev["frigate_id"] == "r0" and ev["status"] == "pet"
+
+
+async def test_the_alarms_notification_opens_its_session(hass, house):
+    """A tap opens the panel on the journal's session; never for a phone listed in notify.without_panel."""
+    from pytest_homeassistant_custom_component.common import async_mock_service
+
+    v, *_ = house
+    sent = {name: async_mock_service(hass, "notify", name) for name in ("gone", "mobile_app_phone")}
+    object.__setattr__(v.cfg.notify, "without_panel", ("notify.gone",))
+    await v.alarm_request("arm", "armed_away", by="Alice")
+    await v.handle(v.engine.timer_fired("alarm_exit"))
+    await v.alarm_request("trigger", reason="test")
+    await hass.async_block_till_done()
+    sid = v.sessions.active["id"]
+    one = {n: next(c.data["data"] for c in calls if c.data["data"].get("tag") == "vigie_triggered") for n, calls in sent.items()}
+    assert one["mobile_app_phone"]["url"].startswith(f"/vigie_alarm?session={sid}&t=")
+    assert one["mobile_app_phone"]["clickAction"] == one["mobile_app_phone"]["url"]
+    assert "url" not in one["gone"]

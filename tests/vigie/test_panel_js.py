@@ -17,7 +17,7 @@ let now = 1e12;
 class El { dispatchEvent() {} }
 const ctx = { HTMLElement: El, CustomEvent: class {}, Event: class {}, console, URLSearchParams, location: { search: "" },
   setInterval: (f) => (ctx.tick = f, 1), clearInterval() {}, Date: class extends Date { static now() { return now; } },
-  document: { body: { classList: { add() {} } }, createElement: () => ({}) }, ic: (x) => x, esc: (x) => x,
+  document: { body: { classList: { add() {} } }, createElement: () => ({}) }, ic: (x) => x, esc: (x) => x, $t: (x, ...v) => typeof x === "string" ? x : String.raw({ raw: x }, ...v), $n: (n, a, b) => (n === 1 ? a : b).replace("#", n), LOC: "en-GB",
   classes: {}, customElements: { define(n, c) { ctx.classes[n] = c; }, get: (n) => n === "bubble-card" || undefined, whenDefined: () => new Promise(() => {}) } };
 ctx.window = ctx; vm.createContext(ctx);
 const load = (f, more = "") => vm.runInContext(fs.readFileSync(f, "utf8") + more, ctx);
@@ -214,7 +214,7 @@ Object.assign(ctx, {{ showFeatures() {{}}, fillSelects() {{}}, render() {{}}, re
   journalTab: "", selectedSession: null, liveSubscribe() {{}}, liveRetry() {{}}, MON: {{}},
   hassConnection: {{ conn: {{ subscribeEvents: async () => () => {{}}, sendMessagePromise: async (m) => {{ if (answer.code) throw answer; return answer; }} }} }} }});
 ctx.parent = {{ hassConnection: ctx.hassConnection }};
-js("boot");
+js("link", "boot");
 const seen = () => ({{ error: els.error.textContent, off: !!ctx.document.body.classList.on.stopped, pill: els["h-alarm"]?.innerHTML.includes("Alarm off") || false,
   verdict: els["s-verdict"]?.innerHTML.includes("the alarm is off") || false }});
 (async () => {{
@@ -801,7 +801,7 @@ let send = async () => ({ alarm: { state: "armed_away" } });
 Object.assign(ctx, { showFeatures() {}, fillSelects() {}, render() { ctx.document.getElementById("h-alarm").innerHTML = "armed"; }, periodFetchRange: () => null,
   journalTab: "", selectedSession: null, liveSubscribe() {}, liveRetry() {}, MON: {},
   parent: { hassConnection: { conn: { subscribeEvents: async () => () => {}, sendMessagePromise: (m) => send(m) } } } });
-js("boot");
+js("link", "boot");
 const seen = () => [!!ctx.document.body.classList.on.unsure, els["h-alarm"].innerHTML.replace(/<.*> /, "")];
 (async () => {
   await settle(); const out = [seen()];
@@ -860,3 +860,35 @@ console.log(JSON.stringify(out));
 """)
     kitchen, system = ["Kitchen", "No answer: Back door"], ["System", "All working"]
     assert out == [[["Water leak", "Sink"], kitchen, system], [kitchen, system], ["mdi:water-alert", "Water leak: Sink · No answer: Back door"]]
+
+
+def test_a_notification_opens_its_part_of_the_session():
+    """At the moment it was sent: the part going on then (the most severe), else one just over, else the session."""
+    out = page("""
+js("core", "state", "timeline", "link");
+const s = { incidents: [{ kind: "visit", t0: 100, t1: 900 }, { kind: "garden", level: 1, t0: 1000, t1: 1200 }, { kind: "alarm", level: 3, t0: 1200, t1: null }] };
+const over = { incidents: [{ kind: "alarm", level: 3, t0: 1000, t1: 2000 }] };
+console.log(JSON.stringify([50, 97, 1100, 1190, 5000].map((t) => ctx.linkSpan(s, t)).concat([2060, 2300].map((t) => ctx.linkSpan(over, t)))));
+""")
+    assert out == [None, 100, 1000, 1000, 1200, 1000, None]
+
+
+def test_a_link_is_followed_once():
+    out = page("""
+js("core", "state", "timeline");
+const opened = [], at = { search: "?moment=x&session=s1&t=1100", pathname: "/vigie_alarm", hash: "" };
+Object.assign(ctx, { load: async () => {}, openJournal: (id) => opened.push([id]), openSpan: (id, t) => opened.push([id, t]), failed: (m) => opened.push(m) });
+ctx.parent = { location: at, history: { state: 1, replaceState: (_s, _t, url) => { opened.push(url); at.search = url.includes("?") ? url.slice(url.indexOf("?")) : ""; } } };
+els.zoom = { open: false };
+js("link");
+V("(x) => { S = x; }")({ cameras: [], sessions: [{ id: "s1", incidents: [{ kind: "alarm", level: 3, t0: 1000, t1: null }] }, { id: "fire", kind: "hazard", incidents: [{ kind: "hazard", t0: 1, t1: 2 }] }] });
+(async () => {
+  await ctx.openLink(); await ctx.openLink();
+  at.search = "?session=fire&t=1"; await ctx.openLink();
+  at.search = "?session=gone&t=1"; await ctx.openLink();
+  at.search = "?tab=overview"; await ctx.openLink();  // Vigie tools' own
+  console.log(JSON.stringify(opened));
+})();
+""")
+    assert out == ["/vigie_alarm?moment=x", ["s1", 1000], "/vigie_alarm", ["fire"], "/vigie_alarm",
+                   "What this notification was about is no longer in the journal"]

@@ -1288,6 +1288,9 @@ class NotifyTargets:
     targets: tuple = _opt((), _targets, required="at least one notify.mobile_app_<phone> (or a script.*)",
                           help="Who gets the phone notifications: notify.mobile_app_<phone> actions, or script.* "
                                "(given title, message, data).")
+    without_panel: tuple = _opt((), lambda v, where: _targets(v, where) if v else (), kind="yaml",
+                                help="Those of the targets whose owner isn't a Home Assistant admin. The Vigie panel is for "
+                                     "admins: a tap on a notification opens it for the others, never for these.")
     critical: bool = _opt(False, _flag,
                           help="iOS: alarm-level notifications are critical alerts (they ring through silent mode).")
 

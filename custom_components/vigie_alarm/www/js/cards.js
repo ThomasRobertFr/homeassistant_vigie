@@ -15,7 +15,7 @@ document.addEventListener("load", (ev) => {
 function camChip(c, lost) {
   if (!c.ping) return "";
   const up = c.ping.state === "on";
-  const tip = up ? "" : ` data-tipid="cam-${esc(c.room)}" data-tip="${esc(`No answer since ${when(c.ping.since)}`)}"`;
+  const tip = up ? "" : ` data-tipid="cam-${esc(c.room)}" data-tip="${esc($t`No answer since ${when(c.ping.since)}`)}"`;
   return `<span class="grp link" data-camdev="${esc(c.image)}"${tip}>${ic("cctv")}<span class="dot ${up ? "ok" : "bad"}"></span></span>`;
 }
 
@@ -29,8 +29,8 @@ function sirenChip(c) {  // every siren of the zone after one loudspeaker icon: 
     const down = s.state === "unavailable" || s.state === "missing";
     const lost = !!s.key && (S.engine.sirens_lost || []).includes(s.key), inc = s.key ? recentOf("sirens", s.key) : [];
     const glow = inc.length ? ` incident${lost ? " lostnow" : ""}` : "";
-    const what = s.kind === "speaker" ? `${zone} speaker · alarm sound` : `${zone} siren${i ? ` ${i + 1}` : ""}`;  // HA's names don't say the room
-    const tip = `${what}${down ? ` · unreachable since ${when(s.since)}` : ""}`;
+    const what = s.kind === "speaker" ? $t`${zone} speaker · alarm sound` : $t`${zone} siren${i ? ` ${i + 1}` : ""}`;  // HA's names don't say the room
+    const tip = `${what}${down ? ` · ${$t`unreachable since ${when(s.since)}`}` : ""}`;
     return `<span class="dot ${down ? "bad" : "ok"}${glow}" data-tipid="siren-${esc(s.entity)}" data-tip="${esc(tip)}"></span>`;
   };
   const list = c.sirens || [], own = list.filter((s) => s.kind !== "speaker"), spk = list.filter((s) => s.kind === "speaker");
@@ -80,7 +80,7 @@ function liveMarker(c, priv, stale) {
   const off = stale ? " off" : "";
   if (!priv) return `<span class="live${off}"></span>`;
   const on = priv === "active";  // clicking makes it private when active
-  return `<button class="live ${priv === "private" ? "private" : off}" data-priv="${c.room}" data-on="${on}" data-tipid="priv-${esc(c.room)}" data-tip="${on ? "Click: make it private" : "Private. Click: show it"}"></button>`;
+  return `<button class="live ${priv === "private" ? "private" : off}" data-priv="${c.room}" data-on="${on}" data-tipid="priv-${esc(c.room)}" data-tip="${on ? $t("Click: make it private") : $t("Private. Click: show it")}"></button>`;
 }
 
 function livePills(ev) {  // what Vigie's check says about the camera now (top left, by the live dot)
@@ -92,7 +92,7 @@ function doorDot(d) {
   const open = d.state === "on", byp = isBypassed(d), cls = byp ? "" : open ? "warn" : d.state === "off" ? "ok" : "bad";
   const trig = contactTrigger(d), inc = recentOf("contacts", d.entity);
   const glow = inc.length ? " incident" : trig ? " armed" : "";
-  const tip = `${d.label} · ${open ? "open" : d.state === "off" ? "closed" : d.state} since ${when(d.since)}${byp ? " · bypassed" : ""}${open ? "\nReally closed? Click to mark it closed" : ""}`;
+  const tip = `${d.label} · ${open ? $t("open") : d.state === "off" ? $t("closed") : $t(d.state)}${$t` since ${when(d.since)}`}${byp ? ` · ${$t("bypassed")}` : ""}${open ? `\n${$t("Really closed? Click to mark it closed")}` : ""}`;
   const attrs = `data-tipid="${esc(d.entity)}" data-tip="${esc(tip)}"`;
   return open ? `<button class="dot ${cls}${glow}" data-closed="${esc(d.entity)}" ${attrs}></button>` : `<span class="dot ${cls}${glow}" ${attrs}></span>`;
 }
@@ -112,7 +112,7 @@ function evCapLoad(room, at) {
   loadCapImages(room, at).finally(() => { evCapBusy.delete(room); scheduleCams(); });
 }
 function backupPill(c) {  // its usual images fail: these come from its backup (camera.fallback)
-  return c.images?.backup && !isPrivate(c) ? `<span class="evpill warn" data-tipid="bk-${esc(c.room)}" data-tip="Its usual image fails or is frozen: these come from its backup image">backup image</span>` : "";
+  return c.images?.backup && !isPrivate(c) ? `<span class="evpill warn" data-tipid="bk-${esc(c.room)}" data-tip="${$t("Its usual image fails or is frozen: these come from its backup image")}">${$t("backup image")}</span>` : "";
 }
 const cardCache = {}, tlCache = {};  // room -> the HTML last drawn: the card (its timeline aside), its timeline
 function paintCards(rooms, htmls, tls) {
@@ -135,6 +135,7 @@ function paintCards(rooms, htmls, tls) {
   });
 }
 
+const NO_IMAGE = $t("image not available (deleted or not saved)");
 function renderCams() {
   renderPeriod();
   ensureMotion();
@@ -154,7 +155,7 @@ function renderCams() {
     let img = "", strip = "", tag = "", waiting = false;  // tag: html; waiting: the picture is being signed
     let privLive = false, stale = false;  // live: privacy mode (no image at all); the capture's pushes stopped (dimmed)
     const capW = v.cap ? capWin(c.room, v.cap.at) : null, capL = capW ? capW.L : null;  // browsing the capture: its window
-    let capNoImg = "";
+    let capNoImg = "", lastPic = null;
     // A camera recorded by Frigate: Frigate's frame of that second when no capture image is within capture.every / 2
     // and Frigate has footage there (else the nearest capture image, however far)
     const capNear = capL && capL.length ? capL[capNearest(capL, v.cap?.at)] : null;
@@ -166,11 +167,11 @@ function renderCams() {
     } else if (v.cap && still && (!playing(c.room) || !c.capture)) {  // playing: the capture images it steps through
       if (capNear) v.cap.i = capNearest(capL, v.cap.at);  // ◀ ▶ go on through the capture from there
       img = frigateStillNow(c.room, v.cap.at); waiting = !img && !frigateStillFailed(c.room, v.cap.at);
-      if (!img && !waiting) capNoImg = "no footage at this time";
+      if (!img && !waiting) capNoImg = $t("no footage at this time");
       tag = esc(when(v.cap.at));
     } else if (v.cap) {
       if (!capL) waiting = true;
-      else if (!capL.length) capNoImg = "no image kept around this time";
+      else if (!capL.length) capNoImg = $t("no image kept around this time");
       else {
         v.cap.i = capNearest(capL, v.cap.at);  // from its time, never a stale index: the window may have been replaced
         const x = capL[v.cap.i];
@@ -184,7 +185,9 @@ function renderCams() {
         const L = liveSrc(c.room, imgTick);  // Vigie's latest image of the camera (HD in the viewer)
         const lv = lvUp(c.room);  // its live video plays over it (stream.js)
         stale = !lv && (liveDown(c) || (!!c.images?.captured && liveStale(c.room)));
-        if (L.src) { img = LIVE_IMG; tag = lv ? "" : `<span class="liveago"></span>`; }  // the age filled in place by paintLive; a live video: the glowing dot alone
+        lastPic = !lv && liveDown(c) ? c.images?.last : null;  // gone: what it saw last (kept with the journal: vigie.py)
+        if (lastPic) { img = signedNow(lastPic.path); waiting = !img; tag = $t`Last picture ${esc(when(lastPic.t))}`; }
+        else if (L.src) { img = LIVE_IMG; tag = lv ? "" : `<span class="liveago"></span>`; }  // the age filled in place by paintLive; a live video: the glowing dot alone
         else waiting = !L.none && !stale;
       }
     } else {
@@ -199,7 +202,7 @@ function renderCams() {
         else if (W.L.length) {
           const x = W.L[capNearest(W.L, ev.t)];
           img = signedNow(x.path); waiting = !img;
-          tag = `${esc(when(ev.t))} · image ${esc(hhmmss(x.t))}`;
+          tag = `${esc(when(ev.t))} · ${$t`image ${esc(hhmmss(x.t))}`}`;
         }
       }
     }
@@ -214,15 +217,15 @@ function renderCams() {
     return `<div class="card cam${camGlow}" data-room="${c.room}">
       <h3><span class="emo">${roomIcon(c.room, "camera-outline")}</span><span class="name">${esc(roomName(c.room))}</span>
 <span class="status">${camChip(c, lost)}${sirenChip(c)}${doors.length ? `<span class="grp">${ic("door")}<span class="doors">${doors.map(doorDot).join("")}</span></span>` : ""}</span></h3>
-      <div class="cambox"><div class="view${stale ? " stale" : ""}${gap ? " gap" : ""}"${prev ? ` style="background-image:url('${esc(prev)}')"` : ""}>${privLive ? `<div class="noimg private">${ic("eye-off-outline")}</div>` : img === LIVE_IMG ? `<img class="liveimg" alt="">` : img ? `<img src="${esc(img)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:'image not available (deleted or not saved)'}))">` : waiting ? `<div class="noimg ghost"></div>` : `<div class="noimg">${capNoImg || (ev ? "no image for this event" : "no live image")}</div>`}
-        <span class="ttop"><span class="tag">${ev || v.cap ? tag : `${liveMarker(c, priv, stale)} ${tag}`}${gap ? ` · <span class="nofoot-t">${ic("alert-outline")} no footage</span>` : ""}</span>${v.cap ? "" : ev ? evStatusPill(ev) : livePills(det)}</span>
-        ${(() => { const b = v.cap ? "" : ev ? evMediaPill(ev) : (stale ? `<span class="evpill warn">not answering</span>` : "") + backupPill(c) + lvPill(c.room); return b ? `<span class="evpills">${b}</span>` : ""; })()}
+      <div class="cambox"><div class="view${stale ? " stale" : ""}${gap ? " gap" : ""}"${prev ? ` style="background-image:url('${esc(prev)}')"` : ""}>${privLive ? `<div class="noimg private">${ic("eye-off-outline")}</div>` : img === LIVE_IMG ? `<img class="liveimg" alt="">` : img ? `<img src="${esc(img)}" alt=""${lastPic ? ` data-last="${lastPic.t}"` : ""} onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:'${NO_IMAGE}'}))">` : waiting ? `<div class="noimg ghost"></div>` : `<div class="noimg">${capNoImg || (ev ? $t("no image for this event") : $t("no live image"))}</div>`}
+        <span class="ttop"><span class="tag">${ev || v.cap ? tag : `${liveMarker(c, priv, stale)} ${tag}`}${gap ? ` · <span class="nofoot-t">${ic("alert-outline")} ${$t("no footage")}</span>` : ""}</span>${v.cap ? "" : ev ? evStatusPill(ev) : livePills(det)}</span>
+        ${(() => { const b = v.cap ? "" : ev ? evMediaPill(ev) : (stale ? `<span class="evpill warn">${lastPic && c.ping?.state === "off" ? $t`lost at ${esc(when(c.ping.since))}` : $t("not answering")}</span>` : "") + backupPill(c) + lvPill(c.room); return b ? `<span class="evpills">${b}</span>` : ""; })()}
         ${playControls(c, v, ev)}
         ${v.cap ? `<button class="step prev" data-nav="${c.room}" data-dir="1" ${(STEP_ALL ? capL?.length : hist.length) ? "" : "disabled"}>${ic("chevron-left")}</button>
         <button class="step next" data-nav="${c.room}" data-dir="-1" ${(STEP_ALL ? capL?.length : hist.length) ? "" : "disabled"}>${ic("chevron-right")}</button>`
         : `<button class="step prev" data-nav="${c.room}" data-dir="1" ${idx >= hist.length && !(STEP_ALL && c.capture) ? "disabled" : ""}>${ic("chevron-left")}</button>
         <button class="step next" data-nav="${c.room}" data-dir="-1" ${idx === 0 ? "disabled" : ""}>${ic("chevron-right")}</button>`}
-        ${idx || v.cap ? `<button class="tolive" data-nav="${c.room}" data-dir="live" aria-label="back to live">${ic("broadcast")}</button>` : ""}</div>
+        ${idx || v.cap ? `<button class="tolive" data-nav="${c.room}" data-dir="live" aria-label="${$t("back to live")}">${ic("broadcast")}</button>` : ""}</div>
       </div>
       <!--TL-->
     </div>`;
@@ -238,7 +241,7 @@ function renderCams() {
     htmls.push(`<div class="card cam zone" data-room="${z.room}">
       <h3><span class="emo">${roomIcon(z.room)}</span><span class="name">${esc(roomName(z.room))}</span>
 <span class="status">${sirenChip(z)}${doors.length ? `<span class="grp">${ic("door")}<span class="doors">${doors.map(doorDot).join("")}</span></span>` : ""}</span></h3>
-      <div class="zonebox">${ev ? tlTip(ev) : "No camera in this zone: its doors and events below."}</div>
+      <div class="zonebox">${ev ? tlTip(ev) : $t("No camera in this zone: its doors and events below.")}</div>
       <!--TL-->
     </div>`);
   }

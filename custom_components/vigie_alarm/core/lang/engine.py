@@ -34,6 +34,7 @@ FR: dict[str, str] = {
     # countdown
     "engine.button_disarm": "Désarmer",
     "engine.button_leaving": "Je pars (absence)",
+    "engine.button_drive": "Images sur Drive",
     "engine.button_false_alarm": "Désarmer (fausse alarme)",
     "engine.button_silence": "Faire taire la maison",
     "engine.button_tell_groups": "Prévenir les groupes",
@@ -207,6 +208,7 @@ EN: dict[str, str] = {
     "engine.visit_title": "👋 Visit — person: {room}",
     "engine.visit_body": "Camera detection during the visit: recorded, no analysis or alert.",
     "engine.button_disarm": "Disarm",
+    "engine.button_drive": "Pictures on Drive",
     "engine.button_leaving": "I'm leaving (away)",
     "engine.button_false_alarm": "Disarm (false alarm)",
     "engine.button_silence": "Silence the house",

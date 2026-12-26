@@ -834,9 +834,19 @@ class CaptureMixin(VigieBase):
             out["every"] = max(1, math.ceil((BACKUP_EVERY - 0.5) / every)) * every  # their real pace (live.js)
         latest = self._latest(room)
         out["live"] = None if latest is None else {"path": latest[0], "t": latest[1], "kind": latest[2]}
+        # it doesn't answer any more: its last picture, for its card (not in memory: the panel may open long after)
+        out["last"] = self.last_picture(room) if latest is None else None
         cap = self._capture
         out["captured"] = bool(cap and room in cap["rooms"] and not self._private(room))
         return out
+
+    def last_picture(self, room: str) -> Optional[dict]:
+        """The camera's last capture image, {path, t}: what a lost camera saw last. None while it is private."""
+        got = None if self._private(room) else self.capture_index.last_real(room, self._cam(room).stale)
+        if got is None:
+            return None
+        ms, hd = got
+        return {"path": image_path(self.cfg.storage.capture, room, ms, hd, dt_util.get_default_time_zone()), "t": ms / 1000}
 
     def capture_state(self) -> Optional[dict]:
         """The capture (None before it starts): since when, its incident if any, its counts (the

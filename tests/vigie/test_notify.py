@@ -60,3 +60,45 @@ def test_notify_targets_config():
 def test_notify_url_opens_an_app():
     out = E.platform_data({"url": "app://com.whatsapp.w4b", "tag": "t"})
     assert out["clickAction"] == "app://com.whatsapp.w4b"
+
+
+def test_a_tap_opens_the_panel_on_what_it_is_about():
+    link = E.panel_link
+    assert link("triggered", 100.7, "session_1", "hazard_1") == "/vigie_alarm?session=session_1&t=100"
+    assert link("hazard_over", 100, "session_1", "hazard_1") == "/vigie_alarm?session=hazard_1&t=100"
+    assert link("camera_lost", 100, "session_1", name="living room") == "/vigie_alarm?camera=living+room&t=100"
+    assert link("contacts_lost", 100, "session_1") == "/vigie-tools?tab=overview"
+    assert link("frigate_down", 100, "session_1") == "/vigie-tools?tab=monitor"
+    for nothing in (("triggered", 100), ("hazard", 100, "session_1"), ("armed", 100, "session_1"), ("", 100, "session_1")):
+        assert link(*nothing) == ""
+
+
+def test_every_linked_kind_exists():
+    from vigie_core import notify
+    from vigie_core.messages import NOTIFY
+    assert {*notify._SESSION_KINDS, *notify._HAZARD_KINDS, *notify._CAMERA_KINDS, *notify._TAB_KINDS} <= set(NOTIFY)
+
+
+def test_the_drive_folder_becomes_a_button_and_a_non_admin_never_opens_the_panel():
+    link, folder = "/vigie_alarm?session=s&t=1", "https://drive/x"
+    act = [{"action": "A", "title": "a"}]
+    data = {"tag": "x", "url": folder, "actions": act}
+    out = E.open_panel(data, link, True, "Drive")
+    assert out["url"] == link and out["actions"] == [*act, {"action": "URI", "title": "Drive", "uri": folder}]
+    assert data["actions"] == act  # the other targets' is untouched
+    assert E.open_panel(data, link, False, "Drive") == data  # Drive, as before
+    assert E.open_panel({"url": "/vigie_alarm"}, link, True, "Drive") == {"url": link}
+    assert E.open_panel({"url": "/vigie_alarm"}, link, False, "Drive") == {}
+    assert E.open_panel({"url": "app://x"}, "", True, "Drive") == {"url": "app://x"}  # not about the panel
+
+
+def test_the_targets_without_the_panel():
+    raw = copy.deepcopy(RAW)
+    assert E.parse_config(raw).notify.without_panel == ()
+    raw["notify"] = {"targets": ["notify.a", "notify.b"], "without_panel": ["notify.b"]}
+    assert E.parse_config(raw).notify.without_panel == ("notify.b",)
+    raw["notify"]["without_panel"] = []
+    assert E.parse_config(raw).notify.without_panel == ()
+    raw["notify"]["without_panel"] = ["light.x"]
+    with pytest.raises(E.ConfigError, match="without_panel"):
+        E.parse_config(raw)

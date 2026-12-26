@@ -44,19 +44,19 @@ async function loadOnce() {
     render();
   } catch (e) {
     // unknown_command: Home Assistant doesn't have Vigie's commands (it is starting, or Vigie isn't set up)
-    const off = { not_running: errText(e), unknown_command: "Vigie isn't loaded: the alarm is off. Home Assistant may still be starting" }[errCode(e)];
+    const off = { not_running: errText(e), unknown_command: $t("Vigie isn't loaded: the alarm is off. Home Assistant may still be starting") }[errCode(e)];
     if (off) { setUnsure(""); setStopped(off); } else setUnsure(errText(e));
-    $("error").textContent = off ? stopped : "Error: " + errText(e);
+    $("error").textContent = off ? stopped : $t`Error: ${errText(e)}`;
   }
 }
 function setStopped(why) {  // Vigie isn't running: the alarm is off, whatever the page showed last (dimmed)
   stopped = why;
   document.body.classList.toggle("stopped", !!why);
   if (!why) return;
-  $("h-alarm").className = "pill bad"; $("h-alarm").innerHTML = `${ic("shield-off-outline")} Alarm off`;
+  $("h-alarm").className = "pill bad"; $("h-alarm").innerHTML = `${ic("shield-off-outline")} ${$t("Alarm off")}`;
   $("h-alarm").dataset.tip = why;
   $("h-extra").innerHTML = "";
-  $("s-verdict").innerHTML = MON.verdictHtml = `<div class="mon-title bad">${ic("shield-off-outline")}<b>Vigie isn't running: the alarm is off</b></div>`;  // Monitoring's
+  $("s-verdict").innerHTML = MON.verdictHtml = `<div class="mon-title bad">${ic("shield-off-outline")}<b>${$t("Vigie isn't running: the alarm is off")}</b></div>`;  // Monitoring's
 }
 
 // Home Assistant doesn't answer: the alarm may have changed since. The top bar says so (dimmed: what was known last)
@@ -68,15 +68,15 @@ function setUnsure(why) {
   unsure = why;
   document.body.classList.toggle("unsure", !!why);
   if (!why) return;
-  $("h-alarm").className = "pill warn"; $("h-alarm").innerHTML = `${ic("help-circle-outline")} Alarm state unknown`;
-  $("h-alarm").dataset.tip = `${why}. Last answer at ${hhmmss(freshAt / 1000)}`;
+  $("h-alarm").className = "pill warn"; $("h-alarm").innerHTML = `${ic("help-circle-outline")} ${$t("Alarm state unknown")}`;
+  $("h-alarm").dataset.tip = $t`${why}. Last answer at ${hhmmss(freshAt / 1000)}`;
   $("h-extra").innerHTML = "";
-  $("s-verdict").innerHTML = MON.verdictHtml = `<div class="mon-title warn">${ic("alert-outline")}<b>Home Assistant doesn't answer: what follows may be old</b></div>`;
+  $("s-verdict").innerHTML = MON.verdictHtml = `<div class="mon-title warn">${ic("alert-outline")}<b>${$t("Home Assistant doesn't answer: what follows may be old")}</b></div>`;
 }
 function checkFresh() {  // every second
   if (unsure || stopped || Date.now() - Math.max(freshAt, shownAt) < STALE) return;
-  setUnsure("No answer from Home Assistant");
-  $("error").textContent = `No answer from Home Assistant since ${hhmmss(freshAt / 1000)}`;
+  setUnsure($t("No answer from Home Assistant"));
+  $("error").textContent = $t`No answer from Home Assistant since ${hhmmss(freshAt / 1000)}`;
 }
 
 let eventLoadTimer = null;
@@ -92,6 +92,7 @@ let eventLoadTimer = null;
     }, "vigie_alarm_event");
     addEventListener("pagehide", () => { try { unsub(); } catch (_) {} }, { once: true });
   } catch (_) {}
+  followLinks();
   liveSubscribe(!document.hidden);
   addEventListener("pagehide", () => liveSubscribe(false), { once: true });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) shownAt = Date.now(); liveSubscribe(!document.hidden); });

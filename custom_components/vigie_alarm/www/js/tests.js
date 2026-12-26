@@ -14,8 +14,8 @@ function renderDrill() {  // at each poll
   $("t-drill-stop").hidden = !S.drill;
   $("t-drill-go").disabled = !!S.drill || S.alarm?.state !== "disarmed";
   $("t-drill-cost").hidden = $("t-drill-cheap").checked || !S.config?.llm;
-  $("t-drill-state").textContent = S.drill ? `running, ends at ${new Date(S.drill.until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-    : S.alarm?.state !== "disarmed" ? "Available once the alarm is disarmed." : "";
+  $("t-drill-state").textContent = S.drill ? $t`running, ends at ${new Date(S.drill.until * 1000).toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit" })}`
+    : S.alarm?.state !== "disarmed" ? $t("Available once the alarm is disarmed.") : "";
 }
 
 const risk = (txt) => ` <span class="risk">${esc(txt)}</span>`;
@@ -27,21 +27,21 @@ const svcBtn = (svc, data, icon, text, { ask = "", label = "" } = {}) => `<butto
 // Can I hear it: a row per zone, in the configuration's order (the Overview tab's): its chimes, its voice, the garden warning
 // (outdoors zone), its alarm sound. test_sounds' targets (core/service_options.py).
 function hearRows() {
-  const OUT = " It is heard OUTDOORS (neighbours, street).", zs = S.zone_info || [];
+  const OUT = ` ${$t("It is heard OUTDOORS (neighbours, street).")}`, zs = S.zone_info || [];
   const gardenSpk = (S.tests?.speakers || []).includes("garden"), gz = zs.find((z) => z.outdoors);
   const snd = (target, icon, text, label, ask) => svcBtn("test_sounds", { targets: [target] }, icon, text, { ask, label });
   const rows = zs.map((z) => {
     const out = z.outdoors ? OUT : "", acts = [];
-    z.chimes.forEach((k, i) => { const n = `chime${z.chimes.length > 1 ? ` ${i + 1}` : ""}`;
-      acts.push(snd(`chime_${k}`, "bell-ring", n[0].toUpperCase() + n.slice(1), `${z.name} ${n}`, `Play the chime (1 s, low) in ${z.name}?${out}`)); });
-    if (z.say) acts.push(snd(`say_${z.key}`, "account-voice", "Voice", `${z.name} voice`, `Play a test message on the ${z.name} speaker?${out}`));
-    if (z.outdoors && gardenSpk) acts.push(snd("say_garden", "tree", "Garden warning", "Garden warning", `Play the garden warning on the ${z.name} camera?${OUT}`));
-    if (z.alarm) acts.push(snd(`alarm_${z.key}`, "alarm-light", "Alarm sound", `${z.name} alarm sound`,
-      `Play 10 s of the camera alarm sound (loud or quiet, as set in Settings) on the ${z.name} camera?${out}`));
-    return acts.length ? trow(esc(z.name), acts, z.outdoors ? risk("outdoors") : "") : "";
+    z.chimes.forEach((k, i) => { const n = $t`Chime${z.chimes.length > 1 ? ` ${i + 1}` : ""}`;
+      acts.push(snd(`chime_${k}`, "bell-ring", n, `${z.name} · ${n}`, $t`Play the chime (1 s, low) in ${z.name}?` + out)); });
+    if (z.say) acts.push(snd(`say_${z.key}`, "account-voice", $t("Voice"), `${z.name} · ${$t("Voice")}`, $t`Play a test message on the ${z.name} speaker?` + out));
+    if (z.outdoors && gardenSpk) acts.push(snd("say_garden", "tree", $t("Garden warning"), $t("Garden warning"), $t`Play the garden warning on the ${z.name} camera?` + OUT));
+    if (z.alarm) acts.push(snd(`alarm_${z.key}`, "alarm-light", $t("Alarm sound"), `${z.name} · ${$t("Alarm sound")}`,
+      $t`Play 10 s of the camera alarm sound (loud or quiet, as set in Settings) on the ${z.name} camera?` + out));
+    return acts.length ? trow(esc(z.name), acts, z.outdoors ? risk($t("outdoors")) : "") : "";
   });
-  if (gardenSpk && !gz) rows.push(trow("Garden", [snd("say_garden", "tree", "Garden warning", "Garden warning", `Play the garden warning?${OUT}`)], risk("outdoors")));
-  return rows.join("") || `<div class="trow muted small">No siren or speaker in the configuration.</div>`;
+  if (gardenSpk && !gz) rows.push(trow($t("Garden"), [snd("say_garden", "tree", $t("Garden warning"), $t("Garden warning"), $t("Play the garden warning?") + OUT)], risk($t("outdoors"))));
+  return rows.join("") || `<div class="trow muted small">${$t("No siren or speaker in the configuration.")}</div>`;
 }
 
 // Do the cameras see: a row per camera (the cards' order) with its AI check and its capture, then all of them.
@@ -49,16 +49,16 @@ function camRows() {
   const C = S.config || {}, cams = [...S.cameras].sort((a, b) => camRank(a.room) - camRank(b.room));
   const rows = cams.map((c) => {
     const n = roomName(c.room), acts = [];
-    if (C.llm) acts.push(svcBtn("person_check", { room: c.room }, "account-search-outline", "Ask the AI", { label: `AI check ${n}` }));
-    if (c.capture) acts.push(svcBtn("capture_test", { seconds: 60, rooms: [c.room] }, "filmstrip", "Test capture", { label: `Test capture ${n}` }));
+    if (C.llm) acts.push(svcBtn("person_check", { room: c.room }, "account-search-outline", $t("Ask the AI"), { label: $t`AI check: ${n}` }));
+    if (c.capture) acts.push(svcBtn("capture_test", { seconds: 60, rooms: [c.room] }, "filmstrip", $t("Test capture"), { label: $t`Test capture: ${n}` }));
     return acts.length ? trow(esc(n), [`<span class="tres" id="tres-${c.room}"></span><span class="tres" id="tcap-${c.room}"></span>`, ...acts]) : "";
   });
   const all = [];
-  if (C.llm) all.push(svcBtn("check_cameras", null, "camera-outline", "Ask the AI", { label: "AI check, all cameras" }));
-  if (C.llm && C.garden) all.push(svcBtn("garden_check", null, "tree", "Garden check", { label: "Garden check" }));
-  if (cams.some((c) => c.capture)) all.push(svcBtn("capture_test", { seconds: 60 }, "filmstrip", "Test capture", { label: "Test capture, all cameras" }));
-  if (all.length) rows.push(trow("All cameras", [`<span class="tres" id="tcap-all"></span>`, ...all]));
-  return rows.join("") || `<div class="trow muted small">No camera in the configuration.</div>`;
+  if (C.llm) all.push(svcBtn("check_cameras", null, "camera-outline", $t("Ask the AI"), { label: $t("AI check, all cameras") }));
+  if (C.llm && C.garden) all.push(svcBtn("garden_check", null, "tree", $t("Garden check"), { label: $t("Garden check") }));
+  if (cams.some((c) => c.capture)) all.push(svcBtn("capture_test", { seconds: 60 }, "filmstrip", $t("Test capture"), { label: $t("Test capture, all cameras") }));
+  if (all.length) rows.push(trow($t("All cameras"), [`<span class="tres" id="tcap-all"></span>`, ...all]));
+  return rows.join("") || `<div class="trow muted small">${$t("No camera in the configuration.")}</div>`;
 }
 
 // The result of an AI check asked from here (a camera's row, all cameras, the garden check): the services answer
@@ -74,11 +74,11 @@ function renderTestResults() {
     if (!el) continue;
     const ev = (S.cameras.find((c) => c.room === room)?.history || []).find((e) => e.t >= a.t && isCheck(e));
     if (ev && !ev.pending) a.ev = ev;
-    const v = a.ev?.verdict, word = !a.ev ? "" : v ? (v.human ? "person" : "nobody") : a.ev.error ? "failed" : "no answer";
-    const html = a.ev ? `<span class="pill fx${word === "person" ? " bad" : word === "nobody" ? "" : " quiet"}">${esc(word)}</span>`
-      + `<button data-tres="${esc(room)}">${ic("image-multiple-outline")} Last result</button>`
-      : Date.now() / 1000 - a.t > CHECK_WAIT ? `<span class="pill fx quiet">no result: see the journal</span>`
-      : `<span class="muted small">checking…</span>`;
+    const v = a.ev?.verdict, word = !a.ev ? "" : v ? (v.human ? $t("someone") : $t("nobody")) : a.ev.error ? $t("failed") : $t("no answer");
+    const html = a.ev ? `<span class="pill fx${v ? (v.human ? " bad" : "") : " quiet"}">${esc(word)}</span>`
+      + `<button data-tres="${esc(room)}">${ic("image-multiple-outline")} ${$t("Last result")}</button>`
+      : Date.now() / 1000 - a.t > CHECK_WAIT ? `<span class="pill fx quiet">${$t("no result: see the journal")}</span>`
+      : `<span class="muted small">${$t("Checking…")}</span>`;
     if (el.dataset.k !== html) { el.innerHTML = html; el.dataset.k = html; }
   }
 }
@@ -93,10 +93,10 @@ function renderCapResult() {
   if (mine) capAsk.seen = c;
   const n = capAsk.seen ? captureCounts(capAsk.seen) : null;
   const left = mine ? Math.max(0, Math.round(capAsk.seconds + 1 - (now - c.started))) : 0;
-  const html = mine ? `<span class="muted small">capturing… ${n[0]} images${n[1] ? `, ${n[1]} failed` : ""} · ${left} s left</span>`
-    : n ? `<span class="pill fx${n[1] && !n[0] ? " bad" : ""}">${n[0]} images${n[1] ? `, ${n[1]} failed` : ""}</span><span class="muted small">sent to Drive</span>`
-      + `<button data-tcapres="1">${ic("filmstrip")} Last result</button>`
-    : now - capAsk.t < 30 ? `<span class="muted small">starting…</span>` : `<span class="pill fx bad">not started: see the journal</span>`;
+  const html = mine ? `<span class="muted small">${$t("capturing…")} ${imagesText(n)} · ${$t`${left} s left`}</span>`
+    : n ? `<span class="pill fx${n[1] && !n[0] ? " bad" : ""}">${imagesText(n)}</span><span class="muted small">${$t("sent to Drive")}</span>`
+      + `<button data-tcapres="1">${ic("filmstrip")} ${$t("Last result")}</button>`
+    : now - capAsk.t < 30 ? `<span class="muted small">${$t("starting…")}</span>` : `<span class="pill fx bad">${$t("not started: see the journal")}</span>`;
   if (el.dataset.k !== html) { el.innerHTML = html; el.dataset.k = html; }
 }
 $("t-cams").addEventListener("click", (ev) => {
@@ -111,9 +111,9 @@ $("t-cams").addEventListener("click", (ev) => {
   }
   const svc = b.dataset.svc, cams = (S?.cameras || []).map((c) => c.room);
   // (capture phase: before the generic handler in clicks.js, which then calls the service)
-  const ask = { person_check: "Ask the AI to check this camera now (one AI call)?", check_cameras: "Ask the strong model to check every camera now (one AI call per camera)?",
-    garden_check: "Ask the AI to check the garden now (one AI call)? If the garden is being watched, its answer counts.",
-    capture_test: `Capture for 60 s${S?.drive ? ", sent to Drive as during an alarm" : ""}?` }[svc];
+  const ask = { person_check: $t("Ask the AI to check this camera now (one AI call)?"), check_cameras: $t("Ask the strong model to check every camera now (one AI call per camera)?"),
+    garden_check: $t("Ask the AI to check the garden now (one AI call)? If the garden is being watched, its answer counts."),
+    capture_test: S?.drive ? $t("Capture for 60 s, sent to Drive as during an alarm?") : $t("Capture for 60 s?") }[svc];
   if (ask && !confirm(ask)) { ev.stopPropagation(); return; }
   if (svc === "person_check") askedCheck([JSON.parse(b.dataset.data).room]);
   else if (svc === "check_cameras") askedCheck(cams);
@@ -130,7 +130,7 @@ let filled = false;
 function fillSelects() {
   if (filled || !S) return;
   filled = true;
-  $("p-live").dataset.tip = `Live: the last ${tlHours()} h`; $("p-live").setAttribute("aria-label", $("p-live").dataset.tip);
+  $("p-live").dataset.tip = $t`Live: the last ${tlHours()} h`; $("p-live").setAttribute("aria-label", $("p-live").dataset.tip);
   $("t-hear").innerHTML = hearRows();
   $("t-cams").innerHTML = camRows();
   // simulate: garden scenarios only with a garden; a room picker only for the scenarios that take one
@@ -138,7 +138,7 @@ function fillSelects() {
   if (!S.config?.garden) [...$("t-scn").options].filter((o) => o.value.startsWith("garden_")).forEach((o) => o.remove());
   const camOpts = S.cameras.map((c) => `<option value="${c.room}">${esc(roomName(c.room))}</option>`).join("");
   const sirenOpts = (S.zone_info || []).flatMap((z) => z.chimes.map((k, i) =>
-    `<option value="${esc(k)}">${esc(`${z.name} siren${i ? ` ${i + 1}` : ""}`)}</option>`)).join("");
+    `<option value="${esc(k)}">${esc($t`${z.name} siren${i ? ` ${i + 1}` : ""}`)}</option>`)).join("");
   const scnRoom = () => {
     const v = $("t-scn").value, siren = ["siren_lost", "siren_back"].includes(v);
     $("t-scn-room").innerHTML = siren ? sirenOpts : camOpts;
@@ -148,38 +148,38 @@ function fillSelects() {
   scnRoom();
   const T = S.tests || { messages: {}, speakers: [], notifications: {} };
   $("t-msg").innerHTML = Object.entries(T.messages).map(([k, txt]) => `<option value="${esc(k)}" title="${esc(txt)}">${esc(txt.length > 48 ? txt.slice(0, 47) + "…" : txt)}</option>`).join("");
-  $("t-msg-spk").innerHTML = T.speakers.map((k) => `<option value="${esc(k)}">${esc(k === "garden" ? "garden (outdoors)" : roomName(k))}</option>`).join("");
+  $("t-msg-spk").innerHTML = T.speakers.map((k) => `<option value="${esc(k)}">${esc(k === "garden" ? $t("garden (outdoors)") : roomName(k))}</option>`).join("");
   $("t-notif").innerHTML = Object.entries(T.notifications).map(([k, txt]) => `<option value="${esc(k)}">${esc(txt)}</option>`).join("");
 }
 
 $("t-sim").onclick = () => {
   const room = $("t-scn-room").hidden ? undefined : $("t-scn-room").value;
-  if (!confirm(`Simulate "${$("t-scn").selectedOptions[0].text}"${room ? ` (${$("t-scn-room").selectedOptions[0].text})` : ""}? The engine reacts as to the real thing (alarm: ${S?.alarm?.state}).`)) return;
-  run("Simulation", () => svc("simulate", { scenario: $("t-scn").value, ...(room ? { room } : {}) }));
+  if (!confirm($t`Simulate “${$("t-scn").selectedOptions[0].text}”${room ? ` (${$("t-scn-room").selectedOptions[0].text})` : ""}? The engine reacts as to the real thing (alarm: ${stateWord(S?.alarm?.state)}).`)) return;
+  run($t("Simulation"), () => svc("simulate", { scenario: $("t-scn").value, ...(room ? { room } : {}) }));
 };
 $("t-msg-go").onclick = () => {
   const key = $("t-msg").value, spk = $("t-msg-spk").value, volume = +$("t-msg-vol").value;
-  if (spk === "garden" && !confirm("Play it on the garden camera? It is heard OUTDOORS (neighbours, street).")) return;
-  run(`Message on ${$("t-msg-spk").selectedOptions[0].text}`, () => svc("test_message", { message: key, speaker: spk, volume }));
+  if (spk === "garden" && !confirm($t("Play it on the garden camera? It is heard OUTDOORS (neighbours, street)."))) return;
+  run($t`Message on ${$("t-msg-spk").selectedOptions[0].text}`, () => svc("test_message", { message: key, speaker: spk, volume }));
 };
 $("t-notif-go").onclick = () => {
   const kind = $("t-notif").value;
-  if (!confirm(`Send the test notification "${$("t-notif").selectedOptions[0].text}" to your phone? Alarm ones ring on the alarm channel.`)) return;
-  run("Test notification", () => svc("test_notification", { kind }));
+  if (!confirm($t`Send the test notification “${$("t-notif").selectedOptions[0].text}” to your phone? Alarm ones ring on the alarm channel.`)) return;
+  run($t("Test notification"), () => svc("test_notification", { kind }));
 };
 $("t-drill-cheap").onchange = () => { if (S) renderDrill(); };
 $("t-drill-go").onclick = () => {
   const cheap = $("t-drill-cheap").checked;
-  if (!confirm(`Start a 3-minute alarm rehearsal? The cameras open (they move), the AI checks every camera (at once, then 10 s, 15 s, 30 s… after the last person seen) and makes summaries${cheap ? " with the cheaper models" : " (about $0.25)"}, you get 🧪 notifications, and what the neighbours would get goes to your WhatsApp test chat. No siren, voice, blind or light. Anything real (arming, disarming, leaving home) stops it at once.`)) return;
-  run("Rehearsal", () => svc("drill", { action: "start", minutes: 3, cheap }));
+  if (!confirm($t`Start a 3-minute alarm rehearsal? The cameras open (they move), the AI checks every camera (at once, then 10 s, 15 s, 30 s… after the last person seen) and makes summaries${cheap ? $t(" with the cheaper models") : $t(" (about $0.25)")}, you get 🧪 notifications, and what the neighbours would get goes to your WhatsApp test chat. No siren, voice, blind or light. Anything real (arming, disarming, leaving home) stops it at once.`)) return;
+  run($t("Rehearsal"), () => svc("drill", { action: "start", minutes: 3, cheap }));
 };
-$("t-drill-stop").onclick = () => run("Rehearsal stopped", () => svc("drill", { action: "stop" }));
+$("t-drill-stop").onclick = () => run($t("Rehearsal stopped"), () => svc("drill", { action: "stop" }));
 $("t-wa-test").onclick = () => {
-  if (confirm("Send a test message to your own WhatsApp chat?")) run("WhatsApp test (my chat)", () => svc("whatsapp_test", { chat: "test" }));
+  if (confirm($t("Send a test message to your own WhatsApp chat?"))) run($t("WhatsApp test (my chat)"), () => svc("whatsapp_test", { chat: "test" }));
 };
 $("t-wa-replay").onclick = () => {
   const session = $("t-wa-sess").value;
-  if (!confirm(session ? "Replay what the alert groups would have got from this alarm, to your own WhatsApp chat?"
-    : "No alarm yet: a live run (start message, an AI summary of the last 15 min, the disarm message) to your own WhatsApp chat?")) return;
-  run("WhatsApp replay", () => svc("whatsapp_simulate", session ? { session } : {}));
+  if (!confirm(session ? $t("Replay what the alert groups would have got from this alarm, to your own WhatsApp chat?")
+    : $t("No alarm yet: a live run (start message, an AI summary of the last 15 min, the disarm message) to your own WhatsApp chat?"))) return;
+  run($t("WhatsApp replay"), () => svc("whatsapp_simulate", session ? { session } : {}));
 };

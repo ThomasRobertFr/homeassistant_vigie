@@ -56,7 +56,7 @@ def area_entry(ev: dict, room: str) -> dict:
         "status": STATUS_TRACE, "frames": [], "hd": None, "verdict": None, "first": None, "burglary": False,
         "alarm": ev.get("alarm"), "ref": ev.get("id"),
     }
-    for k in ("event", "milestone", "level", "entity", "msg", "action", "siren", "contacts", "hazard", "name", "label"):
+    for k in ("event", "milestone", "level", "entity", "msg", "action", "siren", "contacts", "hazard", "name", "label", "last_image", "last_image_t"):
         if ev.get(k) is not None:
             out[k] = ev[k]
     return out

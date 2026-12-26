@@ -10,40 +10,40 @@ let detailSeq = 0;
 
 function hazardSummaryHtml(s) {
   return `${(s.labels || []).map((l) => `<span class="pill sm bad">${hazardIcon(s.hazards)} ${esc(l)}</span>`).join("")}`
-    + `<span class="pill sm ${s.seen ? "ok" : "warn"}">${s.seen ? "seen" : "not seen"}</span>`
-    + (s.failed || []).map((e) => `<span class="pill sm bad">${ic("alert-outline")} ${esc(haName(e))} not shut off</span>`).join("");
+    + `<span class="pill sm ${s.seen ? "ok" : "warn"}">${s.seen ? $t("seen") : $t("not seen")}</span>`
+    + (s.failed || []).map((e) => `<span class="pill sm bad">${ic("alert-outline")} ${$t`${esc(haName(e))} not shut off`}</span>`).join("");
 }
 function sessionSummaryHtml(s) {
   if (s.kind === "hazard") return hazardSummaryHtml(s);
   const c = s.counts || {}, pills = [];
-  const add = (n, label, cls = "") => { if (n > 0) pills.push(`<span class="pill sm ${cls}">${n} ${label}</span>`); };
-  add(c.human, ic("account-alert") + " human", "bad");
-  add(c.likely_human, ic("account-question") + " likely human", "warn");
-  add(c.possible_human, ic("help-circle-outline") + " possible human", "warn");
-  add(c.pet, ic("cat") + " pet", "info");
-  add(c.false_positive, ic("check-circle-outline") + " nobody", "ok");
-  add(c.trace, ic("camera-outline") + " trace", "");
-  add(c.contact, ic("door-open") + " door/window", "");
-  add(c.garden, ic("tree") + " garden", "warn");
-  add(c.tamper, ic("cctv-off") + " tamper", "bad");
-  add(c.alarm, ic("bell-ring-outline") + " alert", "warn");
-  return pills.length ? pills.join("") : `<span class="muted small">Quiet</span>`;
+  const add = (n, icon, words, cls = "") => { if (n > 0) pills.push(`<span class="pill sm ${cls}">${n} ${ic(icon)} ${words}</span>`); };
+  add(c.human, "account-alert", $n(c.human, "human", "humans"), "bad");
+  add(c.likely_human, "account-question", $n(c.likely_human, "likely human", "likely humans"), "warn");
+  add(c.possible_human, "help-circle-outline", $n(c.possible_human, "possible human", "possible humans"), "warn");
+  add(c.pet, "cat", $n(c.pet, "pet", "pets"), "info");
+  add(c.false_positive, "check-circle-outline", $t("nobody"), "ok");
+  add(c.trace, "camera-outline", $n(c.trace, "trace", "traces"));
+  add(c.contact, "door-open", $n(c.contact, "door/window", "doors/windows"));
+  add(c.garden, "tree", $t("garden"), "warn");
+  add(c.tamper, "cctv-off", $n(c.tamper, "tamper", "tampers"), "bad");
+  add(c.alarm, "bell-ring-outline", $n(c.alarm, "alert", "alerts"), "warn");
+  return pills.length ? pills.join("") : `<span class="muted small">${$t("Quiet")}</span>`;
 }
 
 const sessionVisits = (s) => (s?.incidents || []).filter((i) => i.kind === "visit");
 const sessionLevel = (s) => s.triggered ? 3 : s.peak_level || 0;
 const visitorPill = (s) => {
   const n = sessionVisits(s).length;
-  return n ? `<span class="pill sm visit">${ic("account")} ${n > 1 ? `${n} visits` : "visit"}</span>` : "";
+  return n ? `<span class="pill sm visit">${ic("account")} ${n > 1 ? $n(n, "# visit", "# visits") : $t("visit")}</span>` : "";
 };
 
 function sessionHeadBadge(s) {
-  if (s.ended == null) return `<span class="pill sm info">Active</span>`;
+  if (s.ended == null) return `<span class="pill sm info">${$t("Active")}</span>`;
   const lvl = sessionLevel(s);
-  if (lvl >= 3) return `<span class="pill sm bad">ALARM</span>`;
-  if (lvl === 2) return `<span class="pill sm warn">Garden</span>`;
-  if (lvl === 1) return `<span class="pill sm warn">Countdown</span>`;
-  if (s.end_reason === "cancelled") return `<span class="pill sm">Cancelled</span>`;
+  if (lvl >= 3) return `<span class="pill sm bad">${$t("ALARM")}</span>`;
+  if (lvl === 2) return `<span class="pill sm warn">${$t("Garden")}</span>`;
+  if (lvl === 1) return `<span class="pill sm warn">${$t("Countdown")}</span>`;
+  if (s.end_reason === "cancelled") return `<span class="pill sm">${$t("Cancelled")}</span>`;
   return "";
 }
 
@@ -62,65 +62,66 @@ function eventMatchesFilter(ev, filter) {
   return true;
 }
 
+const byText = (ev) => ev.by ? ` · ${$t`by ${esc(ev.by)}`}` : "";
 function alarmMilestoneText(ev) {
   const m = ev.milestone;
-  if (m === "visit_started") return `${ic("account")} <b style="color:var(--span-visit)">Visit started</b>${ev.by ? ` · ${esc(ev.by)}` : ""} (recorded, never a countdown)`;
-  if (m === "visit_ended") return `${ic("account")} <b style="color:var(--span-visit)">Visit over</b>${ev.by ? ` · ${esc(ev.by)}` : ""}`;
-  if (m === "arming") return `${ic("shield-sync-outline")} Arming (${esc(SESSION_MODES[ev.mode] || ev.mode || "?")})${ev.by ? ` · by ${esc(ev.by)}` : ""}`;
-  if (m === "armed" || m === "rearmed") return `${ic("lock")} ${m === "rearmed" ? "Back to armed" : "Armed"} (${esc(SESSION_MODES[ev.mode] || ev.mode || "?")})${ev.bypassed?.length ? ` · bypassed: ${esc(ev.bypassed.join(", "))}` : ""}`;
-  if (m === "resumed") return `${ic("restart")} Resumed on startup (${esc(ev.state)}${ev.mode ? ` · ${esc(SESSION_MODES[ev.mode] || ev.mode)}` : ""})`;
-  if (m === "pending") return `${ic("timer-sand")} <b>Countdown started</b>${ev.delay ? ` (${Math.round(ev.delay)} s)` : ""}${ev.sensors?.length ? `: ${esc(ev.sensors.join(", "))}` : ""}`;
-  if (m === "triggered") return `${ic("alarm-light")} <b style="color:var(--bad)">Alarm triggered</b>${ev.reason ? `: ${esc(ev.reason)}` : ""}`;
-  if (m === "disarmed") return `${ic("lock-open-variant")} ${ev.end_reason === "cancelled" ? "Arming cancelled (disarmed)" : ev.end_reason === "over" ? "Alarm over, back to disarmed" : "Disarmed"}${ev.by ? ` · by ${esc(ev.by)}` : ""}`;
-  if (m === "closed_on_startup") return `${ic("lock-open-variant")} Session closed on startup (alarm already disarmed)`;
+  if (m === "visit_started") return `${ic("account")} <b style="color:var(--span-visit)">${$t("Visit started")}</b>${ev.by ? ` · ${esc(ev.by)}` : ""} ${$t("(recorded, never a countdown)")}`;
+  if (m === "visit_ended") return `${ic("account")} <b style="color:var(--span-visit)">${$t("Visit over")}</b>${ev.by ? ` · ${esc(ev.by)}` : ""}`;
+  if (m === "arming") return `${ic("shield-sync-outline")} ${$t("Arming")} (${esc(SESSION_MODES[ev.mode] || ev.mode || "?")})${byText(ev)}`;
+  if (m === "armed" || m === "rearmed") return `${ic("lock")} ${m === "rearmed" ? $t("Back to armed") : $t("Armed")} (${esc(SESSION_MODES[ev.mode] || ev.mode || "?")})${ev.bypassed?.length ? ` · ${$t`bypassed: ${esc(ev.bypassed.join(", "))}`}` : ""}`;
+  if (m === "resumed") return `${ic("restart")} ${$t("Resumed on startup")} (${esc(stateWord(ev.state))}${ev.mode ? ` · ${esc(SESSION_MODES[ev.mode] || ev.mode)}` : ""})`;
+  if (m === "pending") return `${ic("timer-sand")} <b>${$t("Countdown started")}</b>${ev.delay ? ` (${Math.round(ev.delay)} s)` : ""}${ev.sensors?.length ? `: ${esc(ev.sensors.join(", "))}` : ""}`;
+  if (m === "triggered") return `${ic("alarm-light")} <b style="color:var(--bad)">${$t("Alarm triggered")}</b>${ev.reason ? `: ${esc(ev.reason)}` : ""}`;
+  if (m === "disarmed") return `${ic("lock-open-variant")} ${ev.end_reason === "cancelled" ? $t("Arming cancelled (disarmed)") : ev.end_reason === "over" ? $t("Alarm over, back to disarmed") : $t("Disarmed")}${byText(ev)}`;
+  if (m === "closed_on_startup") return `${ic("lock-open-variant")} ${$t("Session closed on startup (alarm already disarmed)")}`;
   return `${ic("shield-check-outline")} ${esc(m || ev.state || "alarm")}`;
 }
 
 function hazardEventHtml(ev) {
   const m = ev.milestone, icon = hazardIcon([ev.hazard]), what = `${esc(ev.name || ev.hazard)}${ev.label ? `: ${esc(ev.label)}` : ""}`;
   if (m === "detected") return `${icon} <b style="color:var(--bad)">${what}</b>`;
-  if (m === "on_again") return `${icon} ${what}: on again`;
-  if (m === "cleared") return `${icon} ${what}: clear`;
-  if (m === "seen") return `${ic("check-circle-outline")} ${what}: seen${ev.by ? ` by ${esc(ev.by)}` : ""}, voice and sirens stopped`;
-  if (m === "shut_off") return `${ic("check-circle-outline")} ${esc(haName(ev.shut))} is ${esc(ev.to)} (${ev.tries} tr${ev.tries === 1 ? "y" : "ies"})`;
-  if (m === "shut_off_failed") return `${ic("alert-outline")} <b style="color:var(--bad)">${esc(haName(ev.shut))} didn't go ${esc(ev.to)}</b> after ${ev.tries} tries`;
+  if (m === "on_again") return `${icon} ${$t`${what}: on again`}`;
+  if (m === "cleared") return `${icon} ${$t`${what}: clear`}`;
+  if (m === "seen") return `${ic("check-circle-outline")} ${ev.by ? $t`${what}: seen by ${esc(ev.by)}, voice and sirens stopped` : $t`${what}: seen, voice and sirens stopped`}`;
+  if (m === "shut_off") return `${ic("check-circle-outline")} ${$t`${esc(haName(ev.shut))} is ${esc($t(ev.to))}`} (${$n(ev.tries, "# try", "# tries")})`;
+  if (m === "shut_off_failed") return `${ic("alert-outline")} <b style="color:var(--bad)">${$t`${esc(haName(ev.shut))} didn't go ${esc($t(ev.to))}`}</b> (${$n(ev.tries, "# try", "# tries")})`;
   return `${icon} ${what}: ${esc(m || "")}`;
 }
 function nonCamEventHtml(ev) {
   if (ev.kind === "hazard") return hazardEventHtml(ev);
   if (ev.kind === "alarm") return alarmMilestoneText(ev);
   if (ev.kind === "contact") {
-    return `${ic("door-open")} <b>${esc(ev.label || ev.entity)}</b> opened`
+    return `${ic("door-open")} ${$t`<b>${esc(ev.label || ev.entity)}</b> opened`}`
       + `${ev.bypassed ? ` <span class="pill sm warn">bypassed</span>` : ""}`
-      + `${ev.alarm ? ` <span class="muted small">(${esc(ev.alarm)})</span>` : ""}`;
+      + `${ev.alarm ? ` <span class="muted small">(${esc(stateWord(ev.alarm))})</span>` : ""}`;
   }
   if (ev.kind === "garden") {
     const m = ev.milestone;
-    if (m === "started") return `${ic("tree")} <b>Garden watch started</b> (level 1)`;
-    if (m === "level2") return `${ic("tree")} <b>Garden watch escalated</b> (level 2)`;
-    if (m === "level3") return `${ic("tree")} <b style="color:var(--bad)">Garden watch triggered alarm</b>`;
-    if (m === "ended") return `${ic("tree")} Garden watch ended (nobody seen)`;
-    return `${ic("tree")} Garden: ${esc(m || "")}`;
+    if (m === "started") return `${ic("tree")} <b>${$t("Garden watch started")}</b> ${$t("(level 1)")}`;
+    if (m === "level2") return `${ic("tree")} <b>${$t("Garden watch escalated")}</b> ${$t("(level 2)")}`;
+    if (m === "level3") return `${ic("tree")} <b style="color:var(--bad)">${$t("Garden watch triggered alarm")}</b>`;
+    if (m === "ended") return `${ic("tree")} ${$t("Garden watch ended (nobody seen)")}`;
+    return `${ic("tree")} ${$t`Garden: ${esc(m || "")}`}`;
   }
   if (ev.kind === "tamper") {
     const e = ev.event;
-    if (e === "camera_lost") return `${ic("cctv-off")} <b style="color:var(--bad)">Camera ${esc(roomName(ev.room))} unreachable</b>`;
-    if (e === "camera_back") return `${ic("cctv")} Camera ${esc(roomName(ev.room))} back online`;
-    if (e === "siren_lost") return `${ic("bell-off-outline")} <b style="color:var(--bad)">Siren ${esc(ev.siren)} unreachable</b>`;
-    if (e === "siren_back") return `${ic("bell-ring-outline")} Siren ${esc(ev.siren)} back online`;
-    if (e === "sirens_unreachable_at_arming") return `${ic("bell-off-outline")} <b style="color:var(--warn)">Sirens unreachable at arming:</b> ${esc((ev.sirens || []).join(", "))}`;
-    if (e === "contacts_lost" || e === "contacts_unreachable_at_arming") return `${ic("alert-outline")} <b style="color:var(--bad)">Contacts unreachable${e === "contacts_lost" ? "" : " at arming"}:</b> ${esc((ev.contacts || []).join(", "))}`;
-    if (e === "contacts_back") return `${ic("door-open")} Contacts reachable again: ${esc((ev.contacts || []).join(", "))}`;
-    if (e === "internet_lost") return `${ic("web-off")} <b style="color:var(--bad)">Internet connection lost</b>`;
-    if (e === "internet_back") return `${ic("web")} Internet connection restored`;
-    if (e === "light_on") return `${ic("lightbulb-on-outline")} Light switched on during alarm: ${esc(ev.entity)}`;
-    if (e === "cameras_unreachable_at_arming") return `${ic("cctv-off")} ${esc(ev.msg || "Cameras unreachable at arming")}`;
-    return `${ic("alert-outline")} Tamper: ${esc(e || "")}`;
+    if (e === "camera_lost") return `${ic("cctv-off")} <b style="color:var(--bad)">${$t`Camera ${esc(roomName(ev.room))} unreachable`}</b>`;
+    if (e === "camera_back") return `${ic("cctv")} ${$t`Camera ${esc(roomName(ev.room))} back online`}`;
+    if (e === "siren_lost") return `${ic("bell-off-outline")} <b style="color:var(--bad)">${$t`Siren ${esc(ev.siren)} unreachable`}</b>`;
+    if (e === "siren_back") return `${ic("bell-ring-outline")} ${$t`Siren ${esc(ev.siren)} back online`}`;
+    if (e === "sirens_unreachable_at_arming") return `${ic("bell-off-outline")} <b style="color:var(--warn)">${$t("Sirens unreachable at arming:")}</b> ${esc((ev.sirens || []).join(", "))}`;
+    if (e === "contacts_lost" || e === "contacts_unreachable_at_arming") return `${ic("alert-outline")} <b style="color:var(--bad)">${e === "contacts_lost" ? $t("Contacts unreachable:") : $t("Contacts unreachable at arming:")}</b> ${esc((ev.contacts || []).join(", "))}`;
+    if (e === "contacts_back") return `${ic("door-open")} ${$t("Contacts reachable again:")} ${esc((ev.contacts || []).join(", "))}`;
+    if (e === "internet_lost") return `${ic("web-off")} <b style="color:var(--bad)">${$t("Internet connection lost")}</b>`;
+    if (e === "internet_back") return `${ic("web")} ${$t("Internet connection restored")}`;
+    if (e === "light_on") return `${ic("lightbulb-on-outline")} ${$t`Light switched on during alarm: ${esc(ev.entity)}`}`;
+    if (e === "cameras_unreachable_at_arming") return `${ic("cctv-off")} ${esc(ev.msg || $t("Cameras unreachable at arming"))}`;
+    return `${ic("alert-outline")} ${$t`Tampering: ${esc(e || "")}`}`;
   }
   if (ev.kind === "summary") {
     const lk = ev.likelihood || 0, col = lk >= 0.7 ? "var(--bad)" : lk >= 0.4 ? "var(--warn)" : "var(--muted)";
-    return `${ic("brain")} <b style="color:${col}">Summary · burglary ${Math.round(lk * 100)}%</b> ${esc(ev.text || "")}`
-      + ` <span class="muted small">(${esc(ev.model || "")}, ${(ev.images || []).length} pictures)</span>`;
+    return `${ic("brain")} <b style="color:${col}">${$t`Summary · burglary ${Math.round(lk * 100)}%`}</b> ${esc(ev.text || "")}`
+      + ` <span class="muted small">(${esc(ev.model || "")}, ${$n((ev.images || []).length, "# picture", "# pictures")})</span>`;
   }
   return esc(ev.msg || JSON.stringify(ev));
 }
@@ -157,7 +158,7 @@ function sessionBandHtml(s, events) {
       return `<button class="m ${sbMinor(e) ? "minor " : ""}${e.pending ? "pending" : ""}" style="left:${pct(e.t).toFixed(2)}%;--c:${sbColor(e)}"`
         + ` data-sl="${e.t}" data-ss="${esc(s.id)}" data-tipid="sb-${lane}-${e.t}-${i}" data-tip-html="${esc(tip)}"></button>`;
     }).join("");
-    return `<div class="sb-row"><span class="sb-lab">${lane ? esc(roomName(lane)) : "Alarm"}</span><div class="tl">${lane ? "" : spanStrip(t0, t1, pct)}${marks}</div></div>`;  // the spans once, on the alarm lane
+    return `<div class="sb-row"><span class="sb-lab">${lane ? esc(roomName(lane)) : $t("Alarm")}</span><div class="tl">${lane ? "" : spanStrip(t0, t1, pct)}${marks}</div></div>`;  // the spans once, on the alarm lane
   }).join("");
   return `<div class="sband">${rows}<div class="sb-row"><span class="sb-lab"></span><div class="tlaxis">${niceAxis(t0, t1, pct)}</div></div></div>`;
 }
@@ -192,13 +193,15 @@ async function renderTimeline(events, container, filter, dated = false) {
   lastTimelineKey = key;
   const seq = ++detailSeq;
   if (!filtered.length) {
-    container.innerHTML = `<div class="muted small">No matching events.</div>`;
+    container.innerHTML = `<div class="muted small">${$t("No matching events.")}</div>`;
     container.dataset.rendered = "1";
     return;
   }
   const rows = await Promise.all(filtered.map(async (ev) => {
     if (ev.kind !== "camera") {
-      return `<div class="tl-item${ev.detail ? " detail" : ""}" data-t="${ev.t}"><time>${tm(ev.t)}</time><div class="tl-main">${nonCamEventHtml(ev)}</div></div>`;
+      const last = ev.last_image ? await mediaUrl(ev.last_image) : "";  // a lost camera's last picture
+      const pic = last ? `<div class="tl-imgs"><img src="${esc(last)}" alt="" data-cap="${esc($t`${roomName(ev.room)} · last picture ${hhmmss(ev.last_image_t)}`)}" onerror="this.style.display='none'"></div>` : "";
+      return `<div class="tl-item${ev.detail ? " detail" : ""}" data-t="${ev.t}"><time>${tm(ev.t)}</time><div class="tl-main">${nonCamEventHtml(ev)}${pic}</div></div>`;
     }
     const files = [...(ev.frames || []), ...(ev.hd ? [ev.hd] : [])];
     const urls = files.length ? await Promise.all(files.map(mediaUrl)) : [];
@@ -206,7 +209,7 @@ async function renderTimeline(events, container, filter, dated = false) {
     const imgs = urls.map((u, i) => u ? `<img src="${esc(u)}" alt="" data-cap="${esc(cap)}" onerror="this.style.display='none'">` : "").join("");
     const calls = ev.calls?.length ? `<button class="small" data-calls="${esc(ev.calls.join(","))}">${ic("robot-outline")} LLM <span class="nb">${ev.calls.length}</span></button>` : "";
     const v = ev.verdict;
-    const desc = v ? `${v.changes ? `<div class="small">Changes: ${esc(v.changes)}</div>` : ""}${v.description ? `<div class="small muted">${esc(v.description)}</div>` : ""}` : "";
+    const desc = v ? `${v.changes ? `<div class="small">${$t`Changes: ${esc(v.changes)}`}</div>` : ""}${v.description ? `<div class="small muted">${esc(v.description)}</div>` : ""}` : "";
     return `<div class="tl-item" data-t="${ev.t}"><time>${tm(ev.t)}</time><div class="tl-main">
       <div class="tl-head"><b>${esc(roomName(ev.room))}</b> ${camStatusPill(ev, true)} ${calls}</div>
       <div class="small muted">${esc(camExtraInfo(ev))}</div>
@@ -219,25 +222,25 @@ async function renderTimeline(events, container, filter, dated = false) {
 }
 
 // "Thu 27 Nov · 18h → 20h · 2 h": the day, the start and end to the nearest hour, the length (minutes under an hour)
-const sessionDay = (t) => { const d = new Date(t * 1000), f = (o) => d.toLocaleDateString("en-GB", o);
+const sessionDay = (t) => { const d = new Date(t * 1000), f = (o) => d.toLocaleDateString(LOC, o);
   return `${f({ weekday: "short" })} ${d.getDate()} ${f({ month: "short" })}`; };
 const roundH = (t) => { const d = new Date(t * 1000); return `${(d.getHours() + (d.getMinutes() >= 30 ? 1 : 0)) % 24}h`; };
 const roundDur = (s) => s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : `${Math.round(s / 3600)} h`;
 function sessionWhen(s) {
   const end = s.ended ?? Date.now() / 1000;
-  return `${sessionDay(s.started)} · ${roundH(s.started)} → ${s.ended != null ? roundH(s.ended) : "now"} · ${roundDur(end - s.started)}`;
+  return `${sessionDay(s.started)} · ${roundH(s.started)} → ${s.ended != null ? roundH(s.ended) : $t("now")} · ${roundDur(end - s.started)}`;
 }
 // An incident span's card (server side: span_summaries), after its session's: its own counts, and a click shows it alone
 const spanOf = (s, t0) => (s?.incidents || []).find((i) => i.t0 === t0) || null;
 function spanCardHtml(s, i) {
   const g = { t0: i.t0, t1: i.t1 ?? sessEnd(s), span: i }, L = segLook(s, g);
   const sel = journalTab === "sessions" && selectedSession === s.id && selectedSpan === i.t0;
-  const span = `${hm(i.t0)} → ${i.t1 == null ? "now" : hm(i.t1)} · ${dur(g.t1 - i.t0)}`;
+  const span = `${hm(i.t0)} → ${i.t1 == null ? $t("now") : hm(i.t1)} · ${dur(g.t1 - i.t0)}`;
   return `<button class="sess span-card${sel ? " sel" : ""}" style="--c:${L.c}" data-sess="${esc(s.id)}" data-span="${i.t0}">
     <span class="ico">${L.icon}</span>
     <span class="sess-main">
-      <span class="sess-top"><b>${esc(L.name)}</b>${i.t1 == null ? `<span class="pill sm info">Active</span>` : ""}${i.by ? `<span class="small muted">${esc(i.by)}</span>` : ""}</span>
-      <span class="small muted">${esc(span)} · in the ${esc(sessionName(s))} session</span>
+      <span class="sess-top"><b>${esc(L.name)}</b>${i.t1 == null ? `<span class="pill sm info">${$t("Active")}</span>` : ""}${i.by ? `<span class="small muted">${esc(i.by)}</span>` : ""}</span>
+      <span class="small muted">${esc(span)} · ${$t`in the ${esc(sessionName(s))} session`}</span>
       <span class="sess-counts">${sessionSummaryHtml(i)}</span>
     </span></button>`;
 }
@@ -261,7 +264,7 @@ function sessionTone(s) {
 function sessionSpan(s) {
   return s.ended != null
     ? `${when(s.started)} → ${when(s.ended)} · ${dur(s.ended - s.started)}`
-    : `Started ${when(s.started)} · ${dur(Date.now() / 1000 - s.started)}`;
+    : `${$t`Started ${when(s.started)}`} · ${dur(Date.now() / 1000 - s.started)}`;
 }
 
 // Every card of the journal, newest start first: sessions and their incident spans together (a span starting with its
@@ -292,12 +295,12 @@ function renderJournal() {
     if (items.length > JOURNAL_SHOWN) {
       const more = items.slice(JOURNAL_SHOWN).filter((x) => x.k === 1).length;  // the oldest card is always a session's
       bubbles.push(`<button class="sess more" data-more="1" data-expanded="${expanded ? 1 : 0}"><span class="ico">${ic(expanded ? "chevron-up" : "chevron-down")}</span><span class="sess-main">
-        <span class="sess-top"><b>${expanded ? "Show fewer" : `${more} older session${more === 1 ? "" : "s"}`}</b></span>
-        <span class="small muted">${expanded ? `back to the last ${JOURNAL_SHOWN} cards` : `since ${esc(sessionDay(list[list.length - 1].started))}`}</span></span></button>`);
+        <span class="sess-top"><b>${expanded ? $t("Show fewer") : $n(more, "# older session", "# older sessions")}</b></span>
+        <span class="small muted">${expanded ? $t`back to the last ${JOURNAL_SHOWN} cards` : $t`since ${esc(sessionDay(list[list.length - 1].started))}`}</span></span></button>`);
     }
     bubbles.push(`<button class="sess${journalTab === "system" ? " sel" : ""}" data-sess="system"><span class="ico">${ic("cog")}</span><span class="sess-main">
-      <span class="sess-top"><b>System / Disarmed</b></span>
-      <span class="small muted">${S.system_count || 0} events outside the arm sessions</span></span></button>`);
+      <span class="sess-top"><b>${$t("System / Disarmed")}</b></span>
+      <span class="small muted">${$n(S.system_count || 0, "# event outside the arm sessions", "# events outside the arm sessions")}</span></span></button>`);
     $("journal").innerHTML = bubbles.join("");
   }
   renderSessionDialog();
@@ -319,18 +322,18 @@ function renderSessionDialog() {
     const g = { t0: span.t0, t1: span.t1 ?? sessEnd(sess), span }, L = segLook(sess, g);
     $("sess-dlg-head").innerHTML = `<span class="ico" style="--c:${L.c}">${L.icon}</span>
       <div class="t"><b>${esc(L.name)}</b>${span.by ? ` <span class="small muted">· ${esc(span.by)}</span>` : ""}
-        <span class="small muted">${esc(`${when(span.t0)} → ${span.t1 == null ? "now" : when(span.t1)} · ${dur(g.t1 - span.t0)}`)} ·
-          <a href="#" class="zlink" data-spanup="${esc(sess.id)}">${sessionIcon(sess)} ${esc(sessionName(sess))} session</a></span>
+        <span class="small muted">${esc(`${when(span.t0)} → ${span.t1 == null ? $t("now") : when(span.t1)} · ${dur(g.t1 - span.t0)}`)} ·
+          <a href="#" class="zlink" data-spanup="${esc(sess.id)}">${sessionIcon(sess)} ${$t`${esc(sessionName(sess))} session`}</a></span>
         <span class="sess-counts" style="margin-top:4px">${sessionSummaryHtml(span)}</span></div>
       <button class="dlg-close" data-dlgclose="1">${ic("close")}</button>`;
   } else if ($("sess-dlg-head").dataset.key !== headKey) {
     $("sess-dlg-head").dataset.key = headKey;
-    const mode = sys ? "System / Disarmed" : sessionName(sess);
-    const meta = sys ? "" : [sess.by && `by ${sess.by}`, sess.disarmed_by && `disarmed by ${sess.disarmed_by}`,
-      sess.bypassed?.length && `bypassed: ${sess.bypassed.join(", ")}`].filter(Boolean).join(" · ");
+    const mode = sys ? $t("System / Disarmed") : sessionName(sess);
+    const meta = sys ? "" : [sess.by && $t`by ${sess.by}`, sess.disarmed_by && $t`disarmed by ${sess.disarmed_by}`,
+      sess.bypassed?.length && $t`bypassed: ${sess.bypassed.join(", ")}`].filter(Boolean).join(" · ");
     $("sess-dlg-head").innerHTML = `<span class="ico">${sys ? ic("cog") : sessionIcon(sess)}</span>
       <div class="t"><b>${esc(mode)} ${sys ? "" : sessionHeadBadge(sess) + visitorPill(sess)}</b>
-        <span class="small muted">${esc(sys ? `${S.system_count || 0} events outside the arm sessions` : sessionSpan(sess))}${meta ? ` · ${esc(meta)}` : ""}</span>
+        <span class="small muted">${esc(sys ? $n(S.system_count || 0, "# event outside the arm sessions", "# events outside the arm sessions") : sessionSpan(sess))}${meta ? ` · ${esc(meta)}` : ""}</span>
         ${sys ? "" : `<span class="sess-counts" style="margin-top:4px">${sessionSummaryHtml(sess)}</span>`}</div>
       ${sys || sess.ended == null ? "" : `<button class="dlg-close" data-sessdel="${esc(sess.id)}">${ic("delete-outline")}</button>`}
       <button class="dlg-close" data-dlgclose="1">${ic("close")}</button>`;
@@ -341,18 +344,18 @@ function renderSessionDialog() {
     body.dataset.key = bodyKey;
     lastTimelineKey = "";
     body.innerHTML = sys
-      ? `<div class="tl-bar"><label class="small muted"><input type="checkbox" id="tl-actions" ${showActions ? "checked" : ""}> show low-level actions${evs ? ` (${nActions})` : ""}</label></div>
-         <div class="card"><div id="tl-body"><span class="muted small">${evs ? "" : "Loading…"}</span></div></div>`
+      ? `<div class="tl-bar"><label class="small muted"><input type="checkbox" id="tl-actions" ${showActions ? "checked" : ""}> ${$t("show low-level actions")}${evs ? ` (${nActions})` : ""}</label></div>
+         <div class="card"><div id="tl-body"><span class="muted small">${evs ? "" : $t("Loading…")}</span></div></div>`
       : `<div id="sess-band"></div>
          <div class="tl-bar">
-           <button class="${sessionFilter === "all" ? "on" : ""}" data-sfilt="all">All</button>
-           <button class="${sessionFilter === "alerts" ? "on" : ""}" data-sfilt="alerts">Humans & alerts</button>
-           <button class="${sessionFilter === "pets" ? "on" : ""}" data-sfilt="pets">Pets</button>
-           <button class="${sessionFilter === "fp" ? "on" : ""}" data-sfilt="fp">Nobody</button>
+           <button class="${sessionFilter === "all" ? "on" : ""}" data-sfilt="all">${$t("All")}</button>
+           <button class="${sessionFilter === "alerts" ? "on" : ""}" data-sfilt="alerts">${$t("Humans & alerts")}</button>
+           <button class="${sessionFilter === "pets" ? "on" : ""}" data-sfilt="pets">${$t("Pets")}</button>
+           <button class="${sessionFilter === "fp" ? "on" : ""}" data-sfilt="fp">${$t("Nobody")}</button>
            <span style="flex:1"></span>
-           <label class="small muted"><input type="checkbox" id="tl-actions" ${showActions ? "checked" : ""}> low-level actions${evs ? ` (${nActions})` : ""}</label>
+           <label class="small muted"><input type="checkbox" id="tl-actions" ${showActions ? "checked" : ""}> ${$t("low-level actions")}${evs ? ` (${nActions})` : ""}</label>
          </div>
-         <div class="card"><div id="tl-body"><span class="muted small">${evs ? "" : "Loading timeline…"}</span></div></div>`;
+         <div class="card"><div id="tl-body"><span class="muted small">${evs ? "" : $t("Loading…")}</span></div></div>`;
   }
   box.hidden = false;
   if (!evs) return;
@@ -405,13 +408,13 @@ function closeJournal() {
 // Deleting a session: a modal with the two ways to delete it, or cancel (Esc and the backdrop cancel too).
 function askDeleteSession(id) {
   const d = $("del-dlg"), sess = (S.sessions || []).find((x) => x.id === id);
-  $("del-dlg-sub").textContent = sess ? sessionSpan(sess) : `Session ${id}`;
+  $("del-dlg-sub").textContent = sess ? sessionSpan(sess) : $t`Session ${id}`;
   d.returnValue = "";
   d.onclose = () => {
     const how = d.returnValue;
     if (how !== "session" && how !== "pictures") return;
     closeJournal();
-    run(how === "pictures" ? "Delete session and pictures" : "Delete session",
+    run(how === "pictures" ? $t("Delete session and pictures") : $t("Delete session"),
         () => svc("delete_session", { session_id: id, pictures: how === "pictures" }));
   };
   d.showModal();

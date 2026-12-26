@@ -157,12 +157,14 @@ Nothing to change in your settings. What behaves differently:
 
 ## After 2.3.0
 
-Nothing to change in your settings. What behaves differently:
+Nothing to change in your settings, unless someone who isn't a Home Assistant admin gets the notifications. What behaves differently:
 
 - **Without internet, person detections can start the countdown.** While you're away with the internet down, the vision model can't check a detection. Three within 45 s now start the countdown, then the alarm ([Without internet](how-it-works.md#without-internet)). It needs `tamper.internet_ping`. For a camera that often takes a pet for a person, set `offline: record` on its sensor ([settings](configuration.md#without-internet)); `offline: {enabled: false}` keeps the former behaviour.
 - **During an alarm without internet,** a `person` sensor counts as a sign at once, instead of after the model was waited for.
 - **Once the internet is back, a new notification** (`internet_recap`, on by default) says what was detected meanwhile and whether the alarm went off. The vision model checks up to 20 detections of the outage first, which costs what the checks would have.
 - **The garden watch without internet** gives its warning at the first detection, and goes no further until the model answers again.
+- **A tap on a notification opens the panel on what it is about.** "Alarm over" used to open the Drive folder: it is now a button of the notification. The panel is for admins only: list the other phones in [`notify.without_panel`](configuration.md#notifications), and theirs still opens Drive.
+- **The panel follows your Home Assistant user's language,** French or English.
 
 ## How long old forms are accepted
 

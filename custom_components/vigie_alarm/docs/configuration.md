@@ -314,6 +314,7 @@ What follows from a detection, step by step: [How it works](how-it-works.md#fire
 notify:
   targets: [notify.mobile_app_my_phone, notify.mobile_app_partner_iphone]
   critical: true      # iOS: alarm notifications ring through silent mode
+  without_panel: [notify.mobile_app_partner_iphone]   # not a Home Assistant admin: a tap never opens the Vigie panel
 ```
 
 Each notification goes to every target (or to its kind's own `targets`: [below](#spoken-messages-and-notifications)), with the right fields for Android and iOS, so one list works for both:
@@ -327,6 +328,7 @@ Each notification goes to every target (or to its kind's own `targets`: [below](
 
 - **Android:** give the `alarm_stream` channel a loud sound in the Companion app's notification settings.
 - **iOS:** allow the app's critical alerts.
+- **A tap opens the Vigie panel** on what the notification is about ([From a notification](panel.md#from-a-notification)); the Drive folder of "Alarm over" is a button. Only Home Assistant admins can open the panel: list the others' phones in `without_panel`, and a tap there opens the Drive folder when there is one, else the app.
 - **A `script.*` target** receives `title`, `message` and `data`, to route notifications your own way.
 
 ## Spoken messages and notifications

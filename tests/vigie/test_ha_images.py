@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import os
 import time
 
 import pytest
@@ -17,7 +18,7 @@ from test_config_store import _custom  # noqa: E402,F401
 from test_ha_safety import house  # noqa: E402,F401
 
 from custom_components.vigie_alarm import cameras, capture, sources  # noqa: E402
-from custom_components.vigie_alarm.core import Verdict, live_image  # noqa: E402
+from custom_components.vigie_alarm.core import RecordEvent, Verdict, live_image  # noqa: E402
 
 JPEG = b"\xff\xd8\xff"
 SENSOR = "binary_sensor.yard_person"
@@ -380,3 +381,16 @@ async def test_frigate_down_says_what_is_left(yard, monkeypatch, other):
     monkeypatch.setattr(v.sources, "update", lambda *a: [("frigate_down", ["yard"])])
     v._look_at_sources(time.time())
     assert ("own images" in sent[0].message) is other and ("no other image" in sent[0].message) is not other
+
+
+async def test_a_lost_camera_leaves_its_last_picture(yard):
+    """On its event in the journal, so the purge keeps it; and in the panel's state while it doesn't answer."""
+    from custom_components.vigie_alarm.core.retention import media_paths
+
+    v, _how, _detect, capturing, *_ = yard
+    await capturing()
+    await v.handle([RecordEvent({"kind": "tamper", "event": "camera_lost", "room": "yard", "alarm": "armed_away"})])
+    ev = v.sessions.active["events"][-1]
+    assert ev["event"] == "camera_lost" and os.path.isfile(ev["last_image"]) and time.time() - ev["last_image_t"] < 5
+    assert ev["last_image"] in media_paths(v.sessions.sessions, prefix=v.cfg.storage.root)
+    assert v.area_events["yard"][-1]["last_image"] == ev["last_image"]

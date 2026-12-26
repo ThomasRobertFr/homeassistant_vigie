@@ -145,6 +145,15 @@ class CaptureIndex:
         ts = self._t.get(room)
         return (ts[-1], bool(self._hd[room][-1])) if ts else None
 
+    def last_real(self, room: str, frozen: Iterable[tuple[float, float]] = ()) -> Optional[tuple[int, bool]]:
+        """The newest image, without the direct ones that are copies of a frozen one (`frozen`: [(from, to)] in s)."""
+        spans = [(a * 1000, b * 1000) for a, b in frozen]
+        ts, flags = self._t.get(room, array("q")), self._hd.get(room, bytearray())
+        for i in range(len(ts) - 1, -1, -1):
+            if flags[i] or not any(a < ts[i] < b for a, b in spans):
+                return ts[i], bool(flags[i])
+        return None
+
     def bands(self, room: str, gap_ms: int, old_before_ms: int = 0, old_gap_ms: int = 0) -> list[list]:
         """The stretches of this camera's images: [[t0_ms, t1_ms, n_direct, n_hd], ...], a new one after a gap
         of more than `gap_ms` (`old_gap_ms` between images older than `old_before_ms`: the thinned ones).

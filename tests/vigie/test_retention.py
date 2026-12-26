@@ -252,3 +252,14 @@ def test_backfill_chunks_and_archive(tmp_path):
     assert n == 1 and size > 0
     with tarfile.open(tmp_path / "tmp" / "a.tar.gz") as tar:
         assert tar.getnames() == ["x.jpg"]  # flat: extracted next to the report
+
+
+def test_the_last_real_picture_of_a_camera():
+    """A lost camera's: not the copies of a frozen image; its HD frames are never copies."""
+    idx = E.CaptureIndex()
+    for ms, hd in ((1000, False), (2000, True), (3000, False), (4000, False)):
+        idx.add("yard", ms, hd, 60_000)
+    assert idx.last_real("yard") == (4000, False)
+    assert idx.last_real("yard", [(2.5, 4.5)]) == (2000, True)
+    assert idx.last_real("yard", [(0.5, 4.5)]) == (2000, True)
+    assert idx.last_real("gone") is None

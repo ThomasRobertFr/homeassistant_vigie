@@ -130,7 +130,7 @@ from .core.clients import Drive, VisionClient
 from .core.hazards import Hazards
 from .core.live_image import SourceWatch
 from .core.messages import all_targets, apply_notify
-from .core.notify import armed_quiet, incident_over, platform_data
+from .core.notify import armed_quiet, incident_over, open_panel, panel_link, platform_data
 from .core.summary import likelihood_label
 from .incident import IncidentMixin
 from .journal import JournalMixin
@@ -671,7 +671,10 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         elif isinstance(cmd, Notify):
             await self._notify(cmd.title, cmd.message, cmd.data, cmd.kind, cmd.fields, cmd.targets)
         elif isinstance(cmd, RecordEvent):
-            self.sessions.record_event(dict(cmd.event))
+            ev = dict(cmd.event)
+            if ev.get("event") == "camera_lost" and (last := self.last_picture(ev["room"])) is not None:
+                ev.update(last_image=last["path"], last_image_t=last["t"])  # in the journal, so kept as long as it is
+            self.sessions.record_event(ev)
         elif isinstance(cmd, PersonCheck):
             # A crash must fail visibly: the "LLM unavailable" notification, as when Gemini is down.
             self._spawn(self._person_check(cmd.room, cmd.mode, sensor=cmd.sensor, at=cmd.at), f"person check {cmd.room}",
@@ -771,6 +774,14 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         except Exception:  # noqa: BLE001
             _LOGGER.exception("vigie_alarm: notification %s not sent: %s", kind or "?", title)
 
+    def _panel_link(self, kind: str, fields: dict) -> str:
+        """Where a tap on a notification of this kind opens the panel ("": where it already says)."""
+        last = self.sessions.last  # the arm session going on, or the one that just ended (disarmed, alarm over)
+        now = time.time()
+        recent = last if last is not None and (last.get("ended") is None or now - last["ended"] < 60) else None
+        return panel_link(kind, now, recent["id"] if recent else "",
+                          self.hazards.record or (self.hazards.last or {}).get("folder") or "", str(fields.get("name") or ""))
+
     async def _notify_all(self, title: str, message: str, data: Optional[dict], kind: str,
                           fields: Optional[dict], to: Optional[tuple] = None) -> None:
         cfg = self.cfg
@@ -785,10 +796,12 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         if self.drill is not None and title:  # an alarm rehearsal: marked, its own tags, no buttons
             n = drill_notify(Notify(title, message, data or {}))
             title, data = n.title, n.data
-        payload = {"title": title, "message": message,
-                   "data": platform_data(data or {}, cfg.notify.critical)}  # Android + iOS (core/notify.py)
+        link = "" if self.drill is not None else self._panel_link(kind, fields or {})
         for target in targets:
             domain, name = target.split(".", 1)
+            payload = {"title": title, "message": message, "data": platform_data(
+                open_panel(data or {}, link, target not in cfg.notify.without_panel, cfg.t("engine.button_drive")),
+                cfg.notify.critical)}  # Android + iOS (core/notify.py)
             try:
                 await self.hass.services.async_call(domain, name, payload, blocking=False)
             except Exception as err:  # noqa: BLE001 - the others still get it

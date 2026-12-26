@@ -70,7 +70,7 @@ function pzButton(T) {  // the ×N button: the viewer's is in the page; a card's
   let b = T.box.querySelector(":scope > .zpzreset");
   if (!b && pzOn(T.st)) {
     b = document.createElement("button");
-    b.className = "zpzreset"; b.title = "Whole picture";
+    b.className = "zpzreset"; b.title = $t("Whole picture");
     b.innerHTML = `${ic("magnify-minus-outline")} ×1`;
     T.box.append(b);
   }

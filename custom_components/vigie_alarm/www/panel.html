@@ -38,7 +38,7 @@
   <div id="pbar-top"></div>
   <div id="pbar" class="pcard">
     <div class="phead">
-      <span data-ic="calendar-range"></span>
+      <button id="p-goto" class="pbtn ico" data-tipid="p-goto" data-tip="Go to a date and time" aria-label="Go to a date and time" aria-expanded="false"><span data-ic="calendar-range"></span></button>
       <span class="when" id="p-when"></span>
       <span class="muted small" id="p-dur"></span>
       <span id="p-match"></span>
@@ -47,6 +47,7 @@
       <span id="p-pb" class="rng"></span>
       <button class="pbtn ico p-wide d" data-tipid="p-wide-d" aria-label="Zoom out: 24 h around" data-tip="Zoom out: 24 h around"><span data-ic="magnify-minus-outline"></span></button>
     </div>
+    <form id="p-goto-form" class="p-goto" hidden><input type="datetime-local" id="p-goto-t" required aria-label="Date and time"><button class="primary">Go</button><span id="p-goto-hint" class="muted small"></span></form>
     <div class="prow">
       <div class="nudge l"><button data-nudge="s" data-d="-1" data-tipid="nudge-s" data-tip="Start 1 h earlier" aria-label="Start 1 h earlier"><span data-ic="chevron-double-left"></span></button></div>
       <div class="ptrack-wrap">
@@ -220,6 +221,7 @@
   <button class="znav prev" id="zoom-prev"><span data-ic="chevron-left"></span></button><button class="znav next" id="zoom-next"><span data-ic="chevron-right"></span></button></div></dialog>
 
 <script>
+<!-- include js/fr.js -->
 <!-- include js/core.js -->
 <!-- include js/state.js -->
 <!-- include js/events.js -->
@@ -246,6 +248,7 @@
 <!-- include js/llm_calls.js -->
 <!-- include js/activity.js -->
 <!-- include js/monitor.js -->
+<!-- include js/link.js -->
 <!-- include js/boot.js -->
 </script>
 </body>

@@ -23,7 +23,7 @@ Vigie is a Home Assistant custom integration: an alarm (`alarm_control_panel.vig
 
 - **Decisions go in `core/`**, pure Python with no `homeassistant` import, with a unit test (`tests/vigie/`). The HA layer only turns events into engine calls and runs the engine's commands.
 - **Nothing about a particular house in the code or the docs.** Zones, entities, wording and habits belong in the configuration. Use generic examples (living room, front door, a cleaner).
-- **Every text in both languages:** `core/lang/`, `FR` and `EN` with the same keys (`test_i18n*.py` checks them).
+- **Every text in both languages:** `core/lang/`, `FR` and `EN` with the same keys (`test_i18n*.py` checks them); the panel's through `$t` / `$n`, their French in `www/js/fr.js` ([development.md](custom_components/vigie_alarm/docs/development.md#conventions)).
 - **Before calling a change done:** `./tools/vigie_check.sh` (from the repository root). The tests, ruff and pyright must all report nothing; pyright's 0 errors is the rule.
 - **Code changes need an HA restart; configuration changes too**, except the live settings (`apply="live"` in `core/config.py`). A configuration Vigie refuses at startup means no alarm at all: a stricter check in the code can refuse a configuration saved before it.
 - **Don't weaken a safety behaviour without saying so:** what sets the alarm off, what silences it (visits, the silent alarm, WhatsApp "stop", the visitor card), what silences a fire or a leak ("I've seen it", a code, and nothing else), the admin-only services and panel.

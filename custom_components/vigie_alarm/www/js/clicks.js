@@ -22,6 +22,7 @@ document.addEventListener("click", (ev) => {
     const ev = v.t ? S.cameras.find((c) => c.room === room)?.history.find((h) => h.t === v.t) : null;
     if (ev) openEvent(room, ev);
     else if (v.cap) openMoment(room, v.cap.at).catch(() => {});  // the capture's or Frigate's image shown: the viewer on it, with the timeline and ← →
+    else if (t.dataset.last) openMoment(room, +t.dataset.last).catch(() => {});  // a lost camera's last picture: ← goes back from there
     else { openViewer([{ src: t.getAttribute("src"), kind: "img" }], 0, { room, live: true }); liveViewerOpened(room); }
     return;
   }
@@ -61,7 +62,7 @@ document.addEventListener("click", (ev) => {
     showCalls(b.dataset.calls.split(","));
   } else if (b.dataset.nav && b.dataset.dir !== "live" && STEP_ALL && capRooms().includes(b.dataset.nav) && !view[b.dataset.nav].cap) {
     // every image, from an event or live: the capture image just before / after that moment
-    const room = b.dataset.nav, v = view[room], older = +b.dataset.dir > 0, t0 = v.t, at = t0 || nowS();
+    const room = b.dataset.nav, v = view[room], older = +b.dataset.dir > 0, t0 = v.t, at = t0 || lastPictureAt(room) || nowS();
     if (!t0 && !older) return;
     lastRoom = room;
     loadCapImages(room, at).then((W) => {
@@ -108,15 +109,15 @@ document.addEventListener("click", (ev) => {
     }
   } else if (b.dataset.priv) {
     const on = b.dataset.on === "true";
-    if (on && !confirm(`Make the ${roomName(b.dataset.priv)} camera private? It stops watching until the alarm's situation next changes.`)) return;
-    run(`${roomName(b.dataset.priv)} ${on ? "private" : "active"}`, () => svc("privacy", { on, rooms: [b.dataset.priv] }));
+    if (on && !confirm($t`Make the ${roomName(b.dataset.priv)} camera private? It stops watching until the alarm's situation next changes.`)) return;
+    run(on ? $t`${roomName(b.dataset.priv)} private` : $t`${roomName(b.dataset.priv)} active`, () => svc("privacy", { on, rooms: [b.dataset.priv] }));
   } else if (b.dataset.svc) {
     if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
     run(b.dataset.label || b.textContent.trim(), () => svc(b.dataset.svc, b.dataset.data ? JSON.parse(b.dataset.data) : {}));
   } else if (b.dataset.closed) {
     const name = label(b.dataset.closed);
-    if (!confirm(`Mark ${name} closed? Only if it really is: its "closed" message was lost. Vigie takes it as closed until it next opens.`)) return;
-    run(`${name} marked closed`, () => svc("mark_closed", { entity: b.dataset.closed }));
+    if (!confirm($t`Mark ${name} closed? Only if it really is: its "closed" message was lost. Vigie takes it as closed until it next opens.`)) return;
+    run($t`${name} marked closed`, () => svc("mark_closed", { entity: b.dataset.closed }));
   }
 });
 

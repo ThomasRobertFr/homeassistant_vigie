@@ -17,6 +17,8 @@ Vigie adds two pages to the sidebar, for admins only:
 
 The live images and Frigate's frames they show are refused to other users too.
 
+**The language** is your Home Assistant user's: French or English, as on the dashboard cards. The settings' names and their help stay in English, and what Vigie wrote in the journal stays in the house's [`language`](configuration.md).
+
 **An action that fails** says why at the bottom right, and stays there until you close it. When the connection to Home Assistant is lost, it may or may not have been done: check.
 
 **When Home Assistant doesn't answer,** the top bar says "Alarm state unknown" and dims the rest: it is what was known last.
@@ -30,7 +32,7 @@ The live images and Frigate's frames they show are refused to other users too.
 | Part | Shows |
 |---|---|
 | **Top bar** | The alarm state, who is home, the internet (with an internet ping configured). While they apply: a fire or a leak, the countdown, the alarm and its time left, tampering, the silent alarm, the latest burglary likelihood, the garden watch, bypassed contacts. **?** opens this documentation |
-| **Period bar** | The time shown: live by default (the last `panel.timeline_hours`) |
+| **Period bar** | The time shown: live by default (the last `panel.timeline_hours`). Its calendar button [goes to a date and a time](#going-to-a-date-and-a-time) |
 | **Cameras** | One card per zone: its picture, its sirens and contacts, and a timeline of its events. A zone without a camera has its timeline only. A zone with [`hide_empty`](configuration.md#zones) shows only while it has something to show |
 | **Journal** | One entry per arm session (its mode, times and counts), each followed by its parts: a countdown, the alarm, the garden watch, a visit. A fire or a leak has an entry of its own: the detectors, whether someone has seen it, what didn't shut off |
 
@@ -40,6 +42,8 @@ The live images and Frigate's frames they show are refused to other users too.
   - live, "Checking…" while a person check runs, then its verdict for a minute. Nothing while disarmed, when no check runs;
   - on a past event, that event's status.
 - **Bottom right:** the event's LLM check, images and clip, or "not answering" (at once for a camera whose ping fails; its dot is then grey), or "backup image" when its usual image fails or is frozen (`camera.fallback`).
+
+**A camera that stopped answering** shows the last picture it took, dimmed, with its time and when it was lost. A click opens it in the viewer, where ← goes back through the ones before. If it was lost while armed, that picture stays on its "Camera unreachable" event in the journal, as long as the journal is kept (`retention.keep`). A private camera shows nothing.
 
 When every camera Vigie captures falls silent (Vigie or Home Assistant restarted), the page asks for the live images again, every 15 s at most.
 
@@ -69,6 +73,16 @@ Hover a line for the details. Under a hatched part, a line means the camera was 
 | A camera's picture | The viewer: the event's pictures, its clip and the vision model's answer |
 | A session's band, or its journal entry | The whole session: its events, and every timeline set to it |
 | A part of a band (a countdown, the alarm…), or its journal entry | That part alone |
+
+#### Going to a date and a time
+
+The calendar button of the period bar opens a date and a time to pick. **Go** moves the period around that moment, its length unchanged, and every camera shows it, cursors in sync or not. In a camera's viewer, that camera alone. The bar's live button comes back to now.
+
+Under the date, Vigie says what is left of it: every image, one per camera every so often, or only those of events and incidents ([`retention`](configuration.md#disk-use)).
+
+#### From a notification
+
+A tap on a notification opens the page on what it is about: the alarm, the garden watch, the visit or the fire in the journal, live while it goes on, or the camera that was lost. A siren, contact or detector that doesn't answer opens **Vigie tools**. The page is for admins: list the phones of the others in [`notify.without_panel`](configuration.md#notifications), and a tap there never opens it.
 
 #### Cameras recorded by Frigate
 

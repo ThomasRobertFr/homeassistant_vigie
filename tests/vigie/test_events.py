@@ -284,5 +284,5 @@ def test_the_panel_explains_every_event():
 
     js = (Path(__file__).resolve().parents[2] / "custom_components/vigie_alarm/www/js/activity.js").read_text("utf-8")
     start = js.index("const ACT_ABOUT = [")
-    found = re.findall(r"(\w+): \"", js[start:js.index("\n];", start)])
+    found = re.findall(r"(\w+): \$t\(\"", js[start:js.index("\n];", start)])
     assert sorted(found) == sorted(E.EVENT_TYPES)

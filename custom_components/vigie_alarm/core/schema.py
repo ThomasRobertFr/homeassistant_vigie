@@ -321,6 +321,7 @@ _ITEMS: dict[str, Node] = {  # the lists edited item by item, by path
         "alarm.codes[].visitor", "yaml", "A visitor's code: starts a visit instead of disarming, for at least this "
         "many seconds (60 to 86400), or true: while there is activity. Empty: a resident's code.", widget="scalar"))),
     "notify.targets": _item("notify.targets", "text", "notify.mobile_app_<phone>, or a script.*"),
+    "notify.without_panel": _item("notify.without_panel", "text", "One of notify.targets"),
     "arming.residents": _item("arming.residents", "entity", info={"domain": list(C.PRESENCE_DOMAINS)}),
     "triggered.check_backoff": _item("triggered.check_backoff", "decimal", unit="s", info={"lo": 5, "hi": 600}),
     "lights.exclude": _item("lights.exclude", "text", "light.<id>, or *<suffix>"),

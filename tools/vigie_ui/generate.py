@@ -145,7 +145,8 @@ def running(cfg: Any, week: sim.Week, lookup: dict, story: Any, pool: dict) -> d
         return {"fails": {"direct": 6 if down else 0, "hd": 3 if down else 0},
                 "backoff_until": {"direct": now + 40, "hd": now + 50} if down else {},
                 "last_error": None if last is None else {"t": now - 8 if down else last + 30, "kind": "direct", "error": "timeout"},
-                "live": live, "captured": True}
+                "live": live, "captured": True,
+                "last": {"path": pool[room][hh][0], "t": last - 3} if down and last is not None else None}
 
     def bands(room: str) -> list[dict]:  # the capture's stretches on disk: none while the camera is unplugged
         out, t0 = [], week.start

@@ -223,9 +223,9 @@ function playPaint() {  // the clock on the cards showing their video, in place 
 function playControls(c, v, ev) {  // a card on a moment (a capture image, Frigate's frame, an event): ▶ / ❚❚, the speed, ■ while playing
   if ((!v.cap && !ev) || !(c.capture || c.frigate)) return "";
   const mine = playing(c.room), on = mine && !PLAY.paused;
-  return `<span class="pctl"><button data-pplay="${c.room}" aria-label="${on ? "Pause" : "Play"}">${ic(on ? "pause" : "play")}</button>`
-    + `<button class="pspeed" data-pspeed="${c.room}" aria-label="Speed">${PLAY.speed}×</button>`
-    + (mine ? `<button data-pstop="${c.room}" aria-label="Stop">${ic("stop")}</button>` : "") + `</span>`;
+  return `<span class="pctl"><button data-pplay="${c.room}" aria-label="${on ? $t("Pause") : $t("Play")}">${ic(on ? "pause" : "play")}</button>`
+    + `<button class="pspeed" data-pspeed="${c.room}" aria-label="${$t("Speed")}">${PLAY.speed}×</button>`
+    + (mine ? `<button data-pstop="${c.room}" aria-label="${$t("Stop")}">${ic("stop")}</button>` : "") + `</span>`;
 }
 // The speed: a menu under its button (the cards' and the viewer's). 1× (with sound) to 8×: Frigate's footage; above:
 // the capture's images.
@@ -235,7 +235,7 @@ function speedMenu(btn) {
   const grp = (name, L) => `<div class="smh">${name}</div>` + L.map((sp) => `<button data-sp="${sp}"${sp === PLAY.speed ? ' class="on"' : ""}>${sp}×</button>`).join("");
   smenu = document.createElement("div");
   smenu.className = "smenu";
-  smenu.innerHTML = grp("Footage", SPEEDS.filter((x) => x <= VID_MAX)) + grp("Images", SPEEDS.filter((x) => x > VID_MAX));
+  smenu.innerHTML = grp($t("Footage"), SPEEDS.filter((x) => x <= VID_MAX)) + grp($t("Images"), SPEEDS.filter((x) => x > VID_MAX));
   (btn.closest("dialog") || document.body).append(smenu);
   const r = btn.getBoundingClientRect(), h = smenu.offsetHeight, w = smenu.offsetWidth;
   smenu.style.left = `${Math.max(4, Math.min(innerWidth - w - 4, r.left))}px`;
@@ -262,7 +262,7 @@ document.addEventListener("keydown", (ev) => {
 let STEP_ALL = false;
 try { STEP_ALL = localStorage.getItem("vigie_step") === "all"; } catch (_) {}
 function stepButton() {
-  const b = $("tl-step"), t = STEP_ALL ? "Arrows: all images" : "Arrows: events";
+  const b = $("tl-step"), t = STEP_ALL ? $t("Arrows: all images") : $t("Arrows: events");
   b.innerHTML = ic(STEP_ALL ? "filmstrip" : "image-multiple-outline");
   b.classList.toggle("on", STEP_ALL);
   b.setAttribute("aria-label", t); b.dataset.tipid = "tl-step"; b.dataset.tip = t;

@@ -85,7 +85,7 @@ async function openEvent(room, ev, at = "def") {  // at: "def" (its usual first 
   if (tok !== Z.tok) return;  // another event was asked for meanwhile (an arrow held down)
   const f0 = (i) => String(files[i]);
   const name = (i) => files[i] === ev.frigate_thumb ? "Frigate" : i === files.length - 1 && ev.hd ? "HD" : (ev.mode === "check" || ev.mode === "garden") && files.length > 1
-    ? (i === files.length - 1 ? "latest" : f0(i).endsWith("_strip.jpg") ? "last seconds" : "previous") : "";
+    ? (i === files.length - 1 ? $t("latest") : f0(i).endsWith("_strip.jpg") ? $t("last seconds") : $t("previous")) : "";
   const items = files.map((f, i) => ({ src: urls[i], kind: "img", cap: name(i) })).filter((x) => x.src);
   if (vurl) items.push({ src: vurl, kind: "video", cap: "" });
   if (!items.length) { if (capRooms().includes(room) || cardOf(room)?.frigate) zoomEventMoment(room, ev.t); return; }  // no picture of its own: the capture's nearest
@@ -198,7 +198,7 @@ function zoomGone(on) {
   goneSrc = on ? it?.src || "" : "";
   g.hidden = !on; $("zoom-pz").classList.toggle("gone", on); $("zoom-vid").classList.toggle("gone", on);
   if (!on) return;
-  g.textContent = it?.kind === "none" ? "no footage or capture image at this time" : `${it?.kind === "video" ? "clip" : "image"} not available (deleted or not saved)`;
+  g.textContent = it?.kind === "none" ? $t("no footage or capture image at this time") : it?.kind === "video" ? $t("clip not available (deleted or not saved)") : NO_IMAGE;
   if (!zoomTransport()) $("zoom-ctl").hidden = true;
 }
 for (const el of [$("zoom-img"), $("zoom-vid")])  // only the item still shown (not one stepped away from, nor a cleared src)
@@ -282,7 +282,7 @@ function followZoom() {  // the cards were redrawn: the viewer's timeline too; a
     if (Z.items[Z.idx]?.kind === "host" && at) { zoomHost(null); zoomPickMoment(at); return; }  // the video goes back to its card: the capture's image of that moment
   }
   if (v?.cap) {  // playing: what its card shows, here (its video, or its image; its window becomes the viewer's for ← → once it stops)
-    const gap = PLAY.gap[room] ? `<span class="zp warn">${ic("alert-outline")} no footage</span>` : "";
+    const gap = PLAY.gap[room] ? `<span class="zp warn">${ic("alert-outline")} ${$t("no footage")}</span>` : "";
     const base = { evT: 0, idx: 0, pills: gap, tail: "" };
     if (playVidOn(room) && FV[room]) {
       zoomHost(room);

@@ -11,15 +11,20 @@ Levels (`data["level"]`, default "info"):
 - "low": a quiet log (the sirens muted). Low priority / passive.
 
 Other fields pass as they are: `tag` (a later one replaces it), `image`, `actions`, `timeout` (Android) and
-`url` (where a tap opens; Android's `clickAction` is set from it)."""
+`url` (where a tap opens; Android's `clickAction` is set from it).
+
+A tap opens the panel on what the notification is about (`panel_link`, read by www/js/link.js): the session of the journal
+and the moment, a camera, or a tab of Vigie tools. The panel is for admins: the targets of `notify.without_panel` keep the
+notification's own `url` (a Drive folder), else the app opens (`open_panel`)."""
 
 from __future__ import annotations
 
 from typing import Any, Callable, Optional
+from urllib.parse import urlencode
 
 from .commands import Notify
 
-__all__ = ["NOTIFY_LEVELS", "platform_data", "armed_quiet", "incident_over"]
+__all__ = ["NOTIFY_LEVELS", "platform_data", "armed_quiet", "incident_over", "panel_link", "open_panel"]
 
 NOTIFY_LEVELS = ("alarm", "important", "info", "low")
 
@@ -46,6 +51,43 @@ def platform_data(data: dict[str, Any], critical: bool = False) -> dict[str, Any
         push = {"interruption-level": "passive"}
     if push:
         out["push"] = {**(out.get("push") or {}), **push}
+    return out
+
+
+PANEL, TOOLS = "/vigie_alarm", "/vigie-tools"  # const.py's PANEL_URL, TOOLS_PANEL_URL
+_SESSION_KINDS = frozenset((  # what happens in an arm session: the panel shows the part of it going on at that moment
+    "countdown", "triggered", "home_during_alarm", "resume", "person_detected", "person_seen", "no_image", "llm_unavailable",
+    "changes_seen", "summary", "sirens_stopped", "sirens_restarted", "incident_over", "disarmed", "internet_lost", "internet_recap",
+    "garden", "garden_still", "garden_clear", "visit_started", "visit_person", "visit_ending", "visit_over"))
+_HAZARD_KINDS = frozenset(("hazard", "hazard_unseen", "hazard_over", "shut_off_failed"))
+_CAMERA_KINDS = frozenset(("camera_lost", "camera_back"))
+_TAB_KINDS = {**dict.fromkeys(("siren_lost", "siren_back", "sirens_down", "contacts_lost", "contacts_back", "detector_lost"), "overview"),
+              **dict.fromkeys(("cameras_down", "camera_blind", "camera_sees", "frigate_down", "frigate_back"), "monitor")}
+
+
+def panel_link(kind: str, t: float, session: str = "", hazard: str = "", name: str = "") -> str:
+    """The panel's address for a notification of this kind sent at `t`; "": none (it opens what its `url` says).
+    `session`: the arm session going on or just over; `hazard`: the hazard's session; `name`: the camera's zone."""
+    if kind in _TAB_KINDS:
+        return f"{TOOLS}?tab={_TAB_KINDS[kind]}"
+    if kind in _CAMERA_KINDS and name:
+        return f"{PANEL}?{urlencode({'camera': name, 't': int(t)})}"
+    sid = hazard if kind in _HAZARD_KINDS else session if kind in _SESSION_KINDS else ""
+    return f"{PANEL}?{urlencode({'session': sid, 't': int(t)})}" if sid else ""
+
+
+def open_panel(data: dict[str, Any], link: str, admin: bool, drive: str) -> dict[str, Any]:
+    """A notification's data for one target. An admin's opens the panel at `link`, the address it had (the Drive
+    folder) becoming a button named `drive`; another's never opens the panel, which would refuse them."""
+    out, url = dict(data), str(data.get("url") or "")
+    ours = url.split("?")[0] in (PANEL, TOOLS)
+    if not admin:
+        if ours:
+            out.pop("url")
+    elif link:
+        if url and not ours:
+            out["actions"] = [*(out.get("actions") or ()), {"action": "URI", "title": drive, "uri": url}]
+        out["url"] = link
     return out
 
 

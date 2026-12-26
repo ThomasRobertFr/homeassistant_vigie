@@ -45,15 +45,15 @@ function sessionSegments(x) {  // [{t0, t1, span: the incident span, or null: th
 function segLook(x, g) {  // a segment's colour, icon and name
   const i = g.span;
   if (!i) return { c: x.ended == null ? "var(--accent)" : "var(--muted)", icon: sessionIcon(x), name: sessionName(x) };
-  if (i.kind === "visit") return { c: "var(--span-visit)", icon: ic("account"), name: "Visit" };
-  if (i.kind === "garden") return { c: incColor(i), icon: ic("tree"), name: i.level >= 2 ? "Garden watch: siren" : "Garden watch" };
-  return { c: incColor(i), icon: ic(i.level >= 3 ? "bell-ring" : "timer-sand"), name: i.level >= 3 ? "Alarm" : "Countdown" };
+  if (i.kind === "visit") return { c: "var(--span-visit)", icon: ic("account"), name: $t("Visit") };
+  if (i.kind === "garden") return { c: incColor(i), icon: ic("tree"), name: i.level >= 2 ? $t("Garden watch: siren") : $t("Garden watch") };
+  return { c: incColor(i), icon: ic(i.level >= 3 ? "bell-ring" : "timer-sand"), name: i.level >= 3 ? $t("Alarm") : $t("Countdown") };
 }
 function segTip(x, g) {
   const L = segLook(x, g), by = g.span?.by ? ` · ${esc(g.span.by)}` : "";
-  const end = g.span ? (g.span.t1 == null && x.ended == null ? "now" : hm(g.t1)) : (x.ended == null ? "now" : hm(g.t1));
+  const end = g.span ? (g.span.t1 == null && x.ended == null ? $t("now") : hm(g.t1)) : (x.ended == null ? $t("now") : hm(g.t1));
   return `<b>${L.icon} ${esc(L.name)}</b>${by}<div>${hm(g.t0)} → ${end} · ${dur(g.t1 - g.t0)}</div>`
-    + (g.span ? `<div class="muted">${sessionIcon(x)} ${esc(sessionName(x))} session</div>` : `<div>${esc(sessionWhen(x))}</div>`);
+    + (g.span ? `<div class="muted">${sessionIcon(x)} ${$t`${esc(sessionName(x))} session`}</div>` : `<div>${esc(sessionWhen(x))}</div>`);
 }
 const sessionsIn = (t0, t1) => (S?.sessions || []).filter((x) => sessEnd(x) >= t0 && x.started <= t1);
 function zoneBands(t0, t1, pct) {  // a zone timeline's sessions as the period bar's: each segment a tinted band under a coloured top
@@ -105,7 +105,7 @@ function motionMarks(c, t0, t1, pct) {  // every sensor of the zone, as short ti
   const pts = sens.flatMap((s) => motionPoints(s.entity, t0, t1).map((t) => ({ t, s }))).sort((a, b) => a.t - b.t);
   return pts.map(({ t, s }) =>
     `<span class="mk" style="left:${pct(t).toFixed(2)}%" data-mk="${c.room}" data-t="${Math.round(t)}"`
-      + ` data-tipid="mk-${c.room}-${Math.round(t)}-${esc(s.entity)}" data-tip="${esc(`${s.kind === "person" ? "Person" : "Motion"} · ${s.name || s.entity}${s.check ? " (starts a check)" : ""} · ${hm(t)}`)}"></span>`).join("");
+      + ` data-tipid="mk-${c.room}-${Math.round(t)}-${esc(s.entity)}" data-tip="${esc(`${s.kind === "person" ? $t("Person") : $t("Motion")} · ${s.name || s.entity}${s.check ? $t(" (starts a check)") : ""} · ${hm(t)}`)}"></span>`).join("");
 }
 
 const tlRank = (e) => e.mode === "contact" ? 0.5 : e.mode === "area" ? (evSt(e) === "tamper" ? 4.5 : 0.4)  // doors above the snapshots, tampering high
@@ -138,7 +138,7 @@ function timelineHtml(c, hist, selT, win = null, capAt = undefined) {
     const x = pct(t);
     ticks.push(`<span class="tick" style="left:${x.toFixed(2)}%"></span>` + (label && x > 4 && x < 86 ? `<span style="left:${x.toFixed(2)}%;top:4px">${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}</span>` : ""));
   }
-  const axis = `<div class="tlaxis">${ticks.join("")}<span class="last" style="left:100%;top:4px;opacity:.7">now</span></div>`;
+  const axis = `<div class="tlaxis">${ticks.join("")}<span class="last" style="left:100%;top:4px;opacity:.7">${$t("now")}</span></div>`;
   return `<div class="tlb"><div class="tl"${tlData}>${zb}${bands}${motion}${marks}</div>${axis}</div>`;
 }
 
@@ -184,7 +184,7 @@ function recGaps(c, t0, t1, pct, tid = "") {  // tid: a prefix for the tooltips'
     if (to > from) miss = spanMissing(spanMerge([...foot, ...unread, ...privSpans(c.room)], 0), from, to);  // not recorded while private: no fault
   }
   return hatch.join("") + miss.map(([a, b]) => `<span class="nofoot" style="${box(a, b)}"`
-    + ` data-tipid="${tid}nf-${c.room}-${Math.round(a)}" data-tip="${esc(`Frigate footage missing · ${b - a < 120 ? `${hhmmss(a)} → ${hhmmss(b)}` : `${hm(a)} → ${hm(b)}`} (${dur(b - a)})`)}"></span>`).join("");
+    + ` data-tipid="${tid}nf-${c.room}-${Math.round(a)}" data-tip="${esc(`${$t("Frigate footage missing")} · ${b - a < 120 ? `${hhmmss(a)} → ${hhmmss(b)}` : `${hm(a)} → ${hm(b)}`} (${dur(b - a)})`)}"></span>`).join("");
 }
 function tlAt(tl, x) {  // the moment under x on a timeline (its data-t0 / data-t1: the times at its edges)
   const r = tl.getBoundingClientRect(), t0 = +tl.dataset.t0, t1 = +tl.dataset.t1;

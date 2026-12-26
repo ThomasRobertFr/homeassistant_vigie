@@ -25,14 +25,14 @@ let pWide = false;
 const zoomFit = () => !!zoomBarRoom() && !pWide;
 function periodDay(t) {  // "Today", "Yesterday", "Thu 27 Nov"
   const k = Math.round((dayStart(Date.now() / 1000) - dayStart(t)) / 86400);
-  return k === 0 ? "Today" : k === 1 ? "Yesterday" : sessionDay(t);
+  return k === 0 ? $t("Today") : k === 1 ? $t("Yesterday") : sessionDay(t);
 }
 function periodDayShort(t) {  // phones: "" (today), "Yest.", "Thu 27"
   const k = Math.round((dayStart(Date.now() / 1000) - dayStart(t)) / 86400);
   if (k === 0) return "";
-  if (k === 1) return "Yest.";
+  if (k === 1) return $t("Yest.");
   const d = new Date(t * 1000);
-  return `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${d.getDate()}`;
+  return `${d.toLocaleDateString(LOC, { weekday: "short" })} ${d.getDate()}`;
 }
 const dayBoth = (t, trailing = " ") => {  // both forms, CSS shows one (.dl wide, .ds phones)
   const sh = periodDayShort(t);
@@ -95,11 +95,11 @@ function renderPeriod() {  // the bar and its live button (with renderCams: ever
   if (PERIOD.live) PERIOD.e = nowS();
   if (!PV.b) fitBar(false);
   const [s, e] = tlRange(), sameDay = dayStart(s) === dayStart(e);
-  $("p-when").innerHTML = `${dayBoth(s)}${hm(s)} → ${PERIOD.live ? `<span class="pill sm info">${ic("broadcast")} now</span>` : `${sameDay ? "" : dayBoth(e)}${hm(e)}`}`;
+  $("p-when").innerHTML = `${dayBoth(s)}${hm(s)} → ${PERIOD.live ? `<span class="pill sm info">${ic("broadcast")} ${$t("now")}</span>` : `${sameDay ? "" : dayBoth(e)}${hm(e)}`}`;
   $("p-dur").textContent = "· " + dur(e - s);
   const sess = S?.sessions || [];
   const match = PERIOD.sid && sess.find((x) => x.id === PERIOD.sid);
-  $("p-match").innerHTML = match ? `<span class="pill sm info">${sessionIcon(match)} ${esc(sessionName(match))} session</span>` : "";
+  $("p-match").innerHTML = match ? `<span class="pill sm info">${sessionIcon(match)} ${$t`${esc(sessionName(match))} session`}</span>` : "";
   document.querySelectorAll("#pbar [data-nudge]").forEach((b) => {
     const up = +b.dataset.d > 0, isS = b.dataset.nudge === "s";
     b.disabled = isS ? up && s + HOUR > e - MIN_SPAN : up ? PERIOD.live : e - HOUR < s + MIN_SPAN;
@@ -161,17 +161,17 @@ function drawBar() {
   const a = pct(s), b = pct(e), fit = zoomFit();  // the period: outside dimmed, a window, two handles (not in the fitted viewer)
   $("pbar").classList.toggle("zfit", fit);
   for (const w of document.querySelectorAll("#pbar .p-wide")) {  // zoom out (24 h around), or in the widened viewer: back to the period alone
-    const inn = !!(zr && pWide), t = inn ? "Zoom in: the period only" : "Zoom out: 24 h around";
+    const inn = !!(zr && pWide), t = inn ? $t("Zoom in: the period only") : $t("Zoom out: 24 h around");
     if (w.dataset.tip !== t) { w.dataset.tip = t; w.setAttribute("aria-label", t); w.innerHTML = ic(inn ? "magnify-plus-outline" : "magnify-minus-outline"); }
   }
   if (!fit) h += `<div class="dim" style="left:0;width:${f(Math.max(0, cl(a)))}%"></div><div class="dim" style="left:${f(Math.min(100, cl(b)))}%;right:0"></div>`
     + `<div class="win" data-pdrag="m" style="left:${f(cl(a))}%;width:${f(cl(b) - cl(a))}%"></div>`
-    + `<div class="h${pSnap.s ? " snap" : ""}${a < 0 ? " off" : ""}" data-pdrag="s" tabindex="0" role="slider" aria-label="start of the period" aria-valuetext="${hm(s)}" style="left:${f(Math.max(0, Math.min(100, a)))}%"></div>`
-    + `<div class="h${pSnap.e ? " snap" : ""}${b > 100 ? " off" : ""}" data-pdrag="e" tabindex="0" role="slider" aria-label="end of the period" aria-valuetext="${PERIOD.live ? "now" : hm(e)}" style="left:${f(Math.max(0, Math.min(100, b)))}%"></div>`;
+    + `<div class="h${pSnap.s ? " snap" : ""}${a < 0 ? " off" : ""}" data-pdrag="s" tabindex="0" role="slider" aria-label="${$t("start of the period")}" aria-valuetext="${hm(s)}" style="left:${f(Math.max(0, Math.min(100, a)))}%"></div>`
+    + `<div class="h${pSnap.e ? " snap" : ""}${b > 100 ? " off" : ""}" data-pdrag="e" tabindex="0" role="slider" aria-label="${$t("end of the period")}" aria-valuetext="${PERIOD.live ? $t("now") : hm(e)}" style="left:${f(Math.max(0, Math.min(100, b)))}%"></div>`;
   h += marks;  // the viewer's markers on top of everything: a click opens the event, a drag moves what is under it (pointerdown)
   if (pDrag?.moved) {
     if (pDrag.kind !== "e") h += `<span class="bubble" style="left:${f(Math.max(4, Math.min(96, a)))}%">${hm(s)}</span>`;
-    if (pDrag.kind !== "s") h += `<span class="bubble" style="left:${f(Math.max(4, Math.min(96, b)))}%">${PERIOD.live ? "now" : hm(e)}</span>`;
+    if (pDrag.kind !== "s") h += `<span class="bubble" style="left:${f(Math.max(4, Math.min(96, b)))}%">${PERIOD.live ? $t("now") : hm(e)}</span>`;
   }
   if (tr.dataset.html === h) return;  // unchanged: the hover (tooltips) and the focus stay
   const focused = document.activeElement?.closest?.("#ptrack") ? document.activeElement.dataset.pdrag : null;
@@ -293,6 +293,46 @@ function pPanEnd() { const p = pPan; pPan = null; if (p?.moved) { fitBar(false);
 $("paxis").addEventListener("pointerup", pPanEnd);
 $("paxis").addEventListener("pointercancel", pPanEnd);
 $("tl-period").onclick = () => { pPinned = !pPinned; updatePbarStuck(); };  // pins / unpins the bar to the top
+
+// Go to a date and a time (the calendar button): the period moves around that moment, its length kept, and every camera
+// shows it, synced or not; in a camera's viewer, that camera alone. Under the field, what is still kept of that moment.
+function gotoMoment(t, { rooms = recRooms(), center = true } = {}) {
+  const [a, b] = tlRange(), len = b - a, now = nowS();
+  t = Math.min(t, now);
+  if (center || t < a || t > b) { const e = Math.min(now, t + len / 2); setPeriod(e - len, e, { sid: null, render: false }); }
+  if (zoomBarRoom()) { load(); return zoomPickMoment(t); }
+  playStop();
+  const shown = rooms.map((r) => capShow(r, t));
+  renderCams(); load();
+  return Promise.all(shown).then(() => renderCams());
+}
+function gotoHint(age) {  // what the retention keeps of a moment `age` s old, in words
+  const R = S?.storage?.rules;
+  if (!R) return "";
+  return age <= R.full ? $t("Every image is kept.")
+    : age <= R.thin_until ? $t`One image per camera every ${engSpan(R.thin_every)}, and those of events.`
+    : age <= R.keep ? $t("Only the pictures of events and incidents are left.")
+    : $t("Nothing is left of that time.");
+}
+const localInput = (t) => { const d = new Date(t * 1000), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+function gotoShow(on) {
+  $("p-goto-form").hidden = !on;
+  $("p-goto").setAttribute("aria-expanded", String(on));
+  if (!on) return;
+  const now = Date.now() / 1000, f = $("p-goto-t"), room = zoomBarRoom(), [a, b] = tlRange();
+  f.min = localInput(Math.min(S?.sessions?.[0]?.started ?? now, now - 86400)); f.max = localInput(now);
+  f.value = localInput((room ? zoomMoment() : lastRoom && cursorOf(lastRoom)) || (PERIOD.live ? now : (a + b) / 2));
+  $("p-goto-hint").textContent = gotoHint(now - new Date(f.value) / 1000);
+  f.focus({ preventScroll: true });
+}
+$("p-goto").onclick = () => gotoShow($("p-goto-form").hidden);
+$("p-goto-t").oninput = (ev) => { $("p-goto-hint").textContent = ev.target.value ? gotoHint((Date.now() - new Date(ev.target.value)) / 1000) : ""; };
+$("p-goto-form").onsubmit = (ev) => {
+  ev.preventDefault();
+  gotoShow(false);
+  gotoMoment(new Date($("p-goto-t").value) / 1000);
+};
+$("p-goto-form").addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); gotoShow(false); $("p-goto").focus(); } });
 
 // The live button: back to the live preset, the last `panel.timeline_hours` (3 h), its start sliding with now,
 // and every card's cursor back to now (live), the film stopped.

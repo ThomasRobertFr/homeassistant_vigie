@@ -1,31 +1,31 @@
 // ---- An event, described: its colour on a timeline, its pill, its tooltip, its details, its pictures.
 const STATUS_RANK = { trace: 0, false_positive: 1, pet: 2, possible_human: 3, likely_human: 4, human: 5 };  // drawn last = on top
 const CAM_STATUS = {
-  human: { label: "Human", icon: ic("account-alert"), cls: "bad" },
-  likely_human: { label: "Likely human", icon: ic("account-question"), cls: "warn" },
-  possible_human: { label: "Possible human", icon: ic("help-circle-outline"), cls: "warn" },
-  pet: { label: "Pet", icon: ic("cat"), cls: "info" },
-  false_positive: { label: "Nobody", icon: ic("check-circle-outline"), cls: "ok" },
-  trace: { label: "Trace", icon: ic("camera-outline"), cls: "" },
+  human: { label: $t("Human"), icon: ic("account-alert"), cls: "bad" },
+  likely_human: { label: $t("Likely human"), icon: ic("account-question"), cls: "warn" },
+  possible_human: { label: $t("Possible human"), icon: ic("help-circle-outline"), cls: "warn" },
+  pet: { label: $t("Pet"), icon: ic("cat"), cls: "info" },
+  false_positive: { label: $t("Nobody"), icon: ic("check-circle-outline"), cls: "ok" },
+  trace: { label: $t("Trace"), icon: ic("camera-outline"), cls: "" },
 };
 const WHY_TEXT = {
   // started by a zone sensor (the sensor itself is named before: ev.sensor_name); what was done about it
-  sensor_llm: "checked by the LLM",
-  sensor_recheck: "checked by the LLM after the cooldown",
-  sensor_trusted: "trusted, no LLM",
-  sensor_recorded: "recorded, no LLM",
-  sensor_cooldown: "LLM skipped: cooldown",
-  sensor_offline: "No internet: not checked",
-  sensor_late: "Checked once the internet was back",
-  sensor_garden_watch: "LLM skipped: garden watch",
-  sensor_alarm_active: "trusted: alarm active",
-  sensor_visitor: "visitor mode: recorded, no LLM",
+  sensor_llm: $t("checked by the LLM"),
+  sensor_recheck: $t("checked by the LLM after the cooldown"),
+  sensor_trusted: $t("trusted, no LLM"),
+  sensor_recorded: $t("recorded, no LLM"),
+  sensor_cooldown: $t("LLM skipped: cooldown"),
+  sensor_offline: $t("No internet: not checked"),
+  sensor_late: $t("Checked once the internet was back"),
+  sensor_garden_watch: $t("LLM skipped: garden watch"),
+  sensor_alarm_active: $t("trusted: alarm active"),
+  sensor_visitor: $t("visitor mode: recorded, no LLM"),
   // started by Vigie, a door, the camera's own upload or a test
-  alarm_check: "Periodic alarm check",
-  recording: "Camera's own recording",
-  contact: "Door or window (pictures: SD + HD, 2 s apart)",
-  garden_watch: "Garden watch check",
-  manual: "Manual check",
+  alarm_check: $t("Periodic alarm check"),
+  recording: $t("Camera's own recording"),
+  contact: $t("Door or window (pictures: SD + HD, 2 s apart)"),
+  garden_watch: $t("Garden watch check"),
+  manual: $t("Manual check"),
 };
 
 // A timeline entry's colour (--st-*): a check running, a door, an area event (tampering, Vigie's actions), else its status.
@@ -37,41 +37,42 @@ function evSt(ev) {
 }
 
 // An area event (core/area.py): something that happened where the camera looks, from the journal.
+const stateWord = (st) => ALARM[st]?.[0].toLowerCase() || st;  // the alarm's state as an event keeps it
 function areaMeta(ev) {
   const e = ev.event, ent = ev.entity ? (S.contacts.find((x) => x.entity === ev.entity)?.label || ev.entity.replace(/^light\./, "")) : "";
   if (ev.area === "tamper") {
-    if (e === "camera_lost") return { label: "Camera unreachable", icon: ic("cctv-off"), cls: "bad" };
-    if (e === "camera_back") return { label: "Camera back online", icon: ic("cctv"), cls: "" };
-    if (e === "cameras_unreachable_at_arming") return { label: "Unreachable at arming", icon: ic("cctv-off"), cls: "warn" };
-    if (e === "siren_lost") return { label: `Siren ${ev.siren} unreachable`, icon: ic("bell-off-outline"), cls: "bad" };
-    if (e === "siren_back") return { label: `Siren ${ev.siren} back online`, icon: ic("bell-ring-outline"), cls: "" };
-    if (e === "sirens_unreachable_at_arming") return { label: "Siren unreachable at arming", icon: ic("bell-off-outline"), cls: "warn" };
-    if (e === "contacts_lost" || e === "contacts_unreachable_at_arming") return { label: `Contact unreachable: ${(ev.contacts || []).join(", ")}`, icon: ic("alert-outline"), cls: "bad" };
-    if (e === "contacts_back") return { label: `Contact reachable again: ${(ev.contacts || []).join(", ")}`, icon: ic("door-open"), cls: "" };
-    if (e === "light_on") return { label: `Light switched on: ${ent}`, icon: ic("lightbulb-on-outline"), cls: "bad" };
-    return { label: `Tampering: ${e || ""}`, icon: ic("alert-outline"), cls: "bad" };
+    if (e === "camera_lost") return { label: $t("Camera unreachable"), icon: ic("cctv-off"), cls: "bad" };
+    if (e === "camera_back") return { label: $t("Camera back online"), icon: ic("cctv"), cls: "" };
+    if (e === "cameras_unreachable_at_arming") return { label: $t("Unreachable at arming"), icon: ic("cctv-off"), cls: "warn" };
+    if (e === "siren_lost") return { label: $t`Siren ${ev.siren} unreachable`, icon: ic("bell-off-outline"), cls: "bad" };
+    if (e === "siren_back") return { label: $t`Siren ${ev.siren} back online`, icon: ic("bell-ring-outline"), cls: "" };
+    if (e === "sirens_unreachable_at_arming") return { label: $t("Siren unreachable at arming"), icon: ic("bell-off-outline"), cls: "warn" };
+    if (e === "contacts_lost" || e === "contacts_unreachable_at_arming") return { label: $t`Contact unreachable: ${(ev.contacts || []).join(", ")}`, icon: ic("alert-outline"), cls: "bad" };
+    if (e === "contacts_back") return { label: $t`Contact reachable again: ${(ev.contacts || []).join(", ")}`, icon: ic("door-open"), cls: "" };
+    if (e === "light_on") return { label: $t`Light switched on: ${ent}`, icon: ic("lightbulb-on-outline"), cls: "bad" };
+    return { label: $t`Tampering: ${e || ""}`, icon: ic("alert-outline"), cls: "bad" };
   }
   if (ev.area === "garden") {
     const m = ev.milestone;
-    return { label: m === "started" ? "Garden watch started" : m === "level2" ? "Garden watch escalated" : m === "level3"
-      ? "Garden watch: alarm" : m === "ended" ? "Garden watch ended" : `Garden: ${m || ""}`, icon: ic("tree"), cls: m === "level3" ? "bad" : "warn" };
+    return { label: m === "started" ? $t("Garden watch started") : m === "level2" ? $t("Garden watch escalated") : m === "level3"
+      ? $t("Garden watch: alarm") : m === "ended" ? $t("Garden watch ended") : $t`Garden: ${m || ""}`, icon: ic("tree"), cls: m === "level3" ? "bad" : "warn" };
   }
   if (ev.area === "hazard") {
-    const m = ev.milestone, words = { detected: "", on_again: ": on again", cleared: ": clear" };
+    const m = ev.milestone, words = { detected: "", on_again: $t(": on again"), cleared: $t(": clear") };
     return { label: `${ev.name || ev.hazard}${words[m] ?? `: ${m || ""}`}`, icon: hazardIcon([ev.hazard]), cls: m === "cleared" ? "" : "bad" };
   }
   return { label: String(ev.msg || "Vigie").replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, ""), icon: ic("shield-home"), cls: "" };  // Vigie's own action
 }
 
 function camStatusMeta(ev) {
-  if (ev.pending) return { label: "Checking…", icon: ic("timer-sand"), cls: "info" };
+  if (ev.pending) return { label: $t("Checking…"), icon: ic("timer-sand"), cls: "info" };
   if (ev.mode === "area") return areaMeta(ev);
   const seen = ev.source === "frigate" ? ev.label : ev.frigate_label;  // Frigate's detection (frigate.events), alone or with its pictures: no verdict to show
   if (ev.source === "frigate" || (ev.frigate_id && ev.status === "trace")) return { label: seen ? `Frigate · ${seen}` : "Frigate", icon: ic("video-outline"), cls: "" };
-  if (ev.status === "trace" && ev.mode === "recording") return { label: "Recording", icon: ic("video-outline"), cls: "" };  // a camera's own (camera.recordings)
-  if (ev.status === "trace" && ev.mode === "trace") return { label: "Snapshot", icon: ic("camera-outline"), cls: "" };  // the periodic one
+  if (ev.status === "trace" && ev.mode === "recording") return { label: $t("Recording"), icon: ic("video-outline"), cls: "" };  // a camera's own (camera.recordings)
+  if (ev.status === "trace" && ev.mode === "trace") return { label: $t("Snapshot"), icon: ic("camera-outline"), cls: "" };  // the periodic one
   if (ev.mode === "contact") return contactMeta(ev);  // a door or window opened or closed (doors.py)
-  return CAM_STATUS[ev.status] || { label: ev.status || "Trace", icon: ic("camera-outline"), cls: "" };
+  return CAM_STATUS[ev.status] || { label: ev.status || $t("Trace"), icon: ic("camera-outline"), cls: "" };
 }
 
 const CONTACT_ICONS = {  // closed, open; by the contact's kind (core/doors.py's contact_kind), as on the dashboard card
@@ -85,39 +86,39 @@ function contactMeta(ev) {
   const icons = CONTACT_ICONS[S.contacts.find((x) => x.entity === c.entity)?.kind] || CONTACT_ICONS.door;
   const others = new Set(cs.map((x) => x.entity).filter((e) => e !== c.entity)).size;
   const back = cs.some((x) => x.entity === c.entity && x.state !== c.state);  // the same contact changed back
-  const label = `${c.label || "Contact"} ${c.state === "off" ? "closed" : "opened"}${back ? (c.state === "off" ? " & opened" : " & closed") : ""}`
-    + (others ? ` +${others} other${others > 1 ? "s" : ""}` : "");
+  const label = (c.state === "off" ? back ? $t`${c.label || $t("Contact")} closed & opened` : $t`${c.label || $t("Contact")} closed` : back ? $t`${c.label || $t("Contact")} opened & closed` : $t`${c.label || $t("Contact")} opened`)
+    + (others ? ` ${$n(others, "+# other", "+# others")}` : "");
   return { label, icon: icons[c.state === "off" ? 0 : 1], cls: "info" };
 }
 
 function camStatusPill(ev, small = false) {
   const m = camStatusMeta(ev), v = ev.verdict;
   const conf = !ev.pending && ev.status === "human" && v?.confidence != null ? ` ${(v.confidence * 100).toFixed(0)}%` : "";
-  const burg = ev.burglary ? ` <span class="pill ${small ? "sm " : ""}bad">${ic("magnify")} burglary signs</span>` : "";
+  const burg = ev.burglary ? ` <span class="pill ${small ? "sm " : ""}bad">${ic("magnify")} ${$t("burglary signs")}</span>` : "";
   return `<span class="pill ${small ? "sm " : ""}${m.cls}">${m.icon} ${esc(m.label)}${conf}</span>${burg}`;
 }
 
 function camExtraInfo(ev) {
   const parts = [];
-  if (ev.mode === "area") return [ev.area === "action" ? "" : ev.msg || "", ev.alarm ? `alarm ${ev.alarm}` : ""].filter(Boolean).join(" · ");
+  if (ev.mode === "area") return [ev.area === "action" ? "" : ev.msg || "", ev.alarm ? $t`alarm ${stateWord(ev.alarm)}` : ""].filter(Boolean).join(" · ");
   if (ev.sensor_name) parts.push(ev.sensor_kind ? `${ev.sensor_name} (${ev.sensor_kind})` : ev.sensor_name);
   const frigate = ev.source === "frigate";
   if (ev.why && !frigate) parts.push(WHY_TEXT[ev.why] || ev.why);
-  if (frigate || ev.frigate_id) parts.push(parts.length ? "detected by Frigate" : "Detected by Frigate");
-  if (ev.mode === "contact") parts.push((ev.contacts || []).map((c) => `${hm(c.t)}:${String(Math.floor(c.t % 60)).padStart(2, "0")} ${c.label} ${c.state === "off" ? "closed" : "opened"}`).join(", "));
-  if (ev.gap != null && ev.frames?.length > 1) parts.push(`vs ${dur(ev.gap)} earlier`);
-  if (ev.source && ev.source !== "direct" && !frigate) parts.push(`from ${ev.source}`);
-  if (ev.backup) parts.push("backup image");
+  if (frigate || ev.frigate_id) parts.push(parts.length ? $t("detected by Frigate") : $t("Detected by Frigate"));
+  if (ev.mode === "contact") parts.push((ev.contacts || []).map((c) => `${hm(c.t)}:${String(Math.floor(c.t % 60)).padStart(2, "0")} ${c.state === "off" ? $t`${c.label} closed` : $t`${c.label} opened`}`).join(", "));
+  if (ev.gap != null && ev.frames?.length > 1) parts.push($t`vs ${dur(ev.gap)} earlier`);
+  if (ev.source && ev.source !== "direct" && !frigate) parts.push($t`from ${ev.source}`);
+  if (ev.backup) parts.push($t("backup image"));
   const v = ev.verdict;
   if (v) {
     const models = ev.first
-      ? `${ev.first.model} (${ev.first.human ? "human" : "nobody"} ${(ev.first.confidence * 100).toFixed(0)}%) → ${v.model}`
+      ? `${ev.first.model} (${ev.first.human ? $t("human") : $t("nobody")} ${(ev.first.confidence * 100).toFixed(0)}%) → ${v.model}`
       : `${v.model}${v.confidence != null ? ` (${(v.confidence * 100).toFixed(0)}%)` : ""}`;
     parts.push(models);
   } else if (ev.error) {
     parts.push(ev.error);
   } else if (!ev.pending && (ev.mode === "llm" || ev.mode === "check" || ev.mode === "garden")) {
-    parts.push(ev.frames?.length || ev.hd ? "LLM unavailable" : "no image");
+    parts.push(ev.frames?.length || ev.hd ? $t("LLM unavailable") : $t("no image"));
   }
   return parts.join(" · ");
 }
@@ -136,7 +137,7 @@ function evMediaPill(ev) {  // the card's event: what it holds (bottom right): c
 // A camera event's text over the viewer's picture: what the camera info says, the changes, the description (one line, a click opens it).
 function evNote(ev) {
   const v = ev.verdict;
-  return [camExtraInfo(ev), v?.changes ? `Changes: ${v.changes}` : "", v?.description || ""].filter(Boolean).map(esc).join(" · ");
+  return [camExtraInfo(ev), v?.changes ? $t`Changes: ${v.changes}` : "", v?.description || ""].filter(Boolean).map(esc).join(" · ");
 }
 // Its LLM calls, as a button in the viewer's title.
 const evCallsBtn = (ev) => ev.calls?.length ? `<button class="zp" data-calls="${esc(ev.calls.join(","))}">${ic("robot-outline")} LLM <span class="nb">${ev.calls.length}</span></button>` : "";
@@ -145,9 +146,9 @@ function tlTip(ev) {
   const m = camStatusMeta(ev), v = ev.verdict;
   const conf = !ev.pending && v?.confidence != null && v.human ? ` ${(v.confidence * 100).toFixed(0)}%` : "";
   const desc = v?.description ? `<div class="muted">${esc(String(v.description).slice(0, 140))}</div>` : "";
-  const chg = v?.changes ? `<div>Changes: ${esc(String(v.changes).slice(0, 120))}</div>` : "";
+  const chg = v?.changes ? `<div>${$t`Changes: ${esc(String(v.changes).slice(0, 120))}`}</div>` : "";
   const info = camExtraInfo(ev);
-  return `<b><span style="color:var(--st-${esc(evSt(ev))})">▮</span> ${m.icon} ${esc(m.label)}${conf}${ev.burglary ? " · " + ic("magnify") + " burglary signs" : ""}</b>`
+  return `<b><span style="color:var(--st-${esc(evSt(ev))})">▮</span> ${m.icon} ${esc(m.label)}${conf}${ev.burglary ? " · " + ic("magnify") + ` ${$t("burglary signs")}` : ""}</b>`
     + `<div>${esc(when(ev.t))}</div>`
     + (info ? `<div class="muted">${esc(info)}</div>` : "") + chg + desc;
 }

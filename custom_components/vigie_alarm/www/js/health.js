@@ -19,7 +19,7 @@
 // Alignment: a segment is `flex: <its bins>` with nothing else taking width (no border, gap or separator), so bin i
 // spans exactly [i/n, (i+1)/n] of the strip, the same maths as the pointer (hBinAt), the glow, the selection and the ruler.
 
-const HEALTH_RANGES = [["1 h", 3600, 60], ["3 h", 3 * 3600, 120], ["6 h", 6 * 3600, 180], ["24 h", 86400, 900], ["7 d", 7 * 86400, 7200], ["30 d", 30 * 86400, 21600]];
+const HEALTH_RANGES = [["1 h", 3600, 60], ["3 h", 3 * 3600, 120], ["6 h", 6 * 3600, 180], ["24 h", 86400, 900], [`7 ${$t("d")}`, 7 * 86400, 7200], [`30 ${$t("d")}`, 30 * 86400, 21600]];
 const HEALTH_REFRESH = 60e3, HEALTH_REFRESH_FINE = 20e3;  // ms; fine: bars of 3 min at most, where the last seconds show
 const HEALTH = { range: 2, zoom: null, data: null, key: "", at: 0, busy: false, drawn: "", sel: null, drag: null, hover: null, detHtml: "", cam: null, all: true };  // sel: [first, last] bin selected; drag: {from, strip, room, id, was, move: the range being moved, moved}; cam: the one detailed; all: per type of measure, every camera (else per camera)
 try {  // the span picked last (s)
@@ -111,7 +111,7 @@ function hCol(sev) {  // 0..1 -> a colour between --h0 and --h4 (24 steps: neigh
   const x = Math.round(Math.max(0, Math.min(1, sev)) * 24) / 6, k = Math.min(3, Math.floor(x));
   return `color-mix(in srgb, var(--h${k + 1}) ${Math.round((x - k) * 100)}%, var(--h${k}))`;
 }
-const HEALTH_LANES = { ping: ["ping", "Ping"], still: ["still", "Still images"], hd: ["HD", "HD images"], footage: ["footage", "Footage"], signal: ["signal", "Wi-Fi signal"] };  // [on a lane, in full]
+const HEALTH_LANES = { ping: ["ping", "Ping"], still: [$t("still"), $t("Still images")], hd: ["HD", $t("HD images")], footage: [$t("footage"), $t("Footage")], signal: [$t("signal"), $t("Wi-Fi signal")] };  // [on a lane, in full]
 const hLanes = (c) => [(c.pinged || c.ping) && "ping", c.capture && "still", c.capture && c.hd && "hd", c.recorded && "footage", c.signal && "signal"].filter(Boolean);
 function hFigures(lane, b, D) {  // a lane's [median, p95, share of errors (0..1), or null: it has none], of a bucket
   if (!b) return ["", "", null];
@@ -121,7 +121,7 @@ function hFigures(lane, b, D) {  // a lane's [median, p95, share of errors (0..1
   const num = (q) => { const v = hMid(hist, edges, q); return v == null ? "" : hNum(v, unit); };
   return [num(0.5), num(0.95), ok + ko ? ko / (ok + ko) : lane === "ping" && b.x ? Math.min(1, b.x / (b.n || 1)) : null];
 }
-const hShareText = (f) => hPercent(f).replace("under ", "<");  // for a column, a badge
+const hShareText = (f) => f > 0 && f < 0.001 ? "<0.1 %" : hPercent(f);  // for a column, a badge
 const hErrLevel = (share, limit = HEALTH_LIMITS.gaps) => !share ? "" : share >= limit ? "bad" : "warn";  // "": none
 function hCounts(b) {
   const d = b?.d || [0, 0], h = b?.h || [0, 0];
@@ -138,48 +138,48 @@ function hState(b, ran) {  // a bin's state: its class on the strip
   return priv ? "h-off" : b.f?.[0] ? "h-ok" : "h-idle";  // not captured but recorded by Frigate: fine
 }
 const hMissing = (b) => { const [got, miss] = b?.f || [0, 0]; return miss ? miss / (got + miss) : 0; };  // the share of Frigate's footage missing
-const HEALTH_ERRORS = { timeout: "timeout", empty: "empty image", hd_busy: "HD frame still running", frozen: "frozen image", not_picture: "not a picture" };
-const hSpan = (s) => s % 86400 === 0 ? `${s / 86400} d` : s % 3600 === 0 ? `${s / 3600} h` : `${Math.round(s / 60)} min`;
+const HEALTH_ERRORS = { timeout: $t("timeout"), empty: $t("empty image"), hd_busy: $t("HD frame still running"), frozen: $t("frozen image"), not_picture: $t("not a picture") };
+const hSpan = (s) => s % 86400 === 0 ? `${s / 86400} ${$t("d")}` : s % 3600 === 0 ? `${s / 3600} h` : `${Math.round(s / 60)} min`;
 const hWhen = (t0, t1) => `${shortDay(t0)} ${hm(t0)}–${dayStart(t0) === dayStart(t1 - 1) ? "" : shortDay(t1) + " "}${hm(t1)}`;
 function hProblems(b) {  // what went wrong in a bucket, in words ("" when nothing)
   const errs = Object.entries(b?.e || {}).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${HEALTH_ERRORS[k] || k} ${n}`);
-  return [errs.length && errs.join(", "), b?.s && `${b.s} skipped`, b?.m && `${b.m} missed`,
-    b?.p && `${b.p} private`, b?.g?.[1] && `${b.g[1]} ping${b.g[1] > 1 ? "s" : ""} lost`, b?.x && `down ${b.x} min`,
-    b?.f?.[1] && `footage missing ${dur(b.f[1])}`].filter(Boolean).join(" · ");
+  return [errs.length && errs.join(", "), b?.s && $n(b.s, "# skipped", "# skipped ones"), b?.m && $n(b.m, "# missed", "# missed ones"),
+    b?.p && $n(b.p, "# private", "# private ones"), b?.g?.[1] && $n(b.g[1], "# ping lost", "# pings lost"), b?.x && $t`down ${b.x} min`,
+    b?.f?.[1] && $t`footage missing ${dur(b.f[1])}`].filter(Boolean).join(" · ");
 }
 function hTip(b, ran, mins, D, title) {  // a bucket's details as tooltip lines (the timelines' line)
   const out = [title];
-  if (!ran) return out.concat("No data: Vigie wasn't running").join("\n");
-  if (!b) return out.concat("No request").join("\n");
-  for (const [name, c, hist] of [["Direct", b.d, b.dt], ["HD", b.h, b.ht]]) {
-    if (c && c[0] + c[1]) out.push(`${name} ${hRate(c[0], c[1])} % ok of ${c[0] + c[1]} · median ${hPct(hist, 0.5, D.edges) || "—"}, p95 ${hPct(hist, 0.95, D.edges) || "—"}`);
+  if (!ran) return out.concat($t("No data: Vigie wasn't running")).join("\n");
+  if (!b) return out.concat($t("No request")).join("\n");
+  for (const [name, c, hist] of [[$t("Still images"), b.d, b.dt], ["HD", b.h, b.ht]]) {
+    if (c && c[0] + c[1]) out.push($t`${name}: ${hRate(c[0], c[1])} % ok of ${c[0] + c[1]} · median ${hPct(hist, 0.5, D.edges) || "—"}, p95 ${hPct(hist, 0.95, D.edges) || "—"}`);
   }
-  if (b.gt) out.push(`Ping median ${hPct(b.gt, 0.5, D.ping_edges, "ms")}, p95 ${hPct(b.gt, 0.95, D.ping_edges, "ms")}`);
-  if (b.f) out.push(`Frigate footage ${hRate(...b.f)} %`);
+  if (b.gt) out.push($t`Ping median ${hPct(b.gt, 0.5, D.ping_edges, "ms")}, p95 ${hPct(b.gt, 0.95, D.ping_edges, "ms")}`);
+  if (b.f) out.push($t`Frigate footage ${hRate(...b.f)} %`);
   const p = hProblems(b);
   if (p) out.push(p);
-  if (ran < mins) out.push(`Vigie ran ${ran} of ${mins} min`);
+  if (ran < mins) out.push($t`Vigie ran ${ran} of ${mins} min`);
   return out.join("\n");
 }
 
 // ---- the card (Vigie tools › Monitoring)
 function healthNow(c) {  // what the camera is doing now, when something is wrong: one pill, the details in its tooltip
-  const im = c.images || {}, now = Date.now() / 1000, tips = [], kn = (k) => k === "hd" ? "HD" : k;
+  const im = c.images || {}, now = Date.now() / 1000, tips = [], kn = (k) => k === "hd" ? "HD" : $t("still");
   let cls = "", label = "";
   const back = Object.entries(im.backoff_until || {}), fails = Object.entries(im.fails || {}).filter(([, n]) => n);
-  if (S.engine.lost.includes(c.room)) { cls = "bad"; label = "lost"; tips.push("Lost: it stopped answering its ping while armed"); }
-  else if (c.privacy?.state === "on") { label = "private"; tips.push("Privacy on: not captured"); }
-  if (back.length) { cls = cls || "warn"; label = label ? `${label} · paused` : `paused ${dur(Math.max(...back.map(([, t]) => t)) - now)}`; }
-  for (const [k, t] of back) tips.push(`${kn(k)} images paused for ${dur(t - now)} after failures`);
-  if (!back.length && fails.length) { cls = cls || "warn"; label = label || `${fails.reduce((a, [, n]) => a + n, 0)} failed in a row`; }
-  for (const [k, n] of fails) tips.push(`${kn(k)}: ${n} failed in a row`);
+  if (S.engine.lost.includes(c.room)) { cls = "bad"; label = $t("lost"); tips.push($t("Lost: it stopped answering its ping while armed")); }
+  else if (c.privacy?.state === "on") { label = $t("private"); tips.push($t("Privacy on: not captured")); }
+  if (back.length) { cls = cls || "warn"; label = label ? `${label} · ${$t("paused")}` : $t`paused ${dur(Math.max(...back.map(([, t]) => t)) - now)}`; }
+  for (const [k, t] of back) tips.push($t`${kn(k)} images paused for ${dur(t - now)} after failures`);
+  if (!back.length && fails.length) { cls = cls || "warn"; label = label || $t`${fails.reduce((a, [, n]) => a + n, 0)} failed in a row`; }
+  for (const [k, n] of fails) tips.push($t`${kn(k)}: ${n} failed in a row`);
   if (c.footage_failing) {
-    if (!label) { cls = cls || "warn"; label = "no Frigate"; }
-    tips.push(`Frigate hasn't answered for this camera since ${hm(c.footage_failing)}: its footage isn't measured`);
+    if (!label) { cls = cls || "warn"; label = $t("no Frigate"); }
+    tips.push($t`Frigate hasn't answered for this camera since ${hm(c.footage_failing)}: its footage isn't measured`);
   }
   const le = im.last_error;
-  if (le) tips.push(`Last error ${ago(le.t)} (${kn(le.kind)}): ${le.error}`);
-  if (!label) return le ? `<span class="small muted" data-tipid="hn-${c.room}" data-tip="${esc(tips.join("\n"))}">last error ${ago(le.t)}</span>` : "";
+  if (le) tips.push($t`Last error ${ago(le.t)} (${kn(le.kind)}): ${le.error}`);
+  if (!label) return le ? `<span class="small muted" data-tipid="hn-${c.room}" data-tip="${esc(tips.join("\n"))}">${$t`last error ${ago(le.t)}`}</span>` : "";
   return `<span class="pill sm ${cls}" data-tipid="hn-${c.room}" data-tip="${esc(tips.join("\n"))}">${esc(label)}</span>`;
 }
 function mergeBucket(into, b) {  // core/cam_metrics.merge_bucket
@@ -214,46 +214,46 @@ function renderCamStats() {  // called at every vigie_alarm/state (3 s): the str
 
 // ---- a camera in two words, over the period shown (the row's end, and Monitoring's verdict: monitor.js)
 const HEALTH_LIMITS = { gaps: 0.01, bad: 0.1, pings: 0.03, slow: 100, weak: -75 };  // shares failed or missing, pings lost, ms, dBm
-const healthSpanName = () => HEALTH.zoom ? "in the period shown" : `last ${HEALTH_RANGES[HEALTH.range][0]}`;
+const healthSpanName = () => HEALTH.zoom ? $t("in the period shown") : $t`last ${HEALTH_RANGES[HEALTH.range][0]}`;
 const hShort = (s) => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
-const hPercent = (f) => f > 0 && f < 0.001 ? "under 0.1 %" : `${f < 0.1 ? Math.round(1000 * f) / 10 : Math.round(100 * f)} %`;
+const hPercent = (f) => f > 0 && f < 0.001 ? $t("under 0.1 %") : `${f < 0.1 ? Math.round(1000 * f) / 10 : Math.round(100 * f)} %`;
 function hWords(b) {  // what went wrong in a bucket, for a human, the worst first
   const { ok, ko, slots } = hCounts(b), [got, lost] = b.g || [0, 0], out = [];
-  if (b.x) out.push([2 * b.x / (b.n || 1), `offline ${hShort(60 * b.x)}`]);
-  if (ko) out.push([ko / (ok + ko), `${hPercent(ko / (ok + ko))} of images failed`]);
-  if (b.f?.[1]) out.push([hMissing(b), `${hShort(b.f[1])} of footage missing`]);
-  if (lost / (got + lost || 1) >= 0.01 && !b.x) out.push([lost / (got + lost) / 3, `${hPercent(lost / (got + lost))} of pings lost`]);
-  if (!ko && slots) out.push([0, `${slots} image${slots > 1 ? "s" : ""} skipped`]);
+  if (b.x) out.push([2 * b.x / (b.n || 1), $t`offline ${hShort(60 * b.x)}`]);
+  if (ko) out.push([ko / (ok + ko), $t`${hPercent(ko / (ok + ko))} of images failed`]);
+  if (b.f?.[1]) out.push([hMissing(b), $t`${hShort(b.f[1])} of footage missing`]);
+  if (lost / (got + lost || 1) >= 0.01 && !b.x) out.push([lost / (got + lost) / 3, $t`${hPercent(lost / (got + lost))} of pings lost`]);
+  if (!ko && slots) out.push([0, $n(slots, "# image skipped", "# images skipped")]);
   return out.sort((x, y) => y[0] - x[0]).map(([, t]) => t);
 }
 function hCountWords(b) {  // a good camera's few problems, counted over the period ("" when none)
   const { ko } = hCounts(b), lost = b.g?.[1] || 0;
-  return [b.x && `offline ${hShort(60 * b.x)}`, ko && `${ko.toLocaleString()} image${ko > 1 ? "s" : ""} failed`,
-    b.f?.[1] && `${hShort(b.f[1])} of footage missing`, lost && !b.x && `${lost.toLocaleString()} ping${lost > 1 ? "s" : ""} lost`].filter(Boolean).slice(0, 2).join(", ");
+  return [b.x && $t`offline ${hShort(60 * b.x)}`, ko && $n(ko, "# image failed", "# images failed"),
+    b.f?.[1] && $t`${hShort(b.f[1])} of footage missing`, lost && !b.x && $n(lost, "# ping lost", "# pings lost")].filter(Boolean).slice(0, 2).join(", ");
 }
 function camVerdict(c) {  // {level: ok | warn | bad | off, label, why, now: it is so right now}, null while loading
   const D = HEALTH.data, b = D?.total[c.room];
-  if (c.ping?.state === "off" || S.engine.lost.includes(c.room)) return { level: "bad", label: "Offline", why: c.ping?.since ? `since ${hm(c.ping.since)}` : "no answer", now: true };
-  if (c.privacy?.state === "on") return { level: "off", label: "Private", why: "not watching now", now: true };
-  if (Object.keys(c.images?.backoff_until || {}).length) return { level: "warn", label: "No images", why: "it answers, but its images fail", now: true };
-  if (c.images?.backup) return { level: "warn", label: "Backup image", why: "its usual image fails or is frozen", now: true };
+  if (c.ping?.state === "off" || S.engine.lost.includes(c.room)) return { level: "bad", label: $t("Offline"), why: c.ping?.since ? $t`since ${hm(c.ping.since)}` : $t("no answer"), now: true };
+  if (c.privacy?.state === "on") return { level: "off", label: $t("Private"), why: $t("not watching now"), now: true };
+  if (Object.keys(c.images?.backoff_until || {}).length) return { level: "warn", label: $t("No images"), why: $t("it answers, but its images fail"), now: true };
+  if (c.images?.backup) return { level: "warn", label: $t("Backup image"), why: $t("its usual image fails or is frozen"), now: true };
   if (!D) return null;
-  if (!b) return { level: "off", label: "No data", why: "nothing measured in this period" };
+  if (!b) return { level: "off", label: $t("No data"), why: $t("nothing measured in this period") };
   const L = HEALTH_LIMITS, { ok, ko } = hCounts(b), [got, lost] = b.g || [0, 0], share = Math.max(ok + ko ? ko / (ok + ko) : 0, hMissing(b));
   const ms = hMid(b.gt, D.ping_edges), sig = hSignal(b.r), words = hWords(b);
-  if (share >= L.bad) return { level: "bad", label: "Unreliable", why: words[0] };
-  if (share >= L.gaps || (got + lost && lost / (got + lost) >= L.pings)) return { level: "warn", label: "Some gaps", why: words[0] };
-  if (sig && sig.mid < L.weak) return { level: "warn", label: "Weak signal", why: `${dbmText(sig.mid)} dBm` };
-  if (ms > L.slow) return { level: "warn", label: "Slow", why: `ping usually ${Math.round(ms)} ms` };
-  return { level: "ok", label: "Good", why: hCountWords(b) || "no problem" };
+  if (share >= L.bad) return { level: "bad", label: $t("Unreliable"), why: words[0] };
+  if (share >= L.gaps || (got + lost && lost / (got + lost) >= L.pings)) return { level: "warn", label: $t("Some gaps"), why: words[0] };
+  if (sig && sig.mid < L.weak) return { level: "warn", label: $t("Weak signal"), why: `${dbmText(sig.mid)} dBm` };
+  if (ms > L.slow) return { level: "warn", label: $t("Slow"), why: $t`ping usually ${Math.round(ms)} ms` };
+  return { level: "ok", label: $t("Good"), why: hCountWords(b) || $t("no problem") };
 }
 
 function healthHtml(D, cams, w) {
-  const btns = (HEALTH.zoom ? `<button data-hrange="back" aria-pressed="true" data-tip="Back to the ${HEALTH_RANGES[HEALTH.range][0]}">${esc(hWhen(w.since, w.until))} ✕</button>` : "")  // first: in sight on a phone
+  const btns = (HEALTH.zoom ? `<button data-hrange="back" aria-pressed="true" data-tip="${$t`Back to the ${HEALTH_RANGES[HEALTH.range][0]}`}">${esc(hWhen(w.since, w.until))} ✕</button>` : "")  // first: in sight on a phone
     + HEALTH_RANGES.map(([label], i) => `<button data-hrange="${i}" aria-pressed="${!HEALTH.zoom && HEALTH.range === i}">${label}</button>`).join("");
-  const head = `<div class="h-head tight"><h3>Camera health</h3><span class="seg">${btns}</span>`
-    + `<span class="small muted hint">${hSpan(w.step)} per bar</span><span class="seg h-by">${[["type", "Per type", HEALTH.all], ["camera", "Per camera", !HEALTH.all]].map(([v, label, on]) => `<button data-hby="${v}" aria-pressed="${on}">${label}</button>`).join("")}</span></div>`;
-  if (!D) return head + `<div class="small muted" style="margin-top:10px">${HEALTH.error ? esc(HEALTH.error) : "loading…"}</div>`;
+  const head = `<div class="h-head tight"><h3>${$t("Camera health")}</h3><span class="seg">${btns}</span>`
+    + `<span class="small muted hint">${$t`${hSpan(w.step)} per bar`}</span><span class="seg h-by">${[["type", $t("Per type"), HEALTH.all], ["camera", $t("Per camera"), !HEALTH.all]].map(([v, label, on]) => `<button data-hby="${v}" aria-pressed="${on}">${label}</button>`).join("")}</span></div>`;
+  if (!D) return head + `<div class="small muted" style="margin-top:10px">${HEALTH.error ? esc(HEALTH.error) : $t("Loading…")}</div>`;
   const step = D.step, since = D.since, n = D.run.length, until = since + n * step;
   const pct = (t) => (t - since) / (until - since) * 100;
   const lane = (c, k, label) => {  // a camera's bins for a measure, runs of the same colour merged
@@ -275,10 +275,10 @@ function healthHtml(D, cams, w) {
     ? Object.keys(HEALTH_LANES).map((k) => [k, cams.filter((c) => hLanes(c).includes(k))]).filter(([, cs]) => cs.length)
       .map(([k, cs]) => `<div class="h-row" data-hlane="${k}"><div class="h-measure">${HEALTH_LANES[k][1]}</div>${strip(k, cs.map((c) => lane(c, k, roomName(c.room))).join(""))}</div>`).join("")
     : cams.map((c) => `<div class="h-row" data-hrow="${c.room}"><button class="h-verdict" data-hcam="${c.room}"></button>${strip(c.room, hLanes(c).map((k) => lane(c, k, HEALTH_LANES[k][0])).join(""))}</div>`).join("");
-  return head + `<div class="h-main"><div class="h-left"><div class="h-bar small"><b class="h-moment"></b><span class="muted h-tipdrag">drag to select</span><span class="h-btns" hidden><button data-hzoom>Zoom in</button><button data-hclear>Clear</button></span>`
-    + `<span class="h-figs muted"><span data-tip="Half of them took less. For the Wi-Fi signal, its median.">median</span>`
-    + `<span data-tip="95 % of them took less. For the Wi-Fi signal, the level it is at or above 95 % of the time.">p95</span>`
-    + `<span data-tip="Pings lost, images failed, Frigate footage missing">errors</span></span></div>`
+  return head + `<div class="h-main"><div class="h-left"><div class="h-bar small"><b class="h-moment"></b><span class="muted h-tipdrag">${$t("drag to select")}</span><span class="h-btns" hidden><button data-hzoom>${$t("Zoom in")}</button><button data-hclear>${$t("Clear")}</button></span>`
+    + `<span class="h-figs muted"><span data-tip="${$t("Half of them took less. For the Wi-Fi signal, its median.")}">${$t("median")}</span>`
+    + `<span data-tip="${$t("95 % of them took less. For the Wi-Fi signal, the level it is at or above 95 % of the time.")}">p95</span>`
+    + `<span data-tip="${$t("Pings lost, images failed, Frigate footage missing")}">${$t("errors")}</span></span></div>`
     + rows + `<div class="h-axis tlaxis">${niceAxis(since, until, pct)}</div></div>`
     + `<div class="h-det small" id="h-det"></div></div>`;
 }
@@ -303,7 +303,7 @@ function healthDetails() {  // the glow, the selection, the lanes' figures and t
   box.querySelector(".h-main").classList.toggle("all", HEALTH.all);
   const buckets = {}, at = (room) => !view ? D.total[room] : room in buckets ? buckets[room] : (buckets[room] = hBetween(D, room, view));
   const t0 = view && D.since + view[0] * D.step, t1 = view && D.since + (view[1] + 1) * D.step;
-  const moment = view ? hWhen(t0, t1) : "Whole period", mo = box.querySelector(".h-moment"), btns = box.querySelector(".h-bar .h-btns");
+  const moment = view ? hWhen(t0, t1) : $t("Whole period"), mo = box.querySelector(".h-moment"), btns = box.querySelector(".h-bar .h-btns");
   if (mo.textContent !== moment) mo.textContent = moment;
   btns.hidden = !sel || !!HEALTH.drag;
   box.classList.toggle("moving", !!HEALTH.drag?.move);
@@ -328,15 +328,15 @@ function healthDetails() {  // the glow, the selection, the lanes' figures and t
   let title, note = "";
   if (!view) {
     const until = D.since + D.run.length * D.step;
-    title = `<b>Whole period</b>`;
+    title = `<b>${$t("Whole period")}</b>`;
     note = hWhen(D.since, Math.min(until, Date.now() / 1000));
   } else {
     const mins = Math.max(1, Math.floor((Math.min(t1, Date.now() / 1000) - t0) / 60)), ran = hSum(D.run.slice(view[0], view[1] + 1));  // the minutes over
     title = `<b>${esc(moment)}</b>`;
-    note = ran >= mins ? "" : ran ? `Vigie ran ${ran.toLocaleString()} of ${mins.toLocaleString()} min` : "no data";
+    note = ran >= mins ? "" : ran ? $t`Vigie ran ${ran.toLocaleString(LOC)} of ${mins.toLocaleString(LOC)} min` : $t("no data");
   }
   const cam = cams.find((c) => c.room === HEALTH.cam);
-  const html = `<div class="h-dhead">${HEALTH.all ? `<b class="h-name">All cameras</b>` : cam ? `<b class="h-name">${esc(roomName(cam.room))}</b>` : ""}${title}${note ? `<span class="muted">${esc(note)}</span>` : ""}</div>`
+  const html = `<div class="h-dhead">${HEALTH.all ? `<b class="h-name">${$t("All cameras")}</b>` : cam ? `<b class="h-name">${esc(roomName(cam.room))}</b>` : ""}${title}${note ? `<span class="muted">${esc(note)}</span>` : ""}</div>`
     + (HEALTH.all ? hCompare(cams, at, D) : cam ? hCamera(cam, at(cam.room), D, !view) : "");
   if (html !== HEALTH.detHtml) { det.innerHTML = HEALTH.detHtml = html; keepTip(); }
 }
@@ -356,18 +356,18 @@ const HEALTH_LINES = { ping: [3, 5, 7, 10, 15, 20, 30, 50, 80, 125, 250, 500, 10
   old: { still: [0.05, 0.15, 0.25, 0.4, 0.6, 1, 1.5, 2, 3, 6], hd: [1.5, 2, 2.25, 2.5, 3, 4, 6, 10, 15] } };
 const hOld = (D) => Object.values(D.total).some((b) => b.o);
 const hLimits = (set, k, D) => (hOld(D) && set.old[k]) || set[k];
-const hOldNote = (D) => hOld(D) ? `<div class="muted small h-old">Images in wider steps: this period has older, less detailed measurements.</div>` : "";
+const hOldNote = (D) => hOld(D) ? `<div class="muted small h-old">${$t("Images in wider steps: this period has older, less detailed measurements.")}</div>` : "";
 const hCamColor = (i) => `var(--cam${i < 8 ? i : ""})`;  // a camera's, by its place in healthCams(): the same on its lanes, in the legend and the charts
 function hRebin(hist, edges, limits) {  // a histogram's counts between coarser limits, the last: over them all
   const out = new Array(limits.length + 1).fill(0);
   (hist || []).forEach((v, i) => { const k = i < edges.length ? limits.findIndex((l) => edges[i] <= l) : -1; out[k < 0 ? limits.length : k] += v; });
   return out;
 }
-const hBarName = (k, limits, unit, sign = "") => !k ? `up to ${sign}${limits[0]} ${unit}` : k === limits.length ? `over ${sign}${limits[k - 1]} ${unit}` : `${sign}${limits[k - 1]} to ${sign}${limits[k]} ${unit}`;
+const hBarName = (k, limits, unit, sign = "") => !k ? $t`up to ${sign}${limits[0]} ${unit}` : k === limits.length ? $t`over ${sign}${limits[k - 1]} ${unit}` : $t`${sign}${limits[k - 1]} to ${sign}${limits[k]} ${unit}`;
 const hAxis = (limits, unit, from = "0", sign = "") => `<div class="h-ends muted"><span style="left:0">${from}</span>${limits.map((l, k) => limits.length > 9 && k % 2 ? "" : `<span style="left:${(100 * (k + 1) / (limits.length + 1)).toFixed(2)}%">${sign}${l}</span>`).join("")}<span style="left:100%">${unit}</span></div>`;  // each limit (one in two when there are many) under the line, between two bars
 function hChart(hist, edges, limits, unit) {  // the share of each bar over it
   const v = hRebin(hist, edges, limits), n = hSum(v), max = Math.max(1, ...v);
-  return `<div class="h-big">${v.map((x, k) => `<div data-tipid="hb-${unit}${limits[0]}-${k}" data-tip="${esc(`${hBarName(k, limits, unit)}: ${x.toLocaleString()}${x ? ` (${hPercent(x / n)})` : ""}`)}">`
+  return `<div class="h-big">${v.map((x, k) => `<div data-tipid="hb-${unit}${limits[0]}-${k}" data-tip="${esc(`${hBarName(k, limits, unit)}: ${x.toLocaleString(LOC)}${x ? ` (${hPercent(x / n)})` : ""}`)}">`
     + (x ? `<u>${x / n < 0.01 ? "<1" : Math.round(100 * x / n)}%</u><i style="height:${Math.max(2, Math.round(34 * x / max))}px"></i>` : "") + `</div>`).join("")}</div>` + hAxis(limits, unit);
 }
 // Every camera's distribution of a measure as a line, on one chart: at each step between two limits, the share of its
@@ -394,12 +394,12 @@ function hCompare(cams, at, D) {
       return `<polyline${c.room === HEALTH.cam ? ' class="on"' : ""} style="stroke:${hCamColor(i)}" points="${share.slice(a, z + 1).map((f, j) => `${10 * (a + j) + 5},${(100 - 100 * f / top).toFixed(1)}`).join(" ")}"/>`;
     };
     const [unit, sign] = k === "signal" ? ["dBm", "−"] : [k === "ping" ? "ms" : "s", ""];
-    const name = (j) => k === "signal" && !j ? `−${limits[0]} dBm or better` : k === "signal" && j === n - 1 ? `under −${limits[j - 1]} dBm` : hBarName(j, limits, unit, sign);
+    const name = (j) => k === "signal" && !j ? $t`−${limits[0]} dBm or better` : k === "signal" && j === n - 1 ? $t`under −${limits[j - 1]} dBm` : hBarName(j, limits, unit, sign);
     const steps = Array.from({ length: n }, (_, j) => list.map((x) => [x.c.room, x.share[j]]).sort((x, y) => y[1] - x[1]));
     HEALTH.plots[k] = { top, steps };
-    return `<div class="h-block"><div class="h-bt"><b>${HEALTH_LANES[k][1]}</b><span class="muted">${list.length ? k === "signal" ? "dBm" : "" : "not measured"}</span></div>`
+    return `<div class="h-block"><div class="h-bt"><b>${HEALTH_LANES[k][1]}</b><span class="muted">${list.length ? k === "signal" ? "dBm" : "" : $t("not measured")}</span></div>`
       + `<div class="h-plot"><span class="muted">${Math.round(100 * top)} %</span><svg viewBox="0 0 ${10 * n} 100" preserveAspectRatio="none" aria-hidden="true">${[...list].sort((x, y) => (x.c.room === HEALTH.cam) - (y.c.room === HEALTH.cam)).map(line).join("")}</svg>`
-      + steps.map((st, j) => `<div data-hstep="${k}|${j}" data-tipid="hc-${k}-${j}" data-tip="${esc([name(j), ...st.map(([room, f]) => `${roomName(room)}: ${f ? hPercent(f) : "none"}`)].join("\n"))}"></div>`).join("") + `</div>`
+      + steps.map((st, j) => `<div data-hstep="${k}|${j}" data-tipid="hc-${k}-${j}" data-tip="${esc([name(j), ...st.map(([room, f]) => `${roomName(room)}: ${f ? hPercent(f) : $t("none")}`)].join("\n"))}"></div>`).join("") + `</div>`
       + (k === "signal" ? hAxis(limits, "", "", sign) : hAxis(limits, unit)) + `</div>`;
   }).join("")}</div>` + hOldNote(D);
 }
@@ -411,24 +411,24 @@ const hErr = (ko, n, verb, limit) => `<span class="h-err ${hErrLevel(ko / (n || 
 function hCamera(c, b, D, whole) {
   const x = b || {}, lanes = hLanes(c), sig = hSignal(x.r);
   const block = (name, [ok, ko], hist, limits, edges, unit, verb, limit, more = "") => {
-    const n = hSum(hist), longest = () => { const t = hPct(hist, 1, edges, unit); return t[0] === ">" ? `over ${t.slice(1)}` : `up to ${t.slice(1)}`; };
-    return `<div class="h-block"><div class="h-bt"><b>${name}</b><span class="muted">${ok + ko ? ko ? `${ko.toLocaleString()} of ${(ok + ko).toLocaleString()} ${verb}` : `all ${ok.toLocaleString()} worked` : ""}</span></div>`
-      + `<div class="h-two"><span class="h-usual"><b>${n ? hNum(hMid(hist, edges), unit) : "—"}</b> <span class="muted">${n ? "median" : ko ? "no answer" : "not measured"}</span></span>${hErr(ko, ok + ko, verb, limit)}</div>`
-      + hChart(hist, edges, limits, unit) + `<div class="muted small h-more">${n ? `p95 ${hNum(hMid(hist, edges, 0.95), unit)}, longest ${longest()}` : "&nbsp;"}</div>${more}</div>`;
+    const n = hSum(hist), longest = () => { const t = hPct(hist, 1, edges, unit); return t[0] === ">" ? $t`over ${t.slice(1)}${""}` : $t`up to ${t.slice(1)}${""}`; };
+    return `<div class="h-block"><div class="h-bt"><b>${name}</b><span class="muted">${ok + ko ? ko ? `${$t`${ko.toLocaleString(LOC)} of ${(ok + ko).toLocaleString(LOC)}`} ${verb}` : $t`all ${ok.toLocaleString(LOC)} worked` : ""}</span></div>`
+      + `<div class="h-two"><span class="h-usual"><b>${n ? hNum(hMid(hist, edges), unit) : "—"}</b> <span class="muted">${n ? $t("median") : ko ? $t("no answer") : $t("not measured")}</span></span>${hErr(ko, ok + ko, verb, limit)}</div>`
+      + hChart(hist, edges, limits, unit) + `<div class="muted small h-more">${n ? `p95 ${hNum(hMid(hist, edges, 0.95), unit)}, ${$t`longest ${longest()}`}` : "&nbsp;"}</div>${more}</div>`;
   };
-  const signal = !lanes.includes("signal") ? "" : `<div class="h-sig"><span><b>${sig ? `${dbmText(sig.mid)} dBm` : "—"}</b> <span class="muted">signal${sig ? "" : " not measured"}</span></span>`
-    + (sig ? `<span class="${sig.mid < HEALTH_LIMITS.weak ? "bad" : "muted"}">${sig.mid >= -60 ? "good" : sig.mid >= HEALTH_LIMITS.weak ? "fair" : "weak"}${sig.lo < sig.hi ? `, ${dbmText(sig.lo)} to ${dbmText(sig.hi)}` : ""}</span>` : "") + `</div>`;
+  const signal = !lanes.includes("signal") ? "" : `<div class="h-sig"><span><b>${sig ? `${dbmText(sig.mid)} dBm` : "—"}</b> <span class="muted">${sig ? $t("signal") : $t("signal not measured")}</span></span>`
+    + (sig ? `<span class="${sig.mid < HEALTH_LIMITS.weak ? "bad" : "muted"}">${sig.mid >= -60 ? $t("good") : sig.mid >= HEALTH_LIMITS.weak ? $t("fair") : $t("weak")}${sig.lo < sig.hi ? `, ${$t`${dbmText(sig.lo)} to ${dbmText(sig.hi)}`}` : ""}</span>` : "") + `</div>`;
   const ping = lanes.includes("ping");
-  const blocks = [ping && block(signal ? "Ping and signal" : "Ping", x.g || [0, 0], x.gt, HEALTH_BARS.ping, D.ping_edges, "ms", "lost", HEALTH_LIMITS.pings, signal),
+  const blocks = [ping && block(signal ? $t("Ping and signal") : "Ping", x.g || [0, 0], x.gt, HEALTH_BARS.ping, D.ping_edges, "ms", $t("lost"), HEALTH_LIMITS.pings, signal),
     !ping && signal && `<div class="h-block">${signal}</div>`,
-    lanes.includes("still") && block("Still images", x.d || [0, 0], x.dt, hLimits(HEALTH_BARS, "still", D), D.edges, "s", "failed"),
-    lanes.includes("hd") && block("HD images", x.h || [0, 0], x.ht, hLimits(HEALTH_BARS, "hd", D), D.edges, "s", "failed")].filter(Boolean).join("");
+    lanes.includes("still") && block($t("Still images"), x.d || [0, 0], x.dt, hLimits(HEALTH_BARS, "still", D), D.edges, "s", $t("failed")),
+    lanes.includes("hd") && block($t("HD images"), x.h || [0, 0], x.ht, hLimits(HEALTH_BARS, "hd", D), D.edges, "s", $t("failed"))].filter(Boolean).join("");
   const facts = [], errs = hProblems({ e: x.e, s: x.s, m: x.m, p: x.p });
-  if (lanes.includes("footage")) facts.push(["Footage", !x.f ? "not measured" : x.f[1] ? `${hErr(x.f[1], hSum(x.f), "missing")} ${hShort(x.f[1])}` : "complete"]);
-  if (x.x) facts.push(["Offline", `<span class="bad">${hShort(60 * x.x)}</span>`]);
-  if (errs) facts.push(["Image problems", esc(errs)]);
+  if (lanes.includes("footage")) facts.push([$t("Footage"), !x.f ? $t("not measured") : x.f[1] ? `${hErr(x.f[1], hSum(x.f), $t("missing"))} ${hShort(x.f[1])}` : $t("complete")]);
+  if (x.x) facts.push([$t("Offline"), `<span class="bad">${hShort(60 * x.x)}</span>`]);
+  if (errs) facts.push([$t("Image problems"), esc(errs)]);
   const now = whole ? healthNow(c) : "";
-  if (now) facts.push(["Now", now]);
+  if (now) facts.push([$t("Now"), now]);
   return `<div class="h-blocks">${blocks}</div><div class="h-facts">${facts.map(([k, v]) => `<div><span class="muted">${k}</span><span>${v}</span></div>`).join("")}</div>${hOldNote(D)}`;
 }
 
@@ -537,7 +537,7 @@ function tlHealth(c, t0, t1, pct) {
     if (!down && !["h-bad1", "h-bad2", "h-bad3", "h-warn"].includes(st)) continue;
     const x0 = pct(Math.max(t0, a)), x1 = pct(Math.min(t1, a + D.step));
     out += `<span class="hl ${down && !st.startsWith("h-bad") ? "h-ping" : st}" style="left:${x0.toFixed(2)}%;width:${Math.max(0.4, x1 - x0).toFixed(2)}%"`
-      + ` data-tipid="hl-${c.room}-${a}" data-tip="${esc(hTip(b, D.run[i], D.step / 60, D, `Camera health · ${hWhen(a, a + D.step)}`))}"></span>`;
+      + ` data-tipid="hl-${c.room}-${a}" data-tip="${esc(hTip(b, D.run[i], D.step / 60, D, `${$t("Camera health")} · ${hWhen(a, a + D.step)}`))}"></span>`;
   }
   return out;
 }

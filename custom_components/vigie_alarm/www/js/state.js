@@ -8,11 +8,11 @@ const view = {};  // room -> {t: event time or 0 for live}
 const viewOf = (room) => view[room] || (view[room] = { t: 0, img: 0 });
 
 const ALARM = {  // label, colour, icon
-  disarmed: ["Disarmed", "ok", "shield-off-outline"], arming: ["Arming", "warn", "shield-sync-outline"], armed_away: ["Away", "info", "walk"],
-  armed_home: ["Home", "info", "home"], armed_night: ["Night", "info", "weather-night"], armed_vacation: ["Vacation", "info", "beach"],
-  armed_custom_bypass: ["Visit", "warn", "account"], pending: ["Countdown", "warn", "timer-sand"], triggered: ["ALARM", "bad", "alarm-light"],
+  disarmed: [$t("Disarmed"), "ok", "shield-off-outline"], arming: [$t("Arming"), "warn", "shield-sync-outline"], armed_away: [$t("Away"), "info", "walk"],
+  armed_home: [$t("Home"), "info", "home"], armed_night: [$t("Night"), "info", "weather-night"], armed_vacation: [$t("Vacation"), "info", "beach"],
+  armed_custom_bypass: [$t("Visit"), "warn", "account"], pending: [$t("Countdown"), "warn", "timer-sand"], triggered: [$t("ALARM"), "bad", "alarm-light"],
 };
-const LEVEL = { 0: ["quiet", ""], 1: ["courtesy", "warn"], 2: ["garden deterrence", "warn"], 3: ["alarm", "bad"] };
+const LEVEL = { 0: [$t("quiet"), ""], 1: [$t("courtesy"), "warn"], 2: [$t("garden deterrence"), "warn"], 3: [$t("alarm"), "bad"] };
 // A zone's name, icon and place come from the configuration (zones.<key>: name, icon; its order), sent as
 // S.zone_info.
 const zoneInfo = (r) => (S && S.zone_info || []).find((z) => z.key === r);
@@ -20,16 +20,16 @@ const roomIcon = (r, dflt = "home") => { const z = zoneInfo(r); return ic(z && z
 const SESSION_ICONS = { armed_away: "walk", armed_vacation: "beach", armed_home: "home", armed_night: "weather-night", arming: "shield-sync-outline" };
 const modeIcon = (mode) => ic(SESSION_ICONS[mode] || "shield-check-outline");
 const SESSION_MODES = {
-  armed_away: "Away",
-  armed_vacation: "Vacation",
-  armed_home: "Home",
-  armed_night: "Night",
-  arming: "Arming",
+  armed_away: $t("Away"),
+  armed_vacation: $t("Vacation"),
+  armed_home: $t("Home"),
+  armed_night: $t("Night"),
+  arming: $t("Arming"),
 };
 // A session's name: its mode, "Visit (Away)" for a visit's own session; its icon likewise
 // (no mode: the alarm set off while disarmed, vigie_alarm.trigger)
-const sessionName = (s) => s?.kind === "hazard" ? s.name || "Hazard" : SESSION_MODES[s?.mode] || (s?.triggered ? "Disarmed" : "Armed");
-const incidentName = (e) => (e.home_alarm ? "Manual" : e.incident_night ? (e.arm_mode === "armed_home" ? "Home" : "Night") : "Away");
+const sessionName = (s) => s?.kind === "hazard" ? s.name || $t("Hazard") : SESSION_MODES[s?.mode] || (s?.triggered ? $t("Disarmed") : $t("Armed"));
+const incidentName = (e) => (e.home_alarm ? $t("Manual") : e.incident_night ? (e.arm_mode === "armed_home" ? $t("Home") : $t("Night")) : $t("Away"));
 const hazardIcon = (keys) => ic(keys?.includes("fire") ? "fire" : keys?.includes("leak") ? "water" : "alert-outline");
 const sessionIcon = (s) => s?.kind === "hazard" ? hazardIcon(s.hazards) : modeIcon(s?.mode);
 const camRank = (r) => { const zs = S && S.zone_info || [], i = zs.findIndex((z) => z.key === r); return i < 0 ? zs.length : i; };
@@ -86,29 +86,31 @@ function recentOf(kind, key) {
 }
 const isBypassed = (d) => (S.alarm?.bypassed_sensors || []).includes(d.entity);  // a list
 
+const checkWord = (st) => $t(st.replace(/^human \d+%.*|^nobody.+/, "")) || st.replace(/^human/, $t("human")).replace(/^nobody/, $t("nobody")).replace($t("+ changes"), $t("+ changes"));  // cameras.py's word for a camera's last check
 function checkText(c) {  // checkSummary, as plain text (tooltips)
   const entries = Object.entries(c.rooms || {});
-  return entries.length ? entries.map(([r, st]) => `${roomName(r)} ${st}`).join(" · ") : "no camera";
+  return entries.length ? entries.map(([r, st]) => `${roomName(r)} ${checkWord(st)}`).join(" · ") : $t("no camera");
 }
 function checkSummary(c) {
   const entries = Object.entries(c.rooms || {});
-  if (!entries.length) return "no camera";
+  if (!entries.length) return $t("no camera");
   return entries.map(([r, st]) => {
     const bad = st.startsWith("human") || st.includes("changes"), warn = st === "no image" || st === "LLM unavailable";
-    return `${esc(roomName(r))} <span style="color:var(${bad ? "--bad" : warn ? "--warn" : "--muted"})">${esc(st)}</span>`;
+    return `${esc(roomName(r))} <span style="color:var(${bad ? "--bad" : warn ? "--warn" : "--muted"})">${esc(checkWord(st))}</span>`;
   }).join(" · ");
 }
 
 function captureCounts(c) {  // [images, failed] of a capture
   return Object.values(c.stats).reduce((a, s) => [a[0] + s.direct[0] + s.hd[0], a[1] + s.direct[1] + s.hd[1]], [0, 0]);
 }
+const imagesText = (n) => $n(n[0], "# image", "# images") + (n[1] ? `, ${$n(n[1], "# failed", "# failed ones")}` : "");  // captureCounts, in words
 function captureLine() {  // the Engine card's Capture line
   const c = S.capture;
   if (!c) return "";
   const n = captureCounts(c);
-  return `${c.incident ? `${c.test ? "test capture" : "incident capture"} started ${ago(c.started)} → <span class="muted">${esc(c.folder)}</span> (to Drive)` : `capture since ${ago(c.started)} (local only)`}: ${n[0]} images${n[1] ? `, ${n[1]} failed` : ""}`;
+  return `${c.incident ? `${c.test ? $t("test capture") : $t("incident capture")} ${$t`started ${ago(c.started)}`} → <span class="muted">${esc(c.folder)}</span> ${$t("(to Drive)")}` : $t`capture started ${ago(c.started)} (local only)`} · ${imagesText(n)}`;
 }
 function captureText() {
   const c = S.capture, n = captureCounts(c);
-  return `${c.incident ? (c.test ? "Test capture" : "Incident capture") + ` started ${ago(c.started)}` : `Capture since ${ago(c.started)}`}: ${n[0]} images${n[1] ? `, ${n[1]} failed` : ""}`;
+  return `${c.incident ? `${c.test ? $t("Test capture") : $t("Incident capture")} ${$t`started ${ago(c.started)}`}` : $t`Capture started ${ago(c.started)}`} · ${imagesText(n)}`;
 }
