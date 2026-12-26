@@ -477,8 +477,7 @@ _HEADER = """\
 # default, a commented-out section takes its defaults or, marked "off", is off (uncomment it, then fill its
 # keys). Durations are in seconds.
 # Secrets (codes, API keys): !secret <key>, the value in secrets.yaml. Saving checks the whole configuration:
-# nothing is saved if Vigie refuses it. "Applies at once": without a restart; every other change
-# applies at the next restart."""
+# nothing is saved if Vigie refuses it. What is saved applies with Settings' "Apply now" (or the next restart)."""
 
 
 def _note(n: Node) -> str:
@@ -498,8 +497,6 @@ def _note(n: Node) -> str:
         bits.append(n.unit)
     if n.required:
         bits.append("required")
-    if n.apply == "live":
-        bits.append("applies at once")
     return f" ({'; '.join(bits)})" if bits else ""
 
 

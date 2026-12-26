@@ -2,8 +2,7 @@
 
 One engine (`tts.entity`, with `tts.options`), no fallback. A message not said within `tts.timeout`
 (10 s) is given up and logged. The fixed messages, and the night message for every contact, are
-generated at startup, and again when a live setting changes their words (alarm.entry), so they play without
-internet. Messages run in the background, one at a time per
+generated when Vigie starts, so they play without internet. Messages run in the background, one at a time per
 speaker. While a speaker plays the alarm sound, a message to it is skipped and journalled (sirens.py).
 """
 
@@ -75,12 +74,10 @@ class TtsMixin(VigieBase):
                                           for label in [*cfg.main_doors.values(), *cfg.other_contacts.values()]}),
                 *cfg.hazard_messages()]  # a fire must be said without internet, and at once
 
-    async def _precache_tts(self, before: Optional[Config] = None) -> None:
-        """Generate the fixed messages once, so they play without internet. `before`: the Config a save just
-        replaced, only the texts it didn't have."""
+    async def _precache_tts(self) -> None:
+        """Generate the fixed messages once, so they play without internet."""
         cfg = self.cfg
-        had = set(self._known_texts(before)) if before is not None else set()
-        texts = [t for t in self._known_texts(cfg) if t not in had]
+        texts = self._known_texts(cfg)
         done = 0
         for text in texts:
             try:

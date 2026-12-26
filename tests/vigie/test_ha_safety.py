@@ -542,9 +542,28 @@ async def test_a_door_opened_while_unavailable(hass, house):
     assert v.engine.state == "pending"
 
 
-@pytest.mark.parametrize("engine", ["works", "fails", "hangs"])
-async def test_a_new_entry_delay_is_ready_to_be_said(hass, house, hass_ws_client, monkeypatch, engine):
-    """Saved in Settings, alarm.entry applies at once: its welcome is generated then, not at the next restart."""
+async def test_the_settings_wait_for_the_sirens_to_be_stopped(hass, house, monkeypatch):
+    """Disarmed already, the sirens' stop still going: a reload would cut it."""
+    v, *_ = house
+    await _go_off(v)
+    stopping, go = asyncio.Event(), asyncio.Event()
+
+    async def off(*a, **k):
+        stopping.set()
+        await go.wait()
+
+    monkeypatch.setattr(v.sirens, "off", off)
+    task = hass.async_create_task(v.alarm_request("disarm", by="Alice"))
+    async with asyncio.timeout(5):
+        await stopping.wait()
+    assert v.engine.state == "disarmed" and v.busy() == "finishing"
+    go.set()
+    await task
+    await hass.async_block_till_done()
+    assert v.busy() is None
+
+
+async def test_a_speech_engine_that_fails_or_hangs_does_not_hold_the_next_messages(hass, house, monkeypatch):
     from custom_components.vigie_alarm import tts
 
     v, *_ = house
@@ -552,30 +571,15 @@ async def test_a_new_entry_delay_is_ready_to_be_said(hass, house, hass_ws_client
 
     async def audio(_hass, text):
         asked.append(text)
-        if engine == "fails":
+        if len(asked) == 1:
             raise HomeAssistantError("no internet")
-        if engine == "hangs":
+        if len(asked) == 2:
             await asyncio.sleep(60)
 
-    monkeypatch.setattr(tts, "PREPARE_CAP", 0.05, raising=False)
+    monkeypatch.setattr(tts, "PREPARE_CAP", 0.05)
     monkeypatch.setattr(tts, "generate_media_source_id", lambda _hass, text, **_: text)
     monkeypatch.setattr(tts, "async_get_media_source_audio", audio)
-    client = await hass_ws_client(hass)
-
-    async def save(**changes):
-        await client.send_json_auto_id({"type": "vigie_alarm/config_save",
-                                        "revision": hass.data["vigie_alarm_config"].revision, "changes": changes})
-        async with asyncio.timeout(5):
-            r = await client.receive_json()
-        assert r["success"], r
-        await hass.async_block_till_done()
-
-    await save(**{"alarm.entry": 45})
-    assert v.cfg.alarm.entry == 45 and asked == [v.cfg.message("welcome", seconds_left=45)]
-    asked.clear()
-    await save(**{"summary.every": 90})  # nothing said differently
-    assert asked == []
-    await v._precache_tts()  # as at startup: one that fails or hangs doesn't hold the next ones
+    await v._precache_tts()
     assert len(asked) == len(v._known_texts(v.cfg)) > 3
 
 

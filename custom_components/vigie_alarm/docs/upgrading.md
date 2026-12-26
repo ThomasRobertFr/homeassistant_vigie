@@ -22,7 +22,7 @@ When something is to be changed, Vigie says it in three places: a notification, 
 
 - **An old form** (*replaced by…*): press **Save the new forms**, or save any other change. Vigie writes the new form.
 - **A value to fix** (a code without quotes, an empty section…): the alarm runs, but Vigie refuses every save until it is fixed. The refusal says how. When there are several, fix them all, then save once, in the form or in the YAML.
-- **Something in `secrets.yaml`:** fix it there, then restart.
+- **Something in `secrets.yaml`:** fix it there, then restart Home Assistant.
 
 ## From 1.x to 2.0
 
@@ -166,6 +166,7 @@ Nothing to change in your settings, unless someone who isn't a Home Assistant ad
 - **A tap on a notification opens the panel on what it is about.** "Alarm over" used to open the Drive folder: it is now a button of the notification. The panel is for admins only: list the other phones in [`notify.without_panel`](configuration.md#notifications), and theirs still opens Drive.
 - **The panel follows your Home Assistant user's language,** French or English.
 - **The panel can arm and disarm,** with the same codes as the keypad card.
+- **Settings are applied without restarting Home Assistant:** save, then press **Apply now** while the alarm is disarmed ([how](configuration.md#editing-the-configuration)). The delays and the few other settings that applied as soon as they were saved now wait for it too.
 
 ## How long old forms are accepted
 

@@ -1,5 +1,5 @@
 """The configuration editor's core: the layout (core/schema.py) against the parser, the document and its YAML
-(core/document.py), and the settings applied at once (core/settings.py)."""
+(core/document.py)."""
 
 import copy
 import json
@@ -13,7 +13,7 @@ from test_engine import RAW
 import vigie_core as E  # noqa: E402 - loaded by conftest.py
 from vigie_core import config as C
 from vigie_core import document as D
-from vigie_core.schema import LIVE, SCHEMA, leaves, node_at
+from vigie_core.schema import SCHEMA, leaves, node_at
 
 
 def _fake_secret(key):
@@ -65,15 +65,6 @@ def test_every_setting_has_help_and_a_known_kind():
     for n in leaves():
         assert n.help, n.path
         assert n.kind in kinds, n.path
-
-
-def test_the_live_settings_are_the_panel_s_former_ones():
-    assert LIVE == {
-        "triggered.sustain", "triggered.message_every", "summary.first_after", "summary.every", "summary.max_images",
-        "capture.every", "capture.hd_every", "alarm.entry", "alarm.entry_no_door", "alarm.entry_night", "alarm.trigger_time", "arming.leave_after",
-        "person_check.confirm_threshold", "person_check.escalate_threshold", "person_check.lock", "garden.warn_every",
-        "garden.level2_after", "garden.alarm_after", "garden.end_after", "visitors.idle", "visitors.max",
-        "tamper.lost_after", "tamper.internet_lost_after", "whatsapp.start_after"}
 
 
 def test_a_node_carries_its_reader_s_bounds_and_field():
@@ -508,27 +499,6 @@ def test_the_house_zones_round_trip_unchanged():
     assert isinstance(D.form_value(zones, doc["zones"]), dict)
     new = D.with_changes(doc, {"zones": D.from_form(zones, D.form_value(zones, doc["zones"]))})
     assert json.dumps(new) == json.dumps(doc)
-
-
-def test_apply_live_takes_only_the_live_settings():
-    running = E.parse_config(copy.deepcopy(RAW))
-    doc = D.with_changes(copy.deepcopy(RAW), {"summary.every": 90, "triggered.strong_sustain": 900,
-                                               "person_check.confirm_threshold": 0.6})
-    saved = E.parse_config(doc)
-    paths = D.changed_paths(RAW, doc)
-    new = E.apply_live(running, saved, paths)
-    assert new.summary.every == 90 and new.person_check.confirm == 0.6
-    assert new.triggered.strong_sustain == running.triggered.strong_sustain  # at the next restart
-
-
-def test_apply_live_refuses_a_mix_vigie_would_refuse(monkeypatch):
-    running = E.parse_config(copy.deepcopy(RAW))
-    saved = E.parse_config(D.with_changes(copy.deepcopy(RAW), {"summary.every": 90}))
-
-    def refuse(cfg):
-        raise E.ConfigError("no")
-    monkeypatch.setattr("vigie_core.settings._validate", refuse)
-    assert E.apply_live(running, saved, {"summary.every"}) is None
 
 
 @pytest.mark.parametrize("before,after,path", [

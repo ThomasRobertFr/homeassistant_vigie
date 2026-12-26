@@ -404,11 +404,9 @@ const cfgBounds = (n) => {
 function cfgField(n) {
   const has = Object.prototype.hasOwnProperty.call(CFG.values, n.path);
   const v = has ? CFG.values[n.path] : null;
-  const live = n.apply === "live" ? `<span class="cf-badge cf-live" data-tip="${$t("Applied at once, no restart")}">${$t("live")}</span>`
-    : `<span class="cf-badge" data-tip="${$t("Applied at the next restart")}">${$t("restart")}</span>`;
   const meta = [cfgBounds(n), n.required ? $t("required") : ""].filter(Boolean).join(" · ");
   return `<div class="cf-row" data-path="${esc(n.path)}">
-    <div class="cf-head"><label for="${cfgId(n.path)}"><code>${esc(n.key)}</code></label>${live}
+    <div class="cf-head"><label for="${cfgId(n.path)}"><code>${esc(n.key)}</code></label>
       ${meta ? `<span class="muted small">${esc(meta)}</span>` : ""}
       <button class="cf-unset" data-unset="${esc(n.path)}" ${has ? "" : "hidden"} data-tip="${$t("Remove: back to the default")}">${ic("close")}</button></div>
     ${n.help ? `<div class="cf-help muted small">${esc(n.help).replace(/\n/g, "<br>")}</div>` : ""}
@@ -441,10 +439,10 @@ function cfgStatus() {
   const s = CFG.status, out = [];
   if (s.revision) out.push($t`Revision ${s.revision}, saved ${when(s.saved_at)} (${esc(s.source)})`);
   else out.push($t("Nothing saved yet"));
-  if (s.pending_restart?.length) {
-    out.push(`<span class="pill warn" data-tip="${esc(s.pending_restart.join(", "))}">${$n(s.pending_restart.length, "# change waits for a restart", "# changes wait for a restart")}</span>`
-      + ` <button id="cfg-restart">${ic("restart")} ${$t("Restart Home Assistant")}</button>`);
-  }
+  if (s.pending?.length) {
+    out.push(`<span class="pill warn" data-tip="${esc(s.pending.join(", "))}">${$n(s.pending.length, "# change to apply", "# changes to apply")}</span>`
+      + ` <button id="cfg-apply" data-tip="${$t("Vigie starts again on the saved settings, in a few seconds. Home Assistant goes on")}">${ic("check")} ${$t("Apply now")}</button>`);
+  } else if (!CFG.running && s.revision) out.push(`<button id="cfg-apply">${ic("play")} ${$t("Start Vigie")}</button>`);
   return out.join(" · ");
 }
 
@@ -453,7 +451,7 @@ function renderConfig(note = "") {
   if (!CFG) return;
   const err = CFG.status.startup_error;
   const banner = err ? `<div class="card cfg-error"><b>${$t("Vigie isn't running: its configuration was refused.")}</b><br><code>${esc(err)}</code>`
-    + `<br><span class="small">${$t("Fix it here, save, then restart Home Assistant.")}</span></div>` : "";
+    + `<br><span class="small">${$t("Fix it here, save, then press Start Vigie.")}</span></div>` : "";
   const warns = CFG.status.warnings || [];  // what a later version will refuse (core/tolerance.py, messages.py's deprecated)
   const todo = warns.length ? `<div class="card cfg-warnings small"><b>${$t("To change in the configuration")}</b> ${$t("(the alarm runs with it):")}`
     + `<ul>${warns.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`
@@ -546,10 +544,41 @@ async function loadConfig(note) {
 }
 
 function cfgResult(r) {
-  const parts = [];
-  if (r.applied?.length) parts.push($t`applied at once: ${r.applied.map(esc).join(", ")}`);
-  if (r.restart?.length) parts.push($t`at the next restart: ${r.restart.map(esc).join(", ")}`);
-  return parts.length ? parts.join("; ") + "." : $t("No change.");
+  return r.changed?.length ? `${r.changed.map(esc).join(", ")}.` : $t("No change.");
+}
+
+// "Apply now", here and on the Overview tab: Vigie alone starts again on the saved settings (config_panel.py config_apply).
+const CFG_WAIT = {  // why not now (config_panel.py REFUSALS)
+  starting: () => $t("Home Assistant is still starting: try again in a minute"),
+  rehearsal: () => $t("a rehearsal is running: stop it first"),
+  armed: () => $t("only while the alarm is disarmed"),
+  hazard: () => $t("a fire or a leak is going on: once it is over"),
+  finishing: () => $t("Vigie is still finishing something: try again in a few seconds"),
+};
+async function cfgApply(force = false) {
+  if (applying) return;
+  if ($("cfg-save") && !$("cfg-save").disabled) { toast($t("Save or undo your changes first: only what is saved is applied")); return; }
+  const what = CFG?.running === false ? $t("Starting Vigie") : $t("Applying the settings");
+  let ask = false;
+  applying = true;
+  $("cfg-editor").inert = true;  // redrawn from the answer
+  toast(what + "…");
+  try {
+    CFG = await ws({ type: "vigie_alarm/config_apply", ...(force ? { force: true } : {}) });
+    cfgEdits = {};
+    renderConfig($t("Vigie runs the saved settings."));
+    toast(what + " ✓");
+  } catch (e) {
+    $("toast").hidden = true;
+    ask = errCode(e) === "uploading" && !force;
+    if (!ask) failed(`${what}: ${CFG_WAIT[errCode(e)]?.() || errText(e)}`);
+  } finally { applying = false; $("cfg-editor").inert = false; }
+  if (ask) {
+    if (await sure($t("An incident's files are still being sent to Drive. Those left won't be sent (they stay on Home Assistant's disk). Apply now?"), $t("Apply now"), { danger: true })) await cfgApply(true);
+    return;
+  }
+  load();
+  loadSetup();
 }
 
 // An error's path ("zones.living.contacts[1].entity: …"): the deepest part it names below `root`, marked.
@@ -672,10 +701,8 @@ document.addEventListener("click", async (ev) => {
       const r = await ws({ type: "vigie_alarm/config_check", yaml: $("cfg-yaml").value });
       $("cfg-note").innerHTML = `<span class="ok">${$t("Vigie accepts it.")}</span> ${$t`If saved: ${esc(cfgResult(r))}`}`;
     } catch (e) { $("cfg-note").innerHTML = `<span class="err">${$t`Refused: ${esc(errText(e))}`}</span>`; }
-  } else if (t.id === "cfg-restart") {
-    if (await sure($t("Restart Home Assistant now? The alarm is back in its state once it has restarted."), $t("Restart"))) {
-      run($t("Restarting Home Assistant"), () => haSvc("homeassistant", "restart"), { cuts: true });
-    }
+  } else if (t.id === "cfg-apply") {
+    cfgApply();
   }
 });
 // The tree's buttons (Settings): items added, moved, removed; zones added and

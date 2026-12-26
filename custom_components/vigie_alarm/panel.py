@@ -187,7 +187,7 @@ NOT_RUNNING = "Vigie isn't running: the alarm is off. Vigie tools › Settings s
 
 
 def _running(hass: HomeAssistant, connection, msg: dict[str, Any]) -> Any:
-    """Vigie, or None when it isn't running (a refused configuration, a restart going on): the command is then answered
+    """Vigie, or None when it isn't running (a refused configuration, a start going on): the command is then answered
     `not_running`, which the page shows as the alarm being off."""
     vigie = hass.data.get(DOMAIN)
     if vigie is None:
@@ -458,11 +458,11 @@ async def ws_set_quiet(hass: HomeAssistant, connection, msg: dict[str, Any]) -> 
 @websocket_api.async_response
 async def ws_setup(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     """The Setup view (core/setup.py): the configuration's zones and roles with every entity's live state, what each
-    does per mode, and the problems seen now. While a saved change waits for a restart, or when Vigie isn't
-    running, the saved configuration's (`saved`: its revision), the one Vigie runs after the next restart."""
+    does per mode, and the problems seen now. While a saved change isn't applied, or when Vigie isn't
+    running, the saved configuration's (`saved`: its revision), the one Vigie runs once it is applied."""
     vigie, store = hass.data.get(DOMAIN), hass.data.get(DATA_CONFIG)
     cfg, saved = (vigie.cfg if vigie is not None else None), None
-    if store is not None and store.revision and (vigie is None or store.pending_restart):
+    if store is not None and store.revision and (vigie is None or store.pending):
         parsed = await store.async_saved_config()
         if parsed is not None:
             cfg, saved = parsed, store.revision

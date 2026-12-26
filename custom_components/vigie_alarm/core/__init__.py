@@ -30,7 +30,6 @@ from .events import *  # noqa: F401,F403
 from .presence import *  # noqa: F401,F403
 from .prompts import *  # noqa: F401,F403
 from .recordings import *  # noqa: F401,F403
-from .settings import *  # noqa: F401,F403
 from .setup import *  # noqa: F401,F403
 from .sessions import *  # noqa: F401,F403
 from .summary import *  # noqa: F401,F403

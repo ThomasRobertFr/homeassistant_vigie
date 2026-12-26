@@ -43,6 +43,7 @@ async function loadOnce() {
     fillSelects();
     render();
   } catch (e) {
+    if (applying) return;  // back in a moment, and asked again then
     // unknown_command: Home Assistant doesn't have Vigie's commands (it is starting, or Vigie isn't set up)
     const off = { not_running: errText(e), unknown_command: $t("Vigie isn't loaded: the alarm is off. Home Assistant may still be starting") }[errCode(e)];
     if (off) { setUnsure(""); setStopped(off); } else setUnsure(errText(e));

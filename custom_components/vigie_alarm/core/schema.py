@@ -1,5 +1,5 @@
 """The configuration's layout for the settings editor: every key of the configuration, in its sections, with
-its help, its kind, its default and when a change applies.
+its help, its kind and its default.
 
 It follows the configuration's own layout, not Config's: a section of fields read from a dataclass
 (config.py's `_opt` declarations) is taken from that dataclass, so its keys, defaults, bounds and help can't
@@ -35,7 +35,7 @@ from .lang import DEFAULT_MESSAGES
 from .messages import LEVELS, NOTIFY, NOTIFY_GROUPS, SPOKEN, SPOKEN_GROUPS
 from .prompts import LANGUAGES
 
-__all__ = ["Node", "SCHEMA", "node_at", "entry_of", "nodes", "leaves", "LIVE", "schema_json"]
+__all__ = ["Node", "SCHEMA", "node_at", "entry_of", "nodes", "leaves", "schema_json"]
 
 
 @dataclass(frozen=True)
@@ -46,7 +46,6 @@ class Node:
     help: str = ""
     default: Any = None  # shown when unset (JSON-able; None: none)
     unit: str = ""
-    apply: str = "restart"  # config.APPLY
     info: dict = field(default_factory=dict)  # lo, hi, gt; choices; domain; secret
     required: bool = False
     optional: bool = False  # a section whose absence turns its feature off
@@ -62,7 +61,6 @@ class Node:
             v = getattr(self, k)
             if v not in (None, "", {}):
                 out[k] = v
-        out["apply"] = self.apply
         if self.required:
             out["required"] = True
         if self.optional:
@@ -98,7 +96,7 @@ def _leaf(f: Any, path: str) -> Node:
         widget = "list" if isinstance(default, tuple) else "mapping" if isinstance(default, dict) else ""
     key = md["yaml"] or f.name
     return Node(key=key, path=f"{path}.{key}" if path else key, kind=kind, help=md["help"],
-                default=_jsonable(default), unit=md["unit"], apply=md["apply"], info=info,
+                default=_jsonable(default), unit=md["unit"], info=info,
                 required=bool(md["required"]), widget=widget, attr=f.name if key != f.name else "")
 
 
@@ -542,9 +540,6 @@ def nodes() -> list[Node]:
 def leaves() -> list[Node]:
     """Every node with a value (not a section)."""
     return [n for n in _ALL.values() if n.kind != "section"]
-
-
-LIVE = frozenset(n.path for n in leaves() if n.apply == "live")  # applied at once by a save (settings.py)
 
 
 def schema_json() -> list[dict]:

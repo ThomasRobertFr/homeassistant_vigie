@@ -98,7 +98,7 @@ Object.assign(ctx.document, {{ addEventListener: (k, f) => (on[k] ||= []).push(f
   querySelector: (q) => q.includes("data-section") ? {{ closest: () => el("section") }} : null }});
 ctx.CFG0 = {{ schema: [{{ key: "garden", path: "garden", kind: "section", optional: true, help: "",
     children: [{{ key: "zone", path: "garden.zone", kind: "text", required: true }}] }}],
-  values: {{}}, present: [], off: [], yaml: "", running: true, status: {{ revision: 3, history: [], pending_restart: [] }} }};
+  values: {{}}, present: [], off: [], yaml: "", running: true, status: {{ revision: 3, history: [], pending: [] }} }};
 load({json.dumps(str(ROOT / "www" / "js" / "config.js"))}, "\\n;CFG = CFG0; globalThis.edit = (p, v) => {{ cfgEdits[p] = v; }};");
 const click = (t) => Promise.all(on.click.map((f) => f({{ preventDefault() {{}}, target: {{ closest: (q) => q.includes("#cfg-editor button") ? t : null, matches: () => false }} }})));
 (async () => {{
@@ -187,11 +187,11 @@ def test_a_failed_action_says_why_and_stays_until_dismissed():
 js("core");
 let flags = 0;
 Object.assign(ctx, {{ S: {{}}, load() {{}}, renderFlags() {{ flags++; }} }});
-const go = (err, opts) => V("run")("Sounds muted", async () => {{ if (err !== undefined) throw err; }}, opts);
+const go = (err) => V("run")("Sounds muted", async () => {{ if (err !== undefined) throw err; }});
 (async () => {{
   const said = [];
   for (const e of [3, {LOST}, {{ code: "not_armed", message: "Refused <b>" }}, new Error("broken"), "text", {{ code: "odd" }}, {{}}, null]) said.push(ctx.errText(e));
-  await go(3); await go({LOST}); await go({{ code: "x", message: "Refused <b>" }}); await go(); await go(3, {{ cuts: true }});
+  await go(3); await go({LOST}); await go({{ code: "x", message: "Refused <b>" }}); await go();
   timers.forEach(([f]) => f());  // every timer: nothing goes by itself
   const fails = els.fails.children, shown = fails.map((f) => f.children[0].textContent.replace(/^[\\d:]+ · /, ""));
   const html = fails.map((f) => f.children[0].innerHTML).join("");
@@ -1126,3 +1126,34 @@ js("core", "sure");
 })();
 """)
     assert out == ["Drop it?", "It is lost.", "no", True, False, "Abandonner\u00a0?", True, "yes", False, False, False]
+
+
+def test_apply_now_waits_for_unsaved_changes_and_asks_about_the_files():
+    """Unsaved changes: nothing asked. Files going to Drive: asked, then forced. Refused: why, in words. Applied: the page redrawn,
+    and never "the alarm is off" meanwhile."""
+    out = node(f"""
+const on = {{}}, els = {{}}, sent = [], said = [], asked = [], during = [];
+const el = (id) => els[id] ||= {{ dataset: {{}}, disabled: true, setAttribute() {{}}, querySelectorAll: () => [], classList: {{ toggle() {{}}, add() {{}} }} }};
+let answers = [];
+Object.assign(ctx, {{ $: el, VIEW: "tools", applying: false, toast() {{}}, failed: (m) => said.push(m), sure: async (m) => {{ asked.push(m); return true; }},
+  when: String, load() {{ said.push("load"); }}, loadSetup() {{}}, errCode: (e) => e.code, errText: (e) => e.message,
+  ws: async (m) => {{ if (m.type !== "vigie_alarm/config_apply") return ctx.CFG0; sent.push(!!m.force); during.push(ctx.applying);
+    const a = answers.shift(); if (a) throw a; return {{ ...ctx.CFG0, status: {{ revision: 4, history: [], pending: [] }} }}; }} }});
+Object.assign(ctx.document, {{ addEventListener: (k, f) => (on[k] ||= []).push(f), querySelectorAll: () => [], querySelector: () => null }});
+ctx.CFG0 = {{ schema: [], values: {{}}, present: [], off: [], yaml: "", running: true, status: {{ revision: 4, history: [], pending: ["summary.every"] }} }};
+load({json.dumps(str(ROOT / "www" / "js" / "config.js"))}, "\\n;CFG = CFG0; globalThis.draw = renderConfig;");
+const shown = () => els["cfg-editor"].innerHTML.includes("cfg-apply");
+(async () => {{
+  await new Promise((ok) => setTimeout(ok, 20));
+  ctx.draw();
+  const before = shown();
+  els["cfg-save"] = {{ disabled: false }}; await ctx.cfgApply(); const unsaved = sent.length;
+  els["cfg-save"].disabled = true;
+  answers = [{{ code: "armed", message: "x" }}]; await ctx.cfgApply();
+  answers = [{{ code: "uploading", message: "x" }}, null]; await ctx.cfgApply();
+  console.log(JSON.stringify({{ before, unsaved, sent, said, asked: asked.length, during, after: [shown(), ctx.applying, els["cfg-editor"].inert] }}));
+}})();
+""")
+    assert out["before"] and out["unsaved"] == 0 and out["sent"] == [False, False, True] and out["asked"] == 1
+    assert out["said"] == ["Applying the settings: only while the alarm is disarmed", "load", "load"]
+    assert out["during"] == [True] * 3 and out["after"] == [False, False, False]

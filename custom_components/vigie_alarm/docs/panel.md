@@ -219,6 +219,7 @@ Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name o
 
 - **At the top, the switches:** sounds, the loud camera alarm sound, house privacy (on by default; while it is off, an open-eye pill in the header says the cameras keep capturing), the silent alarm, visitor mode. Hover a title for what it does. [Modes](modes.md)
 - **Below, the configuration editor**, as a form or as YAML. [Editing the configuration](configuration.md#editing-the-configuration)
+  - **Apply now:** shows while something saved isn't used yet. Vigie starts again on it, without a restart of Home Assistant.
   - **To change in the configuration:** after an update, a card at the top lists the old forms and the values to fix. [Upgrading](upgrading.md)
   - **Search:** keeps the settings whose name or help match the words typed; `required` keeps those that must be set.
   - **Changed:** shows only what you changed and haven't saved. A dot marks each card holding such a change.
@@ -387,7 +388,7 @@ Entity ids are the same in every language. What automations can use, and Vigie's
 ## Services
 
 - **Admin only:** a call by a non-admin user (a dashboard button, their script, the mobile app) is refused. Automations and Vigie's own timers can call them.
-- **In the developer tools,** the fields that name your zones, sirens, speakers or chats offer the configuration's values. A new zone shows after a restart.
+- **In the developer tools,** the fields that name your zones, sirens, speakers or chats offer the configuration's values. A new zone shows once applied.
 
 | Service | Does |
 |---|---|

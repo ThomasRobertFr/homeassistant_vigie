@@ -250,7 +250,7 @@ def make(doc: dict, cfg: Any, ents: dict, week: sim.Week, pool: dict, label: str
     demo = {
         "now": now, "since": week.start, "label": label,
         "config": config_result(doc, True, {"revision": 1, "saved_at": now - 5 * 86400, "source": "panel",
-                                            "startup_error": "", "pending_restart": [], "history": []}),
+                                            "startup_error": "", "pending": [], "history": []}),
         "setup": {**setup, "saved": None},
         "state": state,
         "sessions": sessions,

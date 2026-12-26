@@ -90,8 +90,6 @@
   .cf-row.bad { box-shadow: inset 3px 0 0 var(--bad); }
   .cf-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .cf-head code { font-weight: 600; }
-  .cf-badge { font-size: 11px; border-radius: var(--r-chip); padding: 1px 8px; background: var(--soft); color: var(--muted); }
-  .cf-badge.cf-live { background: color-mix(in srgb, var(--ok) 15%, var(--panel)); color: var(--ok); }
   .cf-unset { padding: 2px 6px; margin-left: auto; } .cf-unset .mdi { width: 14px; height: 14px; }
   .cf-help { margin: 2px 0 6px; max-width: 900px; }
   .cf-input input[type=text], .cf-input input[type=number], .cf-input select, .cf-input textarea, #cfg-yaml {

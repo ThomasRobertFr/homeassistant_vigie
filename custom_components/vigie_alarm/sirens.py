@@ -2,8 +2,7 @@
 playing the alarm sound (the cameras'). How each kind makes the alarm and the chime: `sounds` in the configuration.
 
 `Sirens` knows nothing of Vigie: it gets Home Assistant, the configuration, the journal (`log`) and the background
-tasks (`spawn`). It takes its lock itself: callers just ask. It keeps the Config it was made with: nothing it reads is a
-live setting (core/settings.py).
+tasks (`spawn`). It takes its lock itself: callers just ask.
 
 HA siren-domain sirens (`siren.*`): `siren.turn_on` with the sound's data (tone, volume_level, duration),
 `siren.turn_off`. Their liveness is their availability in HA, like the NEOs'.

@@ -3,7 +3,7 @@
 // does in the chosen mode, and the problems seen now. The page only puts words on core/setup.py's codes
 // (EFFECT, ISSUE: test_setup checks every code has one); what each part does comes from the engine itself.
 // Each card's ⚙ opens what it shows in Settings (cfgGoto: a section, a zone); Add a zone, the zones' new key.
-// While a saved change waits for a restart, the cards show the saved configuration (`saved`).
+// While a saved change isn't applied, the cards show the saved configuration (`saved`).
 const TABS = ["overview", "settings", "monitor", "tests"];
 function showTab(tab) {
   if (!TABS.includes(tab)) tab = "overview";
@@ -26,7 +26,7 @@ async function loadSetup() {
   if (setupLoading) return;
   setupLoading = true;
   try { SETUP = await ws({ type: "vigie_alarm/setup" }); renderSetup(); }
-  catch (e) { setupPut("setup-zones", `<span class="err">${esc(errText(e))}</span>`); }
+  catch (e) { if (!applying) setupPut("setup-zones", `<span class="err">${esc(errText(e))}</span>`); }
   finally { setupLoading = false; }
 }
 // Live states: refreshed every 5 s while the tab shows (and a vigie_alarm_event triggers the main poll, not this).
@@ -225,7 +225,7 @@ function renderSetup() {
   $("setup-mode-help").textContent = MODE_HELP[mode]();
   renderHealth(SETUP.issues);
   renderHouse(SETUP.house);
-  setupPut("setup-saved", SETUP.saved ? `<div class="card cfg-saved small">${ic("timer-sand")} ${$t`Showing the saved configuration (revision ${SETUP.saved}): Vigie runs it after the next restart.`}  <button data-zone-restart="1">${ic("restart")} ${$t("Restart Home Assistant")}</button></div>` : "");
+  setupPut("setup-saved", SETUP.saved ? `<div class="card cfg-saved small">${ic("timer-sand")} ${$t`Showing the saved configuration (revision ${SETUP.saved}): Vigie doesn't run it yet.`} <button data-apply="1">${ic("check")} ${$t("Apply now")}</button></div>` : "");
   const add = `<button class="card zadd" data-goto="zones.+">${ic("plus")} ${$t("Add a zone")}</button>`;
   setupPut("setup-zones", SETUP.zones.map((z) => zoneCard(z, mode)).join("") + add);
   keepTip();
@@ -239,8 +239,6 @@ document.addEventListener("click", async (ev) => {
   if (!t) return;
   ev.stopPropagation();
   if (t.dataset.goto) cfgGoto(t.dataset.goto);
-  else if (t.dataset.zoneRestart && await sure($t("Restart Home Assistant now? The alarm is back in its state once it has restarted."), $t("Restart"))) {
-    run($t("Restarting Home Assistant"), () => haSvc("homeassistant", "restart"), { cuts: true });
-  }
+  else if (t.dataset.apply) cfgApply();
 });
 if (VIEW === "tools") showTab(location.hash.slice(1));

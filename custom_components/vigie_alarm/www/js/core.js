@@ -144,14 +144,14 @@ function failed(msg) {
   el.append(text, x);
   $("fails").append(el);
 }
-// An action asked for on the page. `cuts`: it takes the connection down when it works (a restart).
+// An action asked for on the page.
 let stopped = "";  // why nothing can be done: Vigie isn't running (vigie_alarm/state's `not_running`)
+let applying = false;  // Vigie starts again on its new settings (config.js cfgApply): away for a moment, not off
 let unsure = "";  // why what the page shows may be old: Home Assistant doesn't answer (boot.js setUnsure)
-async function run(what, fn, { cuts = false } = {}) {
-  if (stopped && !cuts) { failed(`${what}: ${stopped}`); if (S) renderFlags(); return; }  // a switch of an absent entity "works"
+async function run(what, fn) {
+  if (stopped) { failed(`${what}: ${stopped}`); if (S) renderFlags(); return; }  // a switch of an absent entity "works"
   try { toast(what + "…"); await fn(); toast(what + " ✓"); setTimeout(load, 600); }
   catch (e) {
-    if (cuts && connLost(e)) return;
     $("toast").hidden = true;  // "…": it is over
     failed(`${what}: ${errText(e)}${connLost(e) ? $t(". It may not have been done: check") : ""}`);
     if (S) renderFlags();  // a switch goes back to what Vigie says

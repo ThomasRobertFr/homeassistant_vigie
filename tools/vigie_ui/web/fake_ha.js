@@ -93,9 +93,9 @@
     const on = here.filter(([p, v]) => v && typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length && section(p)).map(([p]) => p);
     const present = [...new Set([...(config.present || []).filter((p) => msg.changes?.[p] !== null), ...on])];
     config = { ...config, present, values: { ...config.values, ...(msg.changes || {}) }, ...(msg.yaml ? { yaml: msg.yaml } : {}),
-      status: { ...config.status, revision: (config.status?.revision || 0) + 1 } };
+      status: { ...config.status, revision: (config.status?.revision || 0) + 1, pending: [...new Set([...(config.status?.pending || []), ...changed])] } };
     toast("Demo: settings kept in this page only");
-    return { ...config, changed, applied: changed, restart: [] };
+    return { ...config, changed };
   }
 
   // vigie_alarm/camera_health (core/cam_metrics.py read_health): made up minute by minute from D.health (the capture's
@@ -239,7 +239,8 @@
       ? { url: `media/footage/${m.room}/footage.m3u8` } : null),
     "vigie_alarm/state": (m) => moreCameras(state(m)),
     "vigie_alarm/config": () => config,
-    "vigie_alarm/config_check": (m) => ({ changed: m.changes ? Object.keys(m.changes) : [], applied: m.changes ? Object.keys(m.changes) : [], restart: [] }),
+    "vigie_alarm/config_check": (m) => ({ changed: m.changes ? Object.keys(m.changes) : [] }),
+    "vigie_alarm/config_apply": () => (config = { ...config, status: { ...config.status, pending: [] } }),
     "vigie_alarm/config_save": configSave,
     "vigie_alarm/setup": () => D.setup,
     "vigie_alarm/llm_calls": (m) => {

@@ -9,9 +9,8 @@ A check that refuses what a public release accepted goes through core/tolerance.
 Fields without a reader are built by the parsers (views of the zones, computed values). Checks across keys
 or sections are in the parsers and in _validate().
 
-The same declarations describe each key to the settings editor (core/schema.py): `help` its text, `unit`, `apply`
-when a change takes effect ("live": at once, every reader takes it from the running Config, replaced at each
-save; "restart": at the next start), and the reader's `kind` (a _Read: number, text, entity…; any other reader
+The same declarations describe each key to the settings editor (core/schema.py): `help` its text, `unit`,
+and the reader's `kind` (a _Read: number, text, entity…; any other reader
 is edited as YAML)."""
 
 from __future__ import annotations
@@ -102,24 +101,20 @@ def _n(kind: Any = int, *, lo: Optional[float] = None, hi: Optional[float] = Non
                  "int" if kind is int else "float" if kind is float else "decimal", lo=lo, hi=hi, gt=gt)
 
 
-APPLY = ("live", "restart")  # when a changed value takes effect (see the module's docstring)
-
-
 def _m(read: _Reader, *, yaml: str = "", part: str = "", required: bool | str = False, help: str = "",
-       unit: str = "", apply: str = "restart", kind: str = "") -> dict:
+       unit: str = "", kind: str = "") -> dict:
     """A field's configuration metadata: its reader; `yaml` its key when not the field's name; `part` the
     sub-mapping it is in ("": the section itself); `required` a falsy or absent value is an error (a str:
-    the error's text). For the editor: `help`, `unit`, `apply` (APPLY), `kind` (instead of the reader's)."""
-    assert apply in APPLY
+    the error's text). For the editor: `help`, `unit`, `kind` (instead of the reader's)."""
     return {"read": read, "yaml": yaml, "part": part, "required": required, "help": help, "unit": unit,
-            "apply": apply, "kind": kind}
+            "kind": kind}
 
 
 def _opt(default: Any, read: _Reader, *, yaml: str = "", part: str = "", required: bool | str = False,
-         help: str = "", unit: str = "", apply: str = "restart", kind: str = "") -> Any:
+         help: str = "", unit: str = "", kind: str = "") -> Any:
     """A field set by the configuration, with its default (see _m)."""
     return field(default=default, metadata=_m(read, yaml=yaml, part=part, required=required, help=help, unit=unit,
-                                                apply=apply, kind=kind))
+                                                kind=kind))
 
 
 _text = _Read(lambda v, where: None if v is None or v == "" else str(v), "text")
@@ -828,7 +823,7 @@ def _backoff(v: Any, where: str) -> Optional[tuple]:
 @dataclass(frozen=True)
 class Triggered:
     """triggered: the alarm going off (its sounds: `sounds.alarm`)."""
-    sustain: int = _opt(300, _n(lo=1), unit="s", apply="live",
+    sustain: int = _opt(300, _n(lo=1), unit="s",
                         help="Away: the sirens go on while a person was seen, a door opened or a light was switched "
                              "on in this window. Re-sent at the next sign.")
     strong_sustain: int = _opt(600, _n(lo=1), unit="s",
@@ -838,7 +833,7 @@ class Triggered:
     check_backoff: tuple = _opt((10, 15, 30, 60, 90, 120), _backoff, unit="s",
                                 help="Seconds between two rounds of camera checks after the last person seen, rising;"
                                      " the last one repeats.")
-    message_every: int = _opt(45, _n(lo=1), unit="s", apply="live",
+    message_every: int = _opt(45, _n(lo=1), unit="s",
                               help="Away: the spoken intrusion message, repeated this often on every speaker.")
     # re-send "on" before the device duration ends; its default (the parser's) is the alarm's
     # sounds.alarm.zigbee.duration - 60, at least 30
@@ -936,12 +931,12 @@ class Garden:
                                 help="The floodlight turned on while someone is there.")
     check_every: int = _opt(30, _n(lo=1), unit="s",
                             help="The garden camera is checked this often during the watch.")
-    level2_after: int = _opt(120, _n(lo=1), unit="s", apply="live",
+    level2_after: int = _opt(120, _n(lo=1), unit="s",
                              help="Still seen this long after the first sighting: the alarm sound in the garden. "
                                   "Shorter than alarm_after.")
-    alarm_after: int = _opt(240, _n(lo=1), unit="s", apply="live",
+    alarm_after: int = _opt(240, _n(lo=1), unit="s",
                             help="Still seen this long after the first sighting: the full alarm.")
-    end_after: int = _opt(120, _n(lo=1), unit="s", apply="live",
+    end_after: int = _opt(120, _n(lo=1), unit="s",
                           help="The watch ends when nobody was seen for this long.")
     # s of alarm sound on the garden speaker at first sight; None (or 0, false): none then
     siren_short: Optional[int] = _opt(None, lambda v, where: _num(v, where, lo=1) if v else None, unit="s", kind="int",
@@ -950,7 +945,7 @@ class Garden:
     siren_long: int = _opt(120, _n(lo=1), unit="s",
                            help="Seconds of alarm sound when still there after level2_after.")
     speakers: tuple = ()  # Speaker: the garden zone's speaker sirens, at garden.warning_volume: the warning message
-    warn_every: int = _opt(15, _n(lo=1), unit="s", apply="live",
+    warn_every: int = _opt(15, _n(lo=1), unit="s",
                            help="\"Warning, the alarm is on\" on the garden speaker while someone is there, this "
                                 "often.")
     spots: Optional[str] = _opt(None, _ent("light"),
@@ -961,12 +956,12 @@ class Garden:
 
 @dataclass(frozen=True)
 class Tamper:
-    lost_after: int = _opt(60, _n(lo=1), unit="s", apply="live",
+    lost_after: int = _opt(60, _n(lo=1), unit="s",
                            help="A camera or siren unreachable this long while armed: an alert (and a strong sign "
                                 "once the alarm goes off).")
     internet_ping: Optional[str] = _opt(None, _ent("binary_sensor"),
                                         help="A binary_sensor pinging the internet.")
-    internet_lost_after: int = _opt(60, _n(lo=1), unit="s", apply="live",
+    internet_lost_after: int = _opt(60, _n(lo=1), unit="s",
                                     help="The internet ping down this long while armed: an alert.")
 
 
@@ -984,16 +979,16 @@ class Lights:
 class PersonCheck:
     frames: int = _opt(4, _n(lo=1, hi=6), unit="pictures",
                        help="Pictures sent to the vision model per check.")
-    lock: int = _opt(45, _n(lo=1), unit="s", apply="live",
+    lock: int = _opt(45, _n(lo=1), unit="s",
                      help="One check per zone at a time: a detection sooner after the zone's last check only adds its"
                           " pictures, and the last one is checked when this time is over.")
     trusted_notify_every: int = _opt(120, _n(lo=0), unit="s",
                                      help="A trusted detection (check: trust) notifies again after this long (0: "
                                           "every time).")
-    confirm: float = _opt(0.5, _n(float, lo=0, hi=1), yaml="confirm_threshold", apply="live",
+    confirm: float = _opt(0.5, _n(float, lo=0, hi=1), yaml="confirm_threshold",
                           help="The model's confidence from which a person is believed (0 to 1). Higher: fewer false "
                                "alarms, and fewer real ones.")
-    escalate: float = _opt(0.3, _n(float, lo=0, hi=1), yaml="escalate_threshold", apply="live",
+    escalate: float = _opt(0.3, _n(float, lo=0, hi=1), yaml="escalate_threshold",
                            help="From this confidence the strong model looks again (0 to 1). Lower: more double "
                                 "checks. At most confirm_threshold.")
 
@@ -1038,9 +1033,9 @@ class Capture:
     rooms: tuple = ()  # cameras with capture: true, in the configuration's order
     # The defaults write ~50 MB an hour per camera (~1.2 GB a day, before the purge). Faster (e.g. 3.3 / 10) gives the
     # incident more pictures; hd_every stays under 25 s so that a camera check gets a recent HD frame.
-    every: float = _opt(10, _n(_DEC, gt=0), unit="s", apply="live",
+    every: float = _opt(10, _n(_DEC, gt=0), unit="s",
                         help="Per camera, an image this often, all the time (one decimal).")
-    hd_every: float = _opt(20, _n(_DEC, gt=0), unit="s", apply="live",
+    hd_every: float = _opt(20, _n(_DEC, gt=0), unit="s",
                            help="Per camera, an HD frame this often: every (hd_every / every)-th image is HD. At "
                                 "least `every`.")
 
@@ -1068,13 +1063,13 @@ class Retention:
 @dataclass(frozen=True)
 class SummaryCfg:
     """summary: the incident summary by Gemini, from the countdown on."""
-    every: int = _opt(120, _n(lo=0), unit="s", apply="live",
+    every: int = _opt(120, _n(lo=0), unit="s",
                       help="An incident summary this often (0: none; a person is then notified again every 2 min per "
                            "zone).")
-    max_images: int = _opt(10, _n(lo=1, hi=16), unit="pictures", apply="live",
+    max_images: int = _opt(10, _n(lo=1, hi=16), unit="pictures",
                            help="Pictures per summary: those with a person first (up to 70 %), then the other "
                                 "cameras.")
-    first_after: int = _opt(30, _n(lo=1), unit="s", apply="live",
+    first_after: int = _opt(30, _n(lo=1), unit="s",
                             help="The first summary this long after the trigger (the first camera checks have "
                                  "answered by then).")
 
@@ -1164,18 +1159,18 @@ class AlarmCore:
     exit: dict = field(default_factory=lambda: {ARMED_AWAY: 90, ARMED_HOME: 0, ARMED_NIGHT: 0, ARMED_VACATION: 90},
                        metadata=_m(_exit, help="Exit delay by armed mode: {away, home, night, vacation} in seconds "
                                                "(90, 0, 0, 90)."))
-    entry: int = _opt(120, _n(lo=0, hi=600), unit="s", apply="live",
+    entry: int = _opt(120, _n(lo=0, hi=600), unit="s",
                       help="A main door while away, any contact at night: the time to disarm before the alarm goes "
                            "off.")
     entry_night: Optional[int] = _opt(None, lambda v, where: None if v is None or v == "" else _num(v, where, lo=0, hi=600),
-                                      unit="s", apply="live", kind="int",
+                                      unit="s", kind="int",
                                       help="The entry delay at night, when you may be the one opening a window (none: "
                                            "the same as `entry`).")
-    entry_no_door: int = _opt(20, _n(lo=0, hi=600), unit="s", apply="live",
+    entry_no_door: int = _opt(20, _n(lo=0, hi=600), unit="s",
                               help="A person confirmed indoors while away though no main door opened (a broken window):"
                                    " the time to disarm, at most `entry`. The full `entry` applies when no main door "
                                    "is configured, or while one is open or bypassed.")
-    trigger_time: int = _opt(1800, _n(lo=60, hi=3600), unit="s", apply="live",
+    trigger_time: int = _opt(1800, _n(lo=60, hi=3600), unit="s",
                              help="How long the alarm stays triggered, then back to the armed mode.")
     codes: tuple = _opt((), _codes, required="at least one resident's keypad code",
                         help="The alarm codes: a list of {name, code} (code: !secret <key>), with optionally visitor:"
@@ -1218,7 +1213,7 @@ class Arming:
     residents: tuple[str, ...] = _opt((), _residents,
                                       help="Who lives here: person.* or device_tracker.* (home) or binary_sensor.* "
                                            "(on). When the last one leaves, armed away; the first one back disarms.")
-    leave_after: int = _opt(60, _n(lo=1), unit="s", apply="live",
+    leave_after: int = _opt(60, _n(lo=1), unit="s",
                             help="The last resident gone for this long: armed away.")
 
 
@@ -1239,9 +1234,9 @@ class Visitors:
                           help="None of them present for this long: the visitor mode they started ends.")
     card: bool = _opt(False, _flag,
                       help="The visitor card's event (vigie_nfc_visitor) starts a visit.")
-    idle: int = _opt(1200, _n(lo=300, hi=7200), unit="s", apply="live",
+    idle: int = _opt(1200, _n(lo=300, hi=7200), unit="s",
                      help="No door and no indoor person for this long: the visit ends, the house is armed again.")
-    max: int = _opt(14400, _n(lo=1800, hi=86400), unit="s", apply="live",
+    max: int = _opt(14400, _n(lo=1800, hi=86400), unit="s",
                     help="A visit lasts at most this long from its start, unless asked for longer. At least idle.")
 
 
@@ -1371,7 +1366,7 @@ class WhatsApp:
     # would have got while the sounds are off or while there is no alert group
     home: str = _opt("", _text,
                      help="The home's name in the messages (empty: the default wording).")
-    start_after: int = _opt(30, _n(lo=1), unit="s", apply="live",
+    start_after: int = _opt(30, _n(lo=1), unit="s",
                             help="After the alarm goes off away, the alert groups are told this late (a mistake "
                                  "disarmed sooner never reaches them).")
     summary_collages: int = _opt(2, _n(lo=0, hi=5),

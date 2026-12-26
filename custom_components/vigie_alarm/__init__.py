@@ -5,7 +5,8 @@ Settings (config_store.py). The logic is in `core/` (pure,
 unit-tested); the runtime (HA events -> engine -> commands executed) is `vigie.py` and its mixins. This file only
 loads the configuration, creates Vigie and registers the services (`services.py`). The panels and the settings
 editor are set up first, whatever the configuration: a configuration Vigie refuses is fixed from there.
-Behaviour: docs/how-it-works.md; code layout: docs/development.md. Code changes need a restart.
+Behaviour: docs/how-it-works.md; code layout: docs/development.md. Code changes need a restart; a changed
+configuration, a reload of the entry (config_panel.py `vigie_alarm/config_apply`).
 """
 
 from __future__ import annotations
@@ -36,7 +37,8 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.ALARM_CONTROL_PANEL, Platform.SWITCH, Platform.EVENT,
              Platform.BUTTON]
-DATA_PANELS = "vigie_alarm_panels"  # hass.data: the panels and websocket commands are registered (once per run)
+DATA_PANELS = "vigie_alarm_panels"  # hass.data: the panels, websocket commands and files are registered (once per run)
+REFUSED_NOTE = "vigie_alarm_config"  # the notification of a refused configuration
 # Stores written by the integration under its first domain, `vigie`: taken over, under their current names, at the
 # first start without a Store of that name (the configuration and the journal are kept).
 OLD_STORES = {"vigie.config": STORE_KEY, "vigie.journal": STORAGE_KEY}
@@ -54,32 +56,7 @@ async def _adopt_old_stores(hass: HomeAssistant) -> None:
         _LOGGER.warning("vigie_alarm: .storage/%s taken over as .storage/%s", old, new)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    await _adopt_old_stores(hass)
-    store = ConfigStore(hass)
-    hass.data[DATA_CONFIG] = store
-    if not hass.data.get(DATA_PANELS):
-        from .config_panel import async_setup_config_panel
-        from .panel import async_setup_panel
-        async_setup_panel(hass)
-        async_setup_config_panel(hass)
-        hass.data[DATA_PANELS] = True
-    try:
-        if not await store.async_load():
-            raise ConfigError("no configuration yet")
-        cfg = await store.async_parse(tolerated=store.warnings)
-    except Exception as err:  # noqa: BLE001 - ConfigError, an unreadable Store
-        store.startup_error, store.warnings = str(err), []
-        _LOGGER.error("vigie_alarm: configuration refused, the alarm is not running: %s", err)
-        from homeassistant.components import persistent_notification
-        persistent_notification.async_create(
-            hass, f"Configuration refused, the alarm is not running: {err}. Fix it in Vigie tools › Settings, "
-            "then restart.", title="Vigie", notification_id="vigie_alarm_config")
-        return True  # the panels stay, to fix it
-    store.started_doc = copy.deepcopy(store.doc)
-    for warning in store.warnings:
-        _LOGGER.warning("vigie_alarm: configuration: %s", warning)
-
+async def _serve_files(hass: HomeAssistant) -> None:
     # The alarm sound files the speakers play (sounds.alarm.speaker's defaults): public, as /local/ is.
     await hass.http.async_register_static_paths(
         [StaticPathConfig(SOUNDS_URL, str(Path(__file__).parent / "sounds"), cache_headers=True)])
@@ -89,6 +66,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     stamp = hashlib.sha1(await hass.async_add_executor_job(cards.read_bytes)).hexdigest()[:10]
     await hass.http.async_register_static_paths([StaticPathConfig(CARDS_URL, str(cards.parent), cache_headers=False)])
     add_extra_js_url(hass, f"{CARDS_URL}/{CARDS_FILE}?v={stamp}")
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    await _adopt_old_stores(hass)
+    store = hass.data.setdefault(DATA_CONFIG, ConfigStore(hass))  # one per run, a reload keeps it: a save waiting for its lock
+    # goes on in the right one, and the settings editor works while nothing runs
+    if not hass.data.get(DATA_PANELS):
+        from .config_panel import async_setup_config_panel
+        from .panel import async_setup_panel
+        async_setup_panel(hass)
+        async_setup_config_panel(hass)
+        await _serve_files(hass)
+        hass.data[DATA_PANELS] = True
+    from homeassistant.components import persistent_notification
+    try:
+        if not await store.async_load():
+            raise ConfigError("no configuration yet")
+        cfg = await store.async_parse(tolerated=store.warnings)
+    except Exception as err:  # noqa: BLE001 - ConfigError, an unreadable Store
+        store.startup_error, store.warnings = str(err), []
+        _LOGGER.error("vigie_alarm: configuration refused, the alarm is not running: %s", err)
+        persistent_notification.async_create(
+            hass, f"Configuration refused, the alarm is not running: {err}. Fix it in Vigie tools › Settings, "
+            "then press Start Vigie there.", title="Vigie", notification_id=REFUSED_NOTE)
+        return True  # the panels stay, to fix it
+    persistent_notification.async_dismiss(hass, REFUSED_NOTE)
+    store.started_doc = copy.deepcopy(store.doc)
+    for warning in store.warnings:
+        _LOGGER.warning("vigie_alarm: configuration: %s", warning)
 
     vigie = Vigie(hass, cfg)
     hass.data[DOMAIN] = vigie
@@ -113,6 +119,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         vigie.stop()
         await vigie.async_flush()  # on disk before the next Vigie loads it; nothing written after
         hass.data.pop(DOMAIN)
-    hass.data.pop(DATA_CONFIG, None)
     return True
 

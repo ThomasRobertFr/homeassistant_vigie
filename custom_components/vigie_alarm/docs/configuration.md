@@ -34,10 +34,17 @@ A section marked *off* in the form (`garden`, `whatsapp`, `gemini`…) shows its
 When you save:
 
 - **Vigie checks everything first.** A configuration it refuses is never saved, and the panel names the wrong setting.
-- **Settings marked *live* apply at once.** The others wait for the next restart, and a **Restart** button shows.
+- **What you saved waits for Apply now,** a button beside the revision (and on the Overview tab). Save as many times as you like, then apply once.
 - **History** keeps the last 20 versions, to go back to one.
 
-**Secrets:** the alarm codes, the API keys and WhatsApp's `webhook_id` and `hmac_key` go in `secrets.yaml`. In Vigie, write `!secret <key>`: it stores and shows the reference only. Vigie refuses to save the value itself, because its configuration may be copied, backed up or put in git. `secrets.yaml` is read at each save: a key you just added works at once.
+**Apply now** starts Vigie again on the saved settings, new zones included. Home Assistant goes on.
+
+- **It takes a few seconds, with no alarm meanwhile.** Vigie refuses unless the alarm is disarmed, with no rehearsal, fire or leak going on.
+- **What Vigie was doing in the background stops:** a camera check, or the files of an incident still going to Drive. It asks first about the files.
+- **A configuration Vigie would refuse is not applied,** e.g. when a secret has gone from `secrets.yaml`: Vigie goes on with the settings it runs.
+- **A restart of Home Assistant applies the saved settings too.** You only need one after an update of Vigie, or to change [Google Home's PIN](setup.md#google-assistant).
+
+**Secrets:** the alarm codes, the API keys and WhatsApp's `webhook_id` and `hmac_key` go in `secrets.yaml`. In Vigie, write `!secret <key>`: it stores and shows the reference only. Vigie refuses to save the value itself, because its configuration may be copied, backed up or put in git. `secrets.yaml` is read at each save: a key you just added can be used in that save.
 
 A configuration that already holds such a value still starts, and its other settings can be saved. To fix it, put the value in `secrets.yaml` and write the reference. The old value stays in the history and in any copy, so change the code or the key too. Going back to a version that holds it is refused.
 
@@ -50,7 +57,7 @@ A configuration that already holds such a value still starts, and its other sett
 
 Each old form and what replaces it: [Upgrading](upgrading.md).
 
-**If Vigie refuses its configuration at startup**, the alarm doesn't run. A notification says why, and Settings stays available to fix it.
+**If Vigie refuses its configuration at startup**, the alarm doesn't run. A notification says why, and Settings stays available to fix it: save, then press **Start Vigie**.
 
 The examples below are YAML. The form has the same sections and names.
 
@@ -117,7 +124,7 @@ zones:
 - **Another liveness sensor:** `ping: binary_sensor.…` decides whether the camera is reachable, instead of Vigie's ping (which still measures the times).
 - **A camera that sleeps** (on battery) or never answers pings: `ping: false`. Vigie doesn't ping it, and doesn't tell when it stops answering.
 - **Slow or fast camera:** the timeouts suit Tapo cameras (a still image in about 0.2 s, an HD frame in about 2.5 s). Change them with `timeouts: {direct, hd, hd_hold}`, in seconds.
-- **A camera captured more or less often than the others:** `every` and `hd_every` (seconds) replace the global `capture.every` and `capture.hd_every` for that camera. `every` is at most 30 s, and `hd_every` at least `every`: when you raise `every` above the global `capture.hd_every`, set `hd_every` too. They apply at the next restart.
+- **A camera captured more or less often than the others:** `every` and `hd_every` (seconds) replace the global `capture.every` and `capture.hd_every` for that camera. `every` is at most 30 s, and `hd_every` at least `every`: when you raise `every` above the global `capture.hd_every`, set `hd_every` too.
 - **Still images that don't come from the camera itself** (e.g. a video recorder's latest frame, while `hd` still reads the camera): `separate_queues: true`. By default a camera serves one request at a time, so a still image waits behind a slow HD frame and the capture skips its slots meanwhile. With separate queues, still images and HD frames each have their own queue: the capture keeps the same rhythm (an image every `capture.every`, an HD frame in place of one every `capture.hd_every`), but a still image no longer waits for an HD frame being taken. Leave it off when both come from the camera: most cameras can't take two requests at once.
 - **When those still images fail:** `fallback` names another camera entity for the same view, e.g. the camera's own snapshot when `image` is a video recorder's. Vigie asks it at once when `image` fails, in turn with the HD frames, and goes back to `image` once it is live again. Without it, only the HD frames are left.
 - **Frozen images:** a video recorder that lost a camera keeps serving its last image. When `image` is Frigate's, Vigie refuses a still image that stays the same for 5 s. `frozen: true` does it for another recorder, `frozen: false` never.
@@ -375,7 +382,7 @@ notifications:
 - **Every kind can be turned off**, the alarm's own ones too. Turning off `welcome`, `night_door` or `home_door` leaves a resident walking in with no spoken warning before the siren; turning off `countdown` or `triggered` leaves you without the alarm's notifications and their buttons.
 - **Placeholders:** each kind lists its own; any other is refused. A literal brace is doubled: `{{`. A spoken message takes the name alone (`{seconds_left}`); a notification's `title` or `message` may format it (`{likelihood:.0%}`).
 - **Timed kinds** (`entry_warning`, `arming`, `visit_ending`) take `before`: a list of seconds, or of `{before, text}` for a text of its own. A time that doesn't fit (a 60 s warning in a 45 s countdown) is skipped. For none at all, turn the kind off (`enabled: false`).
-- **Without internet:** the messages whose words are known in advance are generated at startup, and again when a setting that applies at once changes them (`alarm.entry`), so a cloud voice still says them.
+- **Without internet:** the messages whose words are known in advance are generated when Vigie starts or applies its settings, so a cloud voice still says them.
 - **A spoken message turned off** is a mute of its own. The filters apply in this order: the [rehearsal](modes.md#rehearsal), the [silent alarm](modes.md#silent-alarm) (visits included), the message's own `enabled`, [sounds off](modes.md#sounds-off) (sirens only). The visit's own messages (`visit_start`, `visit_ending`, `visit_over`) are said during the visit.
 - **New kinds that are on by default** start talking after an update: `arming`, `open_at_arming`, the visit messages, `person_seen`, `tamper`. Turn off the ones you don't want.
 

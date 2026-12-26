@@ -158,6 +158,9 @@ from .household import HouseholdMixin
 from .vacation import VacationMixin
 
 _LOGGER = logging.getLogger(__package__)
+# _spawn's tasks that send an incident's files to Drive
+SENDING_TASKS = frozenset({"past-hour upload", "hazard backfill", "test backfill", "Drive upload", "Drive resend",
+                           "footage copy", "Frigate files", "incident report"})
 
 
 class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, PingMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,
@@ -206,6 +209,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self._summarizing = False
         self._timers: dict[str, Callable[[], None]] = {}
         self._unsubs: list[Callable[[], None]] = []
+        self._handling = 0  # handle() calls going on (busy)
         self._checking_garden = False
         self._automation_ctx: dict[str, str] = {}  # context id -> automation entity (recent runs)
         self.presence: dict[str, Any] = {}  # room -> PresenceSensor (binary_sensor platform)
@@ -313,6 +317,20 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self._unsubs.clear()
         self._timers.clear()
         self.save_final()
+
+    def busy(self) -> Optional[str]:
+        """Why Vigie can't be reloaded to apply its settings now (config_panel.REFUSALS), None when it can."""
+        if self.drill is not None:
+            return "rehearsal"
+        if self.engine.state != DISARMED:  # a visit too: it goes on with the alarm armed
+            return "armed"
+        if self.hazards.record is not None:
+            return "hazard"
+        if self._handling or self._hazard_lock.locked():
+            return "finishing"  # disarmed, or a hazard over, but its sirens may still be being stopped
+        if self.drive and (self._held or self._late_reports or any(t.get_name() in SENDING_TASKS for t in self._tasks)):
+            return "uploading"  # a reload forgets what is still to send
+        return None
 
     async def setup_clients(self) -> None:
         session = async_get_clientsession(self.hass)
@@ -456,6 +474,13 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
 
     # ------------------------------------------------------------------ execution
     async def handle(self, cmds: list[Command]) -> None:
+        self._handling += 1
+        try:
+            await self._handle(cmds)
+        finally:
+            self._handling -= 1
+
+    async def _handle(self, cmds: list[Command]) -> None:
         if self.drill is not None:  # an alarm rehearsal: only its allow-list runs (drill.py)
             cmds = self._drill_filter(cmds)
         cmds = self._alarm_requests(cmds)
@@ -586,7 +611,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
                     except Exception:  # noqa: BLE001
                         _LOGGER.exception("vigie_alarm: error handler of %s failed", what)
 
-        task = self.hass.async_create_task(run())
+        task = self.hass.async_create_task(run(), what)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return task

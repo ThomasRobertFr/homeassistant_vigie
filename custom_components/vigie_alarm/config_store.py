@@ -51,8 +51,8 @@ class ConfigStore:
         self.startup_error = ""  # the configuration Vigie refused at startup ("": started)
         self.warnings: list[str] = []  # what to change in the configuration Vigie started with (it runs all the same)
         self.outdated = False  # the Store still holds old forms: a save writes the new ones, even with no other change
-        self.pin_warning = ""  # the same for Google Home's PIN, read from secrets.yaml at the start only: a restart clears it
-        self.pending_restart: list[str] = []  # settings saved since the start that wait for a restart
+        self.pin_warning = ""  # the same for Google Home's PIN, read from secrets.yaml when Vigie starts
+        self.pending: list[str] = []  # settings saved since Vigie started, not applied yet
         self.started_doc: dict = {}  # the document Vigie started with
         self._parsed: tuple[int, Optional[Config]] = (-1, None)  # (revision, its Config): async_saved_config
         self.lock = asyncio.Lock()  # one save at a time
@@ -60,7 +60,9 @@ class ConfigStore:
     async def async_load(self) -> bool:
         """The Store's content, each document in the current shape (the next save writes them so); False when there is
         none yet. Raises ConfigError when the current one can't be converted: the start says why, and the editor has
-        everything as saved, to fix it."""
+        everything as saved, to fix it. Vigie's start (a reload too, on the same object): what the last one left is forgotten."""
+        self.startup_error = self.pin_warning = ""
+        self.warnings, self.outdated, self.pending = [], False, []
         data = await self._store.async_load()
         if not data:
             return False
@@ -105,8 +107,8 @@ class ConfigStore:
             raise ConfigError(str(err)) from None
 
     async def async_saved_config(self) -> Optional[Config]:
-        """The saved revision's Config (None if Vigie refuses it), parsed once per revision: what Vigie runs after
-        the next restart (the Overview tab shows it while a change waits for one)."""
+        """The saved revision's Config (None if Vigie refuses it), parsed once per revision: what Vigie runs once
+        it is applied (the Overview tab shows it meanwhile)."""
         if self._parsed[0] != self.revision:
             try:
                 self._parsed = (self.revision, await self.async_parse(tolerated=[]))
@@ -168,5 +170,5 @@ class ConfigStore:
 
     def status(self) -> dict:
         return {"revision": self.revision, "saved_at": self.saved_at, "source": self.source,
-                "startup_error": self.startup_error, "warnings": self.all_warnings, "outdated": self.outdated, "pending_restart": self.pending_restart,
+                "startup_error": self.startup_error, "warnings": self.all_warnings, "outdated": self.outdated, "pending": self.pending,
                 "history": [{k: h[k] for k in ("revision", "saved_at", "source")} for h in self.history]}
