@@ -135,6 +135,8 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
                placeholders=("name", "seconds")),
     NotifyKind("internet_lost", "The internet is down while armed.", "important",
                placeholders=("seconds",)),
+    NotifyKind("internet_recap", "The internet is back: what was detected meanwhile, and whether the alarm went off. Nothing "
+               "happened: not sent.", "alarm", placeholders=("minutes", "detections", "zones", "reason")),
     NotifyKind("camera_back", "A lost camera answers again.", placeholders=("name",)),
     NotifyKind("siren_back", "A lost siren is reachable again.", placeholders=("name",)),
     NotifyKind("cameras_down", "Cameras unreachable at arming.", placeholders=("zones",)),
@@ -205,7 +207,7 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
 )}
 
 # The kinds whose level depends on the case: their notifications say it each time.
-VARYING = ("hazard", "hazard_unseen", "person_detected", "summary", "disarmed", "whatsapp_visit")
+VARYING = ("internet_recap", "hazard", "hazard_unseen", "person_detected", "summary", "disarmed", "whatsapp_visit")
 
 # The kinds by subject, in the order the panel lists them (each kind in one group).
 SPOKEN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -220,7 +222,7 @@ SPOKEN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 NOTIFY_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("The alarm itself", ("countdown", "triggered", "home_during_alarm", "resume", "person_detected", "person_seen", "no_image",
                           "llm_unavailable", "armed_quiet")),
-    ("Tampering", ("camera_lost", "siren_lost", "internet_lost", "camera_back", "siren_back", "cameras_down",
+    ("Tampering", ("camera_lost", "siren_lost", "internet_lost", "internet_recap", "camera_back", "siren_back", "cameras_down",
                    "sirens_down", "contacts_lost", "contacts_back", "camera_blind", "camera_sees", "frigate_down", "frigate_back")),
     ("The alarm going off", ("changes_seen", "summary", "sirens_stopped", "sirens_restarted", "incident_over")),
     ("Arming and disarming", ("armed", "bypassed", "leaving", "disarmed", "code_refused", "muted")),
@@ -235,7 +237,7 @@ NOTIFY_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 # Vigie gives numbers.
 SAMPLE: dict[str, Any] = {
     "label": "Door", "labels": "Door, Window", "zone": "Living room", "zones": "Living room", "who": "Alex",
-    "how": "code", "name": "Camera", "seconds": 60, "seconds_left": 30, "minutes_left": 2, "minutes": 5,
+    "how": "code", "name": "Camera", "seconds": 60, "detections": 3, "seconds_left": 30, "minutes_left": 2, "minutes": 5,
     "reason": "Door opened", "description": "a person", "state": "armed_away", "why": "sounds off",
     "sirens": "Siren", "changes": "a drawer is open", "likelihood": 0.5, "text": "Summary",
     "what": "Door", "persons": 1, "folder": "https://drive.google.com", "mode": "away", "end": "18:30",

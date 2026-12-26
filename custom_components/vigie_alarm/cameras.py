@@ -315,7 +315,7 @@ class CamerasMixin(VigieBase):
         hd_path = f"{base}_hd.jpg"
         frames: list[str] = []
         if mode == "evidence":
-            reason = why or ("sensor_garden_watch" if (self.engine.garden_first is not None and room == cfg.garden.zone) else "sensor_cooldown")
+            reason = why or ("sensor_offline" if self.engine.offline() else "sensor_garden_watch" if (self.engine.garden_first is not None and room == cfg.garden.zone) else "sensor_cooldown")
         elif mode == "visit":
             reason = why or "sensor_visitor"
         elif mode in ("detect", "record"):
@@ -336,6 +336,8 @@ class CamerasMixin(VigieBase):
         else:
             entry = self._history_add(room, {"mode": mode, "why": reason, "status": STATUS_POSSIBLE_HUMAN, "pending": True,
                                              "frames": frames, **trig})
+        if sensor and at is None:
+            self._detection_lasted(room, sensor)
         try:
             n = cfg.person_check.frames
             phrase: Optional[str] = None

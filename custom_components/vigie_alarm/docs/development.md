@@ -31,6 +31,8 @@ flowchart LR
 | `core/clients.py` | The vision model's and Google Drive's HTTP clients. |
 | `core/sessions.py`, `core/area.py` | Arm sessions, event statuses, the panel's glow; which zone timeline an event goes on. |
 | `core/visit.py`, `core/presence.py`, `core/vacation.py`, `core/doors.py`, `core/recordings.py`, `core/frigate.py`, `core/whatsapp.py` | The rules of each feature, apart from their HA side. |
+| `core/offline.py` | Without internet: which person detections to believe (the rules of `offline`). The engine feeds it and decides what follows |
+| `core/outage.py`, `outage.py` | Once the internet is back: what is still to check, and the notification; the checks, and an outage kept over a restart |
 | `core/hazards.py` | Fire, leaks and the house's own hazards: a state machine of its own, beside the engine's. `hazards.py` feeds it, runs its commands, and keeps the sirens, the capture and the privacy it shares with the alarm from ending with the other's. |
 | `core/tolerance.py` | What a public release accepted and a save now refuses: a warning at a start. |
 | `core/schema.py` | The configuration's layout for the editor: sections and keys, from `config.py`'s declarations (plus the keys parsers read by hand). |
@@ -58,7 +60,7 @@ flowchart LR
 ./tools/vigie_check.sh
 ```
 
-It runs the unit tests, ruff, pyright (against Home Assistant from PyPI, `pyrightconfig.json`) and the scripts' syntax. Beside them it runs, inside a real Home Assistant, `tests/vigie/test_config_store.py` (the configuration's Store and editor commands), `tests/vigie/test_ha_images.py` (a camera's images failing), `tests/vigie/test_ha_safety.py` (the sirens, notifications and arming when a device or service fails, a visit or the silent alarm over a restart) `tests/vigie/test_ha_drill.py` (the rehearsal, and what something real does meanwhile) and `tests/vigie/test_ha_hazards.py` (a fire or a leak with an intrusion, a visit, a restart). **All must pass with nothing reported**: pyright's 0 errors is the rule, not a goal. Then restart HA and check its log for `vigie` errors.
+It runs the unit tests, ruff, pyright (against Home Assistant from PyPI, `pyrightconfig.json`) and the scripts' syntax. Beside them it runs, inside a real Home Assistant, `tests/vigie/test_config_store.py` (the configuration's Store and editor commands), `tests/vigie/test_ha_images.py` (a camera's images failing), `tests/vigie/test_ha_safety.py` (the sirens, notifications and arming when a device or service fails, a visit or the silent alarm over a restart), `tests/vigie/test_ha_drill.py` (the rehearsal, and what something real does meanwhile), `tests/vigie/test_ha_hazards.py` (a fire or a leak with an intrusion, a visit, a restart) and `tests/vigie/test_ha_offline.py` (the detections without internet, and what is told once it is back). **All must pass with nothing reported**: pyright's 0 errors is the rule, not a goal. Then restart HA and check its log for `vigie` errors.
 
 ## Working on the panel
 

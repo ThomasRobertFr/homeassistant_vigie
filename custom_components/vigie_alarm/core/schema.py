@@ -226,14 +226,18 @@ _ZONE = Node(key="", path=_Z, kind="section", children=(
                   suggest=["binary_sensor[smoke,moisture,gas,carbon_monoxide,heat,problem]"]))),
     _node(f"{_Z}.sensors", "yaml", "Its presence sensors: traces on the timeline; with check, they start the "
           "camera's person check while armed.", default=[], widget="list", item=Node(
-              key="", path=f"{_Z}.sensors[]", kind="section", info={"short": "entity"}, children=_hint(
+              key="", path=f"{_Z}.sensors[]", kind="section", info={"short": "entity"}, children=(*_hint(
                   _fields(C.Sensor, f"{_Z}.sensors[]", check=_node(
                       f"{_Z}.sensors[].check", "choice", "What turning on does while armed: llm (the vision model "
                       "checks the camera's pictures), trust (the detection alarms by itself), record (pictures and "
                       "a notification, no alarm). Empty: a trace only.",
                       info={"choices": ["llm", "trust", "record"], "show": {"true": "llm", "false": ""},
                             "keep": {"llm": True}})),
-                  "entity", suggest=["binary_sensor[motion,occupancy,presence]"]))),
+                  "entity", suggest=["binary_sensor[motion,occupancy,presence]"]),
+                  _section(f"{_Z}.sensors[].offline", "With check: true, what it does while the internet is down and the "
+                           "vision model can't look: its own rule instead of offline.rule, trust or record. Off: offline.rule "
+                           "(a motion sensor: record).",
+                           _fields(C.SensorOffline, f"{_Z}.sensors[].offline"), optional=True)))),
     _node(f"{_Z}.sirens", "yaml", "Its sirens: a Zigbee siren (switch.<id>_alarm), a siren.*, or a speaker "
           "(media_player.*) playing the alarm sound.", default=[], widget="list", item=Node(
               key="", path=f"{_Z}.sirens[]", kind="section", info={"short": "entity"}, children=(
@@ -458,6 +462,13 @@ SCHEMA: tuple[Node, ...] = _with_items((
         _node("vacation.scenarios", "yaml", "The scenarios: [{name, …}] (docs/modes.md).", widget="list"),
     ), optional=True),
     _section("person_check", "The person check by the vision model.", _fields(C.PersonCheck, "person_check")),
+    _section("offline", "Person detections while the internet is down and the vision model can't look (needs "
+             "tamper.internet_ping): how many make a presence, which starts the countdown while away.",
+             _fields(C.Offline, "offline") + (
+                 _section("offline.rule", "The general rule, for each sensor with check: true on its own. A sensor may have "
+                          "its own (zones › sensors › offline).", _fields(C.OfflineRule, "offline.rule")),
+                 _section("offline.joint", "The joint rule: the detections of every sensor together, but those that "
+                          "only record and the garden's.", _fields(C.OfflineJoint, "offline.joint")))),
     _vision("gemini"),
     _vision("openai"),
     _section("prompts", "The vision model's prompts (str.format templates; a literal brace: {{ }}).",

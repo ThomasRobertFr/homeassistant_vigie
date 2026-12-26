@@ -65,6 +65,14 @@ const EFFECT = {
   silent: ["Silent", "quiet"],
   chime: ["Chimes", "warn"],
 };
+// A sensor's rule while the internet is down (core/setup.py's _offline), in the away mode
+function offlineWords(o) {
+  if (!o) return "";
+  if (o.mode === "record") return "no internet: recorded only";
+  const n = o.mode === "trust" ? 1 : o.detections, held = o.mode === "rule" && o.on_for ? ` of ${secs(o.on_for)} or more` : "";
+  const what = n > 1 ? `${n} detections${held} in ${secs(o.within)}` : `1 detection${held}`;
+  return `no internet: ${what} → ${o.garden ? "garden warning" : "countdown"}${o.joint ? ", or the joint rule" : ""}`;
+}
 const effectPill = (code, extra = "") => {
   const [w, c] = EFFECT[code] || [code, ""];
   return `<span class="pill sm fx ${c}">${esc(w)}${extra}</span>`;
@@ -158,6 +166,9 @@ function renderHouse(h) {
     chip("brain", "Vision model", h.vision ? `${esc(h.vision.provider)} · ${esc(h.vision.fast[0] || "?")} / ${esc(h.vision.strong[0] || "?")}` : `<span class="muted">none: sensors trust or record</span>`,
       h.vision ? `Fast (first opinion): ${h.vision.fast.join(", ")}. Strong (double checks, alarm checks, summaries): ${h.vision.strong.join(", ")}.` : "",
       h.vision?.provider === "openai" ? "openai" : "gemini"),
+    chip("web-off", "Without internet", !h.offline ? `<span class="muted">detections are only recorded</span>`
+      : h.offline.joint ? `${h.offline.joint.detections} detections in ${secs(h.offline.joint.within)}${h.offline.joint.zones > 1 ? `, ${h.offline.joint.zones} zones` : ""} → countdown` : "each sensor's own rule",
+      "Armed away, the internet down: the vision model can't check, so person detections start the countdown when there are enough of them, all sensors together (the joint rule) or one sensor by its own rule. Needs an internet ping.", "offline"),
     chip("bell-ring-outline", "Notifications", `${h.notify} phone target${h.notify > 1 ? "s" : ""}${h.whatsapp ? waSetup(h.whatsapp) : ""}`,
       h.whatsapp ? `WhatsApp: ${h.whatsapp.alert} alert group(s), ${h.whatsapp.visitor} visitor chat(s)${h.whatsapp.test ? ", a test chat" : ""}.` : "", "notify"),
     chip("cloud-upload-outline", "Off-site copies", h.drive ? "Google Drive" : `<span class="muted">none</span>`, "During an incident or a visit, the capture goes to Drive.", "drive"),
@@ -202,7 +213,7 @@ function zoneCard(z, mode) {
     <div class="muted small znight">${esc(NIGHT_WORDS[z.night] || z.night)}${z.area !== z.key ? ` · area ${esc(z.area)}` : ""}</div>
     ${rows("Camera", "cctv", camRows)}
     ${rows("Doors & windows", "door", z.contacts.map((c) => row(c, entityName(c, c.label), [...(c.main ? ["main door"] : []), "contact"], contactFx(c))))}
-    ${rows("Presence sensors", "walk", z.sensors.map((s) => row(s, entityName(s), [s.kind, SENSOR_CHECK[s.check]].filter(Boolean), effectPill(s.effects[mode]))))}
+    ${rows("Presence sensors", "walk", z.sensors.map((s) => row(s, entityName(s), [s.kind, SENSOR_CHECK[s.check], mode === "away" && offlineWords(s.offline)].filter(Boolean), effectPill(s.effects[mode]))))}
     ${rows("Smoke & leaks", "smoke-detector-variant", z.detectors.map((d) => row(d, entityName(d, d.label), [esc(d.hazard)], hazardFx(d.warn[mode]))))}
     ${rows("Sirens", "alarm-light", z.sirens.map((s) => row(s, entityName(s), [SIREN_KIND[s.kind] || s.kind], effectPill(s.effects[mode]))))}
     ${rows("Speakers", "account-voice", z.speakers.map((s) => row(s, entityName(s), [`${Math.round(s.volume * 100)} %`], "")))}

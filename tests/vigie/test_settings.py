@@ -39,6 +39,7 @@ def test_the_layout_has_every_section_the_parser_reads():
     ("person_check", C.PersonCheck, set()), ("prompts", C.Prompts, set()), ("drive", C.Drive, set()),
     ("summary", C.SummaryCfg, set()), ("whatsapp", C.WhatsApp, set()), ("panel", C.Panel, set()),
     ("retention", C.Retention, set()),
+    ("offline", C.Offline, {"rule", "joint"}), ("offline.rule", C.OfflineRule, set()), ("offline.joint", C.OfflineJoint, set()),
 ])
 def test_a_dataclass_section_has_the_keys_its_parser_accepts(section, cls, extra):
     assert {c.key for c in node_at(section).children} == set(C._spec(cls)) | extra
@@ -338,7 +339,7 @@ def test_a_zone_has_every_key_its_parser_reads():
     lists = {c.key: c.item for c in zone.children if c.item is not None}
     assert {c.key for c in lists["contacts"].children} == {"entity", "name", "main"}  # _contact's
     assert {c.key for c in lists["sirens"].children} == {"entity", "duration", "melody", "volume"}  # _siren's
-    assert {c.key for c in lists["sensors"].children} == {f.name for f in fields(C.Sensor) if "read" in f.metadata}
+    assert {c.key for c in lists["sensors"].children} == {f.name for f in fields(C.Sensor) if "read" in f.metadata} | {"offline"}
     assert {c.key for c in lists["speakers"].children} == {f.name for f in fields(C.Speaker) if "read" in f.metadata}
 
 

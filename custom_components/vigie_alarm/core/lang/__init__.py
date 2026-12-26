@@ -7,9 +7,9 @@ every language has every key, with the same placeholders."""
 
 from __future__ import annotations
 
-from . import engine, entities, hazards, journal, messages, whatsapp
+from . import engine, entities, hazards, journal, messages, outage, whatsapp
 
-MODULES = (engine, entities, hazards, journal, whatsapp)
+MODULES = (engine, entities, hazards, journal, outage, whatsapp)
 
 
 def _merge(lang: str) -> dict[str, str]:

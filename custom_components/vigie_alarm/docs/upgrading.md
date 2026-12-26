@@ -11,6 +11,7 @@ What to do after an update, and what changes in your configuration.
   - [Different behaviour](#different-behaviour)
 - [After 2.1.0](#after-210)
 - [After 2.2.0](#after-220)
+- [After 2.3.0](#after-230)
 - [How long old forms are accepted](#how-long-old-forms-are-accepted)
 
 ## In short
@@ -153,6 +154,15 @@ Nothing to change in your settings. What behaves differently:
 - **Fire and leaks are new:** give a zone `detectors` and Vigie warns in every alarm state ([Fire and leaks](configuration.md#fire-and-leaks)). Without one, nothing changes. A camera with `triggered` in its `watch_during` (the default) then leaves privacy for the recording, even while you're home. An automation that sent a smoke or leak detector to `vigie_alarm.trigger` can go.
 - **`hide_empty` is new on a zone:** its card leaves the panel while it has nothing to show.
 - **What doesn't answer is no longer shown as fine.** The row and sensors cards name the contacts that are unavailable, and Monitoring lists them, with the sirens and cameras, armed or not.
+
+## After 2.3.0
+
+Nothing to change in your settings. What behaves differently:
+
+- **Without internet, person detections can start the countdown.** While you're away with the internet down, the vision model can't check a detection. Three within 45 s now start the countdown, then the alarm ([Without internet](how-it-works.md#without-internet)). It needs `tamper.internet_ping`. For a camera that often takes a pet for a person, set `offline: record` on its sensor ([settings](configuration.md#without-internet)); `offline: {enabled: false}` keeps the former behaviour.
+- **During an alarm without internet,** a `person` sensor counts as a sign at once, instead of after the model was waited for.
+- **Once the internet is back, a new notification** (`internet_recap`, on by default) says what was detected meanwhile and whether the alarm went off. The vision model checks up to 20 detections of the outage first, which costs what the checks would have.
+- **The garden watch without internet** gives its warning at the first detection, and goes no further until the model answers again.
 
 ## How long old forms are accepted
 

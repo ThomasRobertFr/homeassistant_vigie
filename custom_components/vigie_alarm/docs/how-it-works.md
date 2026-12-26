@@ -6,6 +6,7 @@ What Vigie does for each event, in each alarm state. The [README](../../../READM
 - [What each event does](#what-each-event-does)
 - [Doors and windows](#doors-and-windows)
 - [The person check](#the-person-check)
+- [Without internet](#without-internet)
 - [The garden](#the-garden)
 - [The alarm going off](#the-alarm-going-off)
 - [Fire and leaks](#fire-and-leaks)
@@ -105,7 +106,7 @@ A zone's sensor turns on (a PIR, a camera's own motion or person detection). Its
 
 | `check:` | Away, vacation (and the garden at night) | Countdown, alarm going off |
 |---|---|---|
-| `true` | The vision model looks at the zone's camera first (below) | the same, at most every 10 s. No answer from the model: a `person` sensor is trusted |
+| `true` | The vision model looks at the zone's camera first (below) | the same, at most every 10 s. No answer from the model: a `person` sensor is trusted. [Without internet](#without-internet): at once |
 | `trust` | A presence: the entry countdown starts, with a notification and the picture | trusted |
 | `record` | Pictures and a notification, never an alarm | trusted (`person`) or pictures only (`motion`) |
 | `false` (default) | A mark on the zone's timeline | the same |
@@ -136,6 +137,36 @@ flowchart TD
 - **Thresholds:** `escalate_threshold` (0.3) sends the answer to the strong model, `confirm_threshold` (0.5) confirms a person.
 - **No answer from any model:** "⚠️ Camera <zone> – LLM unavailable" with the picture; the alarm is not set off. No picture at all: "⚠️ Camera <zone> – no image".
 - **The garden floodlight** (`garden.light`) comes on at any garden detection while armed, before any check.
+
+## Without internet
+
+A vision model in the cloud can't answer while the internet is down, and no notification can leave the house either. So Vigie decides from the detections themselves: one says little (a camera takes a cat for a person), but someone moving around sets the sensors off again and again.
+
+This starts once `tamper.internet_ping` has been down for `tamper.internet_lost_after`. Without an internet ping, or with `offline.enabled: false`, a detection the model can't check never starts anything. The model failing while the internet works is not this: the notification reaches you.
+
+**Armed away or vacation,** a detection of a `check: true` sensor is recorded with its pictures, and counted. The countdown starts when a rule is met ([setting them](configuration.md#without-internet)):
+
+- **the sensor's own:** by default 3 detections within 45 s;
+- **the joint rule:** the detections of every sensor together, whatever the zone, by default 3 within 45 s too.
+
+Then it is the usual countdown for someone who came in by no door (`alarm.entry_no_door`), and the alarm.
+
+- **Detections made just before the outage was noticed** count too, unless the model had time to answer "nobody".
+- **Once per outage:** after one alarm, the detections start no other until the internet is back, or until you disarm. Doors and windows always do.
+- **During a countdown or the alarm,** a `person` sensor is trusted at once, and a sensor on `offline: record` never. In an alarm the detections set off themselves, one detection is not a sign: it takes a rule met again, so a cat doesn't keep the sirens on. A door or a window opening ends that.
+- **The garden:** one detection starts the watch's warning (floodlight, spots, the spoken warning). Without the model it goes no further: no alarm sound, no alarm. It ends `garden.end_after` after the last detection. A garden sensor on `check: trust` goes on as usual.
+- **At night and in home mode,** nothing changes.
+
+**Once it is back,** Vigie checks what it couldn't: the vision model looks at the pictures kept from the outage, 20 detections at most, the latest first. Then one notification sums it up: how long it lasted, whether the alarm went off and why, how many detections and where, who was seen, with the best picture.
+
+- **If the alarm went off,** or is going off, a first notification comes at once. The one with the checks replaces it.
+- **Someone seen in the last 5 minutes,** the house still armed away: the countdown starts, as for any person check (in the garden, the watch).
+- **Nothing detected and no alarm:** no notification.
+- **A sensor on `offline: record`** isn't checked.
+- **If the model doesn't answer,** Vigie asks again for a couple of minutes, then says what wasn't checked.
+- **After a restart,** or if the internet drops again before you were told, it is still one outage, told at the end.
+
+The verdicts are on the timeline, on each detection ("Checked once the internet was back").
 
 ## The garden
 
@@ -291,6 +322,7 @@ Every notification goes to each `notify.targets` entry, at the level shown ([lev
 | 🌳 Someone in the garden | the garden watch | each level |
 | ⚠️ Alarm armed with bypassed sensors | contacts open at arming | – |
 | 📵 Camera unreachable, 🔕 Siren unreachable, 🚪 Contacts unreachable, 🌐 Internet down | tampering | once, then "back" |
+| 🌐 Internet back: … | the internet is back, after an outage with detections or an alarm ([Without internet](#without-internet)) | twice when the alarm went off: at once, then with the checks |
 | 🙈 Vigie can't see, 📵 Frigate gives no more images | images stopped while armed | once, then "back" |
 | 🚨 Alarm still going off | HA restarted during an alarm | – |
 | 🚨 The alarm is going off at home | a resident comes home during an alarm: it is not disarmed | with the alarm's buttons |
@@ -303,7 +335,7 @@ Every notification goes to each `notify.targets` entry, at the level shown ([lev
 - **Sirens:** watched through their availability in HA. For a Zigbee2MQTT siren, turn on Z2M's per-device availability so a dead one shows within a minute or two. Only `unavailable` counts: `unknown` (available, no state sent yet) is reachable, so the short gap while HA restarts is no alert. Unavailable for `tamper.lost_after`: "🔕 Siren unreachable", then "back". Unreachable at arming: "🔕 Sirens unreachable at arming".
 - **Contacts:** one that is `unavailable` in HA can't set the alarm off. Unavailable for `tamper.lost_after` while armed (also after a restart), or at arming: "🚪 Contacts unreachable", one notification naming all of them, then "back" once they all are.
 - **Images:** a camera that answers pings but gives no live image for 60 s (longer when its images are far apart: 2.5 times `capture.every`, or `capture.hd_every` when only its HD frames are left) while armed: "🙈 Vigie can't see". Two Frigate cameras or more without their images for 90 s: "📵 Frigate gives no more images", once for all of them, while Vigie uses the cameras' own if they have some (`fallback`, `hd`); "back" once one of them is live again. Neither is a sign, nor counts as tampering. Private cameras and those that don't answer pings are left out, and so are the first 90 s after a start, after privacy or once a camera answers again. A camera whose privacy switch doesn't answer is told too: Vigie takes no image of it.
-- **Internet** (`tamper.internet_ping`, for example a ping of 1.1.1.1): lost for `internet_lost_after` (60 s) while armed: "🌐 Internet down".
+- **Internet** (`tamper.internet_ping`, for example a ping of 1.1.1.1): lost for `internet_lost_after` (60 s) while armed: "🌐 Internet down". What the presence sensors do meanwhile: [Without internet](#without-internet).
 - A reconnection is journalled but not counted: a session's tamper count is one per loss (a camera, a siren, the internet) or switched-on light.
 - While the alarm goes off, each of these is a strong sign, except a lost contact (a radio outage takes them all). **None sets the alarm off on its own**: a Wi-Fi or router failure must not make noise.
 - Exclude the ping sensors, if you have some, from the recorder.

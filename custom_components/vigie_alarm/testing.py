@@ -45,8 +45,8 @@ class TestingMixin(VigieBase):
             "camera_back": lambda: e.camera_ping(str(room), True),
             "siren_lost": lambda: e.siren_link(str(room), False),  # room: the siren's key
             "siren_back": lambda: e.siren_link(str(room), True),
-            "internet_lost": lambda: e.internet(False),
-            "internet_back": lambda: e.internet(True),
+            "internet_lost": lambda: self.internet_changed(False),
+            "internet_back": lambda: self.internet_changed(True),
             "light_on": lambda: e.light_switched_on(entity or cfg.entrance_light.light or "light.simulated"),
             "person_detected": lambda: e.person_detected(str(room), "person", cfg.check_mode(str(room)) or "llm"),
             "human_seen": lambda: e.human_seen([str(room)], "simulation"),

@@ -8,6 +8,7 @@ Vigie is configured in **Vigie tools › Settings**. The [Quick start](../../../
 - [Cameras](#cameras)
   - [Camera privacy](#camera-privacy)
 - [Presence sensors](#presence-sensors)
+  - [Without internet](#without-internet)
 - [Sirens](#sirens)
 - [Fire and leaks](#fire-and-leaks)
 - [Notifications](#notifications)
@@ -188,6 +189,45 @@ gemini:
   fast: [gemini-3.5-flash-lite]
   strong: [gemini-3.5-flash]
 ```
+
+### Without internet
+
+While the internet is down, a cloud vision model can't check anything. Enough detections then start the countdown on their own ([what happens](how-it-works.md#without-internet)). It needs `tamper.internet_ping`. The defaults suit most sensors; each one can have its own:
+
+```yaml
+offline:
+  rule: {detections: 3, within: 45}               # each sensor on its own
+  joint: {detections: 3, within: 90, zones: 1}    # all of them together
+zones:
+  living_room:
+    sensors:
+      - {entity: binary_sensor.living_room_person, kind: person, check: true, offline: {detections: 2, within: 30}}
+      - {entity: binary_sensor.living_room_nvr, kind: person, check: true, offline: {detections: 1, on_for: 10}}
+  cat_corner:
+    sensors:
+      - {entity: binary_sensor.cat_corner_person, kind: person, check: true, offline: record}
+```
+
+**A rule** (`offline.rule`, or a sensor's `offline`, where what you leave out is `offline.rule`'s):
+
+| Key | Default | |
+|---|---|---|
+| `detections`, `within` | 3, 45 s | How many detections of the sensor, in how long |
+| `on_for` | 0 s | A detection counts once the sensor has stayed on this long |
+| `apart` | 0 s | A detection sooner than this after the last one doesn't count |
+
+**A sensor's `offline`** can also be a word: `record` (never counts, for a camera that mostly sees pets) or `trust` (one detection is enough). `joint: false` keeps its detections out of the joint rule. A `motion` sensor is on `record` unless it has its own `offline`.
+
+**The joint rule** (`offline.joint`): `detections`, `within`, and `zones`, in how many different zones at least. Two sensors of the same zone within 10 s count once: a camera and a video recorder seeing the same cat. `enabled: false` turns it off.
+
+**Choosing them:** look at a sensor's past detections on its zone's timeline.
+
+- It sees pets often: a longer count, or `record`.
+- It pulses, a second or two each time: count the detections.
+- It stays on while someone is there (Frigate, many PIRs): `detections: 1` with an `on_for` longer than what a pet makes. The journal keeps how long each detection lasted (`lasted`, in seconds, in `.storage/vigie_alarm.journal`).
+- It flickers: `apart`.
+
+**To try it:** turn the [sounds off](modes.md#sounds-off), arm away, call `vigie_alarm.simulate` with `internet_lost`, wait `tamper.internet_lost_after`, then walk around. `internet_back` ends it.
 
 ## Sirens
 
@@ -383,6 +423,7 @@ The level shown is the one Vigie gives. Six kinds vary, their highest is shown: 
 | `camera_lost` | A watched camera stops answering. | important | `{name}`, `{seconds}` | on |
 | `siren_lost` | A watched siren becomes unreachable. | important | `{name}`, `{seconds}` | on |
 | `internet_lost` | The internet is down while armed. | important | `{seconds}` | on |
+| `internet_recap` | The internet is back: what was detected meanwhile, whether the alarm went off. Nothing happened: not sent. | alarm | `{minutes}`, `{detections}`, `{zones}`, `{reason}` | on |
 | `camera_back` | A lost camera answers again. | info | `{name}` | on |
 | `siren_back` | A lost siren is reachable again. | info | `{name}` | on |
 | `cameras_down` | Cameras unreachable at arming. | info | `{zones}` | on |
@@ -487,6 +528,7 @@ Each one has its help and default in the editor. Unknown keys are refused, and s
 | `whatsapp` | Alert groups and visitor chats | [WhatsApp](whatsapp.md) |
 | `google_assistant` | Arming and disarming by voice | [Google Assistant](modes.md#google-assistant) |
 | `vacation` | The presence simulation | [Presence simulation](modes.md#presence-simulation) |
+| `offline` | How many person detections start the countdown while the internet is down | [Without internet](#without-internet) |
 | `tamper` | When a lost camera or internet counts as tampering | [Tampering](how-it-works.md#tampering) |
 | `capture`, `retention`, `storage` | How often cameras are captured, how long pictures are kept, where | [Disk use](#disk-use) |
 | `panel` | The timelines' default length, an action called after each save | |

@@ -2,7 +2,7 @@
 
 - const: states, timer names, tags; commands: what the engine asks the HA layer to do;
 - config: the configuration -> Config; prompts: the vision model's prompts and answer parsing;
-- engine: the state machine; events: the public events (types, context, lockdown); codes: the alarm codes and the lockout; clients: the vision model's (Gemini or
+- engine: the state machine; offline: which detections to believe without internet; outage: what is told once it is back; events: the public events (types, context, lockdown); codes: the alarm codes and the lockout; clients: the vision model's (Gemini or
   OpenAI-compatible) and Drive's HTTP clients.
 """
 
@@ -23,6 +23,8 @@ from .camqueue import *  # noqa: F401,F403
 from .live import *  # noqa: F401,F403
 from .area import *  # noqa: F401,F403
 from .const import *  # noqa: F401,F403
+from .outage import *  # noqa: F401,F403
+from .offline import *  # noqa: F401,F403
 from .engine import *  # noqa: F401,F403
 from .events import *  # noqa: F401,F403
 from .presence import *  # noqa: F401,F403

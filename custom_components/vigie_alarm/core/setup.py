@@ -29,6 +29,7 @@ from .commands import PersonCheck
 from .const import ARMED_AWAY, ARMED_HOME, ARMED_NIGHT, FULL_NIGHT, PENDING, PRESENCE_PREFIX, T_EXIT, TRIGGERED
 from .config import BUILTIN_HAZARDS, HAZARD_SITUATIONS
 from .engine import Engine
+from .offline import sensor_rule
 
 __all__ = ["setup_view", "entities", "ISSUE_LEVELS", "MODES", "EFFECTS", "ISSUES"]
 
@@ -119,6 +120,15 @@ def _warn_words(hazard: Any, modes: Mapping[str, str]) -> dict[str, dict]:
             for m, s in modes.items() for w in (hazard.warn(s),)}
 
 
+def _offline(cfg: Any, s: Any) -> Optional[dict]:
+    """What a sensor's detections do while the internet is down (core/offline.py); None: as when it is up."""
+    if s.check != "llm" or not cfg.offline.enabled or not cfg.tamper.internet_ping:
+        return None
+    mode, rule, joint = sensor_rule(cfg, s.entity)
+    return {"mode": mode, "detections": rule.detections, "within": rule.within, "on_for": rule.on_for,
+            "joint": joint and cfg.offline.joint.enabled, "garden": s.zone == cfg.garden.zone}
+
+
 def _zone(cfg: Any, key: str, states: Mapping[str, Mapping[str, Any]], asked: dict[str, dict[str, str]],
           pings: Mapping[str, dict]) -> dict:
     z = cfg.zones[key]
@@ -148,7 +158,7 @@ def _zone(cfg: Any, key: str, states: Mapping[str, Mapping[str, Any]], asked: di
         "contacts": [{**(_st(states, e) or {}), "label": cfg.label(e), "main": e in cfg.main_doors,
                       "effects": asked[e]} for e in z.contacts],
         "sensors": [{**(_st(states, s.entity) or {}), "kind": s.kind, "check": s.check, "event_only": s.event_only,
-                     "effects": asked[s.entity]} for s in z.sensors],
+                     "effects": asked[s.entity], "offline": _offline(cfg, s)} for s in z.sensors],
         "detectors": [{**(_st(states, d.entity) or {}), "label": d.name, "hazard": cfg.hazards[d.hazard].name,
                        "warn": _warn_words(cfg.hazards[d.hazard], mode_of)} for d in z.detectors],
         "sirens": sirens,
@@ -257,6 +267,9 @@ def setup_view(cfg: Any, states: Mapping[str, Mapping[str, Any]], runtime: Optio
         "internet": _st(states, cfg.tamper.internet_ping),
         "vision": None if not cfg.llm else {"provider": cfg.vision.provider, "fast": list(cfg.vision.fast),
                                             "strong": list(cfg.vision.strong)},
+        "offline": None if not (cfg.offline.enabled and cfg.tamper.internet_ping and cfg.llm) else {
+            "joint": None if not cfg.offline.joint.enabled else {
+                "detections": cfg.offline.joint.detections, "within": cfg.offline.joint.within, "zones": cfg.offline.joint.zones}},
         "drive": bool(cfg.drive.folder),
         "whatsapp": None if not cfg.whatsapp.enabled else {
             "alert": len(cfg.whatsapp.alert_chats), "visitor": len(cfg.whatsapp.visitor_chats),

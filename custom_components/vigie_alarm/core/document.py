@@ -156,6 +156,7 @@ def expand(doc: Any) -> Any:
 
     - notify: a list -> {targets: it}; google_assistant: null -> {} (it is on);
     - any other section set to null -> removed (off, or its defaults), but a nullable one's (off, unlike absent);
+    - a zone sensor's offline: a mode alone (record) -> {mode: it}, null -> removed;
     - in a zone: camera null, and contacts, sensors, sirens or speakers empty -> removed; in its camera: frigate true
       -> {}, null or false -> removed (none), privacy true and timeouts null -> removed (the defaults).
 
@@ -186,6 +187,12 @@ def expand(doc: Any) -> Any:
         for key in ("contacts", "sensors", "sirens", "speakers"):
             if key in z and not z[key] and not isinstance(z[key], list):
                 del z[key]
+        for x in z["sensors"] if isinstance(z.get("sensors"), list) else ():
+            if isinstance(x, dict) and "offline" in x and not isinstance(x["offline"], dict):
+                if x["offline"] in (None, ""):
+                    del x["offline"]
+                else:  # a mode alone
+                    x["offline"] = {"mode": x["offline"]}
         cam = z.get("camera")
         if cam is None:
             z.pop("camera", None)

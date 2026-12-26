@@ -60,6 +60,7 @@ from .commands import (
 from .config import Config, light_watched
 from .events import DETECTION_THEN, zone_of
 from .lang import CATALOGUE
+from .offline import OfflineRules, sensor_rule
 from .whatsapp import disarmed_text, group_start_text, state_text
 from .const import (
     ACTION_ARM_AWAY,
@@ -99,6 +100,7 @@ from .const import (
     T_MESSAGE,
     T_NIGHT_STOP,
     T_GROUP_START,
+    T_HELD_PREFIX,
     T_SUMMARY,
     T_TICK,
     T_CHECK,
@@ -178,6 +180,7 @@ class Engine:
         self.sirens_monitored: set[str] = set()  # sirens seen alive since arming
         self.sirens_lost: set[str] = set()
         self.internet_up = True
+        self.internet_down_since: Optional[float] = None  # when its ping was lost (`offline`)
         self.internet_reported = False  # "internet lost" was notified (its return goes to the journal)
         self.last_lights_message = 0.0
         # person check
@@ -192,6 +195,11 @@ class Engine:
         self.zones_spoken: set[str] = set()  # zones whose person_seen message was said, this incident
         self.disarm_how = ""  # what asked for the last disarm (engine.how_<how>; "": a code or a user)
         self.last_incident: Optional[dict] = None  # the incident that just ended by itself: id, zones, minutes
+        self.pc_asked: dict[str, tuple[float, str]] = {}  # zone -> (time, sensor) of the detection last sent to the model
+        # without internet (core/offline.py). Not kept over a restart.
+        self.offline_rules = OfflineRules(cfg)
+        self.offline_used = False  # the detections started a countdown already, in this outage
+        self.offline_alarm = False  # they started the countdown or the alarm going on: one alone is no sign then
         self.pc_locked = False  # the last detection was inside person_check.lock (the `detection` event)
         # the WhatsApp alert groups: this incident is posted there (away, whatsapp configured)
         self.id_prefix = "incident_"  # "drill_" during an alarm rehearsal (its folders and journal stand apart)
@@ -787,6 +795,7 @@ class Engine:
             "sirens_lost": sorted(self.sirens_lost),
             "contacts_lost": sorted(self.contacts_lost),
             "internet_up": self.internet_up,
+            "offline": self.offline(),
             "person": self.person_state,
             "pc_locks": {r: t for r, t in self.pc_locks.items() if now - t < self.cfg.person_check.lock},
             "visitor": self.visitor,
@@ -1111,12 +1120,81 @@ class Engine:
         a check, a trusted detection, a record, a visit's pictures, or pictures only (`locked`: the zone was checked
         less than person_check.lock ago)."""
         self.pc_locked = False
+        held = self._offline_note(room, check, sensor)
         out = self._person_detected(room, kind, check, sensor)
         pc = next((c for c in out if isinstance(c, PersonCheck)), None)
         if pc is not None:
             self._emit("detection", {"zone": room, "sensor": sensor or None, "kind": kind,
                                      "then": DETECTION_THEN.get(pc.mode, pc.mode), "locked": self.pc_locked})
-        return out
+        return [*out, *held, *self._offline_look()]
+
+    def sensor_cleared(self, sensor: str) -> list[Command]:
+        """A zone sensor turned off."""
+        return [CancelTimer(T_HELD_PREFIX + sensor)] if self.offline_rules.cleared(sensor) else []
+
+    # ---- without internet: the detections the model can't check (core/offline.py)
+    def offline(self) -> bool:
+        """The vision model can't be asked: the internet has been down for tamper.internet_lost_after (1 s of margin:
+        the timer that says so may fire a little early)."""
+        return (self.cfg.offline.enabled and self.cfg.llm and self.internet_down_since is not None
+                and self.clock() - self.internet_down_since >= self.cfg.tamper.internet_lost_after - 1)
+
+    def _offline_note(self, room: str, check: str, sensor: str) -> list[Command]:
+        """A detection the model checks, or would: noted, online too (the outage is known some time after it started)."""
+        if check != "llm" or room not in self.cfg.cameras or self.visitor or not self.cfg.offline.enabled:
+            return []
+        if not (self.state in AWAY_MODES or self.state in (PENDING, TRIGGERED)):
+            return []
+        after = self.offline_rules.detected(sensor or room, room, self.clock())
+        return [] if after is None else [StartTimer(T_HELD_PREFIX + (sensor or room), after)]
+
+    def _t_held(self, name: str) -> list[Command]:
+        """The sensor is still on after its rule's `on_for`: its detection counts now."""
+        sensor = name[len(T_HELD_PREFIX):]
+        zone = self.offline_rules.on.get(sensor, ("", 0.0))[0]
+        if not self.offline_rules.held(sensor, self.clock()):
+            return []
+        if self.state in (PENDING, TRIGGERED):
+            if self.offline() and self._offline_believed("motion", sensor):  # by its rule only: it was heard when it turned on
+                return [PersonCheck(zone, "trusted", sensor)]
+            return []
+        return self._offline_look()
+
+    def _offline_look(self) -> list[Command]:
+        """Armed away without internet: the detections noted meet a rule -> the countdown, once per outage (or until
+        the next disarm). In the garden, the watch's warning."""
+        if not self.offline() or self.visitor or self.state not in AWAY_MODES:
+            return []
+        now, out = self.clock(), []
+        if self.offline_rules.take(now, garden=True) is not None:
+            if self.garden_first is None:
+                out += self.garden_human()
+            else:
+                self.garden_last = now  # still there; no next level without the model (_t_garden)
+        met = None if self.offline_used else self.offline_rules.take(now)
+        if met is None:
+            return out
+        cfg, zone = self.cfg, met.zone
+        self.offline_used = self.offline_alarm = True
+        self.alert_rooms.add(zone)
+        return [*out, *self._emit("person_confirmed", {"zone": zone, "confidence": None, "source": "offline", "image": None}),
+                *self._presence(zone, f"no internet, no LLM check: detections {met.detections}, within {met.seconds} s "
+                                      f"({', '.join(met.zones)})"),
+                Notify(cfg.t("engine.person_title", room=zone),
+                       cfg.t("engine.offline_body", count=met.detections, seconds=met.seconds) if met.detections > 1
+                       else cfg.t("engine.offline_body_one"), {"level": "alarm"},
+                       "person_detected", {"zone": zone})]
+
+    def _offline_believed(self, kind: str, sensor: str, room: str = "") -> bool:
+        """During a countdown or the alarm without internet: is this detection a sign that someone is there? A person
+        sensor's is, unless it only records; in an alarm the detections set off themselves, and for a motion sensor,
+        only when a rule is met (again): a cat must not keep it ringing."""
+        mode, _rule, _joint = sensor_rule(self.cfg, sensor, room)
+        if mode == "record":
+            return False
+        if mode == "trust" or (kind == "person" and not self.offline_alarm):
+            return True
+        return self.offline_rules.take(self.clock(), garden=room == self.cfg.garden.zone and bool(room)) is not None
 
     def _person_detected(self, room: str, kind: str = "person", check: str = "llm", sensor: str = "") -> list[Command]:
         """A zone sensor with `check` turned on (`kind`: person, e.g. a camera's own person detection, or
@@ -1137,6 +1215,8 @@ class Engine:
         if state in (PENDING, TRIGGERED):  # checked: a camera takes pets for people; a confirmed person is a sign
             if check != "llm":
                 return [*light, PersonCheck(room, "evidence", sensor)]
+            if self.offline():  # at once: the model would only be waited for
+                return [*light, PersonCheck(room, "trusted" if self._offline_believed(kind, sensor, room) else "evidence", sensor)]
             return [*light, *self._locked_check(room, kind, sensor, ALERT_LOCK)]
         # Watched while armed: away, and the garden at night (indoors at night, and home mode: nothing, the occupants
         # are home).
@@ -1150,6 +1230,8 @@ class Engine:
         if room == cfg.garden.zone and self.garden_first:
             self.pc_locked = now - self.pc_locks.get(room, 0) < cfg.person_check.lock
             return [*light, PersonCheck(room, "evidence", sensor)]
+        if check == "llm" and self.offline():
+            return [*light, PersonCheck(room, "evidence", sensor)]  # then `_offline_look`
         if check == "llm":
             return [*light, *self._locked_check(room, kind, sensor, cfg.person_check.lock)]
         if now - self.pc_locks.get(room, 0) < cfg.person_check.lock:
@@ -1169,6 +1251,7 @@ class Engine:
             return [PersonCheck(room, "evidence", sensor), StartTimer(T_RECHECK_PREFIX + room, left)]
         self.pc_locks[room] = now
         self.pc_missed.pop(room, None)
+        self.pc_asked[room] = (now, sensor)
         (self.pc_person.add if kind == "person" else self.pc_person.discard)(room)
         return [PersonCheck(room, "llm", sensor)]
 
@@ -1181,8 +1264,11 @@ class Engine:
         watched = self.state in (*AWAY_MODES, PENDING, TRIGGERED) or (self.state == ARMED_NIGHT and garden)
         if missed is None or not watched or self.visitor or (garden and self.garden_first):
             return []
+        if self.offline():
+            return []  # noted when it was made (_offline_note)
         at, kind, sensor = missed
         self.pc_locks[room] = self.clock()
+        self.pc_asked[room] = (at, sensor)
         (self.pc_person.add if kind == "person" else self.pc_person.discard)(room)
         return [PersonCheck(room, "llm", sensor, at)]
 
@@ -1249,7 +1335,11 @@ class Engine:
                            {"zone": room})]
         if mode != "llm":
             return []
-        if (n_images == 0 or verdict is None) and self.state in (PENDING, TRIGGERED) and room in self.pc_person:
+        asked_at, asked = self.pc_asked.get(room, (0.0, ""))
+        if n_images and verdict is not None and not self.sees(verdict):
+            self.offline_rules.forget(room, asked_at)
+        if ((n_images == 0 or verdict is None) and self.state in (PENDING, TRIGGERED) and room in self.pc_person
+                and (not self.offline() or self._offline_believed("person", asked, room))):
             # Nobody can check it (the internet cut?) and something is going on already: the camera is believed.
             self._check_result(room, "no_image" if n_images == 0 else "unavailable", None, first, image or None, "sign")
             return self.person_result(room, "trusted", None, n_images, image)
@@ -1258,13 +1348,13 @@ class Engine:
             return [*self._emit("llm_unavailable", {"zone": room, "why": "no_image"}),
                     Notify(cfg.t("engine.no_image_title", room=room),
                            cfg.t("engine.no_image_body", state=self.state), data, "no_image",
-                           {"zone": room, "state": self.state})]
+                           {"zone": room, "state": self.state}), *self._offline_look()]
         if verdict is None:
             self._check_result(room, "unavailable", None, first, image, "none")
             return [*self._emit("llm_unavailable", {"zone": room, "why": "no_answer"}),
                     Notify(cfg.t("engine.llm_down_title", room=room),
                            cfg.t("engine.llm_down_body", state=self.state), data, "llm_unavailable",
-                           {"zone": room, "state": self.state})]
+                           {"zone": room, "state": self.state}), *self._offline_look()]
         if not self.sees(verdict):
             self._check_result(room, "nobody", verdict, first, image, "none")
             return []
@@ -1531,12 +1621,23 @@ class Engine:
             ev.update(siren=key, room=siren.zone if siren else None)
         return RecordEvent(ev)
 
-    def internet(self, up: bool) -> list[Command]:
-        prev = self.internet_up
+    def internet_known(self, up: bool) -> None:
+        """The internet's state, without what follows from a change (a start)."""
         self.internet_up = up
+        if up:
+            self.internet_down_since = None
+        elif self.internet_down_since is None:
+            self.internet_down_since = self.clock()
+
+    def internet(self, up: bool) -> list[Command]:
+        prev, offline = self.internet_up, self.offline()
+        self.internet_known(up)
         if prev == up:
             return []
         if up:
+            self.offline_used = False
+            if offline and self.garden_first is not None and self.cfg.check_mode(self.cfg.garden.zone or "") != "trust":
+                self.garden_first = self.clock()  # its levels start from the model's first look, not from the outage
             out: list[Command] = [CancelTimer(T_INTERNET)]
             if self.internet_reported:
                 self.internet_reported = False
@@ -1649,6 +1750,11 @@ class Engine:
     def _alarm_reactions(self, old: str, new: str) -> list[Command]:
         cfg = self.cfg
         self.state = new
+        if new not in (PENDING, TRIGGERED):
+            self.offline_alarm = False
+            self.offline_rules.reset()
+        if new == DISARMED:
+            self.offline_used = False
         if new in ARMED_STATES:
             self.arm_mode = new
         out = self._arming_messages(old, new)
@@ -1797,6 +1903,7 @@ class Engine:
         light = self.cfg.entrance_light.light
         if light and entity in self.cfg.main_doors and self._welcome_light_wanted():
             out.append(WelcomeLight(light))
+        self.offline_alarm = False  # someone opened something: the detections are believed again
         if self.state == TRIGGERED:
             out += self.sign(self.cfg.t("engine.sign_open", label=self.cfg.label(entity)), kind="contact",
                              zone=zone_of(self.cfg, entity), entity=entity)
@@ -1812,6 +1919,8 @@ class Engine:
             return self._t_entry_warning(name)
         if name.startswith(T_RECHECK_PREFIX):
             return self._t_recheck(name)
+        if name.startswith(T_HELD_PREFIX):
+            return self._t_held(name)
         if name.startswith(T_ARMING_PREFIX):
             return self._t_arming_warning(name)
         handler = self._timers.get(name)
@@ -1896,9 +2005,11 @@ class Engine:
         if self.garden_first is None or self.state not in ARMED_STATES:
             return []
         now = self.clock()
-        if not cfg.llm:  # no garden check: the camera's detections are the sightings
+        if not cfg.llm or self.offline():  # no garden check: the camera's detections are the sightings
             if now - self.garden_last >= cfg.garden.end_after:
                 return self.garden_result(False)
+            if self.offline() and cfg.check_mode(cfg.garden.zone or "") != "trust":
+                return [StartTimer(T_GARDEN, cfg.garden.check_every)]  # the warning only: the model would have to confirm
             return [StartTimer(T_GARDEN, cfg.garden.check_every), *self._garden_escalate(now)]
         return [CheckGarden(), StartTimer(T_GARDEN, cfg.garden.check_every), *self._garden_escalate(now)]
 
@@ -1922,7 +2033,8 @@ class Engine:
                 *self._emit("tamper", {"what": "internet", "key": None, "lost": True}),
                 Notify(cfg.t("engine.internet_title"), cfg.t("engine.internet_body", s=cfg.tamper.internet_lost_after),
                        {"tag": "vigie_internet"}, "internet_lost", {"seconds": cfg.tamper.internet_lost_after}),
-                *self.sign(cfg.t("engine.sign_internet"), strong=True, kind="tamper")]
+                *self.sign(cfg.t("engine.sign_internet"), strong=True, kind="tamper"),
+                *self._offline_look()]  # what was detected just before it was known to be down
 
     def _t_message(self, _name: str) -> list[Command]:
         if self.incident_night:

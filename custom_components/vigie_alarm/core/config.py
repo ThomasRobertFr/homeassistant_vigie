@@ -510,6 +510,63 @@ def _sensor_check(v: Any, where: str) -> str:
     return chk
 
 
+OFFLINE_MODES = ("rule", "trust", "record")  # a zone sensor's `offline.mode`
+_DETECTIONS, _WITHIN, _ON_FOR, _APART = _n(lo=1, hi=20), _n(lo=1, hi=3600), _n(lo=0, hi=600), _n(lo=0, hi=600)
+_ON_FOR_HELP = ("A detection counts once the sensor has stayed on this long. For a sensor that holds while someone is there "
+                "(Frigate's, some PIRs); leave 0 for one that only pulses.")
+_APART_HELP = "A detection sooner than this after the sensor's last one doesn't count: for a sensor that flickers."
+
+
+@dataclass(frozen=True)
+class OfflineRule:
+    """`offline.rule`: how many detections of a sensor make a presence while the internet is down (core/offline.py)."""
+    detections: int = _opt(3, _DETECTIONS, unit="detections", help="How many detections of the same sensor it takes.")
+    within: int = _opt(45, _WITHIN, unit="s", help="In how long.")
+    on_for: int = _opt(0, _ON_FOR, unit="s", help=_ON_FOR_HELP)
+    apart: int = _opt(0, _APART, unit="s", help=_APART_HELP)
+
+    def one(self) -> "OfflineRule":
+        """The same, one detection being enough."""
+        return replace(self, detections=1)
+
+
+@dataclass(frozen=True)
+class OfflineJoint:
+    """`offline.joint`: the detections of several sensors counted together."""
+    enabled: bool = _opt(True, _flag, help="Count the detections of every sensor together too, besides each sensor's own rule.")
+    detections: int = _opt(3, _DETECTIONS, unit="detections", help="How many detections it takes, all sensors together.")
+    within: int = _opt(45, _WITHIN, unit="s", help="In how long.")
+    zones: int = _opt(1, _n(lo=1, hi=20), unit="zones", help="In how many different zones at least.")
+
+
+@dataclass(frozen=True)
+class Offline:
+    """offline: what a person detection does while the internet is down (tamper.internet_ping) and the vision model
+    can't look."""
+    enabled: bool = _opt(True, _flag,
+                         help="While the internet is down and the vision model can't look, enough person detections start "
+                              "the countdown. false: a detection the model can't check never does.")
+    rule: OfflineRule = field(default_factory=OfflineRule)
+    joint: OfflineJoint = field(default_factory=OfflineJoint)
+
+
+@dataclass(frozen=True)
+class SensorOffline:
+    """A zone sensor's own `offline`: what is left out is `offline.rule`'s."""
+    mode: str = _opt("rule", _choice(*OFFLINE_MODES),
+                     help="rule: it takes several detections (below; what is empty is offline.rule's). trust: one is enough. "
+                          "record: never counts, pictures only.")
+    detections: Optional[int] = _opt(None, _DETECTIONS, unit="detections", help="How many detections it takes.")
+    within: Optional[int] = _opt(None, _WITHIN, unit="s", help="In how long.")
+    on_for: Optional[int] = _opt(None, _ON_FOR, unit="s", help=_ON_FOR_HELP)
+    apart: Optional[int] = _opt(None, _APART, unit="s", help=_APART_HELP)
+    joint: bool = _opt(True, _flag, help="Its detections count in offline.joint too.")
+
+    def over(self, general: OfflineRule) -> OfflineRule:
+        own = {k: v for k in ("detections", "within", "on_for", "apart") if (v := getattr(self, k)) is not None}
+        return replace(general, **own)
+
+
 @dataclass(frozen=True)
 class Sensor:
     """A presence sensor of a zone (`zones.<key>.sensors`): a camera's own person or motion detection, a PIR…
@@ -533,6 +590,7 @@ class Sensor:
                                  "until its first detection and drops back to it at random, which means "
                                  "nothing. Unavailable counts as off: never a warning, and an on after it is a "
                                  "detection like any off to on.")
+    offline: Optional[SensorOffline] = None  # with check: true, what it does while the internet is down (core/offline.py)
 
 
 HAZARD_SITUATIONS = ("home", "night", "away")  # core/hazards.py's hazard_situation
@@ -1361,6 +1419,7 @@ class Config:
     lights: Lights = field(default_factory=Lights)
     contact_rooms: dict[str, str] = field(default_factory=dict)  # contact entity -> its zone
     person_check: PersonCheck = field(default_factory=PersonCheck)
+    offline: Offline = field(default_factory=Offline)  # the person detections while the internet is down
     capture: Capture = field(default_factory=Capture)
     arming: Arming = field(default_factory=Arming)
     visitors: Visitors = field(default_factory=Visitors)
@@ -1550,7 +1609,7 @@ class Config:
 _TOP_KEYS = ("alarm", "zones", "sounds", "entry", "night", "tts", "notify", "blinds", "triggered", "garden", "tamper",
              "lights", "person_check", "capture", "arming", "gemini", "openai", "drive", "messages", "notifications", "panel",
              "entrance_light", "retention", "summary", "whatsapp", "visitors", "prompts", "language", "storage",
-             "google_assistant", "vacation", "hazards")
+             "google_assistant", "vacation", "hazards", "offline")
 
 
 def _on(raw: Any, where: str = "", needs: str = "") -> bool:
@@ -1848,7 +1907,9 @@ def _zones(raw: Any) -> tuple[dict, dict, list, dict]:
         if not isinstance(ss, list):
             raise ConfigError(f"{where}.sensors: a list of {{entity, kind, check}}")
         for i, se in enumerate(ss):
-            sensor = _section(Sensor, se if isinstance(se, dict) else {"entity": se}, f"{where}.sensors[{i}]", zone=key)
+            se = se if isinstance(se, dict) else {"entity": se}
+            sensor = _section(Sensor, se, f"{where}.sensors[{i}]", extra=("offline",), zone=key,
+                              offline=_sensor_offline(se.get("offline"), f"{where}.sensors[{i}].offline"))
             once(sensor.entity, f"{where}.sensors")
             sens.append(sensor)
         dets = []
@@ -1938,6 +1999,22 @@ def _hazards(raw: Any, language: str) -> dict[str, Hazard]:
     return out
 
 
+def _sensor_offline(raw: Any, where: str) -> Optional[SensorOffline]:
+    """A sensor's `offline`: a mode alone (record, trust), or a mapping. None: the general rule."""
+    if raw is None or raw == "":
+        return None
+    if not isinstance(raw, dict):
+        return _section(SensorOffline, {"mode": raw}, where)
+    return _section(SensorOffline, raw, where)
+
+
+def _offline(raw: Any) -> Offline:
+    raw = _mapping(raw, "offline", ("enabled", "rule", "joint"))
+    return _section(Offline, raw, "offline", extra=("rule", "joint"),
+                    rule=_section(OfflineRule, raw.get("rule"), "offline.rule"),
+                    joint=_section(OfflineJoint, raw.get("joint"), "offline.joint"))
+
+
 def _garden(raw: Any, zones: dict) -> Garden:
     """garden: the garden watch (absent or null: none)."""
     if not _on(raw, "garden", "zone"):
@@ -2004,6 +2081,7 @@ def _parse(raw: Any) -> Config:
         tamper=_section(Tamper, raw.get("tamper"), "tamper"),
         lights=_section(Lights, raw.get("lights"), "lights"),
         person_check=_section(PersonCheck, raw.get("person_check"), "person_check"),
+        offline=_offline(raw.get("offline")),
         capture=capture,
         arming=_section(Arming, raw.get("arming"), "arming"), visitors=_visitors(raw.get("visitors")),
         panel=panel,
@@ -2112,6 +2190,13 @@ def _validate(cfg: Config) -> Config:
         raise ConfigError("alarm.codes: a google code needs a google_assistant section (its PIN's secret)")
     if llm_sensors and not cfg.vision.fast:
         raise ConfigError(f"{vs}.fast: at least one model (the person check's first opinion)")
+    rules = [("offline.rule", cfg.offline.rule)] + [(f"zones.{x.zone}.sensors: {x.entity}: offline", x.offline.over(cfg.offline.rule))
+                                                   for z in cfg.zones.values() for x in z.sensors if x.offline]
+    for where, rule in rules:
+        if rule.detections > 1 and max(rule.apart, 1) * (rule.detections - 1) > rule.within:
+            raise ConfigError(f"{where}: {rule.detections} detections {rule.apart} s apart never fit within {rule.within} s")
+    if cfg.offline.joint.zones > cfg.offline.joint.detections:
+        raise ConfigError("offline.joint.zones: at most offline.joint.detections")
     if not cfg.garden.level2_after < cfg.garden.alarm_after:
         raise ConfigError("garden: level2_after must be shorter than alarm_after")
     if cfg.capture.hd_every < cfg.capture.every:

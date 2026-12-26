@@ -104,6 +104,11 @@ class VigieBase:
     _door_busy: set[str]
     _door_last: dict[str, dict]
     _person_busy: set[str]
+    _sensor_on: dict[str, tuple[float, Optional[float]]]
+    _outage: Optional[dict]
+    _outage_task: Optional[asyncio.Task]
+    _outage_ready: bool
+    _outage_resumed: bool
     _rec_seen: dict[str, set[str]]
     _scanning_recordings: bool
     _frame_tried: set[str]
@@ -124,6 +129,12 @@ class VigieBase:
     codes: CodeCheck
 
     if TYPE_CHECKING:
+        def internet_changed(self, up: bool) -> list:
+            ...
+
+        def _load_outage(self, saved: Any) -> None:
+            ...
+
         def _cancel(self, name: str) -> None:
             ...
 
@@ -185,6 +196,9 @@ class VigieBase:
             ...
 
         def _history_changed(self, entry: dict) -> None:
+            ...
+
+        def _detection_lasted(self, room: str, sensor: str) -> None:
             ...
 
         def _on_session_alarm(self, old: Optional[str], new: Optional[str], attrs: dict,

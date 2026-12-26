@@ -40,6 +40,7 @@ from .core import (
     ACTION_VISIT_ALARM,
     ARMED_STATES,
     ARMING,
+    DETECTION_MATCH,
     DISARMED,
     PENDING,
     CameraLeds,
@@ -121,6 +122,7 @@ class JournalMixin(VigieBase):
         self.hazards.restore(hazards)
         if isinstance(hazards, dict):  # closed again at the end of the one the restart cut (hazards.resume_hazards)
             self._hazard_opened = {str(r) for r in hazards.get("opened") or () if r in self.cfg.cameras}
+        self._load_outage(data.get("outage"))
         self._drill_leftover = data.get("drill") if isinstance(data.get("drill"), dict) else None
         self._saved_alarm = data["alarm"] if isinstance(data.get("alarm"), dict) else None  # start() restores it
         saved = data.get("incident")
@@ -251,6 +253,7 @@ class JournalMixin(VigieBase):
             "drill": self.drill_state(),
             "hazards": {**self.hazards.dump(), "opened": sorted(self._hazard_opened)},  # fire, leaks (hazards.py)
             "alarm": self._alarm_to_save(),
+            "outage": self._outage,  # the internet's, until it is told (outage.py)
             "saved_at": time.time(),  # a daily time passed since, while stopped, is caught up (core.missed)
         }
 
@@ -441,6 +444,20 @@ class JournalMixin(VigieBase):
         entry["status"] = self._status(entry)
         self._history_changed(entry)
         return entry
+
+    def _detection_lasted(self, room: str, sensor: str) -> None:
+        """How long the sensor stayed on (`lasted`, s), on the event its detection made: what a sensor's `offline.on_for`
+        is chosen from. Called when it turns off, and when the event is made (a short pulse is over before)."""
+        since, lasted = self._sensor_on.get(sensor, (0.0, None))
+        if lasted is None:
+            return
+        for entry in reversed(self.history.get(room, ())):
+            if entry["t"] < since - 1:
+                return
+            if entry.get("sensor") == sensor and entry["t"] <= since + DETECTION_MATCH and "lasted" not in entry:
+                entry["lasted"] = round(lasted, 1)
+                self._history_changed(entry)
+                return
 
     def _history_changed(self, entry: dict) -> None:
         """A camera event changed after it was added: its session's copy too (another object once loaded from the

@@ -15,6 +15,8 @@ const WHY_TEXT = {
   sensor_trusted: "trusted, no LLM",
   sensor_recorded: "recorded, no LLM",
   sensor_cooldown: "LLM skipped: cooldown",
+  sensor_offline: "No internet: not checked",
+  sensor_late: "Checked once the internet was back",
   sensor_garden_watch: "LLM skipped: garden watch",
   sensor_alarm_active: "trusted: alarm active",
   sensor_visitor: "visitor mode: recorded, no LLM",

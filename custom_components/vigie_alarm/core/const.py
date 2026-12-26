@@ -22,6 +22,7 @@ T_MESSAGE = "triggered_message"  # intrusion message
 T_NIGHT_STOP = "night_sirens_stop"
 UNKNOWN_STATES = ("unknown", "unavailable")
 T_GARDEN = "garden_check"
+T_HELD_PREFIX = "sensor_held_"  # + sensor: still on after its rule's on_for (core/offline.py)
 T_INTERNET = "internet_lost"
 T_LEAVE = "person_left"
 T_CONTACTS_LOST = "contacts_lost"  # contacts unavailable for tamper.lost_after while armed

@@ -138,6 +138,7 @@ from .leds import LedsMixin
 from .listeners import ListenersMixin
 from .privacy import PrivacyMixin
 from .hazards import HazardsMixin
+from .outage import OutageMixin
 from .frigate import FrigateHealthMixin, FrigateMixin
 from .purge import PurgeMixin
 from .recordings import RecordingsMixin
@@ -161,7 +162,7 @@ _LOGGER = logging.getLogger(__package__)
 
 class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, PingMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,
             CloudMixin, ResendMixin, IncidentMixin, PrivacyMixin, TtsMixin, TestingMixin, WhatsAppMixin, DrillMixin,
-            CardMixin, HouseholdMixin, VacationMixin, EventsMixin, FrigateMixin, FrigateHealthMixin, SourcesMixin, HazardsMixin):
+            CardMixin, HouseholdMixin, VacationMixin, EventsMixin, FrigateMixin, FrigateHealthMixin, SourcesMixin, HazardsMixin, OutageMixin):
     """Runtime: feeds the engine and executes its commands."""
 
     def __init__(self, hass: HomeAssistant, cfg: Config) -> None:
@@ -267,6 +268,11 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self.door_events: dict[str, deque] = {r: deque(maxlen=HISTORY_SIZE) for r in cfg.zones}  # doors.py, every zone's
         self._door_busy: set[str] = set()  # cameras taking a door burst (doors.py)
         self._door_last: dict[str, dict] = {}  # zone -> its latest door event (later contacts join it)
+        self._sensor_on: dict[str, tuple[float, Optional[float]]] = {}  # zone sensor -> it turned on at, for how long (None: still on)
+        self._outage: Optional[dict] = None  # the internet's outage going on, or not told yet: since, until, told (outage.py)
+        self._outage_task: Optional[asyncio.Task] = None
+        self._outage_ready = False  # Home Assistant has started
+        self._outage_resumed = False  # it comes from the Store: the ping hasn't spoken since the start
         self._person_busy: set[str] = set()  # cameras whose person check is taking its pictures
         self._rec_seen: dict[str, set[str]] = {}  # camera -> recording files already turned into events
         self._scanning_recordings = False
@@ -378,7 +384,8 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         if cfg.tamper.internet_ping:
             st = hass.states.get(cfg.tamper.internet_ping)
             if st is not None and st.state in ("on", "off"):
-                self.engine.internet_up = st.state == "on"
+                self.engine.internet_known(st.state == "on")
+                self.internet_changed(st.state == "on")  # an outage from before the restart
             self._unsubs.append(async_track_state_change_event(hass, [cfg.tamper.internet_ping], self._on_internet))
         self._unsubs.append(hass.bus.async_listen(EVENT_STATE_CHANGED, self._on_state_changed,
                                                   event_filter=_is_light_event))
@@ -425,6 +432,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
                 # end): nothing would set the alarm off at the next arming. Ended now.
                 await self.set_quiet(QUIET_OFF, source=self.cfg.t("journal.visit_why_disarmed", who="?"))
             self.resume_hazards()
+            self._resume_outage()
             if resume_cmds:  # after startup: cameras, TTS and covers must be there
                 if self.engine.state in (PENDING, TRIGGERED):
                     await self._log(f"♻️ alarm still going off after a restart: resuming {self.engine.incident}"

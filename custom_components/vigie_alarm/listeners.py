@@ -90,9 +90,16 @@ class ListenersMixin(VigieBase):
         sensor = self.cfg.check_sensors()[ent]
         old, new = event.data.get("old_state"), event.data.get("new_state")
         if new is None or new.state != "on":
+            if old is not None and old.state == "on":
+                if (on := self._sensor_on.get(ent)) is not None:
+                    self._sensor_on[ent] = (on[0], time.time() - on[0])
+                    self._detection_lasted(room, ent)
+                if cmds := self.engine.sensor_cleared(ent):
+                    self._run(cmds)
             return
         if old is not None and old.state == "on":
             return  # anything else (off, unavailable: an `event_only` sensor's first detection) is a new detection
+        self._sensor_on[ent] = (time.time(), None)
         cmds = self.engine.person_detected(room, sensor.kind, sensor.check, ent)
         if cmds:  # nothing when disarmed: no image, no history entry (by design)
             self._run(cmds)
@@ -157,7 +164,7 @@ class ListenersMixin(VigieBase):
         new = event.data.get("new_state")
         if new is None or new.state not in ("on", "off"):
             return
-        cmds = self.engine.internet(new.state == "on")
+        cmds = self.internet_changed(new.state == "on")
         if cmds:
             self._run(cmds)
 

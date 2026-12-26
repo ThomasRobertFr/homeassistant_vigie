@@ -1096,7 +1096,7 @@ async def seen(hass, house, monkeypatch, tmp_path):
 
     v, *_ = house
     er.async_get(hass).async_get_or_create("binary_sensor", "frigate", "occ", suggested_object_id=OCC.split(".")[1])
-    object.__setattr__(v.cfg.zones["yard"], "sensors", tuple(SimpleNamespace(entity=e, kind="person", check="llm") for e in (TAPO, OCC)))
+    object.__setattr__(v.cfg.zones["yard"], "sensors", tuple(SimpleNamespace(entity=e, zone="yard", kind="person", check="llm", offline=None) for e in (TAPO, OCC)))
     object.__setattr__(v.cfg.storage, "root", str(tmp_path))
     object.__setattr__(v.cfg.person_check, "frames", 1)
     asked, items = [], []
