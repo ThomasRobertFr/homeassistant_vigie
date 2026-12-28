@@ -207,6 +207,29 @@ console.log(JSON.stringify([null, "resident", "visitor", "google"].map(shown)));
                    ["name", "type", "presence", "code", "stay"], ["name", "type", "code"]]
 
 
+def test_rarely_used_settings_are_folded_while_at_their_default():
+    """After a button, in their section or record, still in the form (so read and saved); one that was changed stays above."""
+    from vigie_core.schema import node_at
+
+    nodes = json.dumps({p: node_at(p).to_json() for p in ("zones.x.camera", "tts", "sounds")})
+    out = page(f"""
+ctx.VIEW = "live";
+js("core", "config");
+ctx.N = {nodes};
+const split = (html, attr) => {{ const at = html.lastIndexOf('data-more="1"'), cut = at < 0 ? [html] : [html.slice(0, at), html.slice(at)];  // its own button is the last
+  return cut.map((h) => [...h.matchAll(attr)].map((m) => m[1])); }};
+const camera = (v) => {{ ctx.X = v; return split(V('cfgTree(N["zones.x.camera"], X, "")'), /class="(?:cf-adv )?cf-part[^"]*" data-key="(\\w+)" data-path="zones\\.\\*\\.camera\\.\\w+"/g); }};
+const tts = (values) => {{ ctx.X = values; V("CFG = {{ schema: [], values: X, present: [], off: [] }}"); return split(V("cfgSection(N.tts, true)"), /class="(?:cf-adv )?cf-row(?: beside)?" data-path="([\\w.]+)"/g); }};
+console.log(JSON.stringify([camera({{ image: "camera.x" }}), camera({{ image: "camera.x", every: "5 s", capture: true, timeouts: {{ hd: "9 s" }} }}),
+  tts({{}}), tts({{ "tts.timeout": "20 s" }}), tts({{ "tts.timeout": "10 s" }})]));
+""")
+    (shown, folded), (shown2, folded2) = out[0], out[1]
+    keys = {c.key for c in node_at("zones.x.camera").children}
+    assert set(shown) | set(folded) >= keys and {"every", "capture", "timeouts", "live"} <= set(folded) and {"image", "host", "hd"} <= set(shown)
+    assert {"every", "timeouts"} <= set(shown2) and "capture" in folded2  # written, but as the default is: folded
+    assert out[2] == [["tts.entity", "tts.options"], ["tts.timeout"]] == out[4] and out[3] == [["tts.entity", "tts.options", "tts.timeout"]]
+
+
 def test_a_section_in_no_group_is_still_shown():
     out = page("""
 ctx.VIEW = "live";
@@ -1010,6 +1033,64 @@ console.log(JSON.stringify([of({}), of({ contacts: [{ label: "Door", state: "una
                    [["bad", "The Kitchen siren 2 doesn't answer"]], [["bad", "Water leak: Sink"]]]
 
 
+def test_what_is_wrong_now_is_one_list_and_what_the_configuration_lacks_another():
+    """Both tabs show the same: the state's problems, then the entities', a thing that is down said once; the worst first, notes
+    not counted. Vigie stopped, or Home Assistant silent: what the state said last is left out."""
+    out = page("""
+js("core", "state", "events", "monitor");
+ctx.haName = (e) => e; ctx.showTab = () => {};
+const src = fs.readFileSync(JS + "/setup.js", "utf8");
+load(JS + "/setup.js", "\\n;SETUP = { zones: [{ key: 'k', name: 'Kitchen' }], issues: [] };");
+const look = (state, issues, flags = "") => {
+  ctx.X = [state, issues];
+  V(`S = X[0]; SETUP.issues = X[1]; stopped = ""; unsure = ""; ${flags}`);
+  const html = ctx.nowHtml(), text = (x) => x.replace(/<[^>]*>/g, "").trim();
+  return [text(/<b>(.*?)<\\/b>/.exec(html)[1]), ...[...html.matchAll(/lv-(\\w+)">.*?<span>(.*?)<\\/span><\\/li>/g)].map((m) => `${m[1]}: ${text(m[2])}`)];
+};
+const S0 = { engine: { lost: [], sirens_lost: [], level: 0 }, cameras: [], contacts: [], sirens: {}, zone_info: [] };
+const cam = { ...S0, cameras: [{ room: "k", ping: { state: "off" } }], contacts: [{ entity: "b.door", label: "Door", state: "unavailable" }] };
+const gone = (entity) => ({ level: "warn", code: "unavailable", entity, zone: "k" });
+console.log(JSON.stringify([look(S0, []), look(S0, [{ level: "info", code: "open", label: "Door" }, { level: "info", code: "no_residents" }]),
+  look(S0, [{ level: "warn", code: "battery", entity: "b.door", value: 5 }]),
+  look(cam, [gone("camera.k"), gone("b.door"), gone("b.pir"), { level: "error", code: "missing", entity: "b.old" }]),
+  look(cam, [], "stopped = 'off';"), look(cam, [], "unsure = 'no answer';")]));
+""")
+    assert out[0] == ["Everything is working"] and out[1] == ["Everything is working", "info: Door is open: it will be bypassed if you arm now"]
+    assert out[2] == ["One thing needs a look", "warn: b.door: battery at 5 %"]
+    assert out[3][0] == "4 problems" and [x.split(":")[0] for x in out[3][1:]] == ["bad"] * 3 + ["warn"]
+    assert "b.old doesn" in out[3][3] and "b.pir is unavailable" in out[3][4] and sum("Door" in x for x in out[3]) == 1
+    assert out[4] == ["One problem", "bad: off"] and out[5] == ["Alarm state unknown"]
+
+
+def test_the_codes_of_the_two_lists_exist():
+    from vigie_core.setup import ISSUES
+
+    js = (ROOT / "www" / "js" / "setup.js").read_text()
+    lacks = set(re.findall(r'"(\w+)"', re.search(r"const LACKS = new Set\(\[(.*?)\]\)", js, re.S)[1]))
+    assert lacks and lacks < set(ISSUES)
+
+
+def test_a_visit_starts_and_ends_under_the_keys():
+    """Only while armed: 1 h, then "End the visit"."""
+    out = page("""
+js("core", "state");
+const sent = [], look = () => els["alarm-visit"].innerHTML;
+Object.assign(ctx, { ws: async (m) => { sent.push(m); }, run: (what, f) => f() });
+js("alarm");
+const press = () => els["alarm-visit"].onclick({ target: { closest: () => ({ dataset: { visit: /data-visit="(\\w+)"/.exec(look())[1] } }) } });
+els["alarm-dlg"].close = () => sent.push("closed");
+V("(x) => { S = x; }")({ quiet: { mode: "off" } });
+const shown = ["disarmed", "arming", "pending", "triggered", "armed_away"].map((st) => { ctx.visitPut(st); return look() !== "" && look() !== undefined; });
+press();
+V("(x) => { S = x; }")({ quiet: { mode: "visit", until: 5 } });
+ctx.visitPut("armed_away"); const during = /End the visit.*Visit until /.test(look()); press();
+console.log(JSON.stringify({ shown, sent, during }));
+""")
+    assert out["shown"] == [False] * 4 + [True] and out["during"]
+    assert out["sent"] == ["closed", {"type": "vigie_alarm/set_quiet", "mode": "visit", "minutes": 60},
+                           "closed", {"type": "vigie_alarm/set_quiet", "mode": "off"}]
+
+
 def test_an_old_state_is_not_shown_as_the_alarms():
     """The connection cut (refused, or a request left waiting): "Alarm state unknown", until an answer."""
     out = page("""
@@ -1322,35 +1403,46 @@ js("core", "sure");
     assert out == ["Drop it?", "It is lost.", "no", True, False, "Abandonner\u00a0?", True, "yes", False, False, False]
 
 
-def test_apply_now_waits_for_unsaved_changes_and_asks_about_the_files():
-    """Unsaved changes: nothing asked. Files going to Drive: asked, then forced. Refused: why, in words. Applied: the page redrawn,
-    and never "the alarm is off" meanwhile."""
+def test_applying_asks_first_while_armed_or_sending_and_save_and_apply_does_both():
+    """From the Overview with unsaved changes: nothing asked. Armed, or files going to Drive: a question for each, then sent again
+    with both agreed. Refused: why, in words. Applied: the page redrawn, and never "the alarm is off" meanwhile. "Save and
+    apply": the save first, nothing applied when it is refused; what was saved before is applied without a change."""
     out = node(f"""
 const on = {{}}, els = {{}}, sent = [], said = [], asked = [], during = [];
 const el = (id) => els[id] ||= {{ dataset: {{}}, disabled: true, setAttribute() {{}}, querySelectorAll: () => [], classList: {{ toggle() {{}}, add() {{}} }} }};
 let answers = [];
 Object.assign(ctx, {{ $: el, VIEW: "tools", applying: false, toast() {{}}, failed: (m) => said.push(m), sure: async (m) => {{ asked.push(m); return true; }},
   when: String, load() {{ said.push("load"); }}, loadSetup() {{}}, errCode: (e) => e.code, errText: (e) => e.message,
-  ws: async (m) => {{ if (m.type !== "vigie_alarm/config_apply") return ctx.CFG0; sent.push(!!m.force); during.push(ctx.applying);
+  ws: async (m) => {{ if (m.type === "vigie_alarm/config_save") {{ sent.push("save"); if (ctx.bad) throw {{ code: "invalid", message: "no" }}; return {{ ...ctx.CFG0, changed: ["summary.every"] }}; }}
+    if (m.type !== "vigie_alarm/config_apply") return ctx.CFG0;
+    sent.push([!!m.armed, !!m.force]); during.push(ctx.applying);
     const a = answers.shift(); if (a) throw a; return {{ ...ctx.CFG0, status: {{ revision: 4, history: [], pending: [] }} }}; }} }});
 Object.assign(ctx.document, {{ addEventListener: (k, f) => (on[k] ||= []).push(f), querySelectorAll: () => [], querySelector: () => null }});
 ctx.CFG0 = {{ schema: [], values: {{}}, present: [], off: [], yaml: "", running: true, status: {{ revision: 4, history: [], pending: ["summary.every"] }} }};
-load({json.dumps(str(ROOT / "www" / "js" / "config.js"))}, "\\n;CFG = CFG0; globalThis.draw = renderConfig;");
-const shown = () => els["cfg-editor"].innerHTML.includes("cfg-apply");
+load({json.dumps(str(ROOT / "www" / "js" / "config.js"))}, "\\n;CFG = CFG0; globalThis.draw = renderConfig; globalThis.edit = () => cfgDirty(true); globalThis.pend = () => {{ CFG = CFG0; cfgDirty(false); }}; cfgShowError = () => {{}};");
+const ready = () => !els["cfg-apply"].disabled;
+const press = async (id) => {{ const b = {{ ...els[id], id, dataset: {{}} }}; for (const f of on.click) await f({{ target: {{ closest: (s) => s === "#cfg-editor button" ? b : null }} }}); }};
 (async () => {{
   await new Promise((ok) => setTimeout(ok, 20));
   ctx.draw();
-  const before = shown();
-  els["cfg-save"] = {{ disabled: false }}; await ctx.cfgApply(); const unsaved = sent.length;
+  const before = ready();
+  els["cfg-save"].disabled = false; await ctx.cfgApply(); const unsaved = sent.length;
   els["cfg-save"].disabled = true;
-  answers = [{{ code: "armed", message: "x" }}]; await ctx.cfgApply();
-  answers = [{{ code: "uploading", message: "x" }}, null]; await ctx.cfgApply();
-  console.log(JSON.stringify({{ before, unsaved, sent, said, asked: asked.length, during, after: [shown(), ctx.applying, els["cfg-editor"].inert] }}));
+  answers = [{{ code: "alarm", message: "x" }}]; await ctx.cfgApply();
+  answers = [{{ code: "uploading", message: "x" }}, {{ code: "armed", message: "x" }}, null]; await ctx.cfgApply();
+  const out = {{ before, unsaved, sent: [...sent], said: [...said], asked: asked.length, during, after: [ready(), ctx.applying, els["cfg-editor"].inert] }};
+  sent.length = 0;
+  ctx.edit(); ctx.bad = true; await press("cfg-apply"); out.refused = [...sent];
+  sent.length = 0; ctx.bad = false; ctx.edit(); await press("cfg-apply"); out.both = [...sent];
+  sent.length = 0; ctx.pend(); await press("cfg-apply"); out.saved = [...sent];
+  console.log(JSON.stringify(out));
 }})();
 """)
-    assert out["before"] and out["unsaved"] == 0 and out["sent"] == [False, False, True] and out["asked"] == 1
-    assert out["said"] == ["Applying the settings: only while the alarm is disarmed", "load", "load"]
-    assert out["during"] == [True] * 3 and out["after"] == [False, False, False]
+    assert out["before"] and out["unsaved"] == 0 and out["asked"] == 2
+    assert out["sent"] == [[False, False], [False, False], [False, True], [True, True]]
+    assert out["said"] == ["Applying the settings: a countdown or an alarm is going on: once it is over", "load", "load"]
+    assert out["during"][:4] == [True] * 4 and out["after"] == [False, False, False]
+    assert out["refused"] == ["save"] and out["both"] == ["save", [False, False]] and out["saved"] == [[False, False]]
 
 
 def test_the_coloured_yaml_is_the_text_itself():

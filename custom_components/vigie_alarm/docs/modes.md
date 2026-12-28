@@ -77,7 +77,7 @@ The sound tests (**Vigie tools › Tests**: a chime, a message, a siren for 3 s)
 - a visitor's phone joining the Wi-Fi ([below](#visitors-phones-on-the-wi-fi));
 - the NFC visitor card ([below](#the-visitor-card));
 - "Hey Google, disarm the alarm" ([below](#google-assistant));
-- **Vigie tools › Settings › Visitor mode** (on, or 1, 2 or 3 hours);
+- **Start a visit** in the [Vigie panel](panel.md#the-alarm-at-hand)'s alarm window, while armed (1 h);
 - an automation calling `vigie_alarm.visit` (`action: start`), a wall button say, named in the notification by its `source`;
 - **It's me / a visitor** on a person detected during a countdown, or **It's a visitor** on the alarm's notifications (as long as someone moves).
 
@@ -85,10 +85,10 @@ The sound tests (**Vigie tools › Tests**: a chime, a message, a siren for 3 s)
 
 **During a countdown or the alarm** (the visitor set it off, then typed their code or tapped the card), the visit stops it at once: sirens, delays, the countdown notification. The house is armed again in its mode, as a visit.
 
-**How long** (`visits.idle`, `visits.max`): a visit ends at the later of the time asked for and **20 min after the last activity**, but **at most 4 h** after it started (or the time asked for, if later). So a cleaner's visit ends 20 minutes after they leave; a long one goes on while someone moves; and a cat taken for a person can't keep the house in a visit for ever. Activity is a door or window opening or closing, or an indoor detection (not the garden: passers-by, cats). The panel's plain "on" has no end.
+**How long** (`visits.idle`, `visits.max`): a visit ends at the later of the time asked for and **20 min after the last activity**, but **at most 4 h** after it started, whoever asked for it. So a cleaner's visit ends 20 minutes after they leave; a long one goes on while someone moves; and a cat taken for a person can't keep the house in a visit for ever. Activity is a door or window opening or closing, an indoor detection (not the garden: passers-by, cats), or a visitor's phone on the Wi-Fi.
 
 **Ending:**
-- by itself, or from the panel: armed again at once, what is still open bypassed;
+- by itself, or with **End the visit** in the panel's alarm window: armed again at once, what is still open bypassed;
 - the visitor leaving ("arm" with their code, Google "arm the alarm", a visitor chat's "end", `vigie_alarm.visit` with `action: end`): through the exit delay;
 - a resident's code, or coming home: disarmed;
 - **"Not expected → alarm"** on the visit's notification: the visit ends and the alarm goes off, as a real one.
@@ -110,10 +110,10 @@ You get "👋 Visit over", with how long it lasted and why it ended.
 
 ## Visitors' phones on the Wi-Fi
 
-A visitor's `presence`, in [`access`](configuration.md#who-can-come-in), lists what shows their phones at home. A phone joining the Wi-Fi **while armed away or vacation** starts a visit with no end. Disarmed or at night, nothing (a guest staying the night would otherwise turn a real break-in into a visit).
+A visitor's `presence`, in [`access`](configuration.md#who-can-come-in), lists what shows their phones at home. A phone joining the Wi-Fi **while armed away or vacation** starts a visit. Disarmed or at night, nothing (a guest staying the night would otherwise turn a real break-in into a visit).
 
-- The visit ends `visits.off_after` (15 min) after the last phone left, or at the disarm or night mode, only if the Wi-Fi started it.
-- Turned off by someone else while a phone is still here: not started again until every phone has been gone `off_after`.
+- **A phone that is here counts as activity:** the visit ends `visits.idle` (20 min) after the last one left and nobody moved, and at most `visits.max` (4 h) after it started. If the Wi-Fi started it, it also ends at the disarm or in night mode.
+- **Ended while a phone is still here** (by you, or by the 4 h): not started again until every phone has been gone `visits.idle`.
 - A visitor arriving: the phone usually joins within the countdown, which then stops.
 - **The device:** HA's Ping integration on the phone's IP gives a `device_tracker` with a "consider home" delay (set a few minutes: a sleeping phone misses pings). Reserve that IP in your router, and keep the phone's private Wi-Fi address fixed for your network. Any other `device_tracker.*` or `binary_sensor.*` works too.
 - **Anyone on your Wi-Fi with that IP silences the house**, like the visitor card.
@@ -142,7 +142,7 @@ The PIN, that entry's `code`, lives only in `secrets.yaml` (also HA's `secure_de
 While you're away, the house looks lived in (`vacation:`). Each **scenario**:
 
 - starts at `at` (HH:MM) or at `sun` (`sunrise`, `sunset`) plus `offset` seconds, moved each day by up to ± `random` seconds, on its `days` (default every day);
-- runs its `steps` in order: `{turn_on: [...], brightness: 40}`, `{turn_off: [...]}`, `{open: [...]}`, `{close: [...]}`, `{wait: 300}` or `{wait: [120, 900]}` (random).
+- runs its `steps` in order: `{turn_on: [...], brightness: 40}`, `{turn_off: [...]}`, `{open: [...]}`, `{close: [...]}`, `{wait: 5 min}` or `{wait: [2 min, 15 min]}` (random).
 
 ```yaml
 vacation:

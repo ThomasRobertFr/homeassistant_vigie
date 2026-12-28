@@ -32,6 +32,19 @@ def test_the_layout_has_every_section_the_parser_reads():
     assert {n.key for n in SCHEMA} == set(C._TOP_KEYS)
 
 
+def test_the_folded_settings_exist_and_can_be_left_alone():
+    """Folded in the form ("Advanced"): none that must be filled, and none missing from the layout."""
+    from vigie_core import schema
+
+    def walk(n):
+        yield n
+        for c in (*n.children, *([n.item] if n.item else ())):
+            yield from walk(c)
+    marked = {n.path: n for s in SCHEMA for n in walk(s) if n.advanced}
+    assert set(marked) == schema._ADVANCED
+    assert [p for p, n in marked.items() if n.required] == []
+
+
 @pytest.mark.parametrize("section, cls, extra", [
     ("alarm", C.AlarmCore, set()), ("notify", C.NotifyTargets, set()), ("tts", C.Tts, set()),
     ("entry", C.Entry, set()), ("night", C.Night, set()), ("arming", C.Arming, set()),
@@ -62,10 +75,10 @@ def test_the_hand_declared_sections_match_their_parsers():
     assert {c.key for c in node_at("gemini").children} == {"api_key", "fast", "strong"}
 
 
-def test_every_setting_has_help_and_a_known_kind():
+def test_every_setting_has_a_name_and_a_known_kind():
     kinds = {"int", "float", "decimal", "text", "longtext", "bool", "choice", "duration", "entity", "time", "yaml"}
     for n in leaves():
-        assert n.help, n.path
+        assert n.name, n.path
         assert n.kind in kinds, n.path
 
 
@@ -84,14 +97,15 @@ def test_render_then_load_gives_the_same_document_and_config():
     text = D.render(doc)
     assert D.load(text) == doc
     assert E.parse_config(D.load(text)) == E.parse_config(RAW)
-    assert "  # A main door while away, any contact at night" in text  # each key's help
+    assert "  # Entry delay. Time to disarm after a main door opens while away" in text  # each key's name and hint
+    assert "[{name, type: resident | visitor | google" in " ".join(text.replace("# ", "").split())  # how a list is written
 
 
 def test_render_comments_out_what_is_unset_and_the_sections_that_are_off():
     text = D.render({**copy.deepcopy(RAW), "triggered": {"sustain": 200}})
     assert "# openai:   # off" in text  # an optional section, absent
     assert "\n  sustain: 200\n" in text and "\n  # message_every: 45 s\n" in text  # set, and a default
-    assert "\n# retention:\n#   # Every captured image" in text  # absent: its defaults, commented out
+    assert "\n# retention:\n#   # Every image. (at least 1 s)" in text  # absent: its defaults, commented out
     assert D.load(D.render({})) is None  # nothing set: every line a comment
 
 
@@ -327,7 +341,7 @@ def test_a_zone_has_every_key_its_parser_reads():
     keyed = {f.name for f in fields(C.Zone) if "read" in f.metadata}
     from vigie_core.schema import ZONE_KEYS
     assert {c.key for c in zone.children} == keyed | set(ZONE_KEYS)
-    named = set(re.findall(r"\w+", node_at("zones").help))  # the YAML's words on a zone name every key
+    named = set(re.findall(r"\w+", node_at("zones").keys_help))  # the YAML's words on a zone name every key
     assert {n.key for c in zone.children for n in (c, *c.children, *(c.item.children if c.item else ()))} <= named
     cam = next(c for c in zone.children if c.key == "camera")
     assert {c.key for c in cam.children} == {f.metadata["yaml"] or f.name for f in fields(C.Camera)

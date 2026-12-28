@@ -164,6 +164,7 @@ _LOGGER = logging.getLogger(__package__)
 # _spawn's tasks that send an incident's files to Drive
 SENDING_TASKS = frozenset({"past-hour upload", "hazard backfill", "test backfill", "Drive upload", "Drive resend",
                            "Frigate files", "incident report"})
+CHECKING_TASKS = ("person check", "garden check")  # and these a detection being checked
 
 
 class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, PingMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,
@@ -336,18 +337,23 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         """The sirens really sound (sensor.vigie_level's `sounds_on`)."""
         return self.test_mode.sirens
 
-    def busy(self) -> Optional[str]:
-        """Why Vigie can't be reloaded to apply its settings now (config_panel.REFUSALS), None when it can."""
+    def busy(self, sending: bool = False) -> Optional[str]:
+        """Why Vigie can't be reloaded to apply its settings now (config_panel.REFUSALS), None when it can. The two that can be
+        passed over come last (`sending`: the files being sent are)."""
         if self.drill is not None:
             return "test_alarm"
-        if self.engine.state != DISARMED:  # a visit too: it goes on with the alarm armed
-            return "armed"
+        if self.engine.state in (PENDING, TRIGGERED):
+            return "alarm"
         if self.hazards.record is not None:
             return "hazard"
+        if self.engine.garden_first is not None or any(t.get_name().startswith(CHECKING_TASKS) for t in self._tasks):
+            return "detection"  # a reload forgets it, and the garden watch
         if self._handling or self._hazard_lock.locked():
             return "finishing"  # disarmed, or a hazard over, but its sirens may still be being stopped
-        if self.drive and (self._held or self._late_reports or any(t.get_name() in SENDING_TASKS for t in self._tasks)):
+        if not sending and self.drive and (self._held or self._late_reports or any(t.get_name() in SENDING_TASKS for t in self._tasks)):
             return "uploading"  # a reload forgets what is still to send
+        if self.engine.state != DISARMED:  # comes back as it was, a visit too (start), but nothing is watched meanwhile
+            return "armed"
         return None
 
     async def setup_clients(self) -> None:

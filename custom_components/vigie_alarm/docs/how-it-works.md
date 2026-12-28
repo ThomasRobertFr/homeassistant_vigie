@@ -20,12 +20,12 @@ What Vigie does for each event, in each alarm state. The [README](../../../READM
 
 Vigie is the alarm: `alarm_control_panel.vigie`. "Armed" means away, vacation, night or home; the mode only changes what each event does.
 
-**Home mode** (`armed_home`) is for arming while you are in and awake, at any hour. What this page says of the night applies to it (every contact starts the countdown, nobody indoors sets anything off, `watch_during: night`), except:
+**Home mode** (`armed_home`) is for arming while you are in and awake, at any hour. What this page says of the night applies to it (every contact starts the countdown, nobody indoors sets anything off, the cameras watch as `home_and_night`), except:
 
 - **No schedule:** `night.at` and `night.wake_at` leave it alone. You arm it and disarm it yourself; changing between home and night takes a code.
 - **The garden isn't watched:** the person there may be you.
 - **No zone is spared:** every zone's sirens ring and every camera is checked, `night: "off"` ones too, as nobody is asleep.
-- **The messages** are said in the entry zone, not the night zone: `home_door` instead of `night_door`, `armed` instead of `night_armed`, `night_intrusion`, `tamper`.
+- **The messages** are said in the entry zone, not the night zone: `home_door` instead of `night_door`, `armed` instead of `night_armed`, `home_and_night_intrusion`, `tamper`.
 
 Every contact counts, in every mode: there is no list of contacts per mode.
 
@@ -50,13 +50,13 @@ stateDiagram-v2
 | Setting | Default |
 |---|---|
 | Exit delay (`alarm.exit`) | 90 s away and vacation, none at night and home |
-| Entry delay (`alarm.entry`; at night `alarm.entry_night` if set) | 120 s |
+| Entry delay (`alarm.entry`; at night and in home mode `alarm.entry_home_and_night` if set) | 2 min |
 | Entry delay when someone is indoors though no main door opened (`alarm.entry_no_door`) | 20 s |
 | Trigger time (`alarm.trigger_time`), then back to armed (to disarmed if it went off while disarmed) | 30 min |
 
 | Change | Vigie does |
 |---|---|
-| disarmed → arming or armed | The cameras that watch in that mode leave privacy ([Camera privacy](#camera-privacy)). The cameras and sirens that answer are watched; the others get one alert. Said in the entry zone: `arming` with the exit delay, then `open_at_arming` naming what is open (at night, in the night zone). Contacts still open when the exit delay ends are bypassed: "⚠️ Alarm armed with bypassed sensors". |
+| disarmed → arming or armed | The cameras that watch in that mode leave privacy ([Camera privacy](#camera-privacy)). The cameras and sirens that answer are watched; the others are told in the arming notification. Said in the entry zone: `arming` with the exit delay, then `open_at_arming` naming what is open (at night, in the night zone). Contacts still open when the exit delay ends are bypassed. All that is wrong comes in one notification, "⚠️ Alarm armed, but…" ([Notifications](#notifications)). |
 | arming → armed | `armed` said in the entry zone, `night_armed` in the night zone (both off by default); the `armed` notification (off by default). |
 | armed → pending | The incident starts: the capture goes to Drive with the 30 min before, camera LEDs on. The countdown notification and the welcome message (`no_door` instead, on every speaker, when nobody came in by a main door). |
 | pending or armed → triggered | The alarm goes off ([below](#the-alarm-going-off)). A garden watch ends. |
@@ -102,20 +102,20 @@ Contacts are listed per zone; `main: true` marks a door you come in through.
 
 ## The person check
 
-A zone's sensor turns on (a PIR, a camera's own motion or person detection). Its `check:` decides what happens while armed:
+A zone's sensor turns on (a PIR, a camera's own motion or person detection). Its [`check`](configuration.md#presence-sensors) decides what happens while armed:
 
 | `check:` | Away, vacation (and the garden at night) | Countdown | Alarm going off |
 |---|---|---|---|
-| `true` | The vision model looks at the zone's camera first (below) | the same, at most every 10 s. No answer from the model: a `person` sensor is trusted. [Without internet](#without-internet): at once | the camera's next [check](#the-alarm-going-off) comes at once, at most every 10 s. No answer, or no internet: as in a countdown |
+| `ai` | The vision model looks at the zone's camera first (below) | the same, at most every 10 s. No answer from the model: a `person` sensor is trusted. [Without internet](#without-internet): at once | the camera's next [check](#the-alarm-going-off) comes at once, at most every 10 s. No answer, or no internet: as in a countdown |
 | `trust` | A presence: the entry countdown starts, with a notification and the picture | trusted | trusted |
 | `record` | Pictures and a notification, never an alarm | trusted (`person`) or pictures only (`motion`) | the same |
-| `false` (default) | A mark on the zone's timeline | the same | the same |
+| `"off"` (default) | A mark on the zone's timeline | the same | the same |
 
 Disarmed, while arming, and indoors at night: nothing. A detection less than `person_check.lock` (45 s) after the zone's last check only adds its pictures; the last one is checked when the lock ends, on the pictures of its moment, so a cat never hides whoever comes after it. A check needs a live picture taken after the detection: the capture's, else a new one from `image`, its `fallback`, then an HD frame. Without any, you get "no image", never "nobody". That check completes the detection's event on the timeline.
 
 **Trusted** (during a countdown or the alarm): a presence, notified once per zone and incident ("🚨 Person detected — <zone>", or "🚨 Person seen — <zone>" while the alarm goes off), with the capture's latest picture.
 
-With `check: true`:
+With `check: ai`:
 
 ```mermaid
 flowchart TD
@@ -142,11 +142,11 @@ flowchart TD
 
 A vision model in the cloud can't answer while the internet is down, and no notification can leave the house either. So Vigie decides from the detections themselves: one says little (a camera takes a cat for a person), but someone moving around sets the sensors off again and again.
 
-This starts once `tamper.internet_ping` has been down for `tamper.internet_lost_after` (or `offline.after`, if set). Without an internet ping, or with `offline.enabled: false`, a detection the model can't check never starts anything. The model failing while the internet works is not this: the notification reaches you.
+This starts once `internet.ping` has been down for `internet.lost_after` (1 min). Without `internet.ping`, or with `offline.enabled: false`, a detection the model can't check never starts anything. The model failing while the internet works is not this: the notification reaches you.
 
-**With a second internet link** and a sensor for each (`offline.ping`, [setting it](configuration.md#a-second-internet-link)), the main link alone being cut is not this either: it is [tampering](#tampering), and the model goes on checking. This starts only when no link works, and ends as soon as one does.
+**With a second internet link** and a ping for the main one (`internet.main_link`, [setting it](configuration.md#a-second-internet-link)), the main link alone being cut is not this either: it is [tampering](#tampering), and the model goes on checking. This starts only when no link works, and ends as soon as one does.
 
-**Armed away or vacation,** a detection of a `check: true` sensor is recorded with its pictures, and counted. The countdown starts when a rule is met ([setting them](configuration.md#without-internet)):
+**Armed away or vacation,** a detection of a `check: ai` sensor is recorded with its pictures, and counted. The countdown starts when a rule is met ([setting them](configuration.md#without-internet)):
 
 - **the sensor's own:** by default 3 detections within 45 s;
 - **the joint rule:** the detections of every sensor together, whatever the zone, by default 3 within 45 s too.
@@ -202,23 +202,23 @@ stateDiagram-v2
 | | Away, vacation | Night and home mode |
 |---|---|---|
 | Sirens | every zone's | every zone's; at night only zones with `night: full` |
-| Sirens stop | `triggered.sustain` (5 min) after the last sign; `strong_sustain` (10 min) after a strong one | after `night.sirens_for` (3 min) |
+| Sirens stop | `triggered.sustain` (5 min) after the last sign, twice that after a strong one | after `home_and_night.sirens_for` (3 min) |
 | Blinds (`blinds`) | closed | untouched: people may need to get out |
 | Lights | every light off, and turned off again if switched on | untouched |
-| Voice | `intrusion` on every zone's speakers, every `triggered.message_every` (45 s); `person_seen` the first time a camera check sees someone in a zone, instead of the next `intrusion` | `night_intrusion` once, in the bedroom (home mode: in the entry zone) |
+| Voice | `intrusion` on every zone's speakers, every `triggered.message_every` (45 s); `person_seen` the first time a camera check sees someone in a zone, instead of the next `intrusion` | `home_and_night_intrusion` once, in the bedroom (home mode: in the entry zone) |
 | Tampering | `tamper` on every zone's speakers | `tamper` in the bedroom (home mode: in the entry zone) |
 | WhatsApp alert groups | told after `whatsapp.start_after` | told by the notifications' button only |
 | Buttons on its notifications | **Disarm (false alarm)** (only while the alarm counts down or goes off: an old notification's button does nothing), **It's a visitor** (a [visit](modes.md#visits) starts: the alarm stops and the house stays armed; not for an alarm set off while disarmed), **Tell the alert groups now** (until they are told) | the same |
 | Camera checks (below) | every camera | every camera; at night, except zones with `night: "off"` |
 
-**The camera checks** go to the strong model: every camera at once, then after 10, 15, 30 s and so on (`triggered.check_backoff`), sooner again once someone is seen. A detection by a zone's `check: true` sensor brings its camera's next check forward, on a picture taken after it, at most one every 10 s per camera. A zone left out of the checks (`check: false`, or `night: "off"` at night) stays out: its sensor's detections are ignored there, unless they are trusted. Someone seen is notified ("🚨 Person seen — <zone>") and is a sign.
+**The camera checks** go to the strong model: every camera at once, then after 10, 15, 30 s and so on (`triggered.check_backoff`), sooner again once someone is seen. A detection by a zone's `check: ai` sensor brings its camera's next check forward, on a picture taken after it, at most one every 10 s per camera. A camera left out of the checks (`alarm: false`, or its zone's `night: "off"` at night) stays out: its zone's detections are ignored there, unless they are trusted. Someone seen is notified ("🚨 Person seen — <zone>") and is a sign.
 
 ### Set off by an automation
 
 `vigie_alarm.trigger` with a `reason` sets off a real alarm in any state, disarmed included: a panic button ([recipe](automations.md#recipes)).
 
 - **Armed,** it is the alarm of that mode, as in the table above. A visit going on ends first.
-- **Disarmed, or during the exit delay,** it is home mode's: every zone's sirens for `night.sirens_for`, one message in the entry zone, every camera, and no blind or light touched, so that people can get out. The house is disarmed again at the end of the trigger time. If everyone leaves meanwhile, the empty house is armed once it is over. No visit can start, so only a resident's code or the notification's button stops it.
+- **Disarmed, or during the exit delay,** it is home mode's: every zone's sirens for `home_and_night.sirens_for`, one message in the entry zone, every camera, and no blind or light touched, so that people can get out. The house is disarmed again at the end of the trigger time. If everyone leaves meanwhile, the empty house is armed once it is over. No visit can start, so only a resident's code or the notification's button stops it.
 - **The WhatsApp alert groups** are told by **Tell the alert groups now**, with the reason, unless the house is armed away: they then hear of it by themselves.
 - **While the alarm already goes off,** the service does nothing.
 
@@ -239,15 +239,15 @@ stateDiagram-v2
   direction LR
   [*] --> ringing: the alarm goes off
   ringing --> quiet: away, no sign for triggered.sustain
-  ringing --> quiet: night or home mode, after night.sirens_for
+  ringing --> quiet: night or home mode, after home_and_night.sirens_for
   quiet --> ringing: a sign (away)
   ringing --> [*]: disarm, or trigger time over
   quiet --> [*]: disarm, or trigger time over
 ```
 
 - **Signs** (away): the alarm going off, a person seen by a camera check, confirmed by the person check or detected by a trusted sensor (`check: trust`, or a person sensor the model can't check), any contact opening, a light switched on.
-- **Strong signs:** a watched camera or siren going offline, the internet going down.
-- **Camera checks:** the strong model gets three images per camera: the room just before the incident, the still images of the last seconds tiled into one, and the latest HD frame. A round at once, then after 10, 15, 30, 60, 90 s, then every 2 min (`triggered.check_backoff`). **Each camera has its own pace:** someone seen on it starts it again from 10 s, and brings the others back to 30 s, since a camera can miss a person. It also reports signs of a burglary (a drawer opened, objects moved): that camera is looked at again sooner and the summary is told, but they are never a sign: the alarm itself changes the house. Zones with `check: false` (a doorbell facing the street) are only captured.
+- **Strong signs,** which keep the sirens on twice as long: a watched camera or siren going offline, the internet going down.
+- **Camera checks:** the strong model gets three images per camera: the room just before the incident, the still images of the last seconds tiled into one, and the latest HD frame. A round at once, then after 10, 15, 30, 60, 90 s, then every 2 min (`triggered.check_backoff`). **Each camera has its own pace:** someone seen on it starts it again from 10 s, and brings the others back to 30 s, since a camera can miss a person. It also reports signs of a burglary (a drawer opened, objects moved): that camera is looked at again sooner and the summary is told, but they are never a sign: the alarm itself changes the house. A camera with `alarm: false` (a doorbell facing the street) is only captured.
 - **Summaries:** `summary.first_after` (30 s) after the alarm goes off, then every `summary.every` (2 min), the strong model looks at up to `summary.max_images` pictures together, with the events in between and its previous summary, and says how likely a burglary is. It is told how long the alarm has been going off: it can't know who a person is, so someone still there after 2 minutes without a disarm counts as at least possible (30 to 50%), someone opening drawers or carrying things as likely. If it is you, disarm. The wording is `prompts.summary`.
 - **Wall buttons and remotes:** Vigie doesn't touch your automations. To block them during an away alarm, give them a condition on the alarm state. Lights listed in `lights.exclude` (floodlights, decorative lights) are left alone.
 
@@ -330,44 +330,36 @@ It isn't a call to the police, and needs Home Assistant, the internet and someon
 
 ## Notifications
 
-Every notification goes to each `notify.targets` entry, at the level shown ([levels](configuration.md#notifications)). Each is a kind you can turn off, reword or send elsewhere ([Spoken messages and notifications](configuration.md#spoken-messages-and-notifications)).
+Every notification goes to each `notify.targets` entry, at the level shown ([levels](configuration.md#notifications)). Each is a kind you can turn off, reword or send elsewhere: the full list is in [Notifications, kind by kind](configuration.md#notifications-1). Those that repeat, are replaced or carry buttons:
 
 | Notification | When | Repeats |
 |---|---|---|
 | 🚨 Alarm – countdown | a countdown starts | becomes "Alarm disarmed." at the disarm, cleared when the alarm goes off |
 | 🚨 Alarm triggered, 🧠 Summary | the alarm goes off, each summary | with the alarm's buttons ([above](#the-alarm-going-off)) |
-| ✅ Alarm over | the trigger time is over | – |
-| Alarm disarmed by … | a disarm from away or vacation | – |
-| 🛡️ Alarm on (off by default) | armed | – |
-| 👋 Visit ends at … (off by default) | `before` the end of a visit that has one (5 min) | – |
 | 🚨 Person detected — zone | the person check confirms someone (away), a countdown or an alarm included, or a trusted sensor then | once per zone and incident; during a countdown, its **Alarm now** button sets the alarm off, and its **It's me / a visitor** button starts a [visit](modes.md#visits) lasting as long as someone moves, which stops the countdown |
 | 🚨 Person seen — zone | a camera check round sees someone | at most once per zone per 25 s, each kept on the phone |
 | 🔎 Changes seen | a camera check sees signs of a burglary | at most every 2 min, and every 10 min for the same camera |
 | 🧠 Summary — likely burglary (80%) | `summary.first_after`, then every `summary.every` | replaces the previous one |
-| 🔕 Alarm: sirens stopped / 🚨 someone still detected | the sirens stop (away), a sign turns them back on | – |
 | 🌳 Someone in the garden | the garden watch | each level |
-| ⚠️ Alarm armed with bypassed sensors | contacts open at arming | – |
+| ⚠️ Alarm armed, but… | something is wrong at arming, a line each: contacts open or not answering, cameras or sirens not answering, sensors to look at | the sensors to look at: when there is a new one, else once a week |
 | 📵 Camera unreachable, 🔕 Siren unreachable, 🚪 Contacts unreachable, 🌐 Internet down | tampering | once, then "back"; losses that follow each other are grouped |
 | 🪛 Contact opened or torn off | a contact's tamper switch, while armed | each time |
-| 🔋 Sensors to look at | arming with a low battery, an open case or a sensor not heard from | when there is a new one, else once a week |
 | 🌐 Internet back: … | the internet is back, after an outage with detections or an alarm ([Without internet](#without-internet)) | twice when the alarm went off: at once, then with the checks |
 | 🙈 Vigie can't see, 📵 Frigate gives no more images | images stopped while armed | once, then "back" |
-| 🚨 Alarm still going off | HA restarted during an alarm | – |
 | 🚨 The alarm is going off at home | a resident comes home during an alarm: it is not disarmed | with the alarm's buttons |
-| 🔇 Vigie (test mode) | what test mode mutes | – |
 | WhatsApp alert groups | away only: start message, every summary, "Alarm disarmed" | [WhatsApp](whatsapp.md) |
 
 ## Tampering
 
-- **Cameras:** Vigie pings them every 5 s; a camera is down after 3 pings lost in a row, up at the first answer (or as its `camera.ping` entity says, if it has one). With `ping: false`, a camera is not pinged and never counts as lost. Those that answer at arming are watched; the others get one alert and are watched once they answer. No answer for `tamper.lost_after` (60 s): "📵 Camera unreachable", then "back" when it answers. In the cameras' [restart window](configuration.md#cameras-that-restart-every-day) (`tamper.camera_restarts`), it is only told if it is still gone after the window, or once a countdown or the alarm starts.
+- **Cameras:** Vigie pings them every 5 s; a camera is down after 3 pings lost in a row, up at the first answer (or as its `camera.ping` entity says, if it has one). With `ping: false`, a camera is not pinged and never counts as lost. Those that answer at arming are watched; the others are a line of the arming notification, and are watched once they answer. No answer for `tamper.lost_after` (60 s): "📵 Camera unreachable", then "back" when it answers. In the cameras' [restart window](configuration.md#cameras-that-restart-every-day) (`tamper.camera_restarts`), it is only told if it is still gone after the window, or once a countdown or the alarm starts.
 - **Losses that follow each other** (less than `tamper.group_for` apart) share one notification, with the times of each: one for the cameras, one for the sirens. A camera's first loss always sounds. When the same one comes and goes, the notification is updated without a sound, and sounds again if the camera stays gone for 5 more minutes. During a countdown or the alarm, every loss sounds. The journal and the events keep each one.
-- **Sirens:** watched through their availability in HA. For a Zigbee2MQTT siren, turn on Z2M's per-device availability so a dead one shows within a minute or two. Only `unavailable` counts: `unknown` (available, no state sent yet) is reachable, so the short gap while HA restarts is no alert. Unavailable for `tamper.lost_after`: "🔕 Siren unreachable", then "back". Unreachable at arming: "🔕 Sirens unreachable at arming".
-- **Contacts:** one that is `unavailable` in HA can't set the alarm off. Unavailable for `tamper.lost_after` while armed (also after a restart), or at arming: "🚪 Contacts unreachable", one notification naming all of them, then "back" once they all are. A contact's own tamper switch, when it has one, opened while armed: "🪛 Contact opened or torn off". While disarmed, it shows in the Overview ([Sensor health](configuration.md#sensor-health)).
+- **Sirens:** watched through their availability in HA. For a Zigbee2MQTT siren, turn on Z2M's per-device availability so a dead one shows within a minute or two. Only `unavailable` counts: `unknown` (available, no state sent yet) is reachable, so the short gap while HA restarts is no alert. Unavailable for `tamper.lost_after`: "🔕 Siren unreachable", then "back". Unreachable at arming: a line of the arming notification.
+- **Contacts:** one that is `unavailable` in HA can't set the alarm off. Unavailable for `tamper.lost_after` while armed (also after a restart): "🚪 Contacts unreachable", one notification naming all of them, then "back" once they all are. At arming: a line of the arming notification. A contact's own tamper switch, when it has one, opened while armed: "🪛 Contact opened or torn off". While disarmed, it shows in the Overview ([Sensor health](configuration.md#sensor-health)).
 - **Images:** a camera that answers pings but gives no live image for 60 s (longer when its images are far apart: 2.5 times `capture.every`, or `capture.hd_every` when only its HD frames are left) while armed: "🙈 Vigie can't see". Two Frigate cameras or more without their images for 90 s: "📵 Frigate gives no more images", once for all of them, while Vigie uses the cameras' own if they have some (`fallback`, `hd`); "back" once one of them is live again. Neither is a sign, nor counts as tampering. Private cameras and those that don't answer pings are left out, and so are the first 90 s after a start, after privacy or once a camera answers again. A camera whose privacy switch doesn't answer is told too: Vigie takes no image of it.
-- **Internet** (`tamper.internet_ping`, [setting it](configuration.md#internet)): lost for `internet_lost_after` (60 s) while armed: "🌐 Internet down". What the presence sensors do meanwhile: [Without internet](#without-internet). With [a second link](configuration.md#a-second-internet-link), this is the main link's: the alert says so, and it stays a strong sign while the second one works.
+- **Internet** (`internet.ping`, [setting it](configuration.md#internet)): lost for `internet.lost_after` (1 min) while armed: "🌐 Internet down". What the presence sensors do meanwhile: [Without internet](#without-internet). With [a second link](configuration.md#a-second-internet-link), this is the main link's: the alert says so, and it stays a strong sign while the second one works.
 - A reconnection is journalled but not counted: a session's tamper count is one per loss (a camera, a siren, the internet), opened contact case or switched-on light.
 - While the alarm goes off, each of these is a strong sign, except a lost contact (a radio outage takes them all). **None sets the alarm off on its own**: a Wi-Fi or router failure must not make noise.
-- Exclude the ping sensors, if you have some, from the recorder.
+- If you use ping sensors of Home Assistant's, exclude them from the recorder.
 
 ## Arming and disarming
 
@@ -385,21 +377,20 @@ Every notification goes to each `notify.targets` entry, at the level shown ([lev
 
 ## Camera privacy
 
-Privacy keeps the cameras from seeing you at home. **House privacy is on by default** (`switch.vigie_privacy`, or Vigie tools › Settings): each camera then watches only in the situations of its `watch_during` and is private the rest of the time. By default a camera is private while the alarm is disarmed, and also at night in a zone set to `night: off` (someone sleeps there). Turn house privacy off and every camera watches all the time, so they keep capturing while you're home, except one you close by hand while disarmed: it stays closed until the next arming.
+Privacy keeps the cameras from seeing you at home. **House privacy is on by default** (`switch.vigie_privacy`, or Vigie tools › Settings): each camera then watches only in the situations of its `watch_during` and is private the rest of the time. By default a camera is private while the alarm is disarmed, and also at night and in home mode in a zone set to `night: "off"` (someone sleeps there). Turn house privacy off and every camera watches all the time, so they keep capturing while you're home, except one you close by hand while disarmed: it stays closed until the next arming.
 
-Each camera's privacy is set in `zones.<zone>.camera.privacy` ([Camera privacy](configuration.md#camera-privacy)): `watch_during`, `auto`, and its shutter's switch if it has one (without one, Vigie keeps the camera private itself: no image, and Frigate doesn't record it).
+Each camera's own rules, and its shutter if it has one: [setting it](configuration.md#camera-privacy). Without a shutter, Vigie keeps the camera private itself: no image, and Frigate doesn't record it.
 
 | Situation in `watch_during` | When |
 |---|---|
 | `disarmed` | the alarm is disarmed. With it, the camera is never private |
-| `night` | armed night or home, its exit delay and its entry countdown |
+| `home_and_night` | armed night or home, its exit delay and its entry countdown |
 | `away`, `vacation` | armed away or vacation, their exit delay and entry countdown |
 | `visit` | a [visit](modes.md#visits) while armed |
-| `triggered` | the alarm going off, whatever the mode, and [a fire or a leak](#fire-and-leaks), whatever the alarm's state |
 
-The alarm going off wins over a visit, and a visit over the mode. The default is `night, away, vacation, visit, triggered`, without `night` in a `night: off` zone.
+A visit wins over the mode.
 
-**A camera that doesn't watch gives the alarm nothing:** no images, no checks by the vision model, no evidence. Leave `triggered` (and `away`) in its list unless you really want it dark during an alarm.
+**During an alarm, whatever the mode, and [a fire or a leak](#fire-and-leaks), whatever the alarm's state, every camera watches,** whatever its list. Only one with `auto: false` stays as you left it: private, it gives the alarm no images, no checks by the vision model, no evidence.
 
 | When | Cameras |
 |---|---|
@@ -407,7 +398,7 @@ The alarm going off wins over a visit, and a visit over the mode. The default is
 | House privacy switched | every camera watches (off), or each follows its `watch_during` again (on), at once |
 | The panel's button on one camera | that camera, until the situation next changes or Home Assistant restarts. With house privacy off, one closed by hand stays closed at a disarm and at a restart while disarmed: the next arming opens it |
 | Home Assistant restarts | a minute in, each camera Vigie drives is set as its `watch_during` wants (one whose switch doesn't answer yet is left as it is). House privacy off and disarmed: nothing changes |
-| A fire or a leak | each camera Vigie drives with `triggered` in its `watch_during` opens, and stays open until the recording ends. Those it opened then go private again, unless the situation has them watch |
+| A fire or a leak | each camera Vigie drives opens, and stays open until the recording ends. Those it opened then go private again, unless the situation has them watch |
 | `auto: false` | Vigie never changes it on its own; only the panel's button, its switch or your automations do |
 
 A private camera is never captured or photographed, nor while it turns to its private preset; the panel shows no image of it.

@@ -242,7 +242,10 @@
     "vigie_alarm/config": () => config,
     "vigie_alarm/config_yaml": (m) => ({ yaml: m.parts?.[m.path] ?? D.config_parts[m.path] ?? `${m.path.split(".").pop()}:\n` }),
     "vigie_alarm/config_check": (m) => ({ changed: m.changes ? Object.keys(m.changes) : [] }),
-    "vigie_alarm/config_apply": () => (config = { ...config, status: { ...config.status, pending: [] } }),
+    "vigie_alarm/config_apply": (m) => {
+      if (D.state.alarm.state !== "disarmed" && !m.armed) throw { code: "armed", message: "demo: armed" };
+      return (config = { ...config, status: { ...config.status, pending: [] } });
+    },
     "vigie_alarm/config_save": configSave,
     "vigie_alarm/setup": () => D.setup,
     "vigie_alarm/llm_calls": (m) => {
@@ -297,7 +300,8 @@
   const states = {};
   for (const s of D.states) states[s.entity_id] = s;
   ha = document.querySelector("home-assistant") || document.body.appendChild(document.createElement("home-assistant"));
-  ha.hass = { states, user: { is_admin: true, name: "Demo" }, language: "en", locale: { language: "en" },
+  const language = new URLSearchParams(location.search).get("lang") || "en";
+  ha.hass = { states, user: { is_admin: true, name: "Demo" }, language, locale: { language },
     callService: async (domain, service, data, target) => { if (!houseService(domain, service, { ...data, ...target })) toast(`Demo: ${domain}.${service} isn't run`); } };
   if (new URLSearchParams(location.search).has("leak")) {
     const z = [...D.state.cameras, ...D.state.zones].find((x) => (x.detectors || []).some((d) => d.hazard === "leak")), d = z?.detectors.find((x) => x.hazard === "leak");

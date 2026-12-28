@@ -59,8 +59,11 @@
   #alarm-dlg-close { position: absolute; top: 14px; right: 14px; z-index: 1; }
   #alarm-dlg-body { min-height: 120px; margin-top: 34px; }  /* under the close button */
   #alarm-dlg-body > * { display: block; outline: none; }
+  #alarm-visit { display: grid; gap: 6px; text-align: center; } #alarm-visit:not(:empty) { margin-top: 14px; }
+  #alarm-visit button { justify-self: center; padding: 8px 18px; }
   .cfg { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; }
   /* the configuration's settings (Vigie tools): saved and applied live */
+  .cfg-bar > :is(#cfg-save, #cfg-apply, #cfg-undo):disabled { display: none; }  /* nothing to save */
   .cfg-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .cfg-top { position: sticky; top: var(--hdr-h, 64px); z-index: 3; background: var(--bg); padding: 8px 4px; }
   #cfg-q { font: inherit; padding: 5px 10px; border-radius: 8px; width: 220px; }
@@ -90,14 +93,33 @@
      of a list item or a zone are not always there) */
   .cf-row.changed:not(.tree) > .cf-input :is(input, select, textarea), .cf-ifield.changed > :is(input, select, textarea),
   .cf-item.changed .cf-ifield > :is(input, select, textarea) { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 9px color-mix(in srgb, var(--accent) 45%, transparent); }
-  .cf-row.changed > .cf-head code::after, .cf-ifield.changed > span code::after, .cf-item.changed .cf-ifield > span code::after,
-  .cf-sub.changed > legend > code::after, .cf-entry.has-changes > summary code::after { content: "●"; color: var(--accent); margin-left: 5px; font-size: 11px; }
-  .cf-row.changed > .cf-head code, .cf-ifield.changed > span code, .cf-item.changed .cf-ifield > span code { color: var(--accent); }
+  .cf-row.changed > .cf-about .cf-name::after, .cf-ifield.changed > span .cf-name::after, .cf-item.changed .cf-ifield > span .cf-name::after,
+  .cf-sub.changed > legend > .cf-name::after, .cf-entry.has-changes > summary > .cf-name::after { content: "●"; color: var(--accent); margin-left: 5px; font-size: 11px; }
+  .cf-name { color: var(--text); } .cf-hinted { text-decoration: underline dotted color-mix(in srgb, var(--text) 45%, transparent); text-underline-offset: 3px; cursor: help; }
+  .cf-more { display: inline-flex; align-items: center; gap: 4px; margin: 8px 0; background: none; color: var(--muted); padding: 4px 8px 4px 0; }
+  .cf-more[aria-expanded=true] .mdi { transform: rotate(90deg); }
+  .cf-rec > .cf-more { flex-basis: 100%; margin: 0; }
+  .cfg-body:not(.cf-filtering) .cf-more[aria-expanded=false] ~ .cf-adv:not(.changed, .bad, :has(.changed, .bad)), .cf-filtering .cf-more { display: none; }
   .cf-row.bad { box-shadow: inset 3px 0 0 var(--bad); }
   .cf-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .cf-head code { font-weight: 600; }
+  /* the control beside its name and hint, as the Modes above */
+  .cf-row.beside { display: flex; gap: 6px 20px; align-items: center; flex-wrap: wrap; }
+  .cf-row.beside > .cf-about { flex: 1 1 280px; min-width: 0; } .cf-row.beside > .cf-input { flex: 0 1 auto; margin-left: auto; }
+  .cf-row.beside > .cf-input:is([data-kind=text], [data-kind=entity]) { flex: 1 1 280px; max-width: 460px; }
+  .cf-row.beside > .cf-input:is([data-kind=duration], [data-kind=time], [data-kind=int], [data-kind=float], [data-kind=decimal]) { width: 130px; }
+  .cf-row.beside > .cf-input input:not(.switch) { width: 100%; }
+  .cf-line > .cf-row { display: inline-flex; flex-direction: column; align-items: stretch; gap: 3px; margin: 0 14px 0 0; border: 0; padding: 6px 4px; }
+  .cf-line > .cf-row.beside > :is(.cf-about, .cf-input) { flex: none; margin: 0; }
+  @media (max-width: 760px) {  /* a phone: a card's name alone while closed, a short control still beside its name, the bar on fewer lines */
+    .cfg-sec > summary .cf-sum { visibility: hidden; }
+    .cf-row.beside:not(:has(> .cf-input:is([data-kind=text], [data-kind=entity]))) { flex-wrap: nowrap; } .cf-row.beside > .cf-about { flex-basis: 0; }
+    .cf-row.beside:has(> .cf-input:is([data-kind=text], [data-kind=entity])) > .cf-about { flex-basis: 100%; }
+    .cf-row.beside > .cf-input:is([data-kind=duration], [data-kind=time], [data-kind=int], [data-kind=float], [data-kind=decimal]) { width: 96px; flex: none; }
+    .cf-row.beside > .cf-input[data-kind=choice] { flex: 0 1 50%; } .cf-row.beside > .cf-input select { max-width: 100%; }
+    .cfg-top { gap: 6px; } .cfg-top > button { font-size: 13px; padding: 6px 11px; } .cfg-top > #cfg-q { flex: 1 1 110px; width: auto; min-width: 0; }
+  }
   .cf-unset { padding: 2px 6px; margin-left: auto; } .cf-unset .mdi { width: 14px; height: 14px; }
-  .cf-help { margin: 2px 0 6px; max-width: 900px; }
+  .cf-help { margin: 2px 0 6px; max-width: 900px; } .cf-row.beside .cf-help { margin-bottom: 0; } .cf-sub > .cf-help { margin: 0 4px 4px; }
   .cf-input input[type=text], .cf-input input[type=number], .cf-input select, .cf-input textarea {
     font: inherit; padding: 5px 9px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
     background: var(--panel); color: var(--text); box-sizing: border-box; }
@@ -117,6 +139,7 @@
   .cf-sub > legend .cf-on { vertical-align: middle; }
   .cf-lhead { margin-top: 4px; }
   .cf-ifield { display: flex; flex-direction: column; gap: 2px; }
+  .cf-list, .cf-sub, .cf-ifield { min-width: 0; } .cf-ifield > select { width: 100%; min-width: 0; text-overflow: ellipsis; }  /* a choice in words may be wider than its place */
   .cf-ifield > span { color: var(--muted); }
   .cf-ifield:has(> input[type=text], > select) { flex: 1 1 170px; }
   .cf-ifield:has(> input.cf-entity) { flex: 1 1 340px; }  /* an entity needs width: alone on its line when narrow */ .cf-ifield > input[type=text] { width: 100%; }
@@ -151,14 +174,14 @@
   /* the messages and notifications editor (messages.js): a row per kind, opened in place */
   .mg-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 2px; } .mg-bar .seg { max-width: 100%; flex-wrap: wrap; border-radius: 18px; }
   .mg-grp { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 12px 6px 4px; }
-  .mg-row { display: grid; grid-template-columns: 46px 160px minmax(0, 1fr) auto 18px; gap: 10px; align-items: center;
+  .mg-row { display: grid; grid-template-columns: 46px 300px minmax(0, 1fr) auto 18px; gap: 10px; align-items: center;
     padding: 5px 6px; border-radius: 12px; cursor: pointer; }
   .mg-row:hover, .mg-row.open { background: var(--soft); }
   .mg-row.open { border-radius: 12px 12px 0 0; }
   .mg-row.bad { box-shadow: inset 3px 0 0 var(--bad); }
-  .mg-row.off :is(code, .mg-txt) { opacity: .5; }
-  .mg-row code { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
-  .mg-row.dirty code::after { content: "●"; color: var(--accent); margin-left: 5px; font-size: 11px; }
+  .mg-row.off :is(.mg-name, .mg-txt) { opacity: .5; }
+  .mg-name { font-weight: 500; }
+  .mg-row.dirty .mg-name::after { content: "●"; color: var(--accent); margin-left: 5px; font-size: 11px; }
   .mg-txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mg-def { color: var(--muted); }
   .mg-own::before { content: "●"; color: var(--accent); font-size: 9px; margin-right: 6px; vertical-align: 2px; }
@@ -192,7 +215,6 @@
   .mg-sec button { border: 0; background: none; color: var(--muted); padding: 0 2px; line-height: 0; }
   .mg-sec button:disabled { opacity: .35; } .mg-sec .mdi { width: 14px; height: 14px; }
   .mg-foot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
-  .mg-foot code { background: var(--panel); padding: 2px 8px; border-radius: 6px; color: var(--text); word-break: break-all; }
   @media (max-width: 760px) {
     .mg-row { grid-template-columns: 46px minmax(0, 1fr) 18px; }
     .mg-row .mg-txt, .mg-row .mg-tags { grid-column: 2; } .mg-row .mg-tags { justify-content: flex-start; flex-wrap: wrap; }
@@ -218,10 +240,10 @@
   .y-tag { color: var(--y-tag); } .y-com, .y-punc { color: var(--muted); }
   .cfg-body > .ye { height: calc(100vh - 220px); min-height: 400px; max-height: none; }
   .cf-yaml { margin: 8px 0; } .cf-yaml.changed > .ye { border-color: var(--accent); } .cf-yaml.bad > .ye { border-color: var(--bad); }
-  .as-yaml > :not(summary, legend, .cf-yaml) { display: none !important; }
+  .as-yaml > :not(summary, .cf-yaml) { display: none !important; }
   .cf-yamlbtn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; font-size: 12px; margin-left: auto; align-self: center; }
   .cf-yamlbtn + .cf-toggle, .cf-yamlbtn + .cf-unset { margin-left: 0 !important; }
-  .cf-item .cf-yamlbtn, .cf-sub.off > legend > .cf-yamlbtn { display: none; }  /* a list's item has no path of its own */
+  details:not([open]) > summary > .cf-yamlbtn { display: none; }
   textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
   .sess.more .ico { background: none; }
   header h1 { font-size: 18px; font-weight: 600; margin: 0 8px 0 2px; display: flex; align-items: center; gap: 8px; }
@@ -233,8 +255,8 @@
   .mon-title { display: flex; align-items: center; gap: 10px; font-size: 19px; } .mon-title b { font-weight: 600; }
   .mon-title .mdi { width: 28px; height: 28px; }
   .mon-title.ok .mdi { color: var(--ok); } .mon-title.warn .mdi { color: var(--warn); } .mon-title.bad .mdi { color: var(--bad); }
-  .mon-list-now { list-style: none; margin: 4px 0 0 38px; padding: 0; } .mon-list-now li { padding: 1px 0; }
-  .mon-list-now .bad { color: var(--bad); }
+  .mon-list-now { list-style: none; margin: 2px 0 0; padding: 0; } .mon-list-now li { padding: 1px 0; }
+  .mon-title + .issues { margin-top: 8px; } .mon-watch { margin: 10px 0 0 38px; }
   .facts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
   .fact { background: var(--soft); border-radius: var(--r-inner); padding: 8px 14px; text-align: left; display: block; flex: 1 1 auto; min-width: 140px; }
   .fact b { display: block; white-space: nowrap; font-size: 15px; font-weight: 600; } .fact b.bad { color: var(--bad); } .fact b.warn { color: var(--warn); }
@@ -1081,14 +1103,11 @@
   @media (max-width: 700px) { .tg-row { flex-wrap: wrap; } .tg-t { flex-basis: calc(100% - 110px); } .tg-for { order: 5; margin-left: 50px; } }
 
   /* Overview: health, the mode switch, the house, one card per zone */
-  .health { margin-top: 12px; }
-  .health h3 .mdi { width: 1.4em; height: 1.4em; }
-  .health.h-ok h3 { color: var(--ok); } .health.h-warn h3 { color: var(--warn); } .health.h-bad h3 { color: var(--bad); }
-  .health h3 .muted { color: var(--muted); font-weight: 400; }
+  #setup-health .card, #setup-lacks .card { margin-top: 12px; }
   .issues { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   .issues li { display: flex; gap: 8px; align-items: flex-start; padding: 5px 8px; border-radius: 12px; }
   .issues li .mdi { margin-top: 1px; }
-  .issues li.lv-error { background: color-mix(in srgb, var(--bad) 10%, var(--panel)); } .issues li.lv-error .mdi { color: var(--bad); }
+  .issues li.lv-bad { background: color-mix(in srgb, var(--bad) 10%, var(--panel)); } .issues li.lv-bad .mdi { color: var(--bad); }
   .issues li.lv-warn { background: color-mix(in srgb, var(--warn) 12%, var(--panel)); } .issues li.lv-warn .mdi { color: var(--warn); }
   .issues li.lv-info .mdi { color: var(--muted); }
   .setup-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 16px 0 12px; }

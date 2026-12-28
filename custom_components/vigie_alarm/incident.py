@@ -277,7 +277,7 @@ class IncidentMixin(VigieBase):
             out.append(Picture(path, t, room, hd, False, "capture"))
         for room, cam in self.cfg.cameras.items():
             if not cam.alarm:
-                continue  # summary: false (e.g. a camera that sees the street)
+                continue  # e.g. a camera that sees the street
             for ev in [*self.history.get(room, ()), *self.door_events.get(room, ())]:
                 t = ev.get("t", 0)
                 if not since <= t <= until or is_recording(ev) and not ev.get("frames"):

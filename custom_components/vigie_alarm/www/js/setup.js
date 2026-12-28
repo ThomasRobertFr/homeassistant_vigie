@@ -10,7 +10,7 @@ function showTab(tab) {
   document.querySelectorAll("[data-pane]").forEach((el) => { el.hidden = el.dataset.pane !== tab; });
   document.querySelectorAll("#tabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === tab));
   if (location.hash.slice(1) !== tab) history.replaceState(null, "", "#" + tab);
-  if (tab === "overview") loadSetup();
+  if (tab === "overview" || tab === "monitor") loadSetup();
   if (tab === "monitor") {  // llm_calls.js, activity.js (same script: hoisted)
     loadEvents();
     if (S) { renderMonitor(); renderCamStats(); }  // health.js: its frame at once, not at the next state refresh (S and HEALTH exist by now)
@@ -25,12 +25,12 @@ let SETUP = null, setupMode = null, setupLoading = false;
 async function loadSetup() {
   if (setupLoading) return;
   setupLoading = true;
-  try { SETUP = await ws({ type: "vigie_alarm/setup" }); renderSetup(); }
+  try { SETUP = await ws({ type: "vigie_alarm/setup" }); renderSetup(); if (S) renderMonitor(); }
   catch (e) { if (!applying) setupPut("setup-zones", `<span class="err">${esc(errText(e))}</span>`); }
   finally { setupLoading = false; }
 }
-// Live states: refreshed every 5 s while the tab shows (and a vigie_alarm_event triggers the main poll, not this).
-setInterval(() => { if (VIEW === "tools" && !document.hidden && !document.querySelector('[data-pane="overview"]').hidden) loadSetup(); }, 5000);
+// Live states: refreshed every 5 s while the Overview or Monitoring shows (and a vigie_alarm_event triggers the main poll, not this).
+setInterval(() => { if (VIEW === "tools" && !document.hidden && ["overview", "monitor"].some((p) => !document.querySelector(`[data-pane="${p}"]`).hidden)) loadSetup(); }, 5000);
 
 const secs = (s) => s >= 120 && s % 60 === 0 ? `${s / 60} min` : `${s} s`;
 const MODE_HELP = {
@@ -120,7 +120,7 @@ const ISSUE = {  // core/setup.py's issue codes -> words; {e}: the entity, {z}: 
   no_residents: $t("No residents: Vigie never arms or disarms by itself"),
   duress_residents_only: $t("A silent call for help only tells the residents who are out: with everyone home, nobody"),
   no_internet_ping: $t("No internet address to ping (internet): a cut line can't be noticed"),
-  quiet_visit: $t("Visitor mode is on: nothing sets the alarm off"),
+  quiet_visit: $t("A visit is going on: nothing sets the alarm off"),
   frigate_no_frigate: $t("{z}: camera.frigate is set, but Frigate's integration isn't loaded (or doesn't have this camera's Frigate): no footage"),
   frigate_not_frigate: $t("{z}: camera.frigate is set without a camera name, and the image entity isn't Frigate's: set frigate.camera"),
   hazard_untold: $t("{l}: nobody is notified {s} (hazards › notify)"),
@@ -133,25 +133,26 @@ const ISSUE = {  // core/setup.py's issue codes -> words; {e}: the entity, {z}: 
   siren_untested: $t("{e}: its full alarm was never tested (Tests › Can I hear it?)"),
   frigate_which_frigate: $t("{z}: camera.frigate names a camera, but there are several Frigates and the image entity isn't one of theirs"),
 };
-const ISSUE_IC = { error: "alert-outline", warn: "alert-outline", info: "help-circle-outline" };
-function renderHealth(issues) {
-  const n = (lvl) => issues.filter((i) => i.level === lvl).length;
+// What the configuration lacks: in the Overview only. The others are wrong now, in both tabs (monitor.js nowHtml).
+const LACKS = new Set(["no_ping", "no_check", "zone_silent", "no_main_door", "no_sirens", "night_silent", "no_residents", "duress_residents_only",
+  "no_internet_ping", "frigate_not_frigate", "frigate_which_frigate", "hazard_untold", "hazard_unused", "siren_untested"]);
+function issueText(i) {
   const zoneName = (k) => SETUP.zones.find((z) => z.key === k)?.name || k;
-  const text = (i) => (i.entity && i.zone ? `<a class="zlink" data-zone="${esc(i.zone)}">${esc(zoneName(i.zone))}</a> · ` : "") + esc(ISSUE[i.code] || i.code)
+  return (i.entity && i.zone ? `<a class="zlink" data-zone="${esc(i.zone)}">${esc(zoneName(i.zone))}</a> · ` : "") + esc(ISSUE[i.code] || i.code)
     .replace("{e}", i.entity ? entityName({ entity: i.entity, state: i.code === "missing" ? "missing" : i.code.startsWith("unavailable") ? "unavailable" : "" }, i.label || haName(i.entity)) : "")
     .replace("{v}", esc(i.value ?? ""))
     .replace("{z}", `<a class="zlink" data-zone="${esc(i.zone || "")}">${esc(zoneName(i.zone))}</a>`)
     .replace("{l}", esc(i.label || ""))
     .replace("{s}", { home: $t("when someone is home"), night: $t("at night"), away: $t("when nobody is home") }[i.situation] || "");
-  const head = n("error") ? [$n(n("error"), "# problem", "# problems"), "bad"]
-    : n("warn") ? [$n(n("warn"), "# warning", "# warnings"), "warn"] : [$t("Ready"), "ok"];
-  setupPut("setup-health", `<div class="card health h-${head[1]}">
-    <h3>${ic(head[1] === "ok" ? "check-circle-outline" : "alert-outline")} ${head[0]}
-      <span class="muted small">${issues.length ? $n(n("info"), "# note", "# notes") : $t("every entity found, nothing to report")}</span></h3>
-    ${issues.length ? `<ul class="issues">${issues.map((i) => `<li class="lv-${i.level}">${ic(ISSUE_IC[i.level])}<span>${text(i)}</span></li>`).join("")}</ul>` : ""}</div>`);
+}
+function renderHealth(issues) {
+  setupPut("setup-health", `<div class="card">${nowHtml()}</div>`);
+  const lacks = issues.filter((i) => LACKS.has(i.code)).map((i) => [i.level === "info" ? "info" : "warn", issueText(i)]);
+  setupPut("setup-lacks", lacks.length ? `<div class="card"><h3>${$t("What the configuration lacks")}</h3>${issueList(lacks)}</div>` : "");
 }
 document.addEventListener("click", (ev) => {
   const a = ev.target.closest?.("a.zlink[data-zone]");
+  if (a) showTab("overview");
   if (a) document.querySelector(`.zcard[data-zone="${CSS.escape(a.dataset.zone)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
 });
 
@@ -199,8 +200,8 @@ const SIREN_KIND = { zigbee: $t("Zigbee siren"), siren: $t("siren"), speaker: $t
 const SENSOR_CHECK = { ai: $t("AI check"), trust: $t("trusted"), record: $t("record"), "": "" };
 // What a detector's hazard does in this mode: when the voice and the sirens start
 const hazardFx = (w) => w.voice == null && w.sirens == null ? `<span class="pill sm fx">${$t("Notification only")}</span>`
-  : `<span class="pill sm fx ${w.sirens != null ? "bad" : "warn"}">${[w.voice != null ? `${$t("voice")} ${w.voice ? $t`after ${w.voice} s` : $t("at once")}` : "",
-    w.sirens != null ? `${$t("sirens")} ${w.sirens ? $t`after ${w.sirens} s` : $t("at once")}` : ""].filter(Boolean).join(" · ")}</span>`;
+  : `<span class="pill sm fx ${w.sirens != null ? "bad" : "warn"}">${[w.voice != null ? `${$t("voice")} ${w.voice ? $t`after ${secs(w.voice)}` : $t("at once")}` : "",
+    w.sirens != null ? `${$t("sirens")} ${w.sirens ? $t`after ${secs(w.sirens)}` : $t("at once")}` : ""].filter(Boolean).join(" · ")}</span>`;
 function zoneCard(z, mode) {
   const rows = (title, icon, items) => items.length ? `<div class="zsec"><div class="zsec-h muted small">${ic(icon)} ${title}</div>${items.join("")}</div>` : "";
   const row = (x, name, tags, fx) => `<div class="zrow">${stateDot(x, tags.includes("contact") ? "contact" : "")}<span class="zname">${name}</span>${tags.filter((t) => t !== "contact").map((t) => `<span class="tag">${t}</span>`).join("")}<span class="zfx">${fx}</span></div>`;

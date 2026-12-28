@@ -31,7 +31,7 @@ The live images and Frigate's frames they show are refused to other users too.
 
 | Part | Shows |
 |---|---|
-| **Top bar** | The alarm state (a click opens [the keypad](#the-alarm-at-hand)), who is home, the internet (with an internet ping configured; with a second link, whether it works by the other one). While they apply: test mode, a visit, house privacy off, bypassed contacts, lost cameras, sirens not answering. What is going on now is in [a band below](#the-alarm-at-hand), which takes the place of the alarm state while it says it. **?** opens this documentation |
+| **Top bar** | The alarm state (a click opens [the keypad](#the-alarm-at-hand)), who is home, the internet (with [`internet.ping`](configuration.md#internet); with a second link, whether it works by the other one). While they apply: test mode, a visit, house privacy off, bypassed contacts, lost cameras, sirens not answering. What is going on now is in [a band below](#the-alarm-at-hand), which takes the place of the alarm state while it says it. **?** opens this documentation |
 | **Period bar** | The time shown, live by default (the last `panel.timeline_hours`), as [a timeline](#timelines) of every zone together. Its calendar button [goes to a date and a time](#going-to-a-date-and-a-time). The **Pin timeline** button of the top bar keeps it in sight while you scroll (not on a phone held sideways, too low for it) |
 | **Cameras** | One card per zone: its picture, [its sensors](#a-zones-sensors), and a timeline of its events. A zone without a camera has a barred camera in place of the picture; an event picked on its timeline is described there. A zone with [`hide_empty`](configuration.md#zones) shows only while it has something to show |
 | **Journal** | One entry per arm session (its mode, times and counts), each followed by its parts: a countdown, the alarm, the garden watch, a visit. A fire or a leak has an entry of its own: the detectors, whether someone has seen it, what didn't shut off |
@@ -189,7 +189,7 @@ While a camera plays, or is paused, its timeline becomes its seek bar, until ■
 
 #### Live video
 
-With `camera.live: image` or `hd`, the card plays that camera entity's video instead of Vigie's images. A click opens it in the viewer.
+With `camera.live: image` (the default for a camera whose `image` is Frigate's) or `hd`, the card plays that camera entity's video instead of Vigie's images. A click opens it in the viewer.
 
 - **Only while you watch:** the video runs while its card is on screen, open in the viewer, or heard. It stops when the card shows a past moment, and at once when the camera goes private.
 - **Never blank:** while the video connects or is down, the card shows Vigie's images. "No live video" says why when you hover it, and the panel keeps trying.
@@ -233,7 +233,7 @@ On both pages, a band under the top bar shows what needs someone now, with its b
 | Someone in the garden (the garden watch): when they were last seen, and when the alarm goes off if they stay | **Disarm** (a code) |
 | A [test alarm](modes.md#test-alarm), with the time left. The alarm state stays in the top bar: disarmed | **Stop** |
 
-**The keypad** opens from these buttons, or from the alarm's state in the top bar the rest of the time. It is the dashboards' [keypad card](#keypad), with the same rules and the four modes; the keyboard types the code too (Enter disarms). It closes once the alarm is armed or disarmed.
+**The keypad** opens from these buttons, or from the alarm's state in the top bar the rest of the time. It is the dashboards' [keypad card](#keypad), with the same rules and the four modes; the keyboard types the code too (Enter disarms). While armed, **Start a visit** under it starts a [visit](modes.md#visits) of 1 h, longer while there is activity; **End the visit** ends it. It closes once the alarm is armed or disarmed.
 
 ### Vigie tools: checking, setting, testing
 
@@ -245,7 +245,8 @@ The configuration shown as the house it describes, to check it before relying on
 
 ![Vigie tools › Overview: the house, then a card per zone with what each part does in the mode picked](images/overview.png)
 
-- **Health:** what is wrong now (an entity missing or unavailable, a contact open, a visit on, a hazard nobody is told of, a sensor with a [low battery, an open case or no sign of life](configuration.md#sensor-health)), and what the configuration leaves out (a camera without a ping, a zone without a siren, a siren whose full alarm was never tested, no main door, no residents…).
+- **Is everything working?** What is wrong now (a fire or a leak, a camera, siren or contact that doesn't answer, an entity missing, a sensor with a [low battery, an open case or no sign of life](configuration.md#sensor-health)…). Monitoring shows the same list.
+- **What the configuration lacks** (a camera without a ping, a zone without a siren, a siren whose full alarm was never tested, no main door, no residents…).
 - **The house:** residents and whether they're home, the delays, the night times, the entry and garden zones, the vision model, notifications, WhatsApp, Drive, the codes (by name), the smoke and leak detectors with what they shut off, the presence simulation.
 - **A card per zone:** its camera, contacts, presence sensors, smoke and leak detectors, sirens and speakers, each with its live state. Pick a mode (away, a countdown, night, home): each part then says what it would do, a door starting the countdown, a window ringing at once, a sensor asking the vision model, a leak detector starting the voice after a minute. The answer comes from Vigie's own rules, so it can't be wrong about them.
 
@@ -253,25 +254,27 @@ Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name o
 
 #### Settings
 
-- **At the top, the switches:** [test mode](modes.md#test-mode) and its noise, house privacy (on by default; while it is off, an open-eye pill in the header says the cameras keep capturing), visitor mode. Hover a title for what it does. [Modes](modes.md)
+- **At the top, the switches:** [test mode](modes.md#test-mode) and its noise, house privacy (on by default; while it is off, an open-eye pill in the header says the cameras keep capturing). Hover a title for what it does. [Modes](modes.md)
 - **Below, the configuration editor**, as a form or as YAML. [Editing the configuration](configuration.md#editing-the-configuration)
   - **The form's sections** are grouped by subject: the house, people and access, arming and modes, the alarm going off, messages, the vision model, pictures and storage, general.
-  - **YAML**, on a section, a zone or a hazard, edits that part alone as YAML. [Editing the configuration](configuration.md#editing-the-configuration)
-  - **Apply now:** shows while something saved isn't used yet. Vigie starts again on it, without a restart of Home Assistant.
+  - **YAML**, on an open section, zone or hazard, edits that part alone as YAML. [Editing the configuration](configuration.md#editing-the-configuration)
+  - **Save,** or **Save and apply:** Vigie starts again on what is saved, without a restart of Home Assistant, while armed too ([when it can't](configuration.md#editing-the-configuration)).
+  - **Names:** hover a setting's name (tap it on a phone) for its code name, the one of the YAML and of this documentation, and its limits. In a zone or a list, an underlined name has a few words of help there too.
+  - **Advanced** unfolds a section's rarely used settings. One you changed stays with the others.
   - **To change in the configuration:** after an update, a card at the top lists the old forms and the values to fix. [Upgrading](upgrading.md)
-  - **Search:** keeps the settings whose name or help match the words typed; `required` keeps those that must be set.
-  - **Changed:** shows only what you changed and haven't saved. A dot marks each card holding such a change.
+  - **Search:** keeps the settings whose name, code name, help or choices match the words typed, folded ones too; `required` keeps those that must be set.
+  - **Save** and **Undo** appear once something is changed. **Changed** shows only what you changed and haven't saved. A dot marks each card holding such a change.
   - **Lists** (codes, phones, chats…) are edited item by item.
   - **Optional sections** (garden, WhatsApp, the vision model, Drive…) are turned on and off with their button.
   - **Zones** are edited one at a time. Pick the zone's area first: its entities are listed first, and **From the area** adds every one that fits.
-  - **Hazards** (fire, leaks, your own): the voice and the sirens each have a switch. A situation (home, night, away) follows the default until you tick **its own**, which starts with both off; the words beside it sum it up ("Voice after 120 s").
+  - **Hazards** (fire, leaks, your own): the voice and the sirens each have a switch. A situation (home, night, away) follows the default until you tick **its own**, which starts with both off; the words beside it sum it up ("Voice after 2 min").
   - **Spoken messages and notifications** are each a table of every kind, by subject. [Spoken messages and notifications](configuration.md#spoken-messages-and-notifications)
 
 #### Monitoring
 
 From the answer to the details:
 
-- **Is everything working?** What is wrong now, armed or not (a fire or a leak, a camera, siren or contact that doesn't answer…), and the cameras to watch over the period shown. Under it, the key facts: cameras online, the alarm engine, the vision model's checks, Drive, WhatsApp, the disk (used and free). Click one for its details: the engine's stages, the models' calls and tokens, WhatsApp's chats, what Vigie keeps on the disk, by category, and for how long.
+- **Is everything working?** The Overview's list of what is wrong now, armed or not, and the cameras to watch over the period shown. Under it, the key facts: cameras online, the alarm engine, the vision model's checks, Drive, WhatsApp, the disk (used and free). Click one for its details: the engine's stages, the models' calls and tokens, WhatsApp's chats, what Vigie keeps on the disk, by category, and for how long.
 - **Camera health:** [below](#camera-health).
 - **Activity:** what happened, in plain words, newest first, each row with the type of its [events](automations.md#events) (on a narrow screen, once the row is open). Open a row for its picture, what the vision model saw, and each event as automations get it: its fields, the context, and a trigger to copy.
   - **AI requests:** the last 60 calls to the vision model. Open one for its pictures, prompt and answer.
@@ -452,6 +455,7 @@ Entity ids are the same in every language. What automations can use, and Vigie's
 | `vigie_alarm.privacy` | Camera privacy on or off by hand, until the situation next changes (`on`; `rooms`, `all`, or neither: every camera Vigie drives) |
 | `vigie_alarm.mark_closed` | Sets back to closed a contact whose "closed" message was lost (its next real opening still counts) |
 | `vigie_alarm.capture_test` | Sends some cameras' capture to Drive for `seconds`, as during an incident; `backfill` minutes adds the archives |
+| `vigie_alarm.incident_report` | Builds an incident's report (`incident.html`) in its Drive folder now, for a past one: `folder`, e.g. `incident_20261129_171237`. Vigie does it by itself every minute while an incident goes on |
 | `vigie_alarm.drive_test` | Uploads a tiny file to Drive and notifies the result |
 | `vigie_alarm.purge` | Runs the purge now; without `apply: true`, a dry run listed in the journal |
 | `vigie_alarm.drive_cleanup` | Lists Vigie's Drive folders past their time; `apply: true` moves them to Drive's bin |

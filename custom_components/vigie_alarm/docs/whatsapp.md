@@ -32,7 +32,7 @@ Accents and case are ignored. Only a message that is just the command (at most 4
 | Chat | Command | Does |
 |---|---|---|
 | alert | `stop` (or `disarm`, `off`) | Disarms the alarm, **only once the groups were told of it**: never during the countdown, the first `start_after` seconds, or an alarm whose posts were held. Vigie never answers anything else in an alert group: people talk there. |
-| visitor | `visit`, `visit 90`, `visit 2h30` (or `visitor`, `guest`) | A [visit](modes.md#visits) for at least that long (default `visit_minutes`, 3 h; at most `visit_max_minutes`, 24 h), longer while someone moves. Only while armed. |
+| visitor | `visit`, `visit 90`, `visit 2h30` (or `visitor`, `guest`) | A [visit](modes.md#visits) for at least that long (1 h when none is given), longer while someone moves, and at most `visits.max` (4 h). Only while armed. |
 | visitor | `end` (or `done`) | Ends the visit through the exit delay: they're leaving. |
 | visitor | `status`, `help` | The alarm's state; the commands. |
 | test | all of the above | Answered. `stop` works during any countdown or alarm. |
@@ -41,16 +41,16 @@ Command words follow `language`. In French: désarmer, stop, statut, aide, visit
 
 **Who sent it:** the journal and your notification name the sender by their WhatsApp profile name and the **last 4 digits of their number**. Anyone can pick any profile name; the digits can't be faked.
 
-**What the permission means:** anyone in an alert group can disarm an alarm the groups were told of. Anyone in a visitor chat can start a visit of up to 24 h: silent, no vision checks, no alerts. You're notified of every command. Choose the members accordingly, and keep each group's "only admins can add members" setting on.
+**What the permission means:** anyone in an alert group can disarm an alarm the groups were told of. Anyone in a visitor chat can start a visit of up to `visits.max` (4 h): silent, no vision checks, no alerts. You're notified of every command. Choose the members accordingly, and keep each group's "only admins can add members" setting on.
 
 ## Timed visits
 
-A visit asked for from a chat keeps its end and its chat across restarts. A reminder goes to that chat 10 min before the end. At the end, if someone moved recently, the visit goes on ("⏳ Visit extended until …"), otherwise it ends. Turning a visit on or off from the panel clears its end.
+A visit asked for from a chat keeps its end and its chat across restarts. A reminder goes to that chat 10 min before the end. At the end, if someone moved recently, the visit goes on ("⏳ Visit extended until …"), otherwise it ends.
 
 ## Checking it
 
 - **Health:** Vigie asks WAHA for its session status 60 s after startup, daily at 12:00, after a failed send, and from the panel. Only `WORKING` sends and receives; `SCAN_QR_CODE` means the account was unlinked (the phone's WhatsApp not opened for about two weeks). When it goes bad, you get a **phone** notification saying the alert groups wouldn't be told, every day at noon while it lasts, and another when it's back.
-- **Vigie tools › Metrics › WhatsApp:** status, messages sent and failed today, the last error, the last message sent and the last one received (proof that the webhook works).
+- **Vigie tools › Monitoring › WhatsApp:** status, messages sent and failed today, the last error, the last message sent and the last one received (proof that the webhook works).
 - **`vigie_alarm.whatsapp_test`** (`chat: test`, `alert` or `visitor`): a test message to every chat of that kind.
 - **`vigie_alarm.whatsapp_simulate`** (optional `session`, from the panel's journal): replays into the test chat what the alert groups would have got from that alarm, each message prefixed with its time ("🧪 [+0:30] …"). If nothing would have been sent, it says why (night mode, disarmed after 12 s…). Without a past alarm, a live run.
 - A failed send is journalled, never retried, and never blocks anything else.

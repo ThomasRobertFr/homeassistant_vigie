@@ -266,14 +266,28 @@ async def test_apply_is_refused_when_the_alarm_is_needed(hass: HomeAssistant, ha
         assert hass.data["vigie_alarm"] is v
 
     await v.alarm_request("arm", "armed_away", by="Alice")
-    await refused("armed", force=True)  # during the exit delay already
+    await refused("armed", force=True)  # during the exit delay already: unless the caller says it knows
     await v.handle(v.engine.timer_fired("alarm_exit"))
     await refused("armed")
-    assert await v.set_quiet("visit", source="test")
-    await refused("armed")
+    v.engine.garden_first = 1.0
+    await refused("detection", armed=True, force=True)
+    v.engine.garden_first = None
+    checking = v._spawn(asyncio.sleep(60), "person check living")
+    await refused("detection", armed=True, force=True)
+    checking.cancel()
+    await hass.async_block_till_done()
+    for state in ("off", "on"):
+        hass.states.async_set("binary_sensor.front_door", state)
+    await hass.async_block_till_done()
+    assert v.engine.state == "pending"
+    await refused("alarm", armed=True, force=True)
+    await v.alarm_request("trigger")
+    assert v.engine.state == "triggered"
+    await refused("alarm", armed=True, force=True)
     await v.alarm_request("disarm", by="Alice")
+    await hass.async_block_till_done()
     v.drill = {}
-    await refused("test_alarm", force=True)
+    await refused("test_alarm", armed=True, force=True)
     v.drill = None
     v.hazards.record = "hazard_1"
     await refused("hazard", force=True)
@@ -293,12 +307,58 @@ async def test_apply_is_refused_when_the_alarm_is_needed(hass: HomeAssistant, ha
     assert sending.cancelled() and hass.data["vigie_alarm"] is not v
 
 
-def test_the_tasks_that_send_files_exist():
+async def test_applied_while_armed_the_alarm_comes_back_as_it_was(hass: HomeAssistant, hass_storage, hass_ws_client, monkeypatch):
+    """The exit delay goes on, then the mode with what is ignored, then a visit with its end and its record."""
+    from custom_components.vigie_alarm.capture import CaptureMixin
+
+    async def nothing(*_a, **_k):
+        """No camera to read."""
+
+    for name in ("start_capture", "capture_sync", "stop_capture"):
+        monkeypatch.setattr(CaptureMixin, name, nothing)
+    hass.states.async_set("binary_sensor.front_door", "on")
+    await _start(hass, hass_storage, VIGIE_YAML.replace("    night: false\n", "    night: false\n    camera: {image: camera.a}\n"))
+    client = await hass_ws_client(hass)
+    v = hass.data["vigie_alarm"]
+
+    async def applied(**msg):
+        r = await _apply(client, armed=True, **msg)
+        await hass.async_block_till_done()
+        new = hass.data["vigie_alarm"]
+        assert r["success"] and new is not v, r
+        return new
+
+    await v.alarm_request("arm", "armed_away", by="Alice")
+    end = v.engine.deadline
+    v = await applied()
+    assert v.engine.state == "arming" and v.engine.deadline == pytest.approx(end, abs=0.01) and "alarm_exit" in v._timers
+    await v.handle(v.engine.timer_fired("alarm_exit"))
+    ignored = list(v.engine.bypassed)
+    assert ignored == ["binary_sensor.front_door"]
+    v = await applied()
+    assert v.engine.state == "armed_away" and v.engine.bypassed == ignored and v.engine.changed_by == "Alice"
+    assert hass.states.get("alarm_control_panel.vigie").state == "armed_away"
+    assert await v.set_quiet("visit", source="test")
+    record, quiet = v.engine.visit_record, v.quiet
+    assert record and quiet.until
+    v = await applied()
+    assert v.engine.visitor and v.quiet == quiet and v.engine.visit_record == record and "visit_end" in v._timers
+    v.drive, v._held = object(), {"incident_1": {"a.jpg": None}}
+    r = await _apply(client, armed=True)
+    assert r["error"]["code"] == "uploading"  # each is agreed to on its own
+    r = await _apply(client, force=True)
+    assert r["error"]["code"] == "armed" and hass.data["vigie_alarm"] is v
+    v._held = {}
+    v.drive = None
+
+
+def test_the_tasks_that_send_files_or_check_exist():
     """Vigie.busy finds them by name."""
-    from custom_components.vigie_alarm.vigie import SENDING_TASKS
+    from custom_components.vigie_alarm.vigie import CHECKING_TASKS, SENDING_TASKS
 
     code = "".join(p.read_text() for p in (_ROOT / "custom_components" / "vigie_alarm").glob("*.py"))
     assert [n for n in SENDING_TASKS if f'), "{n}")' not in code] == []
+    assert [n for n in CHECKING_TASKS if f'), "{n}"' not in code and f'), f"{n} ' not in code] == []
 
 
 async def test_apply_keeps_vigie_when_the_configuration_would_be_refused(hass: HomeAssistant, hass_storage, hass_ws_client, tmp_path):

@@ -14,7 +14,8 @@ runs or not: a configuration Vigie refused at startup is fixed here.
 - `vigie_alarm/config_check`: the same without saving (`changed` as a save would).
 - `vigie_alarm/config_apply`: Vigie alone starts again (its config entry is reloaded) on the saved configuration, or starts if
   it wasn't running. There is no alarm for a moment and what runs in the background is cut, hence the refusals (REFUSALS, the
-  error's code; `force` passes over `uploading`). Vigie goes on as it is when the configuration would be refused (a secret changed since).
+  error's code). Two can be passed over: `armed` with `armed: true` (the mode or the visit comes back after the reload), and
+  `uploading` with `force: true`. Vigie goes on as it is when the configuration would be refused (a secret changed since).
 `panel.on_save`, when set, is called after a save with {message} (e.g. to commit a versioned copy)."""
 
 from __future__ import annotations
@@ -39,10 +40,12 @@ _LOGGER = logging.getLogger(__name__)
 REFUSALS = {  # why the settings can't be applied now: the error's code (the panel's words: www/js/config.js CFG_WAIT) and text
     "starting": "Home Assistant is still starting",
     "test_alarm": "A test alarm is running",
-    "armed": "The alarm isn't disarmed",
+    "alarm": "A countdown or an alarm is going on",
     "hazard": "A fire, a leak or another hazard is going on",
+    "detection": "Someone was just detected: Vigie is still checking, or watching the garden",
     "finishing": "Vigie is still carrying out what follows the last change",
     "uploading": "An incident's files are still being sent to Drive",
+    "armed": "The alarm is armed: it would stop for a few seconds",
 }
 
 
@@ -204,7 +207,8 @@ async def ws_config_save(hass: HomeAssistant, connection, msg: dict[str, Any]) -
 
 
 @websocket_api.require_admin
-@websocket_api.websocket_command({vol.Required("type"): "vigie_alarm/config_apply", vol.Optional("force", default=False): bool})
+@websocket_api.websocket_command({vol.Required("type"): "vigie_alarm/config_apply", vol.Optional("force", default=False): bool,
+                                  vol.Optional("armed", default=False): bool})
 @websocket_api.async_response
 async def ws_config_apply(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     store: ConfigStore = hass.data[DATA_CONFIG]
@@ -220,7 +224,9 @@ async def ws_config_apply(hass: HomeAssistant, connection, msg: dict[str, Any]) 
             return
         vigie, pending = hass.data.get(DOMAIN), store.pending
         why = "starting" if hass.state is not CoreState.running else vigie.busy() if vigie is not None else None
-        if why is not None and not (why == "uploading" and msg["force"]):
+        if vigie is not None and why == "uploading" and msg["force"]:
+            why = vigie.busy(sending=True)
+        if why is not None and not (why == "armed" and msg["armed"]):
             connection.send_error(msg["id"], why, REFUSALS[why])
             return
         try:  # nothing awaited since busy()

@@ -63,6 +63,7 @@
   <section data-pane="overview" hidden>
     <div id="setup-saved"></div>
     <div id="setup-health"></div>
+    <div id="setup-lacks"></div>
     <div class="setup-bar">
       <div class="seg" id="setup-mode" role="radiogroup">
         <button data-mode="away"><span data-ic="walk"></span> Away</button>
@@ -81,17 +82,13 @@
   <h2>Modes</h2>
   <div class="card cfg">
     <div class="tg-row"><span class="tg-ic"><span data-ic="test-tube"></span></span>
-      <span class="tg-t" data-tip="For a new installation, or to try something. The alarm arms, detects, records and notifies you as usual, but the alert groups are never told (your test chat gets their messages) and it makes only the noise you choose, for a fire or a leak too. A test alarm and simulated events (Tests) are only possible in test mode. It never ends by itself. Off: everything sounds, always loud. Same as switch.vigie_test_mode."><b>Test mode</b><span class="muted small">The alarm works, the alert groups aren't told, with the noise you choose</span></span>
+      <span class="tg-t" data-tip="For a new installation, or to try something. Sirens and voices make only the noise you choose, for a fire or a leak too. It allows a test alarm and simulated events (Tests). It never ends by itself."><b>Test mode</b><span class="muted small">The alarm works, but the alert groups aren't told</span></span>
       <span class="tg-for"><select id="h-noise" aria-label="Noise in test mode"><option value="none">No noise</option><option value="voice">Voice only</option><option value="quiet">Everything, cameras quiet</option></select></span>
       <input type="checkbox" class="switch" id="h-test" aria-label="Test mode"></div>
     <label class="tg-row"><span class="tg-ic"><span data-ic="eye-off-outline"></span></span>
-      <span class="tg-t" data-tip="On (the default): each camera watches only in the situations of its privacy's watch_during (by default armed and alarms; not at night where someone sleeps) and is private the rest of the time: Vigie takes and shows no image of it, Frigate doesn't record it. Off: every camera watches all the time, so they keep capturing while you're home. Visitor mode doesn't touch it. Same as switch.vigie_privacy."><b>House privacy</b><span class="muted small">Cameras private while you're home; off: they keep capturing</span></span><input type="checkbox" class="switch" id="h-privacy"></label>
-    <div class="tg-row"><span class="tg-ic"><span data-ic="account"></span></span>
-      <span class="tg-t" data-tip="Someone expected is in the house (the NFC card, Google Home, a visitor's code and the visitor chats' 'visite' start one; only while armed). The alarm stays armed, but doors and people are recorded, never a countdown; the cameras record into the visit's own Drive folder; no LLM check or alert. A session of its own. 'On' has no end; 1 / 2 / 3 h at least, then while someone moves."><b>Visitor mode</b> <span id="h-visitor-until" class="small"></span><span class="muted small">Someone expected: recorded, never a countdown</span></span>
-      <span class="tg-for"><button data-visitor="60">1 h</button><button data-visitor="120">2 h</button><button data-visitor="180">3 h</button></span>
-      <input type="checkbox" class="switch" id="h-visitor"></div>
+      <span class="tg-t" data-tip="On: each camera watches only in the situations of its Privacy settings, and during an alarm, a fire or a leak. The rest of the time, Vigie takes no image of it and Frigate doesn't record it. Off: every camera watches all the time."><b>House privacy</b><span class="muted small">Cameras are private while you're home</span></span><input type="checkbox" class="switch" id="h-privacy"></label>
   </div>
-  <h2>Configuration <span class="muted small">checked by Vigie before it is saved; "Apply now" then makes Vigie use it</span></h2>
+  <h2>Configuration</h2>
   <div id="cfg-editor"><span class="muted small">Loading the configuration…</span></div>
   </section>
 
@@ -193,7 +190,7 @@
 <div id="tip" hidden></div>
 <dialog id="calls-dlg"><div class="dlg-head"><span class="ico"><span data-ic="robot-outline"></span></span><div class="t"><b id="calls-dlg-title">LLM</b></div>
   <button class="dlg-close" id="calls-dlg-close"><span data-ic="close"></span></button></div><div class="dlg-body"><div class="card calls" id="calls-dlg-body"></div></div></dialog>
-<dialog id="alarm-dlg" aria-label="Alarm"><button class="dlg-close" id="alarm-dlg-close" aria-label="Close"><span data-ic="close"></span></button><div id="alarm-dlg-body"></div></dialog>
+<dialog id="alarm-dlg" aria-label="Alarm"><button class="dlg-close" id="alarm-dlg-close" aria-label="Close"><span data-ic="close"></span></button><div id="alarm-dlg-body"></div><div id="alarm-visit"></div></dialog>
 <dialog id="del-dlg"><div class="dlg-head"><span class="ico"><span data-ic="delete-outline"></span></span><div class="t"><b>Delete this session?</b>
   <span class="small muted" id="del-dlg-sub"></span></div></div>
   <form method="dialog" class="dlg-body del-opts">

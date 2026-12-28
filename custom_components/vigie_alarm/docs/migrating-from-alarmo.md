@@ -8,8 +8,8 @@ Vigie is a complete alarm panel (`alarm_control_panel.vigie`): it does not sit o
 |---|---|
 | Modes: away, home / night, vacation | `armed_away`, `armed_home` (home and awake), `armed_night` (someone is asleep), `armed_vacation`. There is no custom mode, and no list of sensors per mode: every contact counts in each. |
 | Exit time per mode | `alarm.exit: {away, home, night, vacation}` (seconds; defaults 90 / 0 / 0 / 90) |
-| Entry time | `alarm.entry` (default 120 s). Only a door with `main: true` gets the countdown when away; any other contact triggers at once. At night every contact gets the countdown. |
-| Trigger time, then back to armed | `alarm.trigger_time` (default 1800 s); Vigie returns to the armed mode, or to disarmed when [an automation set the alarm off](how-it-works.md#set-off-by-an-automation) while disarmed |
+| Entry time | `alarm.entry` (default 2 min). Only a door with `main: true` gets the countdown when away; any other contact triggers at once. At night every contact gets the countdown. |
+| Trigger time, then back to armed | `alarm.trigger_time` (default 30 min); Vigie returns to the armed mode, or to disarmed when [an automation set the alarm off](how-it-works.md#set-off-by-an-automation) while disarmed |
 | Sensors | Every contact of every zone is an alarm sensor in every mode. A zone's presence sensors (`sensors:`) count only away and on vacation, according to their `check:` |
 | Sensor groups, "use exit delay", "allow open" | No equivalent. A contact still open when the exit delay ends is bypassed (you are notified); if it opens again later it is a sensor again |
 | Users and their codes | `access: [{name, type: resident, code}]`, codes in `secrets.yaml` (4 to 8 digits). Alarmo stores its codes hashed: type them again |
@@ -24,7 +24,7 @@ Vigie is a complete alarm panel (`alarm_control_panel.vigie`): it does not sit o
    - one zone per room, with its contacts (the entrance door `main: true`), sirens and speakers;
    - `alarm:` with your delays, and `access:` with who has a code;
    - each resident's `presence` in `access`, and `night.at`, if you used automations to arm Alarmo by presence or by time: Vigie does both itself.
-2. **Add the Vigie integration** (Settings › Devices & services), write the configuration in **Vigie tools › Settings › YAML**, save it, then press **Start Vigie**. Vigie saves and starts only a configuration it accepts: an error names the setting to fix.
+2. **Add the Vigie integration** (Settings › Devices & services), write the configuration in **Vigie tools › Settings › YAML**, then press **Save and start**. Vigie saves and starts only a configuration it accepts: an error names the setting to fix.
 3. **Replace the entity everywhere:** `alarm_control_panel.alarmo` (or your area's entity) → `alarm_control_panel.vigie`, in dashboards, automations, scripts and voice assistants. Replace `alarmo-card` with Vigie's [keypad card](panel.md#keypad).
    - Automations that called `alarmo.arm` with `force` or `skip_delay` use the standard `alarm_control_panel.alarm_arm_away` / `alarm_arm_home` / `alarm_arm_night` / `alarm_arm_vacation`.
    - Automations that read Alarmo's attributes: Vigie's entity has `arm_mode`, `delay`, `open_sensors`, `bypassed_sensors` and `changed_by` too; `binary_sensor.vigie_contacts_open` lists the open contacts before arming.

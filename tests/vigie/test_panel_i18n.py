@@ -100,9 +100,56 @@ def test_every_text_has_its_french(fr):
     assert not missing, json.dumps(missing, ensure_ascii=False, indent=1)
 
 
+def settings_texts() -> set[str]:
+    """The settings' names, hints and choices, and the names and help of the kinds of messages and notifications."""
+    from vigie_core.schema import SCHEMA
+
+    def walk(n):
+        yield from (n.name, n.hint, *n.info.get("labels", {}).values())
+        yield from (k[w] for k in n.info.get("keys", {}).get("kinds", {}).values() for w in ("name", "help"))
+        for c in (*n.children, *([n.item] if n.item else ())):
+            yield from walk(c)
+    return {t for n in SCHEMA for t in walk(n)} - {""}
+
+
+def test_every_setting_has_a_name_and_its_french(fr):
+    from vigie_core.schema import SCHEMA
+    from vigie_core.setting_names import HINTS, ITEM_HINTS, NAMES, NOTES, _keys
+
+    def walk(n):
+        yield n
+        for c in n.children:
+            yield from walk(c)
+        yield from (x for c in (n.item.children if n.item else ()) for x in walk(c))
+    nodes = [n for s in SCHEMA for n in walk(s)]
+    assert [n.path for n in nodes if not n.name] == []
+    assert set(NAMES.values()) == {n.name for n in nodes}  # none left over
+    assert set(HINTS) | set(ITEM_HINTS) | set(NOTES) <= {".".join(_keys(n.path)) for n in nodes}
+    assert [n.path for n in nodes if n.kind == "choice" and set(n.info["choices"]) != set(n.info["labels"])] == []
+    missing = settings_texts() - set(fr)
+    assert not missing, json.dumps(sorted(missing), ensure_ascii=False, indent=1)
+
+
+def test_the_form_s_words_say_something_the_name_doesn_t(fr):
+    """Short, no word only the YAML knows (a setting's path, a backtick), and never the name again."""
+    from vigie_core.schema import SCHEMA
+
+    def walk(n):
+        yield n
+        for c in (*n.children, *([n.item] if n.item else ())):
+            yield from walk(c)
+    nodes = [n for s in SCHEMA for n in walk(s) if n.hint]
+    paths = {n.path for n in nodes if "." in n.path}
+    for n in nodes:
+        for hint, name in ((n.hint, n.name), (fr[n.hint], fr.get(n.name, ""))):
+            assert len(hint) <= 175 and "`" not in hint, hint
+            assert not name or hint.lower().rstrip(".") not in (name.lower(), f"the {name.lower()}"), hint
+            assert not [p for p in paths if re.search(rf"\b{re.escape(p)}\b", hint)], hint
+
+
 def test_no_french_is_left_over(fr):
     """A text nobody writes any more. Some come from Python: refusals, the groups of messages, an entity's state."""
-    known = set(used()) | page_texts()
+    known = set(used()) | page_texts() | settings_texts()
     for f in (*ROOT.glob("*.py"), *(ROOT / "core").glob("*.py")):
         known |= {n.value for n in ast.walk(ast.parse(f.read_text())) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
     known |= {"open", "closed"}  # $t(ev.to): what a hazard shuts off

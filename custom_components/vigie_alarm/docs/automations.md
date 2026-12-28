@@ -52,7 +52,7 @@ Its `type`, its own fields (below), then the **context**, the same on every even
 
 | `type` | When | Its fields |
 |---|---|---|
-| `detection` | A zone sensor with a `check:` turns on while Vigie watches its zone (armed away, the garden at night, the countdown, the alarm going off). None for `check: false` sensors, nor while disarmed | `zone`, `sensor` (entity), `kind` (`person` or `motion`), `then` (`check`: the vision model looks, or while the alarm goes off its camera's next round comes sooner · `trusted`: believed without a check · `record` · `visit`: pictures of the visit · `pictures`: pictures only), `locked` (the zone was checked less than `person_check.lock` ago, 10 s during a countdown or an alarm: no check at once) |
+| `detection` | A zone sensor with a `check:` turns on while Vigie watches its zone (armed away, the garden at night, the countdown, the alarm going off). None for `check: "off"` sensors, nor while disarmed | `zone`, `sensor` (entity), `kind` (`person` or `motion`), `then` (`check`: the vision model looks, or while the alarm goes off its camera's next round comes sooner · `trusted`: believed without a check · `record` · `visit`: pictures of the visit · `pictures`: pictures only), `locked` (the zone was checked less than `person_check.lock` ago, 10 s during a countdown or an alarm: no check at once) |
 | `check_result` | The vision model's verdict on a detection, whatever it is | `zone`, `result` (`person`, `nobody`, `unavailable`: no model answered, `no_image`), `confidence` (0–1), `description`, `models` (`fast → strong` when escalated), `escalated`, `image`, `outcome` (what Vigie did: `countdown`, `sign`, `garden`, `none`) |
 | `person_confirmed` | Vigie concludes someone is in a zone: confirmed by a check (before the alarm: during one, see `round_person`), a trusted sensor during a countdown or an alarm (once per zone), or enough detections without internet | `zone`, `source` (`check`, `trusted`, or `offline`: enough detections [without internet](how-it-works.md#without-internet)), `confidence` (0–1, a check's), `description` (a check's), `image` |
 | `llm_unavailable` | A check got no answer from the vision model (also a `check_result`) | `zone`, `why` (`no_answer`, `no_image`) |
@@ -73,7 +73,7 @@ Its `type`, its own fields (below), then the **context**, the same on every even
 |---|---|---|
 | `garden_level` | The garden watch changes level | `level`: 0 over, 1 warning, 2 alarm sound (the full alarm is a `triggered` event) |
 | `tamper` | A watched camera, siren, contact or the internet is lost, or back; a contact's case opened, or closed | `what` (`camera`, `siren`, `contact`, `internet`, `case`), `key` (the zone, siren or contact entity), `lost` (`case`: opened) |
-| `visit_started` | A visit starts | `source`, `until` (epoch s, or null: no end), `stopped_alarm` (it stopped a countdown or an alarm) |
+| `visit_started` | A visit starts | `source`, `until` (epoch s: its end, as planned then), `stopped_alarm` (it stopped a countdown or an alarm) |
 | `visit_ended` | A visit ends | `reason`, `minutes`, `exit_delay` (the exit delay runs before the house is armed again) |
 | `hazard` | A smoke, leak… detector goes off | `hazard` (`fire`, `leak`, or your own key), `zone`, `entity`, `label`, `situation` (`home`, `night`, `away`) |
 | `hazard_seen` | Someone has seen it: the voice and the sirens stop | `hazard`, `by` |

@@ -21,7 +21,7 @@
 | **Missing footage in camera health** | What Frigate failed to record, per camera and minute. [Monitoring](panel.md#monitoring) | `frigate: true` |
 | **Still images from Frigate** | Vigie captures Frigate's latest frame instead of asking the camera | `image:` set to Frigate's camera entity |
 | **A backup when Frigate fails** | The camera's own snapshot, when Frigate is stopped, slow or frozen | [`fallback`](#when-frigate-fails) |
-| **Live video in the panel** | The camera's live stream instead of Vigie's images | `live: image` |
+| **Live video in the panel** | The camera's live stream instead of Vigie's images | By default when `image` is Frigate's |
 | **Detections that set off the alarm** | Frigate's person detection as a zone sensor | [`sensors`](#as-a-sensor-to-set-off-the-alarm) |
 | **Detections on the timeline** | What Frigate saw, with its thumbnail and footage | `frigate.events` (off by default) |
 
@@ -98,20 +98,19 @@ zones:
     camera:
       image: camera.living_room            # Frigate's camera entity
       hd: camera.living_room_hd            # optional: HD frames, from the camera's own integration
-      separate_queues: true                # with `hd` reading the camera: still images don't wait for it
       frigate: true                        # its footage, from the Frigate camera behind `image`
-      live: image                          # optional: live video in the panel
 ```
 
 - **`frigate: true`** finds the Frigate camera from the `image` entity. When `image` comes from elsewhere, name it: `frigate: {camera: living_room}`.
-- **`hd`** is optional. It gives sharper pictures for the checks and the evidence, at the price of one more connection to the camera. Leave out `separate_queues` without it.
+- **The live video** in the panel is Frigate's. `live: captures` shows Vigie's images instead.
+- **`hd`** is optional. It gives sharper pictures for the checks and the evidence, at the price of one more connection to the camera. The still images, which come from Frigate, don't wait for it.
 - **Before saving, read [Recording and privacy](#recording-and-privacy):** by default, Frigate doesn't record while the alarm is disarmed.
 
 Every setting of `camera.frigate`: [Cameras](configuration.md#cameras).
 
 ### 4. Check it
 
-After **Save** and **Apply now**:
+After **Save and apply**:
 
 1. **Vigie tools › Overview** says if a zone's Frigate camera isn't found ([Troubleshooting](#troubleshooting)).
 2. While disarmed, the camera is private: tap the privacy dot on its card (**Toggle privacy**) so that it watches, and wait a minute. It stays so until the alarm's state next changes.
@@ -120,13 +119,13 @@ After **Save** and **Apply now**:
 
 ## Recording and privacy
 
-Vigie's [camera privacy](how-it-works.md#camera-privacy) applies to Frigate's recording too. House privacy is on by default, and a camera is then **private while the alarm is disarmed** (and at night in a zone set to `night: off`). Vigie turns the camera's Frigate recordings switch off for that time, so the footage covers only the time the camera watches. It also turns the switch back on if you switch it off while the camera watches.
+Vigie's [camera privacy](how-it-works.md#camera-privacy) applies to Frigate's recording too. House privacy is on by default, and a camera is then **private while the alarm is disarmed** (and at night in a zone set to `night: "off"`). Vigie turns the camera's Frigate recordings switch off for that time, so the footage covers only the time the camera watches. It also turns the switch back on if you switch it off while the camera watches.
 
 For round-the-clock recording, pick one:
 
 | You want | Set |
 |---|---|
-| Vigie to watch and Frigate to record this camera all the time (a street, a garden) | `privacy: {watch_during: [disarmed, night, away, vacation, visit, triggered]}` |
+| Vigie to watch and Frigate to record this camera all the time (a street, a garden) | `privacy: {watch_during: [disarmed, home_and_night, away, vacation, visit]}` |
 | Vigie private while disarmed, Frigate recording all the same | `frigate: {pause_in_privacy: false}` |
 | Every camera watching and recording all the time | House privacy off (Vigie tools › Settings) |
 
@@ -168,10 +167,10 @@ Add the camera's occupancy sensor to the zone, like any [presence sensor](config
 zones:
   living_room:
     sensors:
-      - {entity: binary_sensor.living_room_person_occupancy, kind: person, check: true}
+      - {entity: binary_sensor.living_room_person_occupancy, kind: person, check: ai}
 ```
 
-`check: true` needs a [vision model](setup.md#gemini-vision-model), which confirms the detection before the countdown. With `trust`, Frigate's word is enough. With `record`, you get pictures and a notification, never an alarm.
+`check: ai` needs a [vision model](setup.md#gemini-vision-model). The other values: [Presence sensors](configuration.md#presence-sensors).
 
 ### On the timeline, to look back
 
@@ -183,12 +182,12 @@ With `frigate: {events: true}`, each of Frigate's review items shows on the came
 
 | Case | How |
 |---|---|
-| Frigate only records; Vigie captures from the camera itself | Keep `image:` on the camera's integration, set `frigate: {camera: living_room}`, leave `separate_queues` off |
+| Frigate only records; Vigie captures from the camera itself | Keep `image:` on the camera's integration, set `frigate: {camera: living_room}` |
 | A doorbell that uploads its own clips and is also recorded | `recordings:` and `frigate:` on the same camera |
 | Only some cameras in Frigate | `frigate:` only on those zones: the others work as usual |
 | Frigate's recordings are elsewhere than `/media/frigate/recordings` | `frigate: {files: /media/nvr/recordings}`, the folder as Home Assistant sees it. On another machine: nothing to set, the video comes once the incident is over, as clips of 5 min |
 | No copy of incident footage | `frigate: {copy: false}`. Frigate's retention then decides how long the video lasts |
-| A longer or shorter copy | `frigate: {before: 120, max: 3600}` (seconds) |
+| A longer or shorter copy | `frigate: {before: 2 min, max: 1 h}` |
 
 **Disk:** Frigate's footage takes what its retention says. Vigie's copies take about 1.3 MB a minute per camera for a sub-stream ([Disk use](configuration.md#disk-use)).
 

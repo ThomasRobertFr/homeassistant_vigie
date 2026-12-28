@@ -297,7 +297,7 @@ Vigie no longer turns a light on when a main door opens after dark: `entrance_li
 - **Every visit ends by itself,** `visits.max` (4 h) after it started at the latest. The panel's visitor mode had no end, and one from WhatsApp could last 24 h. For longer visits, raise `visits.max`.
 - **A visit is started from the panel's alarm window,** with **Start a visit**, while armed: 1 h, longer while there is activity. "Visitor mode" is gone from the settings.
 - **Settings are applied while armed too.** **Save and apply** does both; when the alarm is on, it asks first, then comes back as it was after a few seconds ([when it can't](configuration.md#editing-the-configuration)).
-- **The settings have names,** in French or English, beside the code names of the YAML. The rarely used ones are under **Advanced**.
+- **The settings have names,** in French or English; hover one for its code name, the YAML's. The rarely used ones are under **Advanced**.
 - **The Overview and Monitoring show the same list** of what is wrong now.
 - **When a camera is cut during an alarm, the spoken message is another one:** "You have been filmed. The pictures are already online." It no longer says that the tampering was noticed.
 - **The alarm with people home has one set of rules,** at night and in home mode:

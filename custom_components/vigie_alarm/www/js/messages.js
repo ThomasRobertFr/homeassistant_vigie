@@ -48,14 +48,14 @@ const mgTargetName = (t) => cfgStates()[t]?.attributes?.friendly_name
 const mgTag = (text, cls = "", tip = "") => `<span class="mg-tag ${cls}"${tip ? ` data-tip="${esc(tip)}"` : ""}>${esc(text)}</span>`;
 function mgRow(n, key, o, saved) {
   const k = mgInfo(n).kinds[key], on = mgOn(k, o), ui = MG_UI[n.path];
-  const sw = `<input type="checkbox" class="switch" data-mg-on="1"${on ? " checked" : ""} aria-label="${esc(key)}">`;
+  const sw = `<input type="checkbox" class="switch" data-mg-on="1"${on ? " checked" : ""} aria-label="${esc($t(k.name))}">`;
   let txt, tags = [];
   if (mgSpoken(n)) {
     const def = mgInfo(n).defaults?.[mgLang()]?.[key] || "";
     txt = o.text ? `<span class="mg-own">${esc(o.text)}</span>` : `<span class="mg-def">${esc(def)}</span>`;
   } else {
     const own = [o.title, o.message].filter(Boolean).join(" · ");
-    txt = own ? `<span class="mg-own">${esc(own)}</span>` : `<span class="mg-def">${esc(k.help)}</span>`;
+    txt = own ? `<span class="mg-own">${esc(own)}</span>` : "";
     const lvl = o.level || k.level;
     tags.push(mgTag($t(lvl), o.level ? "own" : ["alarm", "important"].includes(lvl) ? lvl : "", o.level ? $t("Yours") : $t("Vigie's level")));
   }
@@ -66,11 +66,11 @@ function mgRow(n, key, o, saved) {
     if (o.volume != null) tags.push(mgTag($t`volume ${o.volume}`, "own"));
     tags.push(...(o.speakers?.length ? o.speakers.map((z) => mgTag(mgZoneName(z), "own")) : [mgTag(mgDefaultTo(k), "", $t("Where it is said by default"))]));
   } else {
-    tags.push(...(o.targets?.length ? o.targets.map((t) => mgTag(mgTargetName(t), "own")) : [mgTag($t("Everyone"), "", "notify.targets")]));
+    tags.push(...(o.targets?.length ? o.targets.map((t) => mgTag(mgTargetName(t), "own")) : []));  // else everyone
   }
   const open = ui.open === key, dirty = !mgSame(o, saved || {});
   return `<div class="mg-row${on ? "" : " off"}${open ? " open" : ""}${dirty ? " dirty" : ""}" data-mg="${esc(key)}">${sw}`
-    + `<code>${esc(key)}</code><div class="mg-txt">${txt}</div><div class="mg-tags">${tags.join("")}</div>`
+    + `<b class="mg-name" data-tip="${esc(key)}">${esc($t(k.name))}</b><div class="mg-txt">${txt}</div><div class="mg-tags">${tags.join("")}</div>`
     + `<span class="mg-chev">${ic("chevron-right")}</span></div>`;
 }
 const mgPh = (k, field) => k.placeholders.length
@@ -79,7 +79,7 @@ const mgPh = (k, field) => k.placeholders.length
 const mgChip = (attr, val, on, label, extra = "") => `<button class="mg-chip${extra}" data-${attr}="${esc(val)}" aria-pressed="${on}">${esc(label)}</button>`;
 function mgEdit(n, key, o) {
   const k = mgInfo(n).kinds[key], spoken = mgSpoken(n), f = [];
-  f.push(`<div class="mg-help">${esc(k.help)}${!k.enabled ? ` ${$t("Off by default.")}` : ""}</div>`);
+  f.push(`<div class="mg-help">${esc($t(k.help))}${!k.enabled ? ` ${$t("Off by default.")}` : ""}</div>`);
   if (spoken) {
     const def = mgInfo(n).defaults?.[mgLang()]?.[key] || "";
     f.push(`<label class="mg-f"><span>${$t("Text")}</span><div><textarea data-mg-f="text" rows="2" placeholder="${esc(def)}">${esc(o.text || "")}</textarea>`
@@ -102,7 +102,7 @@ function mgEdit(n, key, o) {
     const tg = o.targets?.length ? o.targets : null, all = [...new Set([...mgTargets(), ...(tg || [])])];
     f.push(`<div class="mg-f"><span>${$t("To")}</span><div><div class="mg-chips">${mgChip("mg-tgt", "", !tg, $t("Default: everyone"), " dflt")}`
       + all.map((t) => mgChip("mg-tgt", t, !!tg?.includes(t), mgTargetName(t))).join("")
-      + `</div><div class="mg-under">${$t("Pick some to send it only to them (notify.targets: everyone).")}</div></div></div>`);
+      + `</div><div class="mg-under">${$t("Pick some to send it only to them.")}</div></div></div>`);
   }
   if (k.timed) {
     const b = o.before ? mgBefore(o) : k.before.map((s) => ({ before: s })), last = b.length === 1;
@@ -113,11 +113,10 @@ function mgEdit(n, key, o) {
       + `<div class="mg-under"><span>${o.before ? `${$t`Yours. Default: ${k.before.length ? mgTimes(k.before) : $t("none")}.`} <a href="#" data-mg-breset="1">${$t("Back to the default")}</a>.` : $t("The default.")}`
       + ` ${spoken ? $t("Each one says the text with the time left.") : $t("Each one sends the text with the time left.")}</span></div></div></div>`);
   }
-  const yaml = Object.keys(o).length ? `${n.path}.${key}: ${JSON.stringify(mgClean(o)).replace(/"(\w+)":/g, "$1: ")}` : $t("nothing: every setting is the default");
   const hear = spoken && (S?.tests?.messages || {})[key] !== undefined;
-  f.push(`<div class="mg-foot"><span>${$t("Saved as")} <code>${esc(yaml)}</code></span><span style="flex:1"></span>`
-    + (Object.keys(o).length ? `<button data-mg-reset="1">${ic("restart")} ${$t("All back to default")}</button>` : "")
-    + (hear ? `<button data-mg-hear="1" data-tip="${$t("Says the saved text on its first speaker")}">${ic("volume-high")} ${$t("Hear it")}</button>` : "") + `</div>`);
+  const foot = (Object.keys(o).length ? `<button data-mg-reset="1">${ic("restart")} ${$t("All back to default")}</button>` : "")
+    + (hear ? `<button data-mg-hear="1" data-tip="${$t("Says the saved text on its first speaker")}">${ic("volume-high")} ${$t("Hear it")}</button>` : "");
+  if (foot) f.push(`<div class="mg-foot">${foot}</div>`);
   return `<div class="mg-edit" data-mg="${esc(key)}">${f.join("")}</div>`;
 }
 // What the YAML gets for a kind (the ~short marks dropped: shown as written).
@@ -130,7 +129,7 @@ function mgBody(n, v) {
     || (ui.filter === "mine" && v[k]);
   const bar = `<div class="mg-bar"><span class="seg">${[["all", $t`All ${keys.length}`], ["on", $t`On ${on}`], ["off", $t`Off ${keys.length - on}`], ["mine", $t`Yours ${mine}`]]
     .map(([f, l]) => `<button data-mg-filter="${f}" aria-pressed="${ui.filter === f}">${l}</button>`).join("")}</span>`
-    + `<span class="muted small"><span class="mg-def">${$t("Grey: Vigie's default")}</span> · <span class="mg-own">${$t("yours")}</span></span></div>`;
+    + (mgSpoken(n) ? `<span class="muted small"><span class="mg-def">${$t("Grey: Vigie's default")}</span> · <span class="mg-own">${$t("yours")}</span></span>` : "") + `</div>`;
   const rows = info.groups.map(([title, ks]) => {
     const shown = ks.filter(keep);
     return shown.length ? `<div class="mg-grp">${esc($t(title))}</div>` + shown.map((k) => mgRow(n, k, v[k] || {}, saved[k])
@@ -237,7 +236,7 @@ document.addEventListener("click", async (ev) => {
     const to = targets.find((z) => spk.includes(z)) || [CFG.values["entry.zone"] || CFG.auto?.["entry.zone"], ...spk].find((z) => z && spk.includes(z));
     if (!to) { toast($t("No speaker to say it on")); return; }
     if (to === "garden" && !await sure($t("Play it on the garden camera? It is heard OUTDOORS (neighbours, street)."), $t("Play it"))) return;
-    run($t`${key} on ${mgZoneName(to)}`, () => svc("test_message", { message: key, speaker: to, ...(o.volume != null ? { volume: o.volume } : {}) }));
+    run($t`${$t(k.name)} on ${mgZoneName(to)}`, () => svc("test_message", { message: key, speaker: to, ...(o.volume != null ? { volume: o.volume } : {}) }));
     return;
   } else return;
   cfgChanged(root);

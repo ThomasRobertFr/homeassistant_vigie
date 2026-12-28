@@ -30,7 +30,7 @@ import yaml
 from . import durations
 from .config import ConfigError
 from .messages import MessageError, migrate
-from .schema import SCHEMA, Node, entry_of, node_at
+from .schema import SCHEMA, Node, choices_text, entry_of, node_at, written
 
 __all__ = ["SECRET", "OFF", "secret", "secret_key", "load", "current", "expand", "resolve", "dump", "render", "part_paths", "render_part", "with_part", "get", "with_changes",
            "changed_paths", "same", "secret_keys", "new_literal", "form_value", "from_form"]
@@ -514,12 +514,12 @@ def from_form(n: Node, v: Any) -> Any:
 # --------------------------------------------------------------------------- the whole text
 
 _HEADER = """\
-# Vigie's configuration (Vigie tools › Settings › YAML). Every key, with its help; a commented-out key shows its
+# Vigie's configuration (Vigie tools › Settings › YAML). Every key, with a few words; a commented-out key shows its
 # default, a commented-out section takes its defaults or, marked "off", is off (uncomment it, then fill its
 # keys). A duration is written with its unit: 30 s, 20 min, 2 h, 45 d. Without one, it is in seconds (a few settings: in
-# days or hours, as their help says).
+# days or hours, as they say). "Empty": the key left out. "On" and "off": true and false. More: docs/configuration.md.
 # The vision model's key: !secret <key>, the value in secrets.yaml (any other setting may be written so too). Saving checks the whole configuration:
-# nothing is saved if Vigie refuses it. What is saved applies with Settings' "Apply now" (or the next restart)."""
+# nothing is saved if Vigie refuses it. What is saved is used once applied (or after the next restart)."""
 
 
 def _note(n: Node) -> str:
@@ -533,7 +533,11 @@ def _note(n: Node) -> str:
     elif gt is not None:
         bits.append(f"more than {gt}")
     if n.info.get("choices"):
-        bits.append(" | ".join(n.info["choices"]))
+        bits.append(choices_text(n))
+    if text := written(n):
+        bits.append(text)
+    if n.nullable:
+        bits.append("null: off")
     if n.info.get("domain"):
         bits.append(f"a {n.info['domain']}.* entity")
     if n.unit and n.unit != "s":
@@ -562,7 +566,7 @@ def _render(nodes: tuple, doc: Any, indent: str, commented: bool) -> list[str]:
     out: list[str] = []
     for n in nodes:
         here = get(doc, n.path, _MISSING)
-        out += _comment(n.help + _note(n), indent)
+        out += _comment(n.comment + _note(n), indent)
         if n.kind == "section" and not commented and here is None:  # set to null
             out.append(f"{indent}{n.key}: null" + ("   # off" if n.nullable else ""))
             out += _render(n.children, doc, indent + "#   ", True)
@@ -639,7 +643,7 @@ def render_part(doc: Any, path: str) -> str:
     if entry_of(path) is None:
         return "\n".join(_render((node,), doc, "", False)) + "\n"
     key, here = path.rsplit(".", 1)[1], get(doc, path, _MISSING)
-    return ("\n".join(_comment(node.help, "") + [f"# {key}:"]) if here is _MISSING else dump({key: here})) + "\n"
+    return ("\n".join(_comment(node.comment, "") + [f"# {key}:"]) if here is _MISSING else dump({key: here})) + "\n"
 
 
 def with_part(doc: dict, path: str, text: str) -> dict:

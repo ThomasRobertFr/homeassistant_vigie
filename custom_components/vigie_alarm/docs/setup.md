@@ -9,7 +9,7 @@ Vigie works without any of these. Each one adds a feature:
 | [WhatsApp](#whatsapp-alert-groups-and-visitor-chats) | Alert groups (family, neighbours) with summaries and pictures, "stop" to disarm, visitor chats | Free, needs a second phone number | `whatsapp:` |
 | [Google Assistant](#google-assistant) | "Hey Google, disarm the alarm" starts a visit | Free, needs HA's Google Assistant integration | `access` (`type: google`) |
 
-The examples keep secrets in `secrets.yaml`, referenced with `!secret`; only the vision model's key has to be ([Secrets](configuration.md#editing-the-configuration)). The sections below go in the configuration (**Vigie tools › Settings**: turn the section on in the form, or paste it in the YAML); save, then press [**Apply now**](configuration.md#editing-the-configuration).
+The examples keep secrets in `secrets.yaml`, referenced with `!secret`; only the vision model's key has to be ([Secrets](configuration.md#editing-the-configuration)). The sections below go in the configuration (**Vigie tools › Settings**: turn the section on in the form, or paste it in the YAML); then press [**Save and apply**](configuration.md#editing-the-configuration).
 
 ## Gemini (vision model)
 
@@ -19,21 +19,12 @@ Vigie needs one vision model, from Gemini (below) or from any [OpenAI-compatible
 
 | | Without a vision model | With Gemini |
 |---|---|---|
-| A camera's person detection while armed away | Depends on the sensor's `check:` (below) | Its pictures go to a fast model, then to a strong one if the first says "human" or is unsure. A confirmed person starts the alarm's countdown. |
+| A camera's person detection while armed away | Depends on the sensor's `check` (below) | Its pictures go to a fast model, then to a strong one if the first says "human" or is unsure. A confirmed person starts the alarm's countdown. |
 | During an alarm | The cameras' own detections keep the sirens on | Also: every camera is checked every 10 s to 2 min ("person seen", "changes seen" notifications) |
 | Incident summaries | None | Every 2 min: what is happening and how likely a burglary is, with the key picture (also posted to WhatsApp alert groups) |
 | Garden watch | Driven by the camera's detections | A Gemini check of the garden every 30 s |
 
-A zone sensor's `check:` chooses what a detection does while armed:
-
-| `check:` | While armed away (the garden: also at night) | Needs Gemini |
-|---|---|---|
-| `true` | LLM check, as above | yes |
-| `trust` | The detection is believed: the alarm's countdown indoors, the garden watch outside. Cheap cameras' detections fire on shadows, rain and pets, so expect false alarms. | no |
-| `record` | Pictures and a notification, never an alarm | no |
-| `false` (default) | Only a mark on the zone's timeline | no |
-
-While the countdown or the alarm runs, a `kind: person` sensor is always trusted (it keeps the sirens on).
+What a detection does is each sensor's `check`: `ai` asks the vision model, `trust` and `record` work without one ([Presence sensors](configuration.md#presence-sensors), and [what each does in each state](how-it-works.md#the-person-check)).
 
 ### Setting it up
 
@@ -51,7 +42,7 @@ While the countdown or the alarm runs, a `kind: person` sensor is always trusted
    ```
    Each list is a fallback chain: if a model fails (quota, overload, timeout), the next one is tried.
 4. Optional: tell Gemini about your home with `prompts.household` (who may come in, pets, the entry delay). It is used in the summaries.
-5. Save, press **Apply now**, then test from **Vigie tools › Tests**: under **Do the cameras see?**, "Ask the AI" on a camera's row runs its person check, and on the **All cameras** row one real check of every camera. The result is in the journal, and every call is in **Vigie tools › Monitoring › LLM calls**.
+5. Press **Save and apply**, then test from **Vigie tools › Tests**: under **Do the cameras see?**, "Ask the AI" on a camera's row runs its person check, and on the **All cameras** row one real check of every camera. The result is in the journal, and every call is in **Vigie tools › Monitoring › AI requests**.
 
 Today's calls, tokens and errors per model are shown in **Vigie tools › Monitoring**.
 
@@ -69,7 +60,7 @@ openai:
 
 - **The model must see images and follow a JSON schema** (`response_format: json_schema`). Most current vision models served by Ollama, vLLM, OpenAI and OpenRouter do. Vigie asks for temperature 0: a model that refuses it (some reasoning models do) fails every call, so pick a non-reasoning vision model and check its first calls.
 - **A local model keeps every picture at home**, but it needs a GPU to answer in a few seconds: the camera checks give each call up to 30 s, the person check up to 40 s. When a model fails or is too slow, the next one of the chain is tried. When they all fail, a person check notifies you ("LLM unavailable", with the photo) and **does not set the alarm off**, and a camera check during an alarm is skipped for that round. So an unreliable local server weakens the alarm.
-- **Test before you rely on it.** Run **Vigie tools › Tests › All cameras › Ask the AI** and a [test alarm](modes.md#test-alarm), then read the answers in **Vigie tools › Monitoring › LLM calls**. A model that misses people or sees burglars in every shadow is worse than `check: trust`.
+- **Test before you rely on it.** Run **Vigie tools › Tests › All cameras › Ask the AI** and a [test alarm](modes.md#test-alarm), then read the answers in **Vigie tools › Monitoring › AI requests**. A model that misses people or sees burglars in every shadow is worse than `check: trust`.
 - Chains can mix nothing: all models of the section go to the same `url`. To fall back from a local model to a cloud one, use a router that does it (OpenRouter, LiteLLM).
 
 ## Google Drive (off-site copies)
@@ -108,9 +99,9 @@ Vigie uses an OAuth client of your own with the narrowest scope, `drive.file`. W
      credentials: /config/drive-credentials.json
      folder: FOLDER_ID
      backfill: 1800     # s before the countdown sent with the incident (0: none)
-     cleanup: false     # true: incident folders go to Drive's bin after retention.keep (45 days)
+     cleanup: false     # true: every day at cleanup_at (04:10), old folders go to Drive's bin: incidents after retention.keep (45 days), the rest after retention.thin_until
    ```
-7. Save, press **Apply now**, then run **Vigie tools › Tests › All cameras › Drive upload**: a small file appears in the folder's `tests` sub-folder. Vigie runs this test every day at 12:00 and notifies you if the token stops working.
+7. Press **Save and apply**, then run **Vigie tools › Tests › All cameras › Drive upload**: a small file appears in the folder's `tests` sub-folder. Vigie runs this test every day at 12:00 and notifies you if the token stops working.
 
 ## WhatsApp (alert groups and visitor chats)
 
@@ -154,7 +145,7 @@ Being in a chat is the permission. Keep each group's "only admins can add member
      test_chat: !secret whatsapp_my_chat               # optional, recommended
      home: "the Martins'"    # "The alarm at the Martins' has been going off…"
    ```
-6. Save and press **Apply now**. Send "help" from your phone to Vigie's number: it answers in the test chat. If not, the journal says why (unknown chat, bad signature). **Vigie tools › Tests › Will I be told? › WhatsApp** checks the connection and sends a test message to your test chat; under **Advanced**, another tests the visitor chats, and "Replay to my chat" sends what the alert groups would have got from a past alarm to your test chat.
+6. Press **Save and apply**. Send "help" from your phone to Vigie's number: it answers in the test chat. If not, the journal says why (unknown chat, bad signature). **Vigie tools › Tests › Will I be told? › WhatsApp** checks the connection and sends a test message to your test chat; under **Advanced**, another tests the visitor chats, and "Replay to my chat" sends what the alert groups would have got from a past alarm to your test chat.
 
 Command words follow `language` (English: disarm/stop, status, help, visit, end).
 

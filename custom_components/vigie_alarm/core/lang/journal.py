@@ -27,7 +27,7 @@ FR: dict[str, str] = {
     "journal.visit_alarm_reason": "Visite non prévue (bouton de la notification)",
     "journal.source_card": "carte NFC",
     "journal.source_card_named": "carte NFC, {name}",
-    "journal.source_panel": "panneau Vigie",
+    "journal.source_panel": "Vigie",
     # Drive (cloud.py)
     "journal.drive_upload_failed_title": "⚠️ Upload Drive échoué",
     "journal.drive_upload_failed": "{failed}/{total} fichier(s) non envoyé(s), par ex. {file} : {error}",

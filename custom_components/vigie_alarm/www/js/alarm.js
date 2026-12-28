@@ -5,6 +5,7 @@
 // - The keypad: a click on that pill, or a band's button. It is the dashboards' own (cards/vigie-alarm-cards.js,
 //   vigie-alarm-keypad-plain: its rules, its refusals), loaded the first time beside the page, on the frontend's `hass`.
 //   It closes when the alarm changes state, but for a countdown or the alarm.
+// - Under the keys while armed: "Start a visit" (someone expected), "End the visit" during one.
 const ALARM_ENTITY = "alarm_control_panel.vigie";
 const ARM_SERVICES = { armed_home: "alarm_arm_home", armed_night: "alarm_arm_night", armed_away: "alarm_arm_away", armed_vacation: "alarm_arm_vacation" };
 let bandsHtml = "", bandTexts = [];
@@ -129,10 +130,25 @@ function padTick() {
   const d = $("alarm-dlg"), h = cfgHass();
   if (!d.open || !h.states) return;
   pad.hass = h;
+  visitPut(h.states[ALARM_ENTITY]?.state);
   const was = padState, st = padState = h.states[ALARM_ENTITY]?.state;
   if (!was || was === st || ["unavailable", "unknown"].includes(was)) return;
   if (st === "disarmed" || st === "arming" || st?.startsWith("armed")) { d.close(); load(); }
 }
+let visitHtml = "";
+function visitPut(st) {
+  const on = S?.quiet?.mode === "visit", until = on && S.quiet.until ? $t` until ${hm(S.quiet.until)}` : "";
+  const html = !st?.startsWith("armed") ? "" : on
+    ? `<button data-visit="off">${ic("account")} ${$t("End the visit")}</button><span class="small muted">${$t`Visit${until}, later while there is activity: doors and people are recorded, nothing sets the alarm off`}</span>`
+    : `<button data-visit="visit">${ic("account")} ${$t("Start a visit")}</button><span class="small muted">${$t("Someone expected: for 1 h, longer while there is activity. Doors and people are recorded, nothing sets the alarm off")}</span>`;
+  if (html !== visitHtml) $("alarm-visit").innerHTML = visitHtml = html;
+}
+$("alarm-visit").onclick = (ev) => {
+  const mode = ev.target.closest("button")?.dataset.visit;
+  if (!mode) return;
+  $("alarm-dlg").close();
+  run(mode === "off" ? $t("Visit over") : $t("Visit started"), () => ws({ type: "vigie_alarm/set_quiet", mode, ...(mode === "visit" ? { minutes: 60 } : {}) }));
+};
 $("alarm-dlg").addEventListener("close", () => { clearInterval(padTimer); pad?.remove(); });  // the code typed is forgotten
 $("alarm-dlg-close").onclick = () => $("alarm-dlg").close();
 $("alarm-dlg").addEventListener("click", (ev) => { if (ev.target === $("alarm-dlg")) $("alarm-dlg").close(); });  // backdrop

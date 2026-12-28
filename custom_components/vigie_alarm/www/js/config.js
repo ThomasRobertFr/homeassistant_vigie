@@ -1,6 +1,6 @@
 // ---- The configuration editor (Vigie tools › Settings): Vigie's configuration, kept in its Store (config_store.py),
 // as a form (one card per section, in groups: CFG_GROUPS; a field per key) or as one commented YAML text. The layout, help, defaults and
-// bounds come from vigie_alarm/config (core/schema.py); every save is checked by Vigie as a start would be, and nothing
+// bounds come from vigie_alarm/config (core/schema.py; the names and hints: core/setting_names.py); every save is checked by Vigie as a start would be, and nothing
 // is saved if it refuses it. Drawn on load and after a save only, never by the 3 s poll, so what is typed stays.
 //
 // A field's editor is chosen by its node's info.editor (messages, notifications: messages.js), else its `widget`
@@ -222,7 +222,7 @@ const cfgAreaPick = {
 const cfgArea = (cls) => ({
   html: (n, v, id) => `<textarea id="${id}" class="${cls}" rows="${Math.min(14, Math.max(cls === "mono" ? 3 : 2, String(v ?? "").split("\n").length + 1))}"`
     + ` spellcheck="${cls === "mono" ? "false" : "true"}" placeholder="${esc(n.default && typeof n.default === "object"
-      ? $t`default: ${JSON.stringify(n.default)}` : n.kind === "longtext" && !n.default ? $t("(the built-in default)") : cfgPlaceholder(n))}">${esc(v ?? "")}</textarea>`,
+      ? $t`default: ${JSON.stringify(n.default)}` : cfgPlaceholder(n))}">${esc(v ?? "")}</textarea>`,
   read: (el) => el.value.trim() === "" ? null : el.value,
 });
 // A switch: unset while at its default and not written (data-had), so a save writes only what was set.
@@ -234,9 +234,10 @@ const cfgBool = {
     + `${v === null || v === undefined ? "" : ` data-had="1"`}${(v ?? n.default) ? " checked" : ""}>`,
   read: (el) => el.matches(".cf-auto") ? (el.value === "" ? null : el.value === "1") : !el.dataset.had && el.checked === (el.dataset.def === "1") ? null : el.checked,
 };
+const cfgWord = (n, c) => n.info?.labels?.[c] ? $t(n.info.labels[c]) : c;  // a choice in words
 const cfgChoice = {
-  html: (n, v, id) => `<select id="${id}"><option value="">${esc(n.default !== undefined && n.default !== null && n.default !== "" ? $t`(default: ${n.default})` : "—")}</option>`
-    + (n.info?.choices || []).map((c) => `<option${c === v ? " selected" : ""}>${esc(c)}</option>`).join("") + "</select>",
+  html: (n, v, id) => `<select id="${id}"><option value="">${esc(n.default !== undefined && n.default !== null && n.default !== "" ? $t`(default: ${cfgWord(n, n.default)})` : "—")}</option>`
+    + (n.info?.choices || []).map((c) => `<option value="${esc(c)}"${c === v ? " selected" : ""}>${esc(cfgWord(n, c))}</option>`).join("") + "</select>",
   read: (el) => el.value || null,
 };
 
@@ -259,19 +260,52 @@ document.addEventListener("input", (ev) => {  // a record's type picked: its fie
   if (!ev.target.matches?.('.cf-part[data-key="type"] > select')) return;
   ev.target.closest(".cf-rec").querySelectorAll(":scope > [data-types]").forEach((p) => { p.hidden = !p.dataset.types.split(" ").includes(ev.target.value); });
 }, true);
-const cfgTip = (n) => esc([n.help, cfgBounds(n)].filter(Boolean).join(" · "));
+// The rarely used settings (the schema's `advanced`) still at their default: after a button that shows them, in their
+// section or record. Hidden by the stylesheet only (.cf-more, .cf-adv): they are read and saved like the others.
+const cfgIsSet = (n, v) => v !== null && v !== undefined && (n.kind === "section" && !n.optional
+  ? (n.children || []).some((c) => cfgIsSet(c, v[c.key])) : JSON.stringify(v) !== JSON.stringify(n.default ?? (Array.isArray(v) ? [] : n.kind === "bool" ? false : "")));
+const cfgIsSetAt = (n) => n.children && !(n.optional && CFG.present.includes(n.path)) ? n.children.some(cfgIsSetAt) : n.children ? true : cfgIsSet(n, CFG.values[n.path]);
+function cfgFolded(kids) {  // [[node, its HTML, set]]
+  const adv = kids.filter(([n, , set]) => n.advanced && !set);
+  return kids.filter((k) => !adv.includes(k)).map(([, html]) => html).join("")
+    + (adv.length ? `<button class="cf-more" data-more="1" aria-expanded="false">${ic("chevron-right")}${$t("Advanced")}</button>`
+      + adv.map(([, html]) => html.replace('class="', 'class="cf-adv ')).join("") : "");
+}
+function cfgUnfold(el) {
+  for (let a = el?.closest(".cf-adv"); a; a = a.parentElement.closest(".cf-adv")) a.parentElement.querySelector(":scope > .cf-more").setAttribute("aria-expanded", "true");
+}
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest?.("#cfg-editor .cf-more");
+  if (!b) return;
+  ev.preventDefault();
+  b.setAttribute("aria-expanded", b.getAttribute("aria-expanded") !== "true");
+});
+// A setting's readable name; on hover its code name (the YAML's, the docs' and the refusals') and its limits, after its hint
+// where there is no room for it (`hint`: a zone's or a list's field, its name underlined). Name and hint: core/setting_names.py.
+const cfgHint = (n) => n.hint ? $t(n.hint) : "";
+const cfgCode = (n) => n.path.replace(/^.*(\*\.|\[\]\.?)/, "") || n.key;
+const cfgTip = (n, hint = false) => esc([hint && cfgHint(n), [cfgCode(n), cfgBounds(n)].filter(Boolean).join(" · ")].filter(Boolean).join("\n"));
+const cfgLabel = (n, tag = "span", hint = false) => `<${tag} class="cf-name${hint && n.hint ? " cf-hinted" : ""}" data-tip="${cfgTip(n, hint)}">${esc(n.name ? $t(n.name) : n.key)}</${tag}>`;
+const cfgHintBox = (n) => n.hint ? `<div class="cf-help muted small">${esc(cfgHint(n))}</div>` : "";
+// A setting's path in words ("Garden watch › Floodlight", "Zones › Living room").
+function cfgPathName(path) {
+  const [top, key, ...rest] = path.split("."), n = cfgNode(top);
+  if (!n) return path;
+  const at = n.widget === "keyed" ? cfgNode([top, "*", ...rest].join(".")) : cfgNode(path);
+  const parts = [n, ...(n.widget === "keyed" && key ? [{ name: "", key: top === "zones" ? cfgZoneName(key) : key }] : []), ...(at && at !== n && at.name ? [at] : [])];
+  return parts.map((x) => x.name ? $t(x.name) : x.key).join(" › ");
+}
 function cfgTree(n, v, key, ctx = {}) {
   const types = n.info?.types;  // a field for some of its record's types only (access): hidden for the others, and then unset
   const attrs = `data-key="${esc(key)}" data-path="${esc(n.path)}"${types ? ` data-types="${esc(types.join(" "))}"${types.includes(ctx.type) ? "" : " hidden"}` : ""}`;
   if (n.kind === "section") {
     const on = !n.optional || (v !== null && v !== undefined);
-    const kids = (n.children || []).map((c) => cfgTree(c, v?.[c.key] ?? null, c.key, { ...ctx, type: v?.type })).join("");
+    const kids = cfgFolded((n.children || []).map((c) => [c, cfgTree(c, v?.[c.key] ?? null, c.key, { ...ctx, type: v?.type }), cfgIsSet(c, v?.[c.key])]));
     const rec = `<div class="cf-rec"${on ? "" : " hidden"}>${kids}</div>`;
     if (key === "") return `<div class="cf-part cf-record" ${attrs}${v?.[CFG_SHORT] ? " data-short=\"1\"" : ""}>${rec}</div>`;
     const sw = n.optional ? `<label class="small"><input type="checkbox" class="cf-on"${on ? " checked" : ""}> ${esc($t(n.info?.on || "on"))}</label>`
       + (n.info?.warn ? ` <b class="small cf-warnsum">${esc(cfgWarnSum(v))}</b>` : "") : "";
-    return `<fieldset class="cf-part cf-sub${on ? "" : " off"}" ${attrs}><legend><code data-tip="${cfgTip(n)}">${esc(key)}</code>`
-      + ` <span class="muted small">${esc(n.help || "")}</span> ${sw}${cfgYamlBtn()}</legend>${rec}</fieldset>`;
+    return `<fieldset class="cf-part cf-sub${on ? "" : " off"}" ${attrs}><legend>${cfgLabel(n, "b")} ${sw}</legend>${cfgHintBox(n)}${rec}</fieldset>`;
   }
   if (n.item && n.widget === "keyed" && (v === null || (typeof v === "object" && !Array.isArray(v)))) {
     const entries = Object.entries(v || {}).map(([k, x]) => cfgEntry(n, k, x)).join("");
@@ -281,20 +315,20 @@ function cfgTree(n, v, key, ctx = {}) {
   if (n.item && n.widget === "dict" && (v === null || (typeof v === "object" && !Array.isArray(v)))) {
     const rows = Object.entries(v || {}).map(([k, x]) => cfgKv(n, k, x, ctx)).join("");
     return `<div class="cf-part cf-dict" ${attrs}>${rows}<div class="cf-ladd"><button data-dict-add="1">${ic("plus")} ${$t("Add")}</button>`
-      + `${n.item.help ? ` <span class="muted small">${esc(n.item.help)}</span>` : ""}</div></div>`;
+      + `${n.item.hint ? ` <span class="muted small">${esc(cfgHint(n.item))}</span>` : ""}</div></div>`;
   }
   if (n.item && n.widget === "list" && (v === null || Array.isArray(v))) {
     const items = v ?? (Array.isArray(n.default) ? n.default : []);
-    const what = n.item.help && n.item.kind !== "section" ? ` <span class="muted small">${esc(n.item.help)}</span>` : "";
+    const what = n.item.hint ? ` <span class="muted small">${esc(cfgHint(n.item))}</span>` : "";
     const builtin = v == null && n.default == null ? `<div class="muted small">${$t("Unset: the built-in default.")}</div>` : "";
     const fromArea = ctx.area && cfgListEntity(n.item) ? `<button data-list-area="1" data-tip="${$t("Add what fits this list in the zone's area")}">${ic("plus")} ${$t("From the area")}</button>` : "";
-    const head = key && key !== n.path ? `<div class="cf-lhead"><code data-tip="${cfgTip(n)}">${esc(key)}</code> <span class="muted small">${esc(n.help || "")}</span></div>` : "";
+    const head = key && key !== n.path ? `<div class="cf-lhead">${cfgLabel(n, "b")}${cfgHintBox(n)}</div>` : "";
     return `<div class="cf-part cf-list" ${attrs}>${head}${builtin}${items.map((x) => cfgItem(n.item, x, ctx)).join("")}`
       + `<div class="cf-ladd"><button data-list-add="1">${ic("plus")} ${$t("Add")}</button>${fromArea}${what}</div></div>`;
   }
   // a leaf (or a value its fields can't show: a YAML box)
   const ed = n.item ? cfgArea("mono") : cfgEditor(n);
-  const label = key === "" ? "" : `<span class="small" data-tip="${cfgTip(n)}"><code>${esc(key)}</code>${n.required ? " *" : ""}</span>`;
+  const label = key === "" ? "" : `<span class="small">${cfgLabel(n, "span", true)}${n.required ? " *" : ""}</span>`;
   return `<label class="cf-part cf-ifield" ${attrs} data-kind="${esc(n.kind)}">${label}${ed.html(n, v, "", ctx)}</label>`;
 }
 // A dictionary's row: its key (picked as info.keys says: a choice, an entity, a text), its value, remove.
@@ -322,7 +356,8 @@ const cfgLazy = new Map();  // lazy id -> {n, k, x}
 let cfgLazyId = 0;
 function cfgEntry(n, k, x, open = false) {
   const head = `<details class="cf-entry" data-entry="${esc(k)}"${open ? " open" : ""}`;
-  const summary = `<summary>${ic("chevron-right")}<code>${esc(k)}</code> <span class="muted small">${esc(x?.name || "")}</span>${cfgYamlBtn()}`
+  const name = n.path === "zones" ? x?.name || cfgAreaName(x?.area || k) : x?.name || $t({ fire: "Fire", leak: "Leak" }[k] || k);
+  const summary = `<summary>${ic("chevron-right")}<b class="cf-name" data-tip="${esc(k)}">${esc(name)}</b>${cfgYamlBtn()}`
     + `<button class="cf-unset" data-keyed-del="1" data-tip="${$t`Remove ${esc(k)}`}">${ic("close")}</button></summary>`;
   if (open) return `${head}>${summary}${cfgTree(n.item, x || {}, "", cfgZoneCtx(k, x))}</details>`;
   const id = String(++cfgLazyId);
@@ -340,17 +375,12 @@ document.addEventListener("toggle", (ev) => { if (ev.target.matches?.(".cf-entry
 // The entity field of a list's item (the item itself, or its record's first entity field), or null.
 const cfgListEntity = (it) => it.kind === "entity" ? it : (it.children || []).find((c) => c.kind === "entity") || null;
 
-// ---- One part as YAML: a section, one inside it, a zone, a hazard or a part of one (data-yaml: its path; in a tree,
-// from the parts around it). Its box comes beside the form's fields, which are only hidden: they keep what was typed
+// ---- One part as YAML: a section, a zone or a hazard (its button: while open). Its box comes beside the form's fields, which are only hidden: they keep what was typed
 // and still read back. Its text comes from Vigie with what isn't saved yet, and once changed goes with the save
 // (`parts`), over the fields'. Back to the form: the text is dropped.
 const cfgYamlBtn = () => `<button class="cf-yamlbtn" data-as-yaml="1" data-tip="${$t("Edit this part as YAML")}">${ic("code-braces")}<span>YAML</span></button>`;
-const cfgHost = (el) => el.closest(".cf-sub, .cf-entry, .cfg-sec");
-function cfgYamlPath(host) {
-  if (host.dataset.yaml) return host.dataset.yaml;
-  if (host.dataset.entry) return `${host.parentElement.dataset.path}.${host.dataset.entry}`;
-  return `${cfgYamlPath(cfgHost(host.parentElement))}.${host.dataset.key}`;
-}
+const cfgHost = (el) => el.closest(".cf-entry, .cfg-sec");
+const cfgYamlPath = (host) => host.dataset.sec || `${host.parentElement.dataset.path}.${host.dataset.entry}`;
 const cfgYamlOf = (host) => host.querySelector(":scope > .cf-yaml");
 const cfgYamlChanged = (root) => [...root.querySelectorAll(".cf-yaml.changed")];
 const cfgParts = (root = $("cfg-editor")) => Object.fromEntries(cfgYamlChanged(root).map((b) => [b.dataset.part, b.querySelector(".ye-ta").value]));
@@ -358,7 +388,7 @@ const cfgHasEdits = () => Object.keys(cfgEdits).length > 0 || cfgYamlChanged($("
 function cfgYamlClose(host) {
   cfgYamlOf(host).remove();
   host.classList.remove("as-yaml");
-  const btn = host.querySelector(":scope > :is(summary, legend) > .cf-yamlbtn");
+  const btn = host.querySelector(":scope > summary > .cf-yamlbtn");
   btn.innerHTML = `${ic("code-braces")}<span>YAML</span>`;
   btn.dataset.tip = $t("Edit this part as YAML");
 }
@@ -381,7 +411,7 @@ async function cfgYamlToggle(host, btn) {
   const inner = cfgYamlChanged(host).length > 0;  // parts of it edited as YAML: they are in its text now
   host.querySelectorAll(".as-yaml").forEach(cfgYamlClose);
   if (host.tagName === "DETAILS") host.open = true;
-  host.querySelector(":scope > :is(summary, legend)").insertAdjacentHTML("afterend",
+  host.querySelector(":scope > summary").insertAdjacentHTML("afterend",
     `<div class="cf-yaml${inner ? " changed" : ""}" data-part="${esc(path)}">${yamlBox("", text, `${path} (YAML)`)}</div>`);
   host.classList.add("as-yaml");
   btn.innerHTML = `${ic("form-textbox")}<span>${$t("Form")}</span>`;
@@ -400,6 +430,7 @@ document.addEventListener("input", (ev) => {
 });
 // A setting to show: the parts around it shown as YAML go back to the form, unless one has changes. That one, or null.
 function cfgReveal(el) {
+  cfgUnfold(el);
   for (let host = cfgHost(el); host; host = cfgHost(host.parentElement)) {
     if (host.tagName === "DETAILS") host.open = true;
     if (!host.classList.contains("as-yaml")) continue;
@@ -482,19 +513,25 @@ const cfgBounds = (n) => {
   if (i.lo !== undefined && i.hi !== undefined) b.push($t`${i.lo} to ${i.hi}`);
   else if (i.lo !== undefined) b.push(`≥ ${i.lo}`);
   else if (i.gt !== undefined) b.push(`> ${i.gt}`);
-  if (n.unit && n.kind !== "duration") b.push(n.unit);  // a duration is written with its own
+  if (n.unit && n.kind !== "duration") b.push($t(n.unit));  // a duration is written with its own
   return b.join(" · ");
 };
 
-function cfgField(n) {
+// A setting's row: its name and hint, then its control: beside them when it is short, under them for a list or a long text.
+// Alone in its card (`alone`: zones, blinds…), the card has its name. The ✕ is a list's, whose default isn't "none": emptying any
+// other control is enough.
+const CFG_BESIDE = ["int", "float", "decimal", "duration", "time", "bool", "choice", "text", "entity"];
+const cfgBeside = (n) => !n.item && CFG_BESIDE.includes(n.kind);
+function cfgField(n, alone = false) {
   const has = Object.prototype.hasOwnProperty.call(CFG.values, n.path);
   const v = has ? CFG.values[n.path] : null;
-  const meta = [cfgBounds(n), n.required ? $t("required") : ""].filter(Boolean).join(" · ");
-  return `<div class="cf-row" data-path="${esc(n.path)}">
-    <div class="cf-head"><label for="${cfgId(n.path)}"><code>${esc(n.key)}</code></label>
+  const unset = !alone && n.widget === "list" && n.item && !n.required;
+  const meta = n.required && !has ? $t("required") : "";
+  return `<div class="cf-row${cfgBeside(n) && !alone ? " beside" : ""}" data-path="${esc(n.path)}">
+    <div class="cf-about">${alone && !meta ? "" : `<div class="cf-head">${alone ? "" : `<label for="${cfgId(n.path)}">${cfgLabel(n, "b")}</label>`}
       ${meta ? `<span class="muted small">${esc(meta)}</span>` : ""}
-      <button class="cf-unset" data-unset="${esc(n.path)}" ${has ? "" : "hidden"} data-tip="${$t("Remove: back to the default")}">${ic("close")}</button></div>
-    ${n.help ? `<div class="cf-help muted small">${esc(n.help).replace(/\n/g, "<br>")}</div>` : ""}
+      ${unset ? `<button class="cf-unset" data-unset="${esc(n.path)}" ${has ? "" : "hidden"} data-tip="${$t("Remove: back to the default")}">${ic("close")}</button>` : ""}</div>`}
+    ${alone ? "" : cfgHintBox(n)}</div>
     <div class="cf-input" data-kind="${esc(n.kind)}">${cfgEditor(n).html(n, v, cfgId(n.path))}</div>
   </div>`;
 }
@@ -526,34 +563,30 @@ function cfgForm() {
 
 function cfgSection(n, top) {
   if (n.kind !== "section") {  // a top-level value (language, zones…): a card of its own
-    return top ? `<details class="cfg-sec card" data-sec="${esc(n.path)}" data-yaml="${esc(n.path)}"><summary>${ic("chevron-right")}${cfgSecIcon(n.key)}<b>${esc(n.key)}</b>`
-      + `<span class="muted small cf-sum">${esc((n.help || "").split("\n")[0])}</span>${n.kind === "yaml" ? cfgYamlBtn() : ""}</summary>${cfgField(n)}</details>`
+    return top ? `<details class="cfg-sec card" data-sec="${esc(n.path)}"><summary>${ic("chevron-right")}${cfgSecIcon(n.key)}${cfgLabel(n, "b")}`
+      + `<span class="muted small cf-sum">${esc(cfgHint(n))}</span>${n.kind === "yaml" ? cfgYamlBtn() : ""}</summary>${cfgHintBox(n)}${cfgField(n, true)}</details>`
       : cfgField(n);
   }
   // An optional section is on while present; a nullable one is off while null (absent: its defaults).
   const on = n.nullable ? !(CFG.off || []).includes(n.path) : !n.optional || CFG.present.includes(n.path) || !!cfgEdits[n.path];
-  const body = (n.children || []).map((c) => cfgSection(c, false)).join("");
+  const body = cfgFolded((n.children || []).map((c) => [c, cfgSection(c, false), cfgIsSetAt(c)]));
   const to = n.nullable ? (on ? "off" : "default") : n.optional ? (on ? "remove" : "on") : "";
   const toggle = to ? `<button class="cf-toggle" data-section="${esc(n.path)}" data-to="${to}">${on ? $t("Turn off") : $t("Turn on")}</button>` : "";
   if (!top) {
-    return `<fieldset class="cf-sub${on ? "" : " off"}" data-yaml="${esc(n.path)}"><legend><code>${esc(n.key)}</code> <span class="muted small">${esc(n.help || "")}</span>`
-      + `${on ? "" : ` <span class="pill">${$t("off")}</span>`} ${toggle}${on ? cfgYamlBtn() : ""}</legend>${on ? body : ""}</fieldset>`;
+    const line = (n.children || []).every((c) => cfgBeside(c) && !c.hint && !c.advanced);  // short ones that need no word: on one line
+    return `<fieldset class="cf-sub${on ? "" : " off"}${line ? " cf-line" : ""}"><legend>${cfgLabel(n, "b")}`
+      + `${on ? "" : ` <span class="pill">${$t("off")}</span>`} ${toggle}</legend>${cfgHintBox(n)}${on ? body : ""}</fieldset>`;
   }
-  return `<details class="cfg-sec card${on ? "" : " off"}" data-sec="${esc(n.path)}" data-yaml="${esc(n.path)}"><summary>${ic("chevron-right")}${cfgSecIcon(n.key)}<b>${esc(n.key)}</b>`
-    + `<span class="muted small cf-sum">${esc(n.help || "")}</span>${n.optional && !on ? `<span class="pill">${$t("off")}</span>` : ""}${on ? cfgYamlBtn() : ""}${toggle}</summary>`
-    + `<div class="cf-help muted small">${esc(n.help || "")}</div>`
-    + (on ? body : `<p class="muted small">${$t("Off. Turn it on, then fill its keys.")}</p>`) + `</details>`;
+  return `<details class="cfg-sec card${on ? "" : " off"}" data-sec="${esc(n.path)}"><summary>${ic("chevron-right")}${cfgSecIcon(n.key)}${cfgLabel(n, "b")}`
+    + `<span class="muted small cf-sum">${esc(cfgHint(n))}</span>${n.optional && !on ? `<span class="pill">${$t("off")}</span>` : ""}${on ? cfgYamlBtn() : ""}${toggle}</summary>`
+    + cfgHintBox(n)
+    + (on ? body : `<p class="muted small">${$t("Turn it on to fill its settings.")}</p>`) + `</details>`;
 }
 
 function cfgStatus() {
-  const s = CFG.status, out = [];
-  if (s.revision) out.push($t`Revision ${s.revision}, saved ${when(s.saved_at)} (${esc(s.source)})`);
-  else out.push($t("Nothing saved yet"));
-  if (s.pending?.length) {
-    out.push(`<span class="pill warn" data-tip="${esc(s.pending.join(", "))}">${$n(s.pending.length, "# change to apply", "# changes to apply")}</span>`
-      + ` <button id="cfg-apply" data-tip="${$t("Vigie starts again on the saved settings, in a few seconds. Home Assistant goes on")}">${ic("check")} ${$t("Apply now")}</button>`);
-  } else if (!CFG.running && s.revision) out.push(`<button id="cfg-apply">${ic("play")} ${$t("Start Vigie")}</button>`);
-  return out.join(" · ");
+  const s = CFG.status;
+  return s.pending?.length ? `<span class="pill warn" data-tip="${esc(s.pending.map(cfgPathName).join("\n"))}">${$n(s.pending.length, "# change saved, to apply", "# changes saved, to apply")}</span>`
+    : s.revision ? "" : `<span class="small muted">${$t("Nothing saved yet")}</span>`;
 }
 
 function renderConfig(note = "") {
@@ -561,26 +594,27 @@ function renderConfig(note = "") {
   if (!CFG) return;
   const err = CFG.status.startup_error;
   const banner = err ? `<div class="card cfg-error"><b>${$t("Vigie isn't running: its configuration was refused.")}</b><br><code>${esc(err)}</code>`
-    + `<br><span class="small">${$t("Fix it here, save, then press Start Vigie.")}</span></div>` : "";
+    + `<br><span class="small">${$t("Fix it here, then press Save and start.")}</span></div>` : "";
   const warns = CFG.status.warnings || [];  // what a later version will refuse (core/tolerance.py, messages.py's deprecated)
   const todo = warns.length ? `<div class="card cfg-warnings small"><b>${$t("To change in the configuration")}</b> ${$t("(the alarm runs with it):")}`
     + `<ul>${warns.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`
     + `${CFG.status.outdated ? `<button id="cfg-renew">${$t("Save the new forms")}</button>` : ""}</div>` : "";
-  const history = CFG.status.history.length ? `<details class="cfg-hist"><summary class="small muted">${$t`History (${CFG.status.history.length})`}</summary>`
-    + CFG.status.history.map((h) => `<div class="small">${$t`Revision ${h.revision}, ${when(h.saved_at)}`} (${esc(h.source)}) `
+  const history = CFG.status.revision ? `<details class="cfg-hist"><summary class="small muted">${$t("History")}</summary>`
+    + `<div class="small">${$t`Revision ${CFG.status.revision}, saved ${when(CFG.status.saved_at)} (${esc(CFG.status.source)})`}</div>` + CFG.status.history.map((h) => `<div class="small">${$t`Revision ${h.revision}, ${when(h.saved_at)}`} (${esc(h.source)}) `
       + `<button data-restore="${h.revision}">${$t("Back to it")}</button></div>`).join("") + `</details>` : "";
   const body = cfgMode === "yaml"
     ? yamlBox("cfg-yaml", CFG.yaml, "YAML")
     : cfgForm();
   host.innerHTML = banner + todo + `<div class="cfg-bar cfg-top">
       <span class="seg"><button data-cfg-mode="form" aria-pressed="${cfgMode === "form"}">${$t("Form")}</button><button data-cfg-mode="yaml" aria-pressed="${cfgMode === "yaml"}">YAML</button></span>
-      ${cfgMode === "form" ? `<input type="search" id="cfg-q" placeholder="${$t("Search settings (“required”: what must be set)")}" value="${esc(cfgQuery)}" spellcheck="false">` : ""}
+      ${cfgMode === "form" ? `<input type="search" id="cfg-q" placeholder="${$t("Search settings")}" value="${esc(cfgQuery)}" spellcheck="false">` : ""}
       ${cfgMode === "form" ? `<button id="cfg-chg" aria-pressed="false" hidden data-tip="${$t("Show only the settings changed and not saved yet")}"></button>` : ""}
-      <button id="cfg-save" class="primary" disabled>${$t("Save")}</button><button id="cfg-undo" disabled>${$t("Undo")}</button>
+      <button id="cfg-save" disabled data-tip="${$t("Vigie goes on with the settings it runs")}">${$t("Save")}</button><button id="cfg-apply" class="primary" data-tip="${$t("Vigie starts again on the saved settings, in a few seconds. Home Assistant goes on")}">${CFG.running ? $t("Save and apply") : $t("Save and start")}</button><button id="cfg-undo" disabled>${$t("Undo")}</button>
       ${cfgMode === "yaml" ? `<button id="cfg-check">${$t("Check")}</button>` : ""}
-      <span id="cfg-count" class="small muted"></span><span class="small muted">${cfgStatus()}</span>
+      <span id="cfg-count" class="small muted"></span>${cfgStatus()}
       <div id="cfg-note" class="small">${note}</div></div>${history}
     <div class="cfg-body">${body}</div>`;
+  cfgDirty(false);
   if (cfgMode === "form") {
     $("cfg-q").oninput = (ev) => { cfgQuery = ev.target.value; cfgSearch(); };
     cfgOnlyChanged = false;
@@ -593,29 +627,35 @@ function renderConfig(note = "") {
   }
 }
 
-// The search box and the "changed" button: show the settings whose key (with its path) or help holds every word
+// The search box and the "changed" button: show the settings whose key (with its path), name or hint holds every word
 // typed ("required" also matches the settings that must be set), and/or only those changed and not saved yet,
 // opening the cards that have one (a card it opened closes
 // again when the filter is off). A card holding an unsaved change carries a dot. Zones' fields (drawn when a zone
-// is opened) and the keys of a section that is off are not searched: only their section's name and help.
+// is opened) and the keys of a section that is off are not searched: only their section's name and hint.
 let cfgQuery = "", cfgOnlyChanged = false;
+// What a search looks in: the setting's path, name, hint and choices, shown or in English, and those of what is inside it (a zone's).
+const cfgWords = (n) => cfgWordsOf.get(n) || cfgWordsOf.set(n, [n.path, n.name, n.hint, n.name && $t(n.name), cfgHint(n),
+  ...Object.keys(n.info?.labels || {}).map((c) => cfgWord(n, c)),
+  ...[...(n.children || []), ...(n.item ? [n.item] : [])].map(cfgWords)].filter(Boolean).join(" ").toLowerCase()).get(n);
+const cfgWordsOf = new WeakMap();
 function cfgSearch() {
   const words = cfgQuery.toLowerCase().split(/\s+/).filter(Boolean), body = document.querySelector("#cfg-editor .cfg-body");
   if (!body) return;
   const filtering = words.length > 0 || cfgOnlyChanged;
+  body.classList.toggle("cf-filtering", filtering);  // nothing folded
   const has = (text) => words.every((w) => text.toLowerCase().includes(w));
   body.querySelectorAll(".cf-row").forEach((r) => {
     const n = cfgNode(r.dataset.path);
-    r.classList.toggle("cf-nomatch", (words.length > 0 && !has(`${n.path} ${n.help || ""}${n.required ? ` required ${$t("required")}` : ""}`))
+    r.classList.toggle("cf-nomatch", (words.length > 0 && !has(`${cfgWords(n)}${n.required ? ` required ${$t("required")}` : ""}`))
       || (cfgOnlyChanged && !r.classList.contains("changed") && !r.querySelector(".cf-yaml.changed")));
   });
   body.querySelectorAll(".cf-entry").forEach((e) => e.classList.toggle("cf-nomatch", cfgOnlyChanged && !e.classList.contains("has-changes")));
   let shown = 0;
   body.querySelectorAll(".cf-sub").forEach((f) => f.classList.toggle("cf-nomatch", filtering
-    && !f.querySelector(".cf-row:not(.cf-nomatch)") && !(cfgOnlyChanged && f.querySelector(".cf-yaml.changed")) && (cfgOnlyChanged || !has(f.querySelector("legend").textContent))));
+    && !f.querySelector(".cf-row:not(.cf-nomatch)") && !(cfgOnlyChanged && f.querySelector(".cf-yaml.changed")) && (cfgOnlyChanged || !has(f.querySelector("legend").textContent + (f.querySelector(":scope > .cf-help")?.textContent || "")))));
   body.querySelectorAll("details.cfg-sec").forEach((d) => {
     const hit = !filtering || !!d.querySelector(".cf-row:not(.cf-nomatch)") || (cfgOnlyChanged && !!d.querySelector(".cf-yaml.changed"))
-      || (!cfgOnlyChanged && has(`${d.dataset.sec} ${d.querySelector(".cf-sum")?.textContent || ""}`));
+      || (!cfgOnlyChanged && has(`${d.dataset.sec} ${d.querySelector("summary > .cf-name")?.textContent || ""} ${d.querySelector(".cf-sum")?.textContent || ""}`));
     d.classList.toggle("cf-nomatch", !hit);
     if (hit && filtering && !d.open) { d.open = true; d.dataset.byQuery = "1"; }
     if (!filtering && d.dataset.byQuery) { d.open = false; delete d.dataset.byQuery; }
@@ -638,7 +678,13 @@ function cfgMarks() {
   cfgSearch();
 }
 
-function cfgDirty(on) { if ($("cfg-save")) { $("cfg-save").disabled = !on; $("cfg-undo").disabled = !on; } cfgMarks(); }
+function cfgDirty(on) {
+  if ($("cfg-save")) {
+    $("cfg-save").disabled = $("cfg-undo").disabled = !on;
+    $("cfg-apply").disabled = !(on || CFG.status.pending?.length || (!CFG.running && CFG.status.revision));  // what was saved before is applied too
+  }
+  cfgMarks();
+}
 
 async function loadConfig(note) {
   try {
@@ -650,37 +696,42 @@ async function loadConfig(note) {
 }
 
 function cfgResult(r) {
-  return r.changed?.length ? `${r.changed.map(esc).join(", ")}.` : $t("No change.");
+  return r.changed?.length ? `${r.changed.map((p) => esc(cfgPathName(p))).join(", ")}.` : $t("No change.");
 }
 
-// "Apply now", here and on the Overview tab: Vigie alone starts again on the saved settings (config_panel.py config_apply).
+// "Save and apply" here, "Apply now" on the Overview tab: Vigie alone starts again on the saved settings (config_panel.py config_apply).
 const CFG_WAIT = {  // why not now (config_panel.py REFUSALS)
   starting: () => $t("Home Assistant is still starting: try again in a minute"),
   test_alarm: () => $t("a test alarm is running: stop it first"),
-  armed: () => $t("only while the alarm is disarmed"),
+  alarm: () => $t("a countdown or an alarm is going on: once it is over"),
   hazard: () => $t("a fire or a leak is going on: once it is over"),
+  detection: () => $t("someone was just detected: once Vigie has checked"),
   finishing: () => $t("Vigie is still finishing something: try again in a few seconds"),
 };
-async function cfgApply(force = false) {
+const CFG_ASK = {  // refused, unless you say so: what to send again then
+  armed: () => [$t("The alarm is armed. Apply now? It stops for a few seconds, then comes back as it was, a visit too. What happens meanwhile isn't seen."), { armed: true }],
+  uploading: () => [$t("An incident's files are still being sent to Drive. Those left won't be sent (they stay on Home Assistant's disk). Apply now?"), { force: true }],
+};
+async function cfgApply(agreed = {}) {
   if (applying) return;
   if ($("cfg-save") && !$("cfg-save").disabled) { toast($t("Save or undo your changes first: only what is saved is applied")); return; }
   const what = CFG?.running === false ? $t("Starting Vigie") : $t("Applying the settings");
-  let ask = false;
+  let ask = null;
   applying = true;
   $("cfg-editor").inert = true;  // redrawn from the answer
   toast(what + "…");
   try {
-    CFG = await ws({ type: "vigie_alarm/config_apply", ...(force ? { force: true } : {}) });
+    CFG = await ws({ type: "vigie_alarm/config_apply", ...agreed });
     cfgEdits = {};
     renderConfig($t("Vigie runs the saved settings."));
     toast(what + " ✓");
   } catch (e) {
     $("toast").hidden = true;
-    ask = errCode(e) === "uploading" && !force;
+    ask = CFG_ASK[errCode(e)]?.();
     if (!ask) failed(`${what}: ${CFG_WAIT[errCode(e)]?.() || errText(e)}`);
   } finally { applying = false; $("cfg-editor").inert = false; }
   if (ask) {
-    if (await sure($t("An incident's files are still being sent to Drive. Those left won't be sent (they stay on Home Assistant's disk). Apply now?"), $t("Apply now"), { danger: true })) await cfgApply(true);
+    if (await sure(ask[0], $t("Apply now"), { danger: true })) await cfgApply({ ...agreed, ...ask[1] });
     return;
   }
   load();
@@ -692,15 +743,17 @@ function cfgMark(root, rel) {
   if (root.classList.contains("cf-kinds")) return mgMark(root, rel);  // its kind's row (messages.js)
   const part = cfgPartAt(root, rel);
   const at = part?.closest(".cf-item") || part;
+  cfgUnfold(part);
   if (at && at !== root) { at.classList.add("bad"); return at; }
   return null;
 }
 const cfgErrPath = (msg) => (String(msg).match(/^([\w.[\]]+):/) || [])[1] || "";
 
 function cfgShowError(e, said = "") {
-  const msg = errText(e);
-  $("cfg-note").innerHTML = `<span class="err">${said || $t`Not saved: ${esc(msg)}`}</span>`;
-  const path = cfgErrPath(msg), parts = path.split("."), written = +(msg.match(/\bline (\d+)/) || [])[1] || 0;
+  const msg = errText(e), path = cfgErrPath(msg);  // its path, the YAML's words: in the form, its name
+  const why = cfgMode === "form" && path ? cfgPathName(path) + msg.slice(path.length) : msg;
+  $("cfg-note").innerHTML = `<span class="err">${said || $t`Not saved: ${esc(why)}`}</span>`;
+  const parts = path.split("."), written = +(msg.match(/\bline (\d+)/) || [])[1] || 0;
   if (cfgMode === "yaml") { yamlMark($("cfg-yaml"), written || yamlLine($("cfg-yaml").value, path)); return; }
   const inYaml = cfgYamlChanged($("cfg-editor")).filter((b) => path === b.dataset.part || path.startsWith(b.dataset.part + ".") || path.startsWith(b.dataset.part + "["))
     .sort((a, b) => b.dataset.part.length - a.dataset.part.length)[0];
@@ -731,7 +784,7 @@ async function cfgSave(extra) {
     if (cfgMode === "yaml") msg.yaml = $("cfg-yaml").value;
     else { msg.changes = cfgEdits; msg.parts = cfgParts(); }
   }
-  if ($("cfg-save")) $("cfg-save").disabled = true;
+  if ($("cfg-save")) $("cfg-save").disabled = $("cfg-apply").disabled = true;
   $("cfg-editor").inert = true;  // the form is redrawn from the answer: what is typed meanwhile would be lost
   try {
     const r = await ws(msg);
@@ -739,9 +792,11 @@ async function cfgSave(extra) {
     cfgEdits = {};
     renderConfig($t`Saved: ${cfgResult(r)}`);
     toast($t("Configuration saved ✓"));
+    return true;
   } catch (e) {
     cfgDirty(true);
     cfgShowError(e);
+    return false;
   } finally { $("cfg-editor").inert = false; }
 }
 
@@ -795,10 +850,10 @@ document.addEventListener("click", async (ev) => {
       return;
     }
     if (!$("cfg-save").disabled) { toast($t("Save or undo your changes first: turning a section on or off redraws the form")); return; }
-    if ((to === "remove" || to === "off") && !await sure($t`Turn ${path} off? Its settings are removed (the history keeps them).`, $t("Turn off"), { danger: true })) return;
+    if ((to === "remove" || to === "off") && !await sure($t`Turn ${cfgPathName(path)} off? Its settings are removed (the history keeps them).`, $t("Turn off"), { danger: true })) return;
     if (to === "on") {
       cfgEdits = { [path]: {} };  // first: its fields are set in it
-      renderConfig($t`${esc(path)} is on once saved: fill its required settings, then Save.`);
+      renderConfig($t`${esc(cfgPathName(path))} is on once saved: fill its required settings, then Save.`);
       const sec = document.querySelector(`#cfg-editor [data-section="${CSS.escape(path)}"]`).closest("details");
       sec.open = true;
       cfgDirty(true);
@@ -824,7 +879,7 @@ document.addEventListener("click", async (ev) => {
       $("cfg-note").innerHTML = `<span class="ok">${$t("Vigie accepts it.")}</span> ${$t`If saved: ${esc(cfgResult(r))}`}`;
     } catch (e) { cfgShowError(e, $t`Refused: ${esc(errText(e))}`); }
   } else if (t.id === "cfg-apply") {
-    cfgApply();
+    if ($("cfg-save").disabled || await cfgSave()) await cfgApply();
   }
 });
 // The tree's buttons (Settings): items added, moved, removed; zones added and
