@@ -7,9 +7,9 @@ Vigie works without any of these. Each one adds a feature:
 | [A vision LLM](#gemini-vision-model): Gemini, or [OpenAI-compatible / local](#an-openai-compatible-or-local-model) | Checking camera detections before alarming, watching every camera during an alarm, incident summaries | Gemini: pay per use, about $0.08 per minute of alarm. Local: free | `gemini:` or `openai:` |
 | [Google Drive](#google-drive-off-site-copies) | An off-site copy of every picture from the countdown on, plus the 30 minutes before | Free (your Drive quota) | `drive:` |
 | [WhatsApp](#whatsapp-alert-groups-and-visitor-chats) | Alert groups (family, neighbours) with summaries and pictures, "stop" to disarm, visitor chats | Free, needs a second phone number | `whatsapp:` |
-| [Google Assistant](#google-assistant) | "Hey Google, disarm the alarm" starts a visit | Free, needs HA's Google Assistant integration | `google_assistant:` |
+| [Google Assistant](#google-assistant) | "Hey Google, disarm the alarm" starts a visit | Free, needs HA's Google Assistant integration | `access` (`type: google`) |
 
-Secrets go in `secrets.yaml` and are referenced with `!secret`. The sections below go in the configuration (**Vigie tools › Settings**: turn the section on in the form, or paste it in the YAML); save, then press [**Apply now**](configuration.md#editing-the-configuration).
+The examples keep secrets in `secrets.yaml`, referenced with `!secret`; only the vision model's key has to be ([Secrets](configuration.md#editing-the-configuration)). The sections below go in the configuration (**Vigie tools › Settings**: turn the section on in the form, or paste it in the YAML); save, then press [**Apply now**](configuration.md#editing-the-configuration).
 
 ## Gemini (vision model)
 
@@ -124,7 +124,7 @@ Being in a chat is the permission. Keep each group's "only admins can add member
 
 **WAHA uses the WhatsApp Web protocol, which is unofficial.** The account could be banned; the risk is low at this volume. Use a dedicated number, for example a landline or a cheap prepaid SIM registered in the WhatsApp Business app. The phone holding that account must open the app at least every ~14 days, or the linked devices (WAHA) are logged out. Vigie checks WAHA's session daily and notifies you on your phone if it is down.
 
-1. **Keys.** Generate four random strings (`openssl rand -hex 24`) and put them in `secrets.yaml`:
+1. **Keys.** Generate four random strings (`openssl rand -hex 24`) and put them in `secrets.yaml` (or write them in the configuration as they are):
    ```yaml
    waha_api_key: "..."
    waha_dashboard_password: "..."
@@ -160,7 +160,7 @@ Command words follow `language` (English: disarm/stop, status, help, visit, end)
 
 ## Google Assistant
 
-With a `google_assistant:` section, Vigie creates `alarm_control_panel.vigie_google`, a mirror of the alarm (`alarm_control_panel.vigie`) meant to be exposed to Google instead of the alarm itself:
+With an entry of type `google` in [`access`](configuration.md#who-can-come-in), Vigie creates `alarm_control_panel.vigie_google`, a mirror of the alarm (`alarm_control_panel.vigie`) meant to be exposed to Google instead of the alarm itself:
 
 - "Disarm the alarm", with the PIN, **starts a visit**: it never disarms the alarm, doors and people are recorded and never set it off; it ends 20 min after the last movement.
 - "Arm the alarm" ends the visit (the house arms again after the exit delay).
@@ -168,12 +168,12 @@ With a `google_assistant:` section, Vigie creates `alarm_control_panel.vigie_goo
 1. Set up HA's [Google Assistant integration](https://www.home-assistant.io/integrations/google_assistant/) with a `secure_devices_pin`, and expose `alarm_control_panel.vigie_google` (not `alarm_control_panel.vigie`).
 2. Put the PIN in `secrets.yaml`, in quotes (without them, YAML reads it as a number, and another one when it starts with 0), use it for `secure_devices_pin`, and name it in the configuration:
    ```yaml
-   google_assistant:
-     pin_secret: google_alarm_pin   # the secrets.yaml key
+   access:
+     - {name: Google, type: google, code: !secret google_alarm_pin}
    ```
-   Optional: add `{name: Google, google: true}` to `alarm.codes` so the journal names "Google" as who started the visit. That code works only through Google, never at the keypad.
-3. Restart Home Assistant: its own check of the PIN is only read then. To change the PIN later, edit it in `secrets.yaml`, then restart. It must be 4 to 8 digits and not a keypad code: otherwise the Google entity refuses every command, and the log says why.
+   The journal shows its `name` as who started the visit. The PIN works only through Google, never at the keypad.
+3. Restart Home Assistant: its own check of the PIN is only read then. To change the PIN later, edit it in `secrets.yaml`, then restart. It must be 4 to 8 digits and not a keypad code: otherwise the Google entity refuses every command, and a warning says why.
 
 ## The visitor card (optional)
 
-`visitors: {card: true}` makes the HA event `vigie_nfc_visitor` start a visit. A phone left in the entrance can fire it when an NFC card is tapped, with an iOS Shortcuts or Android automation running the Home Assistant app's "Fire event". **Anyone who can fire that event silences the house**: any HA user, and anyone who can use that phone. You are notified each time.
+`visits: {card: true}` makes the HA event `vigie_nfc_visitor` start a visit. A phone left in the entrance can fire it when an NFC card is tapped, with an iOS Shortcuts or Android automation running the Home Assistant app's "Fire event". **Anyone who can fire that event silences the house**: any HA user, and anyone who can use that phone. You are notified each time.

@@ -149,10 +149,9 @@ def test_every_repair_has_its_words():
 # ------------------------------------------------------------------ diagnostics
 SECRETS = """
 language: en
-alarm: {codes: [{name: Alexandra, code: !secret alarm_code}], exit: {home: 0, away: 90}}
+access: [{name: Alexandra, type: resident, code: !secret alarm_code, presence: person.alexandra, notify: notify.mobile_app_alexs_phone}, {name: Granny, type: visitor, presence: [device_tracker.granny]}]
+alarm: {exit: {home: 0, away: 90}}
 notify: {targets: [notify.mobile_app_alexs_phone]}
-arming: {residents: [person.alexandra]}
-visitors: {devices: {device_tracker.granny: Granny}}
 gemini: {api_key: !secret gem, fast: [m], strong: [m]}
 drive: {credentials: /config/drive.json, folder: abcdef123}
 whatsapp: {url: "http://waha:3000", api_key: k, alert_chats: [12036304@g.us], home: Alexandra's place}
@@ -164,14 +163,15 @@ zones: {living: {camera: {image: camera.living, host: 192.168.1.40}, note: "Alex
 def test_nothing_private_in_the_diagnostics():
     doc = document.load(SECRETS)
     r = Redactor(doc, document.resolve(doc, {"alarm_code": "4321", "gem": "AIzaKey"}.__getitem__))
-    out = r.clean({"configuration": r.document(), "error": "alarm.codes: 4321 for person.alexandra at 192.168.1.40",
-                   "states": {"person.alexandra": {"state": "home"}, "camera.living": {"state": "idle"}}, "llm": "HTTP 400 key=AIzaKey", "n": 14321})
+    out = r.clean({"configuration": r.document(), "error": "codes: 4321 for person.alexandra at 192.168.1.40",
+                   "states": {"person.alexandra": {"state": "home"}, "camera.living": {"state": "idle"}}, "llm": "HTTP 400 key=AIzaKey", "n": 14321, "words": "the name of a person, a phone"})
     text = json.dumps(out)
     for private in ("4321 ", "AIzaKey", "lexandra", "alexs_phone", "Granny", "granny", "192.168", "waha", "12036304", "abcdef123", "drive.json", "alarm_code"):
         assert private not in text, private
     conf = out["configuration"]
     assert conf["zones"]["living"]["contacts"] == [{"entity": "binary_sensor.d", "name": "Door"}]  # what a report needs stays
-    assert conf["alarm"]["exit"] == {"home": 0, "away": 90} and conf["alarm"]["codes"] == HIDDEN and out["n"] == 14321
+    assert conf["alarm"]["exit"] == {"home": 0, "away": 90} and conf["access"] == HIDDEN and out["n"] == 14321
+    assert out["words"] == "the name of a person, a phone"  # Vigie's words, access's types included
     assert out["states"]["camera.living"] == {"state": "idle"}
 
 

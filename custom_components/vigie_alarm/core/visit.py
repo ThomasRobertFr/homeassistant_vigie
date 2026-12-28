@@ -2,9 +2,9 @@
 
 A visit with an end (`asked`: WhatsApp 'visite 2h', the panel's 1 / 2 / 3 h, a visitor code's duration; for
 the card, Google and a code without one, its start) ends at the later of `asked` and its last activity (a door,
-an indoor person detection) + `visitors.idle`, but never after its ceiling: the later of `asked` and its start
-+ `visitors.max`. A visit asked for again while it goes on takes the new end (its ceiling still counts from its
-start). The visitors' devices on the Wi-Fi ask for start + `visitors.max`: their visit ends when they leave, at
+an indoor person detection) + `visits.idle`, but never after its ceiling: the later of `asked` and its start
++ `visits.max`. A visit asked for again while it goes on takes the new end (its ceiling still counts from its
+start). The visitors' devices on the Wi-Fi ask for start + `visits.max`: their visit ends when they leave, at
 the latest then. A visit without an end (the panel's plain 'on') has none of these: it ends when turned off.
 
 So a pet sitter's visit ends `idle` after they leave; a long one goes on while someone moves, up to the ceiling;
@@ -78,7 +78,7 @@ def visit_can_start(state: Optional[str], home_alarm: bool = False) -> bool:
 
 
 def visit_ceiling(started: float, asked: float, max_s: float) -> float:
-    """The latest a visit can end: its asked end, or its start + visitors.max if later."""
+    """The latest a visit can end: its asked end, or its start + visits.max if later."""
     return max(asked, started + max_s)
 
 

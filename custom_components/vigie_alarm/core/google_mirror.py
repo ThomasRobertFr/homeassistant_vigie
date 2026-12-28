@@ -11,9 +11,6 @@ Visitor mode shows as "disarmed": for Google, "disarm" turns it on and "arm" tur
 
 from __future__ import annotations
 
-import re
-from typing import Iterable
-
 from .const import ARMED_STATES, ARMING
 
 GOOGLE_ARMED = "armed_away"
@@ -32,33 +29,3 @@ def mirror_state(source: str | None, override: str | None, visitor: bool = False
     if source in ARMED_STATES or source == ARMING:  # the exit delay: Google already wants "armed"
         return "disarmed" if visitor else GOOGLE_ARMED
     return source  # disarmed, pending (entry delay), triggered
-
-
-def pin_matches(code: str | None, pin: str | None) -> bool:
-    """The code Google collected against the secret PIN. No PIN configured: nothing matches."""
-    import hmac
-    if not pin or not code:
-        return False
-    return hmac.compare_digest(str(code).encode(), str(pin).encode())
-
-
-PIN_RE = re.compile(r"\d{4,8}")
-
-
-def pin_warning(pin: object, secret: str) -> str:
-    """What to say of a PIN written without quotes (`secret`: its secrets.yaml key), "" when it is a text."""
-    if isinstance(pin, str):
-        return ""
-    return (f"{secret} (Google Home's PIN, in secrets.yaml): not in quotes, so YAML reads it as a number. If it starts with 0, that "
-            "is another number, and the PIN you say is refused. Put it in quotes, then restart")
-
-
-def check_pin(pin: object, keypad_code: str | Iterable[str] = "") -> str:
-    """The Google PIN as a text, or ValueError: 4 to 8 digits, never a keypad code (alarm.codes)."""
-    pin = str(pin).strip()
-    if not PIN_RE.fullmatch(pin):
-        raise ValueError("the PIN must be 4 to 8 digits")
-    codes = [keypad_code] if isinstance(keypad_code, str) else list(keypad_code)
-    if any(c and pin == str(c) for c in codes):
-        raise ValueError("the PIN must not be the keypad code")
-    return pin

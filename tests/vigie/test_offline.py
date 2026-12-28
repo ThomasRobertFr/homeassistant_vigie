@@ -10,7 +10,7 @@ import vigie_core as E  # noqa: E402 - loaded by conftest.py
 from vigie_core import document as D
 
 RAW = yaml.safe_load("""
-alarm: {codes: [{name: Alex, code: "1234"}]}
+access: [{name: Alex, type: resident, code: "1234"}]
 language: en
 notify: {targets: [notify.mobile_app_phone]}
 tts: {entity: tts.test}

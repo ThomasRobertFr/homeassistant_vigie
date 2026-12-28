@@ -16,7 +16,7 @@ __all__ = ["HIDDEN", "Redactor"]
 
 HIDDEN = "**REDACTED**"
 # keys whose whole value is private, wherever they are in the configuration
-PRIVATE = frozenset(("code", "codes", "api_key", "targets", "without_panel", "residents", "devices", "alert_chats", "visitor_chats",
+PRIVATE = frozenset(("code", "codes", "access", "api_key", "targets", "without_panel", "residents", "devices", "alert_chats", "visitor_chats",
                      "test_chat", "folder", "credentials", "host", "url", "home", "to", "note", "prompts", "messages",
                      "notifications", "on_save"))
 KEEP_WORDS = frozenset(("true", "false", "none", "on", "off", "home", "phones", "groups"))
@@ -68,9 +68,13 @@ class Redactor:
 
     @staticmethod
     def _names(key: str, v: Any) -> Any:
-        """Of the codes, only the names and the codes: their keys are Vigie's words."""
+        """Of who can come in (and the older codes and residents), only the values: their keys and types are Vigie's words."""
+        if key == "access" and isinstance(v, list):
+            return [[x for k, x in a.items() if k not in ("type", "stay")] for a in v if isinstance(a, dict)]
         if key == "codes" and isinstance(v, list):
             return [[c.get("name"), c.get("code")] for c in v if isinstance(c, dict)]
+        if key == "residents" and isinstance(v, list):
+            return [list(r.values()) if isinstance(r, dict) else r for r in v]
         return v
 
     def document(self) -> Any:

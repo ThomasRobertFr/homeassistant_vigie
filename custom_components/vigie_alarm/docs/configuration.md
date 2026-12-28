@@ -56,11 +56,12 @@ When you save:
 - **A configuration Vigie would refuse is not applied,** e.g. when a secret has gone from `secrets.yaml`: Vigie goes on with the settings it runs.
 - **A restart of Home Assistant applies the saved settings too.** You only need one after an update of Vigie, or to change [Google Home's PIN](setup.md#google-assistant).
 
-**Secrets:** the alarm codes, the API keys and WhatsApp's `webhook_id` and `hmac_key` go in `secrets.yaml`. In Vigie, write `!secret <key>`: it stores and shows the reference only. Vigie refuses to save the value itself, because its configuration may be copied, backed up or put in git. `secrets.yaml` is read at each save: a key you just added can be used in that save.
+**Secrets:** any setting can be `!secret <key>`: Vigie then stores and shows the reference only, and reads the value in `secrets.yaml` (at each save too: a key you just added can be used in that save).
 
-A configuration that already holds such a value still starts, and its other settings can be saved. To fix it, put the value in `secrets.yaml` and write the reference. The old value stays in the history and in any copy, so change the code or the key too. Going back to a version that holds it is refused.
+- **The vision model's key** (`gemini.api_key`, `openai.api_key`) must be written so: whoever has it can spend your money, and Vigie's configuration may be copied, backed up or put in git. One already saved as a value still starts, and the other settings can be saved. To fix it, write the reference, and change the key: the old value stays in the history and in any copy.
+- **The alarm codes and WhatsApp's keys** can be written as they are.
 
-**Alarm codes are in quotes**, in `secrets.yaml` too: `alarm_code: "012345"`. Without them, YAML reads a number, and another one when the code starts with 0: Vigie refuses to save with it.
+**Write codes in quotes** in YAML, `secrets.yaml` included: `alarm_code: "012345"`. The form does it for you. Without them, YAML reads a number, and another one when the code starts with 0: Vigie refuses to save with it.
 
 **After an update**, a configuration that an older version accepted still starts, even when Vigie would no longer save it. Vigie then says what to change in the log, in a notification and at the top of Settings:
 
@@ -78,9 +79,8 @@ The examples below are YAML. The form has the same sections and names.
 One resident, two rooms. Paste it in **Settings › YAML**, adapt the entity ids, then **Check** and **Save**:
 
 ```yaml
-alarm:
-  codes:
-    - {name: Me, code: !secret alarm_code}
+access:
+  - {name: Me, type: resident, code: !secret alarm_code, presence: person.me}   # arms when you leave, disarms when you're back
 notify:
   targets: [notify.mobile_app_my_phone]
 language: en                        # en or fr
@@ -97,7 +97,6 @@ zones:
     night: "off"                    # someone sleeps here: no siren at night
 
 entry: {zone: living_room}          # its speakers greet whoever comes in
-arming: {residents: [person.me]}    # arms when you leave, disarms when you're back
 ```
 
 A fuller example: [`vigie.example.yaml`](../../../vigie.example.yaml).
@@ -333,19 +332,44 @@ hazards:
 
 What follows from a detection, step by step: [How it works](how-it-works.md#fire-and-leaks).
 
+## Who can come in
+
+`access` lists each person once, with what they can do:
+
+```yaml
+access:
+  - {name: Alice, type: resident, presence: person.alice, code: !secret alice_code, notify: notify.mobile_app_alice}
+  - {name: Cleaner, type: visitor, code: !secret cleaner_code, stay: 7200}
+  - {name: Grandma, type: visitor, presence: [device_tracker.grandma_phone]}
+  - {name: Google, type: google, code: !secret google_alarm_pin}
+```
+
+| `type` | `code` | `presence` | Only for this type |
+|---|---|---|---|
+| `resident` | Disarms | One entity. The house is armed when the last one leaves and disarmed when the first one is back ([Arming](how-it-works.md#arming-and-disarming)) | `notify`, `duress_code` |
+| `visitor` | Starts a [visit](modes.md#visits), never disarms | Their phones: one arriving while armed starts a visit ([how](modes.md#visitors-phones-on-the-wi-fi)) | `stay` |
+| `google` | Google's PIN: starts a visit, by voice only ([Google Assistant](modes.md#google-assistant)) | | |
+
+- **`name`**: shown in the journal and the notifications. Each is different.
+- **`code`**: 4 to 8 digits, in quotes, or `!secret <key>` for one kept in `secrets.yaml` ([Secrets](#editing-the-configuration)). At least one resident has one. A resident or a visitor may have a code, a presence, or both.
+- **`presence`**: a `person.*` or `device_tracker.*` (home), or a `binary_sensor.*` (on).
+- **`stay`**: a visit by their code lasts at least this many seconds. Without it: while there is activity.
+- **`notify`**: their own phone, a `notify.*` action or a `script.*`, only used where `residents` are told, in [`duress.to`](#a-silent-call-for-help). Who gets Vigie's notifications is `notify.targets`.
+- **`duress_code`**: [a silent call for help](#a-silent-call-for-help).
+
 ## A silent call for help
 
 A code to type when someone forces you to disarm ([what it does](how-it-works.md#a-silent-call-for-help)):
 
 ```yaml
-alarm:
-  codes:
-    - {name: Alice, code: !secret alice_code, duress_code: !secret alice_duress}
+access:
+  - {name: Alice, type: resident, code: !secret alice_code, duress_code: !secret alice_duress}
 duress:
-  to: [notify.mobile_app_neighbour, 33600000000@c.us]
+  to: [residents, notify.mobile_app_neighbour, 33600000000@c.us]
 ```
 
-- **`duress.to` is for people who are not in the house.** The message would show on a phone there: `phones` is refused, and `groups` reaches everyone in your alert groups, you included if you are in them.
+- **`residents`** are the [residents](#who-can-come-in) with a `notify` and a `presence`, only while they are surely out, and never the one whose code was typed. With everyone home, nobody would be told: name someone else too.
+- **The others are for people who are never in the house.** The message would show on a phone there: `phones` and a resident's own phone are refused, and `groups` reaches everyone in your alert groups, you included if you are in them.
 - **Choose a code you can't type by mistake** and will remember under stress. One digit away from your own is too close.
 - It is for residents' codes, not a visitor's nor Google's.
 - Without a duress code, `duress.to` is enough for [a hidden button](automations.md#recipes).
@@ -353,7 +377,7 @@ duress:
 
 | `duress` | Default | |
 |---|---|---|
-| `to` | none | `notify.*` or `script.*` actions, WhatsApp chat ids, `groups` |
+| `to` | none | `residents`, `notify.*` or `script.*` actions, WhatsApp chat ids, `groups` |
 | `record_for` | 30 min | how long the cameras are recorded and stay out of privacy |
 | `again` | 1, 3, 10 min | when they are told again, with new pictures, until someone presses **I'm on it**. `[]`: told once. None comes after `record_for` |
 | `open_cameras` | off | also open the private cameras (it can be seen) |
@@ -655,7 +679,7 @@ Each one has its help and default in the editor. Unknown keys are refused, and s
 
 | Section | What it sets | More |
 |---|---|---|
-| `alarm` | Exit and entry delays, how long the alarm rings, the codes. A code with `visitor: true` starts a visit instead of disarming | [Visits](modes.md#visits) |
+| `alarm` | Exit and entry delays, how long the alarm rings | [Arming](how-it-works.md#arming-and-disarming) |
 | `language` | `en` or `fr`: notifications, WhatsApp, entity names, the journal, the spoken messages' defaults | |
 | `messages`, `notifications` | Each spoken message and notification: on or off, its words, where it goes | [Spoken messages and notifications](#spoken-messages-and-notifications) |
 | `entry` | The entry zone: its speakers say the countdown's messages, its sirens chime | |
@@ -664,8 +688,9 @@ Each one has its help and default in the editor. Unknown keys are refused, and s
 | `hazards` | Smoke, leaks and dangers of your own: how people are warned, who is told, what is shut off | [Fire and leaks](#fire-and-leaks) |
 | `duress` | A silent call for help: who is told, how often, how long the cameras are recorded | [A silent call for help](#a-silent-call-for-help) |
 | `blinds` | A cover closed when the alarm goes off | |
-| `arming` | `residents`: arms when the last one leaves, disarms when one comes back | [Arming](how-it-works.md#arming-and-disarming) |
-| `visitors` | Visitors' devices, how long a visit lasts, the visitor card | [Visits](modes.md#visits) |
+| `access` | Who can come in: residents, visitors and Google, their codes, what says they are here | [Who can come in](#who-can-come-in) |
+| `arming` | How long after the last resident left the house is armed | [Arming](how-it-works.md#arming-and-disarming) |
+| `visits` | How long a visit lasts, the visitor card | [Visits](modes.md#visits) |
 | `garden` | The garden watch: its zone, floodlight and delays. No section, no garden watch | [The garden](how-it-works.md#the-garden) |
 | `lights` | `exclude`: lights never turned off during an alarm (floodlights, decorations), as entities or `"*<suffix>"`. `ignore_automations`: automations that may switch lights | |
 | `entrance_light` | A light turned on when someone comes in after dark | |
@@ -674,7 +699,6 @@ Each one has its help and default in the editor. Unknown keys are refused, and s
 | `person_check`, `summary` | How sure the vision model must be, and how often the incident summaries come | [The person check](how-it-works.md#the-person-check) |
 | `drive` | Off-site copies on Google Drive | [Setup](setup.md#google-drive-off-site-copies) |
 | `whatsapp` | Alert groups and visitor chats | [WhatsApp](whatsapp.md) |
-| `google_assistant` | Arming and disarming by voice | [Google Assistant](modes.md#google-assistant) |
 | `vacation` | The presence simulation | [Presence simulation](modes.md#presence-simulation) |
 | `offline` | How many person detections start the countdown while the internet is down | [Without internet](#without-internet) |
 | `tamper` | When a lost camera or internet counts as tampering | [Internet](#internet), [Tampering](how-it-works.md#tampering) |

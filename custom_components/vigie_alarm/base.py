@@ -59,6 +59,7 @@ class VigieBase:
     hazards: Hazards
     _hazard_opened: set[str]
     duress: Duress
+    resident_left: dict[str, float]
     _duress_opened: set[str]
     _capture_wait: bool
     capture_index: CaptureIndex
@@ -297,6 +298,9 @@ class VigieBase:
             ...
 
         def duress_start(self, who: str="", reason: str="") -> bool:
+            ...
+
+        def duress_residents(self) -> None:
             ...
 
         def duress_quiet(self) -> bool:

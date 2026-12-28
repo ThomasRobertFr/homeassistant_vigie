@@ -105,7 +105,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await vigie.setup_clients()
     vigie.start()
 
-    # the alarm (alarm_control_panel.vigie), and with google_assistant: its Google mirror
+    # the alarm (alarm_control_panel.vigie), and with a `google` in access: its Google mirror
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await async_register_services(hass, vigie)
     store.show_warnings()  # last: Google Home's PIN was read by its entity

@@ -38,21 +38,21 @@ def zone(key, **z):
 
 # --------------------------------------------------------------------------- a whole configuration of each release
 
-SECRETS = {"unquoted_code": 5349, "alarm_code": "1234", "alarm_code_partner": "5678", "alarm_code_cleaner": "2468", "gemini_api_key": "k"}
+SECRETS = {"google_alarm_pin": "5349", "unquoted_code": 5349, "alarm_code": "1234", "alarm_code_partner": "5678", "alarm_code_cleaner": "2468", "gemini_api_key": "k"}
 EXPECTED = {  # the settings a start names, in order: the old forms, then what a save refuses
-    "1.0.0": ["messages.last60", "messages.last30", "sounds.alarm.speaker.loud", "person_check.stuck_reset_after",
+    "1.0.0": ["messages.last60", "messages.last30", "alarm.codes", "google_assistant", "sounds.alarm.speaker.loud", "person_check.stuck_reset_after",
               "zones.living_room.sensors[0].stuck_reload", "zones.living_room.camera.privacy.normal_when", "zones.hall_2.camera.privacy.drive",
               "zones.entrée.camera.privacy",
-              "alarm.codes[0].code", "zones.living_room.contacts[0].main", "zones.living_room.camera.capture", "zones.hall_2.sirens",
+              "access[0].code", "access[1].code", "zones.living_room.contacts[0].main", "zones.living_room.camera.capture", "zones.hall_2.sirens",
               "zones.entrée", "garden", "messages.welcome.text", "messages.night_door.text", "messages.test", "gemini and openai", "lights.exclude", "lights.ignore_automations", "whatsapp"],
-    "2.0.0": ["entry.warnings", "zones.2.sensors[0].stuck_reload",
-              "alarm.codes[0].code", "zones.2", "garden", "messages.welcome.text", "notifications.triggered.message", "notify.critical", "gemini",
+    "2.0.0": ["entry.warnings", "alarm.codes", "zones.2.sensors[0].stuck_reload",
+              "access[0].code", "zones.2", "garden", "messages.welcome.text", "notifications.triggered.message", "notify.critical", "gemini",
               "lights.exclude", "whatsapp", "night.sirens_for"],
-    "2.0.0-cameras": ["messages.last60", "sounds.alarm.speaker.quiet", "person_check.stuck_reset_after", "zones.living_room.camera.privacy.normal_when",
+    "2.0.0-cameras": ["messages.last60", "alarm.codes", "sounds.alarm.speaker.quiet", "person_check.stuck_reset_after", "zones.living_room.camera.privacy.normal_when",
                       "zones.bedroom.camera.privacy.normal_when", "zones.hall_2.camera.privacy.drive", "zones.entrée.camera.privacy",
-                      "alarm.codes[0].code", "zones.living_room.camera.capture", "zones.hall_2.sirens", "zones.entrée",
+                      "access[0].code", "zones.living_room.camera.capture", "zones.hall_2.sirens", "zones.entrée",
                       "messages.entry_warning.text", "gemini and openai", "lights.exclude", "lights.ignore_automations"],
-    "example": ["entry.warnings"],
+    "example": ["entry.warnings", "alarm.codes", "arming.residents"],
 }
 
 
@@ -68,14 +68,14 @@ def test_a_configuration_of_each_release_starts_with_its_warnings(name):
     doc, warnings, cfg = release(name)
     assert [w.split(":")[0] for w in warnings] == EXPECTED[name]
     assert "5349" not in str(warnings)
-    assert E.CodeCheck(cfg.alarm.codes).check("1234" if name == "example" else "5349").name == "Me"
+    assert E.CodeCheck(cfg.access).check("1234" if name == "example" else "5349").name == "Me"
     eng = E.Engine(cfg)
     assert eng.arm(E.ARMED_AWAY)
     if name == "example":  # old forms only: a save writes the new ones
         E.parse_config(D.resolve(doc, SECRETS.__getitem__))
         assert deprecated(doc) == []
     else:
-        with pytest.raises(E.ConfigError, match=r"alarm\.codes\[0\]\.code: put the code in quotes"):
+        with pytest.raises(E.ConfigError, match=r"access\[0\]\.code: put the code in quotes"):
             E.parse_config(D.resolve(doc, SECRETS.__getitem__))
 
 
@@ -97,7 +97,7 @@ def test_a_release_s_settings_mean_what_they_did():
 
 def test_what_2_1_0_brought_is_accepted_as_it_is():
     doc, warnings, cfg = release("2.1.0")
-    assert warnings == [] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
+    assert [w.split(":")[0] for w in warnings] == ["alarm.codes"] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
     cam, [priv] = cfg.cameras["living_room"], cfg.privacy
     assert (cfg.alarm.entry_night, cfg.alarm.entry_no_door) == (45, 30)
     assert (cam.host, cam.signal, cam.separate_queues, cam.live) == ("10.0.0.2", "sensor.living_room_signal", True, "hd")
@@ -111,14 +111,14 @@ def test_what_2_1_0_brought_is_accepted_as_it_is():
 
 def test_what_2_2_0_brought_is_accepted_as_it_is():
     doc, warnings, cfg = release("2.2.0")
-    assert warnings == [] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
+    assert [w.split(":")[0] for w in warnings] == ["alarm.codes"] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
     assert cfg.cameras["living_room"].frigate.files == "/media/nvr/recordings"
     assert not cfg.notifying("drive_back") and cfg.notifying("drive_failed")
 
 
 def test_what_2_3_0_brought_is_accepted_as_it_is():
     doc, warnings, cfg = release("2.3.0")
-    assert warnings == [] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
+    assert [w.split(":")[0] for w in warnings] == ["alarm.codes"] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
     cam, leak, gas = cfg.cameras["living_room"], cfg.hazards["leak"], cfg.hazards["gas"]
     assert cfg.alarm.exit["armed_home"] == 15 and (cam.fallback, cam.frozen) == ("camera.living_room_own", True)
     assert cfg.message("home_door", label="Window") == "Window open." and cfg.hazard_text(leak, "Boiler") == "Water, Boiler."
@@ -134,7 +134,7 @@ def test_what_2_3_0_brought_is_accepted_as_it_is():
 
 def test_what_2_4_0_brought_is_accepted_as_it_is():
     doc, warnings, cfg = release("2.4.0")
-    assert warnings == [] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
+    assert [w.split(":")[0] for w in warnings] == ["alarm.codes"] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
     off, (own, trust) = cfg.offline, cfg.zones["living_room"].sensors
     assert cfg.notify.without_panel == ("notify.mobile_app_partner",) and not cfg.notifying("internet_recap")
     assert cfg.online_pings == ("binary_sensor.main_link", "binary_sensor.internet") and cfg.offline_after == 90
@@ -153,9 +153,9 @@ SIREN_2 = lambda r: r["zones"].update({"hall": {"sirens": ["siren.a", "siren.b"]
 CAMERA = {"image": "camera.living"}
 MODELS = {"api_key": "k", "strong": ["m"], "fast": ["m"]}
 TOLERATED = {  # what: (the configuration, what the warning says, what the running Config has)
-    "code": (raw_with(alarm={"codes": [{"name": "A", "code": 5349}]}), "alarm.codes[0].code: the code is not in quotes",
-             lambda c: c.alarm.codes[0].code == "5349"),
-    "flag": (raw_with(visitors={"card": "false"}), "visitors.card: a text or a number, so it counts as true", lambda c: c.visitors.card is True),
+    "code": (raw_with(access=[{"name": "A", "type": "resident", "code": 5349}]), "access[0].code: the code is not in quotes",
+             lambda c: c.access[0].code == "5349"),
+    "flag": (raw_with(visits={"card": "false"}), "visits.card: a text or a number, so it counts as true", lambda c: c.visits.card is True),
     "flag 0": (raw_with(zone("yard", camera={**CAMERA, "capture": 0})), "zones.yard.camera.capture: a text or a number, so it counts as false",
                lambda c: c.capture.rooms == ()),
     "main": (raw_with(lambda r: r["zones"]["kitchen"]["contacts"][0].update(main="yes")), "zones.kitchen.contacts[0].main: a text",
@@ -201,8 +201,8 @@ def test_what_2_0_0_accepted_still_starts_and_a_save_refuses_it(raw, warning, ru
 
 
 @pytest.mark.parametrize("raw, match", [
-    (raw_with(alarm={"codes": [{"name": "A", "code": 12}]}), "4 to 8 digits"),
-    (raw_with(alarm={"codes": [{"name": "A", "code": True}]}), "4 to 8 digits"),
+    (raw_with(access=[{"name": "A", "type": "resident", "code": 12}]), "4 to 8 digits"),
+    (raw_with(access=[{"name": "A", "type": "resident", "code": True}]), "4 to 8 digits"),
     (raw_with(gemini=MODELS, openai=MODELS), "one vision model provider, not both"),
     (raw_with(gemini=[]), "gemini: expected a mapping"),
     (raw_with(openai={"url": "http://x"}), "openai.strong: at least one model"),
@@ -217,6 +217,72 @@ def test_what_2_0_0_accepted_still_starts_and_a_save_refuses_it(raw, warning, ru
 def test_what_2_0_0_refused_is_still_refused_at_a_start(raw, match):
     with pytest.raises(E.ConfigError, match=match):
         E.parse_config(raw, [])
+
+
+def old(**top):
+    """A configuration as 2.4.0 wrote it: who can come in, in four places."""
+    raw = raw_with(**{"alarm": {"codes": [{"name": "Alice", "code": "1234"}]}, **top})
+    raw.pop("access")
+    return raw
+
+
+def test_who_can_come_in_in_its_old_form():
+    """alarm.codes, arming.residents, visitors.devices and google_assistant (until 2.4.0): one entry per name."""
+    raw = old(alarm={"entry": 45, "codes": [{"name": "Alice", "code": {"!secret": "alice"}}, {"name": "Cleaner", "code": "5678", "visitor": 7200},
+                                            {"name": "Sitter", "code": "2468", "visitor": True}, {"name": "Home", "google": True}]},
+              arming={"residents": ["person.alice", "person.anna_lee"], "leave_after": 90},
+              visitors={"devices": {"device_tracker.c": "Cleaner", "device_tracker.g": "Granny", "device_tracker.g2": "Granny"}, "card": True, "idle": 600},
+              google_assistant={"pin_secret": "pin"})
+    doc = D.current(raw)
+    assert doc["access"] == [
+        {"name": "Alice", "type": "resident", "code": {"!secret": "alice"}, "presence": ["person.alice"]},
+        {"name": "Cleaner", "type": "visitor", "code": "5678", "stay": 7200, "presence": ["device_tracker.c"]},
+        {"name": "Sitter", "type": "visitor", "code": "2468"},
+        {"name": "Home", "type": "google", "code": {"!secret": "pin"}},
+        {"name": "Anna Lee", "type": "resident", "presence": ["person.anna_lee"]},
+        {"name": "Granny", "type": "visitor", "presence": ["device_tracker.g", "device_tracker.g2"]}]
+    assert doc["alarm"] == {"entry": 45} and doc["arming"] == {"leave_after": 90} and doc["visits"] == {"card": True, "idle": 600}
+    assert not {"visitors", "google_assistant"} & set(doc) and deprecated(doc) == []
+    cfg = E.parse_config(D.resolve(doc, {"alice": "1234", "pin": "4321"}.__getitem__))
+    assert cfg.resident_entities == ("person.alice", "person.anna_lee") and cfg.google.code == "4321"
+    assert cfg.visitor_devices == {"device_tracker.c": "Cleaner", "device_tracker.g": "Granny", "device_tracker.g2": "Granny"}
+    c = E.CodeCheck(cfg.access)
+    assert [c.check(x).visitor for x in ("1234", "5678", "2468")] == [None, 7200, 0] and not c.check("4321").ok and c.check("4321", via_google=True).ok
+    assert [w.split(":")[0] for w in deprecated(raw)] == ["alarm.codes", "arming.residents", "visitors.devices", "google_assistant", "visitors"]
+
+
+def test_two_people_never_become_one():
+    """Only the same name and type are one entry; a name someone else has gives way to the entity."""
+    doc = D.current(old(alarm={"codes": [{"name": "Thomas", "code": "1234"}, {"name": "Bob", "code": "5678", "visitor": True}]},
+                        arming={"residents": ["person.tom", "person.bob", "device_tracker.thomas", "person.thomas", "person.tom"]}, google_assistant=None))
+    assert [(a["name"], a["type"], a.get("presence")) for a in doc["access"]] == [
+        ("Thomas", "resident", ["device_tracker.thomas"]), ("Bob", "visitor", None), ("Tom", "resident", ["person.tom"]),
+        ("person.bob", "resident", ["person.bob"]), ("person.thomas", "resident", ["person.thomas"]), ("Google", "google", None)]
+    assert doc["access"][-1]["code"] == {"!secret": "google_alarm_pin"}  # google_assistant alone: its default PIN
+    E.parse_config(D.resolve(doc, lambda k: "4321"))
+
+
+def test_the_new_list_wins_over_the_old_settings():
+    both = {**old(arming={"residents": ["person.a"]}, visitors={"devices": {"device_tracker.x": "X"}, "idle": 600, "max": 3600}),
+            "access": [{"name": "New", "type": "resident", "code": "1111"}], "visits": {"idle": 900}}
+    cfg = E.parse_config(D.current(both))
+    assert [a.name for a in cfg.access] == ["New"] and (cfg.visits.idle, cfg.visits.max) == (900, 3600)
+    warnings = deprecated(both)
+    assert all("not used" in w for w in warnings[:3]) and "1234" not in str(warnings)
+
+
+def test_old_forms_that_cannot_be_converted_are_refused():
+    for top, match in (({"alarm": {"codes": "1234"}}, "alarm.codes"), ({"arming": {"residents": "person.a"}}, "arming.residents"),
+                       ({"visitors": ["x"]}, "visitors"), ({"visitors": {"devices": ["x"]}}, "visitors.devices"), ({"visitors": {"grace": 5}}, "visits: unknown key"),
+                       ({"google_assistant": {"pin_secret": "a b"}}, "pin_secret"), ({"google_assistant": {"pin": "x"}}, "google_assistant"), ({"google_assistant": "yes"}, "google_assistant"),
+                       ({"alarm": {"codes": []}}, "at least one resident with a code"), ({"alarm": {}}, "at least one resident with a code"),
+                       ({"alarm": {"codes": [{"name": "A", "code": "1234", "pin": 1}]}}, r"access\[0\]: unknown key")):
+        with pytest.raises(E.ConfigError, match=match) as err:
+            start(D.current(old(**top)))
+        assert "1234" not in str(err.value)
+    for raw in (old(), {**raw_with(), "codes": []}, {**raw_with(), "residents": []}):  # not converted, never public: refused, not ignored
+        with pytest.raises(E.ConfigError, match="unknown key|access"):
+            start(raw)
 
 
 def test_every_siren_sounds_whatever_the_order_of_the_zones():
@@ -236,7 +302,7 @@ def test_a_text_that_fails_when_it_is_said_leaves_vigie_s_own():
 def test_a_warning_never_shows_a_value():
     """A value may come from secrets.yaml, and a warning goes to the log, a notification and the panel."""
     secret = "s3cr3t"
-    raw = raw_with(alarm={"codes": [{"name": "A", "code": 87654321, "google": 0}]}, visitors={"card": secret}, lights={"exclude": [secret]},
+    raw = raw_with(access=[{"name": "A", "type": "resident", "code": 87654321, "stay": 0}], visits={"card": secret}, lights={"exclude": [secret]},
                    gemini={}, messages={"welcome": secret + " {seconds_left!s}"})
     _, warnings = start(raw)
-    assert len(warnings) == 6 and secret not in json.dumps(warnings) and "87654321" not in json.dumps(warnings)
+    assert len(warnings) == 5 and secret not in json.dumps(warnings) and "87654321" not in json.dumps(warnings)

@@ -5,6 +5,9 @@ disarm with a duress code, so nothing in the house has to be disguised. `Duress`
 answers commands; `duress.py` (the HA layer) carries them out, apart from the alarm's and from its filters.
 
 - Who is told is `duress.to` only, never `notify.targets`: those are the phones of the people in the house.
+- `residents` in it: those who are surely out (`surely_out`), looked at before each message, and told not to come home.
+  Never whoever typed the code: a phone may still say "away" a while after it came in. Someone who comes home has the
+  message taken off their phone (`back`).
 - They are told at once, then at each time of `again`, with new pictures, until one of them presses "I'm on it" (`handled`):
   the others are told who.
 - The recording lasts `record_for`, then ends without a word. Asked for again meanwhile, it starts over.
@@ -17,13 +20,15 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from .commands import CancelTimer, ChatPost, Notify, StartTimer
-from .config import NOTIFY_GROUPS, Config
+from .config import NOTIFY_GROUPS, NOTIFY_RESIDENTS, Config
 from .const import ACTION_DURESS_ACK, INCIDENT_PREFIX, T_DURESS
 from .whatsapp import home_name
 
-__all__ = ["Duress", "DuressRecord"]
+__all__ = ["Duress", "DuressRecord", "surely_out"]
 
 AGAIN = 60  # s: asked for again this soon (a code typed twice), nobody is told again
+OUT_FOR = 600  # s: a resident out for less may be coming in with whoever forces the other one
+NEAR = 1000  # m from home: a phone's position is late when it comes home
 PAST = 50  # recordings remembered: their pictures are kept, their journal lines hidden
 
 
@@ -33,9 +38,25 @@ class DuressRecord:
     folder: Optional[str]
 
 
+def surely_out(present: Optional[bool], since: Optional[float], now: float, distance: Optional[float]) -> bool:
+    """A resident who can be told without the message being seen in the house. `present`: presence.is_present of their
+    state; `since`: they left then (None: not known); `distance`: m from home (None: not known). In doubt, no."""
+    return present is False and since is not None and now - since >= OUT_FOR and (distance is None or distance > NEAR)
+
+
+@dataclass(frozen=True)
+class DuressClear:
+    """Take the messages off this phone."""
+    target: str
+
+
 class Duress:
-    def __init__(self, cfg: Config, clock: Optional[Callable[[], float]] = None) -> None:
-        self.cfg, self.clock = cfg, clock or _time.time
+    """`out`: the names of the residents who are surely out, now."""
+
+    def __init__(self, cfg: Config, clock: Optional[Callable[[], float]] = None,
+                 out: Optional[Callable[[], set[str]]] = None) -> None:
+        self.cfg, self.clock, self.out = cfg, clock or _time.time, out or (lambda: set())
+        self.reached: set[str] = set()  # the residents told of this call
         self.record: Optional[str] = None  # its folder; set while it goes on
         self.started = 0.0
         self.asked = 0.0  # the last time it was asked for: the messages and the end count from it
@@ -57,7 +78,14 @@ class Duress:
         elif now - self.asked < AGAIN and (who, reason) == (self.who, self.reason):
             return []
         self.asked, self.told, self.who, self.reason, self.handler = now, 0, who, reason, ""
+        self.reached = set()
         return [*out, *self.step()]
+
+    def back(self) -> list[Any]:
+        """The residents' states changed: the message is taken off the phone of those who aren't surely out any more."""
+        gone = self.reached - self.out()
+        self.reached -= gone
+        return [DuressClear(r.notify) for r in self.cfg.residents if r.name in gone]
 
     def button(self) -> str:
         """The action of this call's "I'm on it": an older call's button does nothing."""
@@ -111,20 +139,37 @@ class Duress:
         """The message its recipients would get, marked as a test: nothing is recorded."""
         t = self.cfg.t
         return self.message("🧪 " + t("duress.title", home=home_name(self.cfg)), t("duress.test"),
-                            {"tag": "vigie_duress", "level": "alarm"})
+                            {"tag": "vigie_duress", "level": "alarm"}, test=True)
 
-    def message(self, title: str, body: str, data: dict) -> list[Any]:
+    def _residents(self) -> list[Any]:
+        """The residents to tell now: surely out, and not whose code it is."""
+        out = self.out()
+        return [r for r in self.cfg.residents if r.notify and r.name in out and r.name != self.who]
+
+    def message(self, title: str, body: str, data: dict, test: bool = False) -> list[Any]:
+        """To everyone of `duress.to`; a `test`, to every resident with a phone, home or not."""
         phones, chats = [], []
+        residents: list[Any] = []
         for to in self.cfg.duress.to:
-            if to == NOTIFY_GROUPS:
+            if to == NOTIFY_RESIDENTS:
+                residents = [r for r in self.cfg.residents if r.notify] if test else self._residents()
+            elif to == NOTIFY_GROUPS:
                 chats += self.cfg.whatsapp.alert_chats
             else:
                 (chats if "@" in to else phones).append(to)
         out: list[Any] = []
         if phones:  # no kind: it can't be turned off, reworded or sent elsewhere, and opens no page of the panel
             out.append(Notify(title, body, data, targets=tuple(phones)))
+        if residents:
+            if not test:
+                self.reached.update(r.name for r in residents)
+                body_out = f"{body} {self.cfg.t('duress.stay_away')}"
+            else:
+                body_out = body
+            out.append(Notify(title, body_out, data, targets=tuple(r.notify for r in residents)))
         if chats:
-            out.append(ChatPost(tuple(dict.fromkeys(chats)), f"{title}\n{body}"))
+            out.append(ChatPost(tuple(dict.fromkeys(chats)), f"{title}\n{body}",
+                                pictures=bool(data.get("actions"))))  # the call itself, not a test nor "I'm on it"
         return out
 
     # ---- what stays hidden, what is kept
@@ -139,7 +184,7 @@ class Duress:
     # ---- a restart
     def dump(self) -> dict:
         return {"record": self.record, "started": self.started, "asked": self.asked, "told": self.told, "who": self.who,
-                "reason": self.reason, "handler": self.handler, "past": [list(p) for p in self.past]}
+                "reason": self.reason, "handler": self.handler, "reached": sorted(self.reached), "past": [list(p) for p in self.past]}
 
     def restore(self, saved: Any) -> None:
         """What `dump` gave; anything unreadable is a fresh start. `resume()` carries on."""
@@ -155,6 +200,7 @@ class Duress:
         self.record, self.started, self.asked, self.told = str(saved["record"]), started, asked, told
         self.who, self.reason = str(saved.get("who") or ""), str(saved.get("reason") or "")
         self.handler = str(saved.get("handler") or "")
+        self.reached = {r.name for r in self.cfg.residents} & set(map(str, saved.get("reached") or ()))
 
     def resume(self) -> list[Any]:
         """After a restart: the recording goes on into the same folder, the messages where they were."""

@@ -325,7 +325,7 @@ class JournalMixin(VigieBase):
                 until = None  # a visit without an end (the Wi-Fi, the panel) keeps none
             if self.quiet.visit:
                 self.engine.visit_last = max(self.engine.visit_last, now)  # asked again: someone is there
-            v = self.cfg.visitors
+            v = self.cfg.visits
             asked, ceiling, until = visit_start_times(
                 now, until, self.engine.visit_started if self.quiet.visit else None, v.idle, v.max)
         if (on == self.quiet.silent and visitor == self.quiet.visit and (not on or until == self.quiet.until)
@@ -422,7 +422,7 @@ class JournalMixin(VigieBase):
         t = self.cfg.t
         if asked is None or until is None:
             return t("journal.mode_until_stopped")
-        idle = round(self.cfg.visitors.idle / 60)
+        idle = round(self.cfg.visits.idle / 60)
         if asked <= time.time() + 60:
             return t("journal.visit_until_activity", minutes=idle)
         return t("journal.visit_until_at_least", time=time.strftime('%H:%M', time.localtime(asked)), minutes=idle)

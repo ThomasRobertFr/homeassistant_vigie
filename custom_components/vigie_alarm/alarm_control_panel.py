@@ -7,7 +7,7 @@ open_sensors, bypassed_sensors, changed_by, expires_at), shown `disarmed` during
 its exit delay skips the delay: Engine.arm)
 (a code, if typed and right, names who did it), nor going from night to away or vacation; disarming, going
 back to night or home and changing mode during a delay, a countdown or the alarm do. The codes are the configuration's
-`alarm.codes` (core/codes.py, with its lockout); a wrong one is journalled and notified. Who did it otherwise:
+`access` (core/codes.py, with its lockout); a wrong one is journalled and notified. Who did it otherwise:
 the HA user of the call. A **visitor's code** never disarms: 'disarm' with it starts a visit (or, during the
 countdown or the alarm it set off, stops that and starts one); arming in the mode already on with it ends the
 visit through the exit delay; any other change with it is refused.
@@ -25,11 +25,10 @@ disarms the alarm**:
 The entity shows the requested state at once (HA answers Google's command before anything changes, and a
 reply contradicting the command makes the speaker say it failed), for at most OVERRIDE_TIMEOUT s.
 
-The code lives only in `secrets.yaml` (the configuration's `google_assistant.pin_secret`, default `google_alarm_pin`), which also feeds `secure_devices_pin` in
-configuration.yaml (Google's own PIN check). This entity checks it again, against `vigie.google_pin`, read
-here at startup: to change the PIN, edit secrets.yaml, then restart. A PIN that isn't 4 to 8 digits, or that is a
-keypad code (alarm.codes), is refused at startup (core/google_mirror.py `check_pin`): the entity then refuses every
-command, and the log says why. One without quotes works as YAML read it, with a warning."""
+Its code is the `google` entry's of the configuration's `access`: Google's PIN, in `secrets.yaml`, which also feeds
+`secure_devices_pin` in configuration.yaml (Google's own check). It goes through the codes' check (core/codes.py:
+journalled, notified, the shared lockout). Missing or refused at a start (not 4 to 8 digits, or a keypad code), the
+alarm runs, this entity refuses every command, and a warning says why."""
 
 from __future__ import annotations
 
@@ -49,14 +48,13 @@ from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, Home
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
-from homeassistant.util.yaml import load_yaml
 
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .const import DATA_CONFIG, DOMAIN, SIGNAL_UPDATE
+from .const import DOMAIN, SIGNAL_UPDATE
 from .core import (QUIET_OFF, ARM_MODES, ARMED_AWAY, ARMED_HOME, ARMED_NIGHT, ARMED_STATES, ARMED_VACATION, AWAY_MODES, DISARMED, LOCKOUT,
                    MAX_FAILURES, VIGIE_ALARM, CodeResult)
-from .core.google_mirror import GOOGLE_ARMED, check_pin, mirror_state, pin_matches, pin_warning
+from .core.google_mirror import GOOGLE_ARMED, mirror_state
 
 if TYPE_CHECKING:
     from .vigie import Vigie
@@ -68,31 +66,7 @@ OVERRIDE_TIMEOUT = 15  # s: the state Google asked for is shown at most this lon
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     vigie = hass.data[DOMAIN]
-    pin_secret = vigie.cfg.google_pin_secret  # the configuration's google_assistant.pin_secret; "": no Google entity
-    if not pin_secret:
-        async_add_entities([VigieAlarm(vigie)])
-        return
-    try:
-        secrets = await hass.async_add_executor_job(load_yaml, hass.config.path("secrets.yaml"))
-        pin = (secrets.get(pin_secret) or "") if isinstance(secrets, dict) else ""
-    except Exception as err:  # noqa: BLE001 - missing file, bad YAML
-        _LOGGER.error("vigie_alarm: cannot read %s from secrets.yaml: %s", pin_secret, err)
-        pin = ""
-    if not pin:
-        _LOGGER.error("vigie_alarm: no %s in secrets.yaml, the Google alarm entity will refuse every command", pin_secret)
-    else:
-        try:
-            warning = pin_warning(pin, pin_secret)
-            pin = check_pin(pin, vigie.cfg.alarm.typed())
-            if warning:
-                _LOGGER.warning("vigie_alarm: %s", warning)
-                hass.data[DATA_CONFIG].pin_warning = warning
-        except ValueError as err:
-            _LOGGER.error("vigie_alarm: %s in secrets.yaml refused (%s), the Google alarm entity will refuse every command",
-                          pin_secret, err)
-            pin = ""
-    vigie.google_pin = pin
-    async_add_entities([VigieAlarm(vigie), GoogleAlarm(vigie)])
+    async_add_entities([VigieAlarm(vigie), *([GoogleAlarm(vigie)] if vigie.cfg.google is not None else [])])
 
 
 REFUSALS = {  # translations/*.json's exceptions, and the dashboard keypads' words (cards/vigie-alarm-cards.js REFUSED): the text
@@ -306,16 +280,14 @@ class GoogleAlarm(AlarmControlPanelEntity):
         self._write()
 
     async def async_alarm_disarm(self, code: str | None = None) -> None:
-        """Visitor mode for an hour (never shortened), the alarm untouched. With a `google` code in alarm.codes
-        the PIN goes through the codes' check (journalled, notified, the shared lockout)."""
+        """A visit, the alarm untouched. The PIN goes through the codes' check (journalled, notified, the shared lockout)."""
         v = self._vigie
-        if v.cfg.alarm.google_code() is not None:
-            res = v.codes.check(code, google_pin=v.google_pin, via_google=True)
-            if not res.ok:
-                await _refuse(v, res, "Google Home disarm", "Google Home")
-        elif not pin_matches(code, v.google_pin):
-            _LOGGER.warning("vigie_alarm: Google alarm command refused (wrong or missing code)")
+        if v.cfg.google is None or not v.cfg.google.code:  # refused at the start: not a wrong code, no lockout
+            _LOGGER.warning("vigie_alarm: Google alarm command refused: its code in access is missing or refused")
             raise _refusal("code_wrong")
+        res = v.codes.check(code, via_google=True)
+        if not res.ok:
+            await _refuse(v, res, "Google Home disarm", "Google Home")
         # Show "disarmed" first, synchronously: HA builds Google's reply right after this starts.
         self._show("disarmed")
         self.hass.async_create_task(self._visitor())

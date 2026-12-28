@@ -1,9 +1,8 @@
-"""The alarm codes (the configuration's `alarm.codes`, the values in secrets.yaml) and the wrong-code lockout.
+"""The alarm codes (the configuration's `access`, the values in secrets.yaml) and the wrong-code lockout.
 
-A keypad code works at the panel (the dashboards): a resident's disarms, a visitor's (`visitor`)
-starts a visit instead (it never disarms). The `google` one only through the Google entity, which never disarms
-either (a visit): it is said aloud to a speaker. Its value is Google Assistant's PIN, read
-from secrets.yaml at startup (alarm_control_panel.py), so it is passed in at each check rather than read from the config.
+A keypad code works at the panel (the dashboards): a resident's disarms, a visitor's
+starts a visit instead (it never disarms). Google's only through the Google entity, which never disarms
+either (a visit): it is said aloud to a speaker. It is Google Assistant's PIN.
 
 A resident's `duress_code` does what their code does, under the same name, and asks for help (core/duress.py).
 
@@ -42,13 +41,13 @@ def _same(a: str, b: str) -> bool:
 
 
 class CodeCheck:
-    def __init__(self, codes: tuple = (), clock: Optional[Callable[[], float]] = None):
-        self.codes = tuple(codes)  # config.AlarmCode
+    def __init__(self, access: tuple = (), clock: Optional[Callable[[], float]] = None):
+        self.codes = tuple(a for a in access if a.code)  # config.Access
         self.clock = clock or _time.time
         self.failures = 0
         self.locked_until = 0.0
 
-    def check(self, code: Optional[str], google_pin: str = "", via_google: bool = False) -> CodeResult:
+    def check(self, code: Optional[str], via_google: bool = False) -> CodeResult:
         """The name of the code typed (or said, `via_google`), or why not. A missing code counts as a
         failure only when it isn't the first thing a dashboard sends (no code at all is not a guess)."""
         now = self.clock()
@@ -63,8 +62,7 @@ class CodeCheck:
             return CodeResult(None, "missing")
         found = None
         for c in self.codes:
-            value = google_pin if c.google else c.code
-            if value and c.google == via_google and _same(code, str(value)) and found is None:
+            if c.google == via_google and _same(code, c.code) and found is None:
                 found = c
         if forced:  # a right code of that person's
             self.failures = 0

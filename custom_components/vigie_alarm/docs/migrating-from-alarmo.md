@@ -12,8 +12,8 @@ Vigie is a complete alarm panel (`alarm_control_panel.vigie`): it does not sit o
 | Trigger time, then back to armed | `alarm.trigger_time` (default 1800 s); Vigie returns to the armed mode, or to disarmed when [an automation set the alarm off](how-it-works.md#set-off-by-an-automation) while disarmed |
 | Sensors | Every contact of every zone is an alarm sensor in every mode. A zone's presence sensors (`sensors:`) count only away and on vacation, according to their `check:` |
 | Sensor groups, "use exit delay", "allow open" | No equivalent. A contact still open when the exit delay ends is bypassed (you are notified); if it opens again later it is a sensor again |
-| Users and their codes | `alarm.codes: [{name, code}]`, codes in `secrets.yaml` (4 to 8 digits). Alarmo stores its codes hashed: type them again |
-| A guest's code | `{name: Guest, code: !secret guest_code, visitor: true}`: "disarm" with it starts a visit (the house records, nothing rings) instead of disarming |
+| Users and their codes | `access: [{name, type: resident, code}]`, codes in `secrets.yaml` (4 to 8 digits). Alarmo stores its codes hashed: type them again |
+| A guest's code | `{name: Guest, type: visitor, code: !secret guest_code}`: "disarm" with it starts a visit (the house records, nothing rings) instead of disarming |
 | `code_arm_required` | Arming never needs a code with Vigie; disarming and changing mode do |
 | Its notifications and actions | Built in (`notify.targets`): countdown, alarm, bypassed sensors, wrong codes. Remove Alarmo's notification automations |
 | MQTT keypads | Not supported. Use HA's alarm panel card, or call `alarm_control_panel.alarm_disarm` on `alarm_control_panel.vigie` from your own automation |
@@ -22,8 +22,8 @@ Vigie is a complete alarm panel (`alarm_control_panel.vigie`): it does not sit o
 
 1. **Plan the configuration**, to write in **Vigie tools › Settings › YAML** at step 2 (start from [a minimal configuration](configuration.md#a-minimal-configuration)):
    - one zone per room, with its contacts (the entrance door `main: true`), sirens and speakers;
-   - `alarm:` with your delays and codes;
-   - `arming.residents` and `night.at` if you used automations to arm Alarmo by presence or by time: Vigie does both itself.
+   - `alarm:` with your delays, and `access:` with who has a code;
+   - each resident's `presence` in `access`, and `night.at`, if you used automations to arm Alarmo by presence or by time: Vigie does both itself.
 2. **Add the Vigie integration** (Settings › Devices & services), write the configuration in **Vigie tools › Settings › YAML**, save it, then press **Start Vigie**. Vigie saves and starts only a configuration it accepts: an error names the setting to fix.
 3. **Replace the entity everywhere:** `alarm_control_panel.alarmo` (or your area's entity) → `alarm_control_panel.vigie`, in dashboards, automations, scripts and voice assistants. Replace `alarmo-card` with Vigie's [keypad card](panel.md#keypad).
    - Automations that called `alarmo.arm` with `force` or `skip_delay` use the standard `alarm_control_panel.alarm_arm_away` / `alarm_arm_home` / `alarm_arm_night` / `alarm_arm_vacation`.
@@ -33,4 +33,4 @@ Vigie is a complete alarm panel (`alarm_control_panel.vigie`): it does not sit o
 
 ## Google Assistant
 
-Do not expose `alarm_control_panel.vigie` to Google. Add a `google_assistant:` section: Vigie then creates `alarm_control_panel.vigie_google`, on which "disarm" starts a visit and never disarms ([setup](setup.md#google-assistant)).
+Do not expose `alarm_control_panel.vigie` to Google. Add an entry of type `google` to `access`: Vigie then creates `alarm_control_panel.vigie_google`, on which "disarm" starts a visit and never disarms ([setup](setup.md#google-assistant)).

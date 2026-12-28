@@ -8,7 +8,7 @@ from vigie_core.service_options import describe, options, sound_targets
 # Another house: no living or bedroom; a siren zone without a camera (attic), a camera zone whose siren is a
 # speaker (yard: the alarm sound), a garden warning on that speaker.
 RAW = yaml.safe_load("""
-alarm: {codes: [{name: Alice, code: "1234"}]}
+access: [{name: Alice, type: resident, code: "1234"}]
 language: en
 notify:
   targets: [notify.mobile_app_phone]

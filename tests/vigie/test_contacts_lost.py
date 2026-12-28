@@ -16,7 +16,7 @@ def clk():
 @pytest.fixture
 def eng(clk):
     raw = copy.deepcopy(RAW)
-    raw["arming"] = {"residents": ["person.a"]}
+    raw["access"][0]["presence"] = "person.a"
     e = E.Engine(E.parse_config(raw), clock=clk)
     for c in (MAIN, WINDOW):
         e.contact_changed(c, None, "off")

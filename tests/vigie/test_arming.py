@@ -11,7 +11,6 @@ import pytest
 import vigie_core as E  # noqa: E402 - loaded by conftest.py
 
 from test_drill import drill
-from vigie_core.google_mirror import check_pin, pin_warning
 
 from test_engine import MAIN, RAW, GLASS, WINDOW, Clock
 
@@ -19,21 +18,11 @@ PRESENCE_SALON = E.PRESENCE_PREFIX + "living"
 REQUESTS = (E.TriggerAlarm, E.Disarm, E.ArmAway, E.ArmNight)
 
 
-def raw_vigie(**alarm):
+def raw_vigie(access=None, **alarm):
     raw = copy.deepcopy(RAW)
-    raw.pop("alarm")
-    raw["alarm"] = {"codes": [{"name": "Alice", "code": "1234"},
-                                              {"name": "Guest", "code": "5678"},
-                                              {"name": "Google", "google": True}], **alarm}
-    raw["google_assistant"] = {}  # the google code's PIN (google_assistant.pin_secret)
+    raw["access"] = access or [{"name": "Alice", "type": "resident", "code": "1234"}, {"name": "Guest", "type": "resident", "code": "5678"}, {"name": "Google", "type": "google", "code": "4321"}]
+    raw["alarm"] = alarm
     return raw
-
-
-def test_a_google_code_needs_the_google_assistant_section():
-    raw = raw_vigie()
-    raw.pop("google_assistant")
-    with pytest.raises(E.ConfigError, match="google_assistant"):
-        E.parse_config(raw)
 
 
 @pytest.fixture
@@ -74,11 +63,13 @@ def armed_away(eng, clk):
 
 # ---- config
 
-def test_alarm_section_is_required():
+def test_a_code_is_required_and_the_alarm_section_is_not():
     raw = copy.deepcopy(RAW)
-    del raw["alarm"]
-    with pytest.raises(E.ConfigError, match="missing 'alarm'"):
+    assert "alarm" not in raw and E.parse_config(raw).alarm == E.config.AlarmCore()
+    del raw["access"]
+    with pytest.raises(E.ConfigError, match="^access: at least one resident with a code"):
         E.parse_config(raw)
+    raw = copy.deepcopy(RAW)
     raw["alarm"] = "alarm_control_panel.alarm"  # a bare entity id is not accepted
     with pytest.raises(E.ConfigError, match="a mapping"):
         E.parse_config(raw)
@@ -89,19 +80,32 @@ def test_mapping_form():
     core = cfg.alarm
     assert core.exit == {E.ARMED_AWAY: 60, E.ARMED_HOME: 0, E.ARMED_NIGHT: 0, E.ARMED_VACATION: 90}
     assert (core.entry, core.trigger_time) == (90, 600)
-    assert [c.name for c in core.keypad_codes()] == ["Alice", "Guest"]
-    assert core.google_code().name == "Google"
+    assert [c.name for c in cfg.access] == ["Alice", "Guest", "Google"]
+    assert cfg.google.name == "Google"
+
+
+R = {"name": "T", "type": "resident", "code": "1234"}
 
 
 @pytest.mark.parametrize("change, match", [
-    ({"codes": [{"name": "G", "google": True, "code": "1111"}, {"name": "T", "code": "1234"}]}, "google"),
-    ({"codes": [{"name": "G", "google": True}, {"name": "H", "google": True}, {"name": "T", "code": "1234"}]},
-     "at most one"),
-    ({"codes": [{"name": "T", "code": "12"}]}, "4 to 8 digits"),
-    ({"codes": [{"name": "T", "code": "1234"}, {"name": "T", "code": "5678"}]}, "a name"),
-    ({"codes": [{"name": "T", "code": "1234"}, {"name": "U", "code": "1234"}]}, "same code"),
-    ({"codes": [{"name": "G", "google": True}]}, "at least one resident's keypad code"),
-    ({"codes": [{"name": "T", "code": "1234", "pin": 1}]}, "unknown key"),
+    ({"access": [R, {"name": "G", "type": "google", "code": "1111"}, {"name": "H", "type": "google", "code": "2222"}]}, "at most one"),
+    ({"access": [{**R, "code": "12"}]}, "4 to 8 digits"),
+    ({"access": [R, {**R, "code": "5678"}]}, "same name"),
+    ({"access": [R, {**R, "name": "U"}]}, "same code"),
+    ({"access": [{"name": "G", "type": "google", "code": "1111"}]}, "at least one resident with a code"),
+    ({"access": [{**R, "type": "visitor"}]}, "at least one resident with a code"),
+    ({"access": [{"name": "T", "type": "resident", "presence": "person.t"}]}, "at least one resident with a code"),
+    ({"access": [{**R, "pin": 1}]}, "unknown key"),
+    ({"access": [{"name": "T", "code": "1234"}]}, r"access\[0\].type: resident, visitor or google"),
+    ({"access": [{**R, "type": "guest"}]}, r"access\[0\].type: one of"),
+    ({"access": [{"type": "resident", "code": "1234"}]}, r"access\[0\].name: a name"),
+    ({"access": [R, {"name": "V", "type": "visitor"}]}, r"access\[1\]: a code or a presence"),
+    ({"access": [{**R, "stay": 600}]}, r"access\[0\].stay: not for a resident"),
+    ({"access": [R, {"name": "V", "type": "visitor", "code": "5678", "notify": "notify.v"}]}, r"access\[1\].notify: not for a visitor"),
+    ({"access": [R, {"name": "V", "type": "visitor", "code": "5678", "stay": 30}]}, "at least 60"),
+    ({"access": [R, {"name": "G", "type": "google", "code": "1111", "presence": "person.g"}]}, r"access\[1\].presence: not for a google"),
+    ({"access": [{**R, "presence": ["person.t", "person.u"]}]}, "one entity for a resident"),
+    ({"access": [{**R, "presence": "person.t"}, {"name": "U", "type": "resident", "presence": "person.t"}]}, "the same presence"),
     ({"exit": {"elsewhere": 0}}, "unknown key"),  # not a key of the exit section
     ({"exit": {"away": 900}}, "between 0 and 600"),
     ({"trigger_time": 0}, "between 60 and 3600"),
@@ -445,7 +449,7 @@ def test_restore_alarm_over_is_back_to_armed(eng, clk):
 
 @pytest.fixture
 def codes(clk):
-    return E.CodeCheck(E.parse_config(raw_vigie()).alarm.codes, clock=clk)
+    return E.CodeCheck(E.parse_config(raw_vigie()).access, clock=clk)
 
 
 def test_codes_give_their_name(codes):
@@ -455,10 +459,10 @@ def test_codes_give_their_name(codes):
 
 
 def test_google_code_only_through_google(codes):
-    assert not codes.check("4321", google_pin="4321").ok  # at the keypad: refused
-    assert codes.check("4321", google_pin="4321", via_google=True).name == "Google"
-    assert not codes.check("1234", google_pin="4321", via_google=True).ok  # a keypad code via Google: refused
-    assert not codes.check("4321", google_pin="", via_google=True).ok  # no PIN set: nothing matches
+    assert not codes.check("4321").ok  # at the keypad: refused
+    assert codes.check("4321", via_google=True).name == "Google"
+    assert not codes.check("1234", via_google=True).ok  # a keypad code via Google: refused
+    assert not codes.check("", via_google=True).ok
 
 
 def test_lockout_after_5_wrong_codes(codes, clk):
@@ -479,20 +483,18 @@ def test_a_right_code_resets_the_count(codes):
         assert codes.check("0000").locked_until is None
 
 
-def test_google_pin_is_never_a_keypad_code():
-    with pytest.raises(ValueError):
-        check_pin("5678", ["1234", "5678"])
-    assert check_pin("4321", ["1234", "5678"]) == "4321"
-
-
-def test_a_google_pin_without_quotes_works_as_yaml_read_it_with_a_warning():
-    assert check_pin(5349) == "5349"  # what YAML makes of 012345
-    warning = pin_warning(5349, "google_alarm_pin")
-    assert warning.startswith("google_alarm_pin (Google Home's PIN, in secrets.yaml): not in quotes") and "5349" not in warning
-    assert pin_warning("012345", "google_alarm_pin") == ""
-    for bad in (12, True, 1234.5):
-        with pytest.raises(ValueError):
-            check_pin(bad)
+@pytest.mark.parametrize("code, why", [("5678", "keypad code"), ("8765", "keypad code"), ("123", "4 to 8 digits"), ("12a4", "4 to 8 digits"), ("", "missing"), (None, "missing")])
+def test_a_wrong_google_pin_never_stops_the_alarm(code, why):
+    """Refused in a save; at a start the alarm runs, Google's code taken for none."""
+    access = [{**R, "duress_code": "8765"}, {"name": "V", "type": "visitor", "code": "5678"}, {"name": "G", "type": "google", "code": code}]
+    raw = {**raw_vigie(access), "duress": {"to": ["notify.friend"]}}
+    with pytest.raises(E.ConfigError, match=r"access\[2\].code: .*" + why):
+        E.parse_config(raw)
+    cfg = E.parse_config(raw, warnings := [])
+    assert len(warnings) == 1 and warnings[0].startswith("access[2].code") and (not code or code not in warnings[0])
+    assert cfg.google is not None and cfg.google.code == ""
+    c = E.CodeCheck(cfg.access)
+    assert c.check("1234").name == "T" and not c.check(code, via_google=True).ok and not c.check("", via_google=True).ok
 
 
 # ---- what the HA layer is told

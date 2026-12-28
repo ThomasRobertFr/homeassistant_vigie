@@ -118,6 +118,7 @@ const ISSUE = {  // core/setup.py's issue codes -> words; {e}: the entity, {z}: 
   no_sirens: $t("No siren anywhere: the alarm can't be heard"),
   night_silent: $t("No zone rings at night (every zone has night: check or off)"),
   no_residents: $t("No residents: Vigie never arms or disarms by itself"),
+  duress_residents_only: $t("A silent call for help only tells the residents who are out: with everyone home, nobody"),
   no_internet_ping: $t("No internet ping: a cut line can't be noticed"),
   sounds_off: $t("Sounds are off: the sirens won't play (Settings › Modes)"),
   quiet_silent: $t("The silent alarm is on (Settings › Modes)"),
@@ -166,7 +167,7 @@ function renderHouse(h) {
   const waSetup = (w) => w.chats ? w.chats.map((c) => `<div class="small">${ic(c.kind === "alert" ? "bullhorn" : c.kind === "test" ? "account" : "door")} ${waChatName(c)}</div>`).join("")
     : ` · WhatsApp : ${$n(w.alert, "# alert group", "# alert groups")}`;
   const chips = [
-    chip("account", $t("Residents"), res, $t`When the last one leaves for ${secs(h.leave_after)}: armed away. The first one back disarms.`, "arming"),
+    chip("account", $t("Residents"), res, $t`When the last one leaves for ${secs(h.leave_after)}: armed away. The first one back disarms.`, "access"),
     chip("timer-sand", $t("Delays"), $t`exit ${secs(ex.away ?? 0)} · entry ${secs(h.delays.entry)}${h.delays.entry_night !== h.delays.entry ? $t` (night ${secs(h.delays.entry_night)})` : ""} · alarm ${secs(h.delays.trigger_time)}`,
       $t`Exit delay: away ${secs(ex.away ?? 0)}, vacation ${secs(ex.vacation ?? 0)}, night ${secs(ex.night ?? 0)}, home ${secs(ex.home ?? 0)}.`, "alarm"),
     chip("weather-night", $t("Night"), h.night.at ? `${esc(h.night.at)} → ${esc(h.night.wake_at || "?")}` : `<span class="muted">${$t("by hand")}</span>`,
@@ -184,7 +185,7 @@ function renderHouse(h) {
       h.whatsapp ? `WhatsApp : ${$n(h.whatsapp.alert, "# alert group", "# alert groups")}, ${$n(h.whatsapp.visitor, "# visitor chat", "# visitor chats")}${h.whatsapp.test ? $t(", a test chat") : ""}.` : "", "notify"),
     chip("cloud-upload-outline", $t("Off-site copies"), h.drive ? "Google Drive" : `<span class="muted">${$t("none")}</span>`, $t("During an incident or a visit, the capture goes to Drive."), "drive"),
     chip("lock", $t("Codes"), h.codes.map((c) => esc(c.name) + (c.google ? " (Google)" : c.visitor ? $t(" (visitor)") : "")).join(", ") || `<span class="muted">${$t("none")}</span>`,
-      $t("A resident's code disarms; a visitor's starts a visit; Google's only works through Google Assistant."), "alarm.codes"),
+      $t("A resident's code disarms; a visitor's starts a visit; Google's only works through Google Assistant."), "access"),
     chip("smoke-detector-variant", $t("Smoke & leaks"), h.hazards.filter((x) => x.detectors).map((x) => `${esc(x.name)} (${x.detectors})`
       + x.shut_off.map((e) => ` ${stateDot(e)} ${entityName(e)}`).join("")).join(" · ") || `<span class="muted">${$t("no detector")}</span>`,
       $t("They warn in every alarm state, disarmed included. In brackets, how many detectors; then what Vigie shuts off."), "hazards"),

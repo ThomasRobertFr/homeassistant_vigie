@@ -1,8 +1,8 @@
 """Who is in the house. Mixed into Vigie.
 
-- **Residents** (`arming.residents`): each one's last known state (a glitch keeps the previous one); the
+- **Residents** (`access`): each one's last known state (a glitch keeps the previous one); the
   engine's automatic arming gets the household's state (core.household): home while any of them is home.
-- **Visitors** (`visitors.devices`): their phones on the Wi-Fi (a ping tracker) turn visitor mode on while the
+- **Visitors** (`access`): their phones on the Wi-Fi (a ping tracker) turn visitor mode on while the
   alarm is armed away or vacation (core.VisitorWatch has the rules); Vigie's Store keeps whether the Wi-Fi turned it on.
 """
 
@@ -21,6 +21,7 @@ from .core import AWAY_MODES, DISARMED, OFF, ON, QUIET_OFF, QUIET_VISIT, UNKNOWN
 
 class HouseholdMixin(VigieBase):
     _resident_states: dict[str, Optional[str]]
+    resident_left: dict[str, float]
     _visitor_timer: Optional[Callable[[], None]]
     _visitor_lock: asyncio.Lock
 
@@ -28,26 +29,29 @@ class HouseholdMixin(VigieBase):
         """At setup: the residents' and the visitors' devices' states now, then their changes."""
         hass, cfg = self.hass, self.cfg
         self._resident_states = {}
-        for ent in cfg.arming.residents:
+        for ent in cfg.resident_entities:
             st = hass.states.get(ent)
             if st is not None and is_present(st.state) is not None:
                 self._resident_states[ent] = st.state
+                if not is_present(st.state):  # since when isn't known: from now
+                    self.resident_left[ent] = time.time()
         state = household(self._resident_states)
         if state is not None:
             self.engine.person_state = state
-        if cfg.arming.residents:
-            self._unsubs.append(async_track_state_change_event(hass, list(cfg.arming.residents), self._on_resident))
-        if cfg.visitors.devices:
+        if cfg.resident_entities:
+            self._unsubs.append(async_track_state_change_event(hass, list(cfg.resident_entities), self._on_resident))
+        if cfg.visitor_devices:
             now = time.time()
-            for ent in cfg.visitors.devices:
+            for ent in cfg.visitor_devices:
                 st = hass.states.get(ent)
                 self.visitor_watch.update(ent, st.state if st else None, now)
-            self._unsubs.append(async_track_state_change_event(hass, list(cfg.visitors.devices), self._on_visitor_device))
+            self._unsubs.append(async_track_state_change_event(hass, list(cfg.visitor_devices), self._on_visitor_device))
 
     @callback
     def _on_resident(self, event: Event[EventStateChangedData]) -> None:
         new = event.data.get("new_state")
         state = new.state if new is not None else None
+        self._resident_moved(event.data["entity_id"], state)
         if is_present(state) is None:
             return  # a tracker glitch: keep its last known position
         old_house = household(self._resident_states)
@@ -63,6 +67,15 @@ class HouseholdMixin(VigieBase):
             self._run(cmds)
         self.refresh()
 
+    def _resident_moved(self, entity: str, state: Optional[str]) -> None:
+        """Since when each resident is out (`resident_left`): a move between two places away from home doesn't count again."""
+        present = is_present(state)
+        if present:
+            self.resident_left.pop(entity, None)
+        elif present is False:
+            self.resident_left.setdefault(entity, time.time())
+        self.duress_residents()
+
     @callback
     def _on_visitor_device(self, event: Event[EventStateChangedData]) -> None:
         new = event.data.get("new_state")
@@ -72,12 +85,12 @@ class HouseholdMixin(VigieBase):
     @callback
     def visitors_sync(self) -> None:
         """Run the visitor rules now (a device or the alarm changed, the off_after delay ran out)."""
-        if self.cfg.visitors.devices:
+        if self.cfg.visitor_devices:
             self._spawn(self._visitors_sync(), "visitor rules")
 
     def visitors_present(self) -> list[str]:
         w = self.visitor_watch
-        return [label for ent, label in self.cfg.visitors.devices.items() if w.present.get(ent)]
+        return [label for ent, label in self.cfg.visitor_devices.items() if w.present.get(ent)]
 
     async def _visitors_sync(self) -> None:
         async with self._visitor_lock:  # an arming and a device at once: one decision after the other
@@ -93,15 +106,15 @@ class HouseholdMixin(VigieBase):
             if act is not None:
                 names = ", ".join(self.visitors_present())
                 if act == OFF:
-                    why = (f"none on the Wi-Fi for {round(self.cfg.visitors.off_after / 60)} min" if away
+                    why = (f"none on the Wi-Fi for {round(self.cfg.visits.off_after / 60)} min" if away
                            else "disarmed" if e.state == DISARMED else "night mode")
                     await self._log(f"📶 visitors' devices: {why}, visitor mode ends",
                         detail=False)
                 else:
                     await self._log(f"📶 on the Wi-Fi: {names}", detail=False)
-                # A visit while they are here, at most visitors.max from its start (a longer time already asked for
+                # A visit while they are here, at most visits.max from its start (a longer time already asked for
                 # is kept): its ceiling ends it even if a device stays (then `blocked` until they leave).
-                until = (max((e.visit_started or now) + self.cfg.visitors.max, self.quiet.asked or 0.0)
+                until = (max((e.visit_started or now) + self.cfg.visits.max, self.quiet.asked or 0.0)
                          if act == ON else None)
                 await self.set_quiet(QUIET_VISIT if act == ON else QUIET_OFF, until, self.quiet.chat if act == ON else "",
                                      source=f"Wi-Fi, {names}", by_wifi=True)
@@ -129,8 +142,8 @@ class HouseholdMixin(VigieBase):
         """The panel's header: the residents, the household, the visitors' devices."""
         return {
             "state": household(self._resident_states),
-            "residents": [{"entity": e, "state": self._resident_states.get(e)} for e in self.cfg.arming.residents],
+            "residents": [{"entity": e, "state": self._resident_states.get(e)} for e in self.cfg.resident_entities],
             "visitors": [{"entity": e, "label": label, "present": bool(self.visitor_watch.present.get(e))}
-                         for e, label in self.cfg.visitors.devices.items()],
+                         for e, label in self.cfg.visitor_devices.items()],
             "visitor_wifi": self.visitor_watch.owned,
         }

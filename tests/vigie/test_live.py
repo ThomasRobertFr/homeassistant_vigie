@@ -43,7 +43,7 @@ def test_a_listener_removed_during_notify_is_skipped():
 def _cam(**camera):
     import yaml
     raw = yaml.safe_load("""
-alarm: {codes: [{name: Alice, code: "1234"}]}
+access: [{name: Alice, type: resident, code: "1234"}]
 language: en
 notify: {targets: [notify.mobile_app_phone]}
 tts: {entity: tts.test}

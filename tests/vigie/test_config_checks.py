@@ -27,8 +27,8 @@ def refused(raw, match):
 def test_a_text_is_not_true_or_false():
     refused(raw_with(lambda r: r["zones"]["kitchen"]["contacts"][0].update(main="false")),
             r"zones\.kitchen\.contacts\[0\]\.main: true or false")
-    refused(raw_with(visitors={"card": "no"}), "visitors.card: true or false")
-    refused(raw_with(visitors={"card": 1}), "visitors.card: true or false")
+    refused(raw_with(visits={"card": "no"}), "visits.card: true or false")
+    refused(raw_with(visits={"card": 1}), "visits.card: true or false")
 
 
 def test_an_empty_true_or_false_is_its_default():
@@ -104,7 +104,7 @@ def test_a_section_without_what_it_needs_is_refused(section, match):
 
 
 def test_a_section_whose_settings_are_all_optional_may_be_empty():
-    for section in ("drive", "vacation", "google_assistant", "capture", "summary", "tamper", "lights", "sounds"):
+    for section in ("drive", "vacation", "visits", "capture", "summary", "tamper", "lights", "sounds"):
         E.parse_config(raw_with(**{section: {}}))
 
 
@@ -124,8 +124,8 @@ def test_a_code_without_quotes_is_refused_and_never_shown():
     code = D.load("code: 012345")["code"]
     assert code == 5349  # what YAML makes of it: the keypad would refuse 012345
     for bad in (code, 1234, 12.5, True):
-        with pytest.raises(E.ConfigError, match=r"^alarm\.codes\[1\]\.code: put the code in quotes") as err:
-            E.parse_config(raw_with(alarm={"codes": [{"name": "Alice", "code": "1234"}, {"name": "Bob", "code": bad}]}))
+        with pytest.raises(E.ConfigError, match=r"^access\[1\]\.code: put the code in quotes") as err:
+            E.parse_config(raw_with(access=[{"name": "Alice", "type": "resident", "code": "1234"}, {"name": "Bob", "type": "resident", "code": bad}]))
         assert str(bad) not in str(err.value)
-    cfg = E.parse_config(raw_with(alarm={"codes": [{"name": "Alice", "code": D.load('"012345"')}]}))
-    assert cfg.alarm.codes[0].code == "012345"
+    cfg = E.parse_config(raw_with(access=[{"name": "Alice", "type": "resident", "code": D.load('"012345"')}]))
+    assert cfg.access[0].code == "012345"

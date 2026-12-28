@@ -54,7 +54,7 @@ The filters apply in this order: the rehearsal, the silent alarm (visits include
 **A visit:** someone expected is in the house (a cleaner, a guest). The alarm **stays armed**, but nothing they do sets it off: doors and indoor detections are recorded and count as activity, never a countdown.
 
 **Started**, only while the alarm is on (disarmed, someone who lives here is home), by:
-- a visitor's code at the keypad (`alarm.codes[].visitor`);
+- a visitor's code at the keypad (`type: visitor` in [`access`](configuration.md#who-can-come-in));
 - a visitor WhatsApp chat's "visit" ([WhatsApp](whatsapp.md));
 - a visitor's phone joining the Wi-Fi ([below](#visitors-phones-on-the-wi-fi));
 - the NFC visitor card ([below](#the-visitor-card));
@@ -67,7 +67,7 @@ The filters apply in this order: the rehearsal, the silent alarm (visits include
 
 **During a countdown or the alarm** (the visitor set it off, then typed their code or tapped the card), the visit stops it at once: sirens, delays, the countdown notification. The house is armed again in its mode, as a visit.
 
-**How long** (`visitors.idle`, `visitors.max`): a visit ends at the later of the time asked for and **20 min after the last activity**, but **at most 4 h** after it started (or the time asked for, if later). So a cleaner's visit ends 20 minutes after they leave; a long one goes on while someone moves; and a cat taken for a person can't keep the house in a visit for ever. Activity is a door or window opening or closing, or an indoor detection (not the garden: passers-by, cats). The panel's plain "on" has no end.
+**How long** (`visits.idle`, `visits.max`): a visit ends at the later of the time asked for and **20 min after the last activity**, but **at most 4 h** after it started (or the time asked for, if later). So a cleaner's visit ends 20 minutes after they leave; a long one goes on while someone moves; and a cat taken for a person can't keep the house in a visit for ever. Activity is a door or window opening or closing, or an indoor detection (not the garden: passers-by, cats). The panel's plain "on" has no end.
 
 **Ending:**
 - by itself, or from the panel: armed again at once, what is still open bypassed;
@@ -92,9 +92,9 @@ You get "👋 Visit over", with how long it lasted and why it ended.
 
 ## Visitors' phones on the Wi-Fi
 
-`visitors.devices` lists entities (`entity: label`) that show a visitor's phone at home. A phone joining the Wi-Fi **while armed away or vacation** starts a visit with no end. Disarmed or at night, nothing (a guest staying the night would otherwise turn a real break-in into a visit).
+A visitor's `presence`, in [`access`](configuration.md#who-can-come-in), lists what shows their phones at home. A phone joining the Wi-Fi **while armed away or vacation** starts a visit with no end. Disarmed or at night, nothing (a guest staying the night would otherwise turn a real break-in into a visit).
 
-- The visit ends `visitors.off_after` (15 min) after the last phone left, or at the disarm or night mode, only if the Wi-Fi started it.
+- The visit ends `visits.off_after` (15 min) after the last phone left, or at the disarm or night mode, only if the Wi-Fi started it.
 - Turned off by someone else while a phone is still here: not started again until every phone has been gone `off_after`.
 - A visitor arriving: the phone usually joins within the countdown, which then stops.
 - **The device:** HA's Ping integration on the phone's IP gives a `device_tracker` with a "consider home" delay (set a few minutes: a sleeping phone misses pings). Reserve that IP in your router, and keep the phone's private Wi-Fi address fixed for your network. Any other `device_tracker.*` or `binary_sensor.*` works too.
@@ -102,7 +102,7 @@ You get "👋 Visit over", with how long it lasted and why it ended.
 
 ## The visitor card
 
-With `visitors.card: true`, any HA event `vigie_nfc_visitor` starts a visit. Typically an NFC card tapped on a phone left in the entrance, whose automation fires the event (on iOS, a Shortcuts NFC automation running the HA app's **Fire Event**). It never disarms; disarmed, nothing happens.
+With `visits.card: true`, any HA event `vigie_nfc_visitor` starts a visit. Typically an NFC card tapped on a phone left in the entrance, whose automation fires the event (on iOS, a Shortcuts NFC automation running the HA app's **Fire Event**). It never disarms; disarmed, nothing happens.
 
 - On iOS the phone must be unlocked with its screen on.
 - **The card itself proves nothing:** Vigie only sees an HA event. Anyone who can use that phone, and any HA user from anywhere (Developer tools, the API, the mobile app), can fire it. Sign the entrance phone in as a non-admin user.
@@ -111,13 +111,13 @@ With `visitors.card: true`, any HA event `vigie_nfc_visitor` starts a visit. Typ
 
 ## Google Assistant
 
-With a `google_assistant:` section, `alarm_control_panel.vigie_google` is what Google sees (expose it instead of `alarm_control_panel.vigie`). **Google never arms or disarms the alarm:**
+With an entry of type `google` in [`access`](configuration.md#who-can-come-in), `alarm_control_panel.vigie_google` is what Google sees (expose it instead of `alarm_control_panel.vigie`). **Google never arms or disarms the alarm:**
 
 - "Disarm the alarm" with the PIN starts a **visit**.
 - "Arm the alarm" ends a visit through the exit delay; with no visit, it does nothing.
 - Every armed state shows as armed away; a visit shows as disarmed.
 
-The PIN lives only in `secrets.yaml` (`google_assistant.pin_secret`, default `google_alarm_pin`, also HA's `secure_devices_pin`). Change it in `secrets.yaml`, then restart. 4 to 8 digits, never a keypad code (Vigie refuses one at startup). Setup: [setup.md](setup.md#google-assistant).
+The PIN, that entry's `code`, lives only in `secrets.yaml` (also HA's `secure_devices_pin`). Change it in `secrets.yaml`, then restart. 4 to 8 digits, never a keypad code: with a wrong one the alarm runs, and Google's commands are refused. Five wrong PINs lock every code for 2 minutes. Setup: [setup.md](setup.md#google-assistant).
 
 ## Rehearsal
 

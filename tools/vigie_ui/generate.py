@@ -47,7 +47,9 @@ def fake_secret(key: str) -> Any:
     """The configuration's !secret values: made up (each chat its own: Vigie refuses one chat in two roles)."""
     if key.endswith("_chat"):
         return f"{int(hashlib.sha1(key.encode()).hexdigest()[:8], 16)}@g.us"
-    if "code" in key or "pin" in key:
+    if "pin" in key:
+        return "4321"
+    if "code" in key:
         return "1234"
     return "demo"
 
@@ -107,7 +109,7 @@ def registries(cfg: Any, ents: dict, week: sim.Week) -> dict:
     for e, rows in week.motion.items():
         if rows:
             over[e] = (rows[-1]["s"], rows[-1]["lu"])
-    for e in cfg.arming.residents:
+    for e in cfg.resident_entities:
         over[e] = (week.engine.get("person") or "home", start)
     over["alarm_control_panel.vigie"] = (week.alarm["state"], week.alarm["since"])
     states = []
@@ -172,8 +174,8 @@ def running(cfg: Any, week: sim.Week, lookup: dict, story: Any, pool: dict) -> d
     return {
         "engine": week.engine, "sounds_on": True, "camera_loud": True, "house_privacy": False, "private_rooms": set(),
         "quiet": {"mode": "off", "until": None}, "drill": None, "hazards": [], "summary": week.last_summary, "alarm": week.alarm,
-        "person": {"state": household({e: lookup[e]["state"] for e in cfg.arming.residents if e in lookup}),
-                   "residents": [{"entity": e, "state": lookup.get(e, {}).get("state")} for e in cfg.arming.residents],
+        "person": {"state": household({e: lookup[e]["state"] for e in cfg.resident_entities if e in lookup}),
+                   "residents": [{"entity": e, "state": lookup.get(e, {}).get("state")} for e in cfg.resident_entities],
                    "visitors": [], "visitor_wifi": False},
         "last_check": week.last_check, "capture": capture, "llm_stats": week.llm_stats,
         "uploads": {"day": day, "ok": rng.randint(90, 120), "failed": 0, "bytes": rng.randint(4, 7) * 10**8,

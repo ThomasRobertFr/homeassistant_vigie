@@ -13,7 +13,7 @@ The document is the configuration's raw mapping, in the layout of core/schema.py
 - render_part(document, path), with_part(document, path, text): one section, one zone or a part of it as YAML, its key
   first, as in the whole text; and the document with that text in its place.
 - dump(value): one value as YAML (a value edited in a YAML box).
-- new_literal(old, new): where a new document writes a secret's value instead of a reference (a save refuses it).
+- new_literal(old, new): where a new document writes a vision model's key instead of a reference (a save refuses it).
 - with_changes(document, {path: value}): a new document, a None value removing the key, OFF setting it to null
   (a nullable section: off)."""
 
@@ -127,8 +127,19 @@ def dump(value: Any) -> str:
 
 
 def resolve(doc: Any, lookup: Callable[[str], Any]) -> Any:
-    """The document with every reference replaced by its secret's value (lookup(key); a KeyError: a ConfigError)."""
+    """The document with every reference replaced by its secret's value (lookup(key); a KeyError: a ConfigError). Google's
+    code missing from secrets.yaml is "" instead: parse_config refuses it in a save, and starts without it (config.Access)."""
     if isinstance(doc, dict):
+        if isinstance(doc.get("access"), list):
+            def there(a: Any) -> Any:
+                key = secret_key(a.get("code")) if isinstance(a, dict) and a.get("type") == "google" else None
+                if key is not None:
+                    try:
+                        lookup(key)
+                    except Exception:  # noqa: BLE001 - not there, or secrets.yaml can't be read: the alarm runs all the same
+                        return {**a, "code": ""}
+                return a
+            doc = {**doc, "access": [there(a) for a in doc["access"]]}
         key = secret_key(doc)
         if key is not None:
             try:
@@ -156,7 +167,7 @@ def expand(doc: Any) -> Any:
     """A copy of the document with the short forms parse_config takes written out, the meaning unchanged: the editor has
     one shape to show, field by field. For a document already in the current shape (`current` does both).
 
-    - notify: a list -> {targets: it}; google_assistant: null -> {} (it is on);
+    - notify: a list -> {targets: it}; in access, a presence alone (person.x) -> [it];
     - any other section set to null -> removed (off, or its defaults), but a nullable one's (off, unlike absent);
     - a zone sensor's offline: a mode alone (record) -> {mode: it}, null -> removed;
     - in a zone: camera null, and contacts, sensors, sirens or speakers empty -> removed; in its camera: frigate true
@@ -169,8 +180,9 @@ def expand(doc: Any) -> Any:
     out = copy.deepcopy(doc)
     if isinstance(out.get("notify"), list):
         out["notify"] = {"targets": out["notify"]}
-    if "google_assistant" in out and out["google_assistant"] is None:
-        out["google_assistant"] = {}
+    for a in out["access"] if isinstance(out.get("access"), list) else ():
+        if isinstance(a, dict) and isinstance(a.get("presence"), str):
+            a["presence"] = [a["presence"]] if a["presence"] else []
 
     def nulls(nodes: tuple, d: dict) -> None:
         for n in nodes:
@@ -234,8 +246,14 @@ def _literals(n: Node, v: Any, where: str) -> Iterator[tuple[str, str, Any]]:
             yield from _literals(n.item, x, f"{where}[{i}]")
 
 
+def _reference_only(path: str) -> bool:
+    node = node_at(path)
+    return node is not None and bool(node.info.get("reference"))
+
+
 def new_literal(old: Any, new: Any) -> Optional[str]:
-    """Where `new` writes a secret's value instead of a reference (alarm.codes[1].code), None if nowhere. One `old`
+    """Where `new` writes a secret's value instead of a reference (gemini.api_key), None if nowhere. Only the
+    settings marked `reference`: the others may be values. One `old`
     already has in that setting is allowed, wherever its list has it now: a configuration saved with a value can
     still be edited."""
     def every(doc: Any) -> list[tuple[str, str, Any]]:
@@ -243,7 +261,7 @@ def new_literal(old: Any, new: Any) -> Optional[str]:
 
     kept = every(old)
     return next((where for path, where, v in every(new)
-                 if not any(path == p and same(v, x) for p, _, x in kept)), None)
+                 if _reference_only(path) and not any(path == p and same(v, x) for p, _, x in kept)), None)
 
 
 # --------------------------------------------------------------------------- paths
@@ -478,7 +496,7 @@ _HEADER = """\
 # Vigie's configuration (Vigie tools › Settings › YAML). Every key, with its help; a commented-out key shows its
 # default, a commented-out section takes its defaults or, marked "off", is off (uncomment it, then fill its
 # keys). Durations are in seconds.
-# Secrets (codes, API keys): !secret <key>, the value in secrets.yaml. Saving checks the whole configuration:
+# The vision model's key: !secret <key>, the value in secrets.yaml (any other setting may be written so too). Saving checks the whole configuration:
 # nothing is saved if Vigie refuses it. What is saved applies with Settings' "Apply now" (or the next restart)."""
 
 

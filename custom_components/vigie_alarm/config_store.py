@@ -5,8 +5,8 @@ references), its revision, and the previous versions (HISTORY of them) to go bac
 Vigie is its only writer: every save goes through the check of a start (parse_config, secrets resolved), and more
 strictly: what a public release accepted and Vigie now refuses only gives a warning at a start (core/tolerance.py),
 so an update never stops an alarm. `warnings` holds them. An older shape is converted (document.current) when it comes in: at
-load, the history included, and in a document to save (config_panel.py). A save also refuses a secret (a code, an API
-key) written as a value, as the Store is copied, backed up and maybe versioned; one already saved so still starts and
+load, the history included, and in a document to save (config_panel.py). A save also refuses a vision model's key
+written as a value (it can cost money), as the Store is copied, backed up and maybe versioned; one already saved so still starts and
 can stay. A save names the revision it started from, and one made from an older revision is refused (another tab, another user saved meanwhile)."""
 
 from __future__ import annotations
@@ -17,9 +17,9 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
+from annotatedyaml import YAMLException
 from homeassistant.components import persistent_notification
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.util.yaml import Secrets
 
@@ -51,7 +51,6 @@ class ConfigStore:
         self.startup_error = ""  # the configuration Vigie refused at startup ("": started)
         self.warnings: list[str] = []  # what to change in the configuration Vigie started with (it runs all the same)
         self.outdated = False  # the Store still holds old forms: a save writes the new ones, even with no other change
-        self.pin_warning = ""  # the same for Google Home's PIN, read from secrets.yaml when Vigie starts
         self.pending: list[str] = []  # settings saved since Vigie started, not applied yet
         self.started_doc: dict = {}  # the document Vigie started with
         self._parsed: tuple[int, Optional[Config]] = (-1, None)  # (revision, its Config): async_saved_config
@@ -61,7 +60,7 @@ class ConfigStore:
         """The Store's content, each document in the current shape (the next save writes them so); False when there is
         none yet. Raises ConfigError when the current one can't be converted: the start says why, and the editor has
         everything as saved, to fix it. Vigie's start (a reload too, on the same object): what the last one left is forgotten."""
-        self.startup_error = self.pin_warning = ""
+        self.startup_error = ""
         self.warnings, self.outdated, self.pending = [], False, []
         data = await self._store.async_load()
         if not data:
@@ -90,8 +89,10 @@ class ConfigStore:
         """Executor: a secret's value from secrets.yaml (KeyError: not there)."""
         try:
             return Secrets(Path(self.hass.config.config_dir)).get(self.hass.config.path("secrets.yaml"), key)
-        except HomeAssistantError:
-            raise KeyError(key) from None
+        except YAMLException as err:  # not there, or the file can't be read: that error says so
+            if str(err).endswith("not defined"):
+                raise KeyError(key) from None
+            raise
 
     def resolved(self, doc: dict) -> dict:
         """Executor: the document with its secrets' values."""
@@ -137,8 +138,8 @@ class ConfigStore:
                                 f"started from {base_revision}): reload it, then make the change again")
         cfg = await self.async_check(doc)
         await self._write(doc, source)
-        said, self.warnings, self.outdated = self.all_warnings, [], False  # none is left in what was just checked
-        if said != self.all_warnings:
+        said, self.warnings, self.outdated = self.warnings, [], False  # none is left in what was just checked
+        if said != self.warnings:
             self.show_warnings()
         return cfg
 
@@ -155,17 +156,13 @@ class ConfigStore:
         """An older version's document."""
         return next((h["doc"] for h in self.history if h["revision"] == revision), None)
 
-    @property
-    def all_warnings(self) -> list[str]:
-        return [*self.warnings, *([self.pin_warning] if self.pin_warning else [])]
-
     def show_warnings(self) -> None:
         """One notification with every warning, gone when there is none. Never an error: the alarm matters more."""
         try:
-            if not self.all_warnings:
+            if not self.warnings:
                 persistent_notification.async_dismiss(self.hass, WARNINGS_NOTE)
                 return
-            lines = "\n".join(f"- {w}" for w in self.all_warnings)
+            lines = "\n".join(f"- {w}" for w in self.warnings)
             persistent_notification.async_create(
                 self.hass, "The alarm is running. Some settings are to be changed in Vigie tools › Settings, before a later version "
                 f"refuses them:\n\n{lines}", title="Vigie", notification_id=WARNINGS_NOTE)
@@ -174,5 +171,5 @@ class ConfigStore:
 
     def status(self) -> dict:
         return {"revision": self.revision, "saved_at": self.saved_at, "source": self.source,
-                "startup_error": self.startup_error, "warnings": self.all_warnings, "outdated": self.outdated, "pending": self.pending,
+                "startup_error": self.startup_error, "warnings": self.warnings, "outdated": self.outdated, "pending": self.pending,
                 "history": [{k: h[k] for k in ("revision", "saved_at", "source")} for h in self.history]}

@@ -244,12 +244,17 @@ document.addEventListener("input", (ev) => {
   const el = ev.target.closest?.(".cf-sub:has(> legend .cf-warnsum)");
   if (el) el.querySelector(":scope > legend .cf-warnsum").textContent = cfgWarnSum(cfgRead(el));
 });
+document.addEventListener("input", (ev) => {  // a record's type picked: its fields shown; first (capture), as what is hidden isn't read
+  if (!ev.target.matches?.('.cf-part[data-key="type"] > select')) return;
+  ev.target.closest(".cf-rec").querySelectorAll(":scope > [data-types]").forEach((p) => { p.hidden = !p.dataset.types.split(" ").includes(ev.target.value); });
+}, true);
 const cfgTip = (n) => esc([n.help, cfgBounds(n)].filter(Boolean).join(" · "));
 function cfgTree(n, v, key, ctx = {}) {
-  const attrs = `data-key="${esc(key)}" data-path="${esc(n.path)}"`;
+  const types = n.info?.types;  // a field for some of its record's types only (access): hidden for the others, and then unset
+  const attrs = `data-key="${esc(key)}" data-path="${esc(n.path)}"${types ? ` data-types="${esc(types.join(" "))}"${types.includes(ctx.type) ? "" : " hidden"}` : ""}`;
   if (n.kind === "section") {
     const on = !n.optional || (v !== null && v !== undefined);
-    const kids = (n.children || []).map((c) => cfgTree(c, v?.[c.key] ?? null, c.key, ctx)).join("");
+    const kids = (n.children || []).map((c) => cfgTree(c, v?.[c.key] ?? null, c.key, { ...ctx, type: v?.type })).join("");
     const rec = `<div class="cf-rec"${on ? "" : " hidden"}>${kids}</div>`;
     if (key === "") return `<div class="cf-part cf-record" ${attrs}${v?.[CFG_SHORT] ? " data-short=\"1\"" : ""}>${rec}</div>`;
     const sw = n.optional ? `<label class="small"><input type="checkbox" class="cf-on"${on ? " checked" : ""}> ${esc($t(n.info?.on || "on"))}</label>`
@@ -408,7 +413,7 @@ function cfgRead(el) {
   const n = cfgNode(el.dataset.path);
   if (el.classList.contains("cf-record") || el.classList.contains("cf-sub")) {
     if (n.optional && el.classList.contains("cf-sub") && !el.querySelector(":scope > legend .cf-on").checked) return null;
-    const out = Object.fromEntries(cfgKids(el, ":scope > .cf-rec > .cf-part").map((p) => [p.dataset.key, cfgRead(p)]));
+    const out = Object.fromEntries(cfgKids(el, ":scope > .cf-rec > .cf-part").map((p) => [p.dataset.key, p.dataset.types && p.hidden ? null : cfgRead(p)]));
     if (el.dataset.short) out[CFG_SHORT] = true;
     return out;
   }
@@ -487,8 +492,9 @@ function cfgField(n) {
 // group would come last, under "Other" (test_panel_js.py checks that there is none).
 const CFG_GROUPS = [
   { title: () => $t("The house"), icons: { zones: "floor-plan", garden: "tree", hazards: "fire", tamper: "shield-alert", sensor_health: "alert-outline" } },
-  { title: () => $t("Arming and daily life"), icons: { alarm: "shield-home", arming: "home-account", entry: "timer-sand",
-    entrance_light: "outdoor-lamp", night: "weather-night", visitors: "account-key", duress: "account-alert", vacation: "beach", google_assistant: "microphone-message" } },
+  { title: () => $t("People and access"), icons: { access: "account-key", visits: "door-open", duress: "account-alert" } },
+  { title: () => $t("Arming and modes"), icons: { alarm: "shield-home", arming: "home-account", entry: "timer-sand",
+    entrance_light: "outdoor-lamp", night: "weather-night", vacation: "beach" } },
   { title: () => $t("When the alarm goes off"), icons: { triggered: "alarm-light", sounds: "volume-high", lights: "lightbulb-on-outline", blinds: "blinds" } },
   { title: () => $t("Messages and notifications"), icons: { messages: "message-text-outline", tts: "account-voice",
     notifications: "bell-ring-outline", notify: "cellphone-message", whatsapp: "whatsapp" } },
@@ -892,7 +898,7 @@ document.addEventListener("change", (ev) => {
     if (box) box.placeholder = cfgDictDefault(n, t.value) || box.placeholder;
   }
 });
-// Settings opened at a path: "arming" (its section), "alarm.codes" (a setting), "zones.living" (a zone, open),
+// Settings opened at a path: "arming" (its section), "alarm.entry" (a setting), "zones.living" (a zone, open),
 // "zones.+" (the zones' new key). From the Overview tab's ⚙ buttons.
 async function cfgGoto(path) {
   if (!CFG) return;

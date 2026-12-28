@@ -38,7 +38,7 @@ MODES = ("away", "countdown", "night", "home")
 EFFECTS = ("countdown", "alarm", "none", "check", "check_garden", "believed", "record", "pictures", "trace",
            "rings", "silent", "chime")
 ISSUES = ("missing", "unavailable", "unavailable_private", "unavailable_since_start", "open", "no_ping", "no_check",
-          "zone_silent", "no_main_door", "no_sirens", "night_silent", "no_residents", "no_internet_ping",
+          "zone_silent", "no_main_door", "no_sirens", "night_silent", "no_residents", "duress_residents_only", "no_internet_ping",
           "sounds_off", "quiet_silent", "quiet_visit", "frigate_no_frigate", "frigate_not_frigate",
           "frigate_which_frigate", "hazard_untold", "hazard_unused", "ping_failing", "siren_untested", *CODES)
 
@@ -58,7 +58,7 @@ def entities(cfg: Any) -> list[str]:
             out += [e for e in (cam.image, cam.fallback, cam.hd, cam.ping, cam.signal, cam.led, cam.privacy_switch, priv) if e]
         out += list(z.contacts) + [s.entity for s in z.sensors] + [d.entity for d in z.detectors] + [cfg.sirens[k].entity for k in z.sirens]
         out += list(z.sound_speakers) + [s.entity for s in z.speakers]
-    out += list(cfg.arming.residents) + list(cfg.visitors.devices)
+    out += list(cfg.resident_entities) + list(cfg.visitor_devices)
     out += [e for e in (cfg.tts.entity, cfg.blinds, cfg.entrance_light.light, *cfg.online_pings,
                         cfg.garden.light, cfg.garden.spots) if e]
     out += [x.entity for h in cfg.hazards.values() for x in h.shut_off]
@@ -238,8 +238,10 @@ def _issues(cfg: Any, zones: list[dict], house: dict, states: Mapping[str, Mappi
         add("warn", "no_sirens")
     elif not house["night"]["ringing"]:
         add("warn", "night_silent")
-    if not cfg.arming.residents:
+    if not cfg.resident_entities:
         add("info", "no_residents")
+    if cfg.duress.to == ("residents",):  # with everyone home, nobody would be told
+        add("warn", "duress_residents_only")
     if not cfg.tamper.internet_ping:
         add("info", "no_internet_ping")
     order = {lvl: i for i, lvl in enumerate(ISSUE_LEVELS)}
@@ -261,7 +263,7 @@ def setup_view(cfg: Any, states: Mapping[str, Mapping[str, Any]], runtime: Optio
     exit_ = {mode.removeprefix("armed_"): s for mode, s in cfg.alarm.exit.items()}
     house = {
         "residents": [{**(_st(states, e) or {}), "home": (states.get(e) or {}).get("state") in _HOME}
-                      for e in cfg.arming.residents],
+                      for e in cfg.resident_entities],
         "leave_after": cfg.arming.leave_after,
         "delays": {"exit": exit_, "entry": cfg.alarm.entry, "entry_night": cfg.alarm.entry_for(ARMED_NIGHT), "trigger_time": cfg.alarm.trigger_time,
                    "warnings": [w.before for w in (cfg.spoken("entry_warning").before if cfg.spoken("entry_warning").enabled else ()) if w.before < cfg.alarm.entry]},  # those said
@@ -274,7 +276,7 @@ def setup_view(cfg: Any, states: Mapping[str, Mapping[str, Any]], runtime: Optio
         "garden": None if not cfg.garden.zone else {
             "zone": cfg.garden.zone, "light": _st(states, cfg.garden.light), "spots": _st(states, cfg.garden.spots),
             "level2_after": cfg.garden.level2_after, "alarm_after": cfg.garden.alarm_after},
-        "codes": [{"name": c.name, "google": c.google, "visitor": c.visitor is not None} for c in cfg.alarm.codes],
+        "codes": [{"name": c.name, "google": c.google, "visitor": c.visitor is not None} for c in cfg.access if c.code or c.google],
         "notify": len(cfg.notify.targets),
         "tts": _st(states, cfg.tts.entity),
         "blinds": _st(states, cfg.blinds),
@@ -290,7 +292,7 @@ def setup_view(cfg: Any, states: Mapping[str, Mapping[str, Any]], runtime: Optio
             "alert": len(cfg.whatsapp.alert_chats), "visitor": len(cfg.whatsapp.visitor_chats),
             "test": bool(cfg.whatsapp.test_chat),
             "chats": runtime.get("wa_chats")},  # as WhatsApp named them at the last connection check
-        "visitors": {"devices": len(cfg.visitors.devices), "card": cfg.visitors.card},
+        "visitors": {"devices": len(cfg.visitor_devices), "card": cfg.visits.card},
         "hazards": [{"key": h.key, "name": h.name, "detectors": sum(d.hazard == h.key for d in cfg.detectors().values()),
                      "shut_off": [_st(states, x.entity) for x in h.shut_off]} for h in cfg.hazards.values()],
         "vacation": [s.name for s in cfg.vacation.scenarios],

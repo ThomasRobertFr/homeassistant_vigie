@@ -11,7 +11,7 @@ from vigie_core.hazards import FLAP, LOST_AFTER, Hazards, hazard_situation
 SMOKE, LEAK, BATH, CELLAR = (f"binary_sensor.{x}" for x in ("smoke", "leak", "bath", "cellar"))
 MAINS = "switch.water_main"
 BASE = {
-    "alarm": {"codes": [{"name": "A", "code": "123456"}]},
+    "access": [{"name": "A", "type": "resident", "code": "123456"}],
     "notify": {"targets": ["notify.mobile_app_a"]},
     "tts": {"entity": "tts.x"},
     "entry": {"zone": "kitchen"},

@@ -27,12 +27,11 @@ from custom_components.vigie_alarm.const import SIGNAL_UPDATE  # noqa: E402
 from custom_components.vigie_alarm.core import Chime, GardenSiren, SirensOff  # noqa: E402
 from custom_components.vigie_alarm.core.clients import ApiError  # noqa: E402
 
-HOUSE = VIGIE_YAML.replace("[notify.mobile_app_phone]", "[notify.gone, notify.mobile_app_phone]").replace(
+HOUSE = VIGIE_YAML.replace("type: resident", "type: resident, presence: person.a").replace("[notify.mobile_app_phone]", "[notify.gone, notify.mobile_app_phone]").replace(
     "summary:", """  yard:
     night: false
     sirens: [media_player.yard]
     camera: {image: camera.yard, capture: false}
-arming: {residents: [person.a]}
 garden: {zone: yard}
 summary:""")
 SIREN = "switch.siren_1_alarm"
@@ -643,7 +642,7 @@ async def test_a_refused_code_carries_its_key(hass, house, hass_ws_client):
 
     v, *_ = house
     from dataclasses import replace
-    v.codes.codes += (replace(v.codes.codes[0], name="Guest", code="5678", visitor=3600),)
+    v.codes.codes += (replace(v.codes.codes[0], name="Guest", type="visitor", code="5678", stay=3600),)
     client = await hass_ws_client(hass)
 
     async def refused(service, **data):
@@ -666,7 +665,7 @@ async def test_a_refused_code_carries_its_key(hass, house, hass_ws_client):
 
 
 # ---- the sirens, by kind: two Zigbee ones, one of Home Assistant's siren domain, a speaker
-LOUD_HOUSE = VIGIE_YAML.replace("night: false", "night: full").replace("summary:", """  kitchen: {night: false, sirens: [switch.siren_2_alarm, siren.hall]}
+LOUD_HOUSE = VIGIE_YAML.replace("type: resident", "type: resident, presence: person.a").replace("night: false", "night: full").replace("summary:", """  kitchen: {night: false, sirens: [switch.siren_2_alarm, siren.hall]}
   yard:
     night: false
     sirens: [media_player.yard]

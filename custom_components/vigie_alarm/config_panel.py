@@ -60,8 +60,8 @@ def _pending(hass: HomeAssistant, store: ConfigStore, saved: Config) -> list[str
     if vigie is None:
         return []
     paths = document.changed_paths(store.started_doc, store.doc)
-    if vigie.cfg.alarm.codes != saved.alarm.codes:  # a code changed in secrets.yaml too
-        paths.add("alarm.codes")
+    if vigie.cfg.access != saved.access:  # a code changed in secrets.yaml too
+        paths.add("access")
     return sorted(paths)
 
 

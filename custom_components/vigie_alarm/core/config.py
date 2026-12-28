@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field, fields, replace
-from typing import Any, Callable, Literal, Optional, TypeVar, Union, cast
+from typing import Any, Callable, Iterable, Literal, Optional, TypeVar, Union, cast
 
 from .clients import OPENAI_URL
 from .const import ARMED_AWAY, ARMED_HOME, ARMED_NIGHT, ARMED_VACATION, FULL_NIGHT, GARDEN_SPEAKER, NIGHT_MODES
@@ -118,7 +118,7 @@ def _opt(default: Any, read: _Reader, *, yaml: str = "", part: str = "", require
 
 
 _text = _Read(lambda v, where: None if v is None or v == "" else str(v), "text")
-_secret_text = _Read(_text.fn, "text", secret=True)  # a save takes it as a `!secret` reference only (document.new_literal)
+_secret_text = _Read(_text.fn, "text", secret=True)  # the journal never says it
 
 
 def _str_fn(v: Any, where: str) -> str:
@@ -616,6 +616,7 @@ class Sensor:
 HAZARD_SITUATIONS = ("home", "night", "away")  # core/hazards.py's hazard_situation
 BUILTIN_HAZARDS = ("fire", "leak")  # there without being written; any other key of `hazards` is the house's own
 NOTIFY_PHONES, NOTIFY_GROUPS = "phones", "groups"  # notify.targets, whatsapp.alert_chats, in a hazard's `to`
+NOTIFY_RESIDENTS = "residents"  # in duress.to: the phones of the residents who are out
 VOICE_EVERY_MIN = 15  # s: closer messages would leave the sirens no room
 _CHAT = re.compile(r"\S+@(g|c)\.us")
 
@@ -1126,16 +1127,6 @@ class SummaryCfg:
 EXIT_KEYS = {"away": ARMED_AWAY, "home": ARMED_HOME, "night": ARMED_NIGHT, "vacation": ARMED_VACATION}  # alarm.exit's keys
 
 
-def _code_visitor(v: Any, where: str) -> Optional[int]:
-    """A code's `visitor`: absent or false (a resident's), true (a visit while there is activity) or the s it
-    lasts at least."""
-    if v is None or v is False:
-        return None
-    if v is True:
-        return 0
-    return _num(v, where, lo=60, hi=86400)
-
-
 def _code(v: Any, where: str) -> str:
     """A code, a text only: YAML reads an unquoted one as a number, another one when it starts with 0 (012345 is
     octal). The value is never in the error."""
@@ -1148,27 +1139,6 @@ def _code(v: Any, where: str) -> str:
     return str(v)
 
 
-@dataclass(frozen=True)
-class AlarmCode:
-    """An alarm code (alarm.codes). `name`: what the journal and `changed_by` show. The `google` one has no
-    `code` here: it is Google Assistant's PIN (`google_assistant.pin_secret` in secrets.yaml), and it only
-    works through the Google entity (visitor mode), never at the keypad. `visitor`: a visitor's code (None: a
-    resident's): at the keypad it starts a visit instead of disarming (core/visit.py), for at least that many s
-    (0: as long as there is activity), and ends it when arming; it never disarms."""
-    name: str = field(metadata=_m(lambda v, where: str(v or "").strip(), kind="text",
-                                  help="Who the code is: shown in the journal and as changed_by."))
-    code: str = _opt("", _Read(_code, "text", secret=True),
-                     help="Write !secret <key>; the code itself, 4 to 8 digits, goes in secrets.yaml, in quotes.")
-    google: bool = _opt(False, _flag, kind="bool",
-                        help="This entry is Google Home's PIN (google_assistant.pin_secret), no code here.")
-    visitor: Optional[int] = _opt(None, _code_visitor,
-                                  help="A visitor's code: starts a visit instead of disarming, for at least this many"
-                                       " seconds (true: while there is activity).")
-    duress_code: str = _opt("", _Read(_code, "text", secret=True),
-                            help="A second code of this resident's, for when someone forces them: it does what their code "
-                                 "does, and tells `duress.to` without a sign in the house. !secret <key>, 4 to 8 digits.")
-
-
 _CODE_RE = re.compile(r"\d{4,8}")
 
 
@@ -1178,35 +1148,6 @@ def _exit(v: Any, where: str) -> dict:
     d = AlarmCore().exit
     return {state: _num(ex[key], f"{where}.{key}", lo=0, hi=600) if key in ex else d[state]
             for key, state in EXIT_KEYS.items()}
-
-
-def _codes(v: Any, where: str) -> tuple:
-    """alarm.codes: [{name, code}] and at most one {name, google: true}."""
-    if not isinstance(v, list):
-        raise ConfigError(f"{where}: a list of {{name, code}} (and at most one {{name, google: true}})")
-    codes, names = [], set()
-    for i, c in enumerate(v):
-        cw = f"{where}[{i}]"
-        if not isinstance(c, dict):
-            raise ConfigError(f"{cw}: a mapping {{name, code}}")
-        vals = _read(AlarmCode, c, cw)
-        name = vals.pop("name", "")
-        if not name or name in names:
-            raise ConfigError(f"{cw}: a name, different from the other codes'")
-        names.add(name)
-        code = AlarmCode(name=name, **vals)
-        if code.google and code.code:
-            raise ConfigError(f"{cw}: the google code is google_assistant.pin_secret's (in secrets.yaml): no `code` here")
-        if not code.google and not _CODE_RE.fullmatch(code.code):
-            raise ConfigError(f"{cw}: `code` must be 4 to 8 digits (quote it in secrets.yaml)")
-        if code.google and code.visitor is not None:
-            raise ConfigError(f"{cw}: the google code always starts a visit: no `visitor` here")
-        if code.duress_code and (code.google or code.visitor is not None):
-            raise ConfigError(f"{cw}: `duress_code` is for a resident's code (not google, not visitor)")
-        if code.duress_code and not _CODE_RE.fullmatch(code.duress_code):
-            raise ConfigError(f"{cw}: `duress_code` must be 4 to 8 digits (quote it in secrets.yaml)")
-        codes.append(code)
-    return tuple(codes)
 
 
 @dataclass(frozen=True)
@@ -1228,23 +1169,10 @@ class AlarmCore:
                                    "is configured, or while one is open or bypassed.")
     trigger_time: int = _opt(1800, _n(lo=60, hi=3600), unit="s",
                              help="How long the alarm stays triggered, then back to the armed mode.")
-    codes: tuple = _opt((), _codes, required="at least one resident's keypad code",
-                        help="The alarm codes: a list of {name, code} (code: !secret <key>), with optionally visitor:"
-                             " and one {name, google: true}.")
 
     def entry_for(self, mode: Optional[str]) -> int:
         """The entry delay in this armed mode."""
         return self.entry_night if mode in NIGHT_MODES and self.entry_night is not None else self.entry
-
-    def keypad_codes(self) -> tuple:
-        return tuple(c for c in self.codes if not c.google)
-
-    def typed(self) -> list[str]:
-        """Everything the keypad takes: the codes and the duress codes."""
-        return [x for c in self.keypad_codes() for x in (c.code, c.duress_code) if x]
-
-    def google_code(self) -> Optional[AlarmCode]:
-        return next((c for c in self.codes if c.google), None)
 
 
 def _duress_to(v: Any, where: str) -> tuple:
@@ -1252,7 +1180,10 @@ def _duress_to(v: Any, where: str) -> tuple:
         return ()
     if isinstance(v, (list, tuple)) and NOTIFY_PHONES in v:
         raise ConfigError(f"{where}: not {NOTIFY_PHONES}: they are with the people in the house, where the message would "
-                          "be seen. Name who is told (a notify.* action, a chat id)")
+                          f"be seen. {NOTIFY_RESIDENTS}: those who are out; or name who is told (a notify.* action, a chat id)")
+    if isinstance(v, (list, tuple)) and v.count(NOTIFY_RESIDENTS) == 1:
+        rest = [x for x in v if x != NOTIFY_RESIDENTS]
+        return (NOTIFY_RESIDENTS, *(_hazard_to(rest, where) if rest else ()))
     return _hazard_to(v, where)
 
 
@@ -1267,10 +1198,11 @@ def _duress_again(v: Any, where: str) -> tuple:
 
 @dataclass(frozen=True)
 class DuressCfg:
-    """duress: a silent call for help, by a duress code (alarm.codes) or vigie_alarm.duress (core/duress.py)."""
+    """duress: a silent call for help, by a duress code (access) or vigie_alarm.duress (core/duress.py)."""
     to: tuple = _opt((), _duress_to,
-                     help="Who is told: a notify.* or script.* action, a WhatsApp chat id, groups (whatsapp.alert_chats). "
-                          "People who are not in the house: a phone there would show the message. Empty: off.")
+                     help="Who is told: residents (those with a `notify`, while they are out), a notify.* or script.* action, "
+                          "a WhatsApp chat id, groups (whatsapp.alert_chats). For the last three, people who are never in the "
+                          "house: a phone there would show the message. Empty: off.")
     record_for: int = _opt(1800, _n(lo=60, hi=86400), unit="s",
                            help="The cameras that watch are recorded, and stay out of privacy, for this long.")
     again: tuple = _opt((60, 180, 600), _duress_again, unit="s",
@@ -1291,39 +1223,128 @@ def _presence_entity(value: Any, where: str) -> str:
     return ent
 
 
-def _residents(v: Any, where: str) -> tuple:
-    if not isinstance(v, list):
-        raise ConfigError(f"{where}: expected a list of entities")
-    out = tuple(_presence_entity(e, where) for e in v)
+def _presence(v: Any, where: str) -> tuple:
+    if v is None or v == "":
+        return ()
+    items = list(v) if isinstance(v, (list, tuple)) else [v]
+    out = tuple(_presence_entity(x, where) for x in items)
     if len(set(out)) != len(out):
-        raise ConfigError(f"{where}: listed twice")
+        raise ConfigError(f"{where}: an entity is listed twice")
     return out
+
+
+def _own_notify(v: Any, where: str) -> str:
+    if v is None or v == "":
+        return ""
+    if not re.fullmatch(r"(notify|script)\.[a-z0-9_]+", str(v)):
+        raise ConfigError(f"{where}: {v!r} is not a notify.* or script.* action")
+    return str(v)
+
+
+RESIDENT, VISITOR, GOOGLE = "resident", "visitor", "google"
+
+
+@dataclass(frozen=True)
+class Access:
+    """Someone who can come in (`access`), and what they can do, by `type`:
+    - resident: lives here. Their code disarms; their presence arms (the last one gone) and disarms (the first one back);
+    - visitor: their code or their devices' presence starts a visit (core/visit.py). It never disarms;
+    - google: Google Assistant. Its code is Google's PIN, only taken through the Google entity (a visit), never at the
+      keypad. "": missing or refused, and the entity refuses every command."""
+    name: str = _opt("", lambda v, where: str(v or "").strip(), kind="text", required="a name",
+                     help="Who it is: shown in the journal and as changed_by.")
+    type: str = _opt("", _choice(RESIDENT, VISITOR, GOOGLE), required="resident, visitor or google",
+                     help="resident: disarms. visitor: starts a visit, never disarms. google: Google Assistant, starts a visit by voice.")
+    presence: tuple = _opt((), _presence,
+                           help="What says they are here: person.* or device_tracker.* (home), or binary_sensor.* (on). A resident's (one) "
+                                "arms and disarms the house; a visitor's (their phones) starts a visit while armed.")
+    code: str = _opt("", _Read(_code, "text", secret=True),
+                     help="4 to 8 digits, or !secret <key> for one kept in secrets.yaml (in quotes there). For google: the PIN, the same as google_assistant's secure_devices_pin.")
+    stay: int = _opt(0, _n(lo=0, hi=86400), unit="s",
+                     help="A visit by their code lasts at least this long (at least 60). 0: while there is activity.")
+    notify: str = _opt("", _own_notify, kind="text",
+                       help="Their own phone: notify.mobile_app_<phone>, or a script.*. Only used where `residents` are told "
+                            "(duress.to). For Vigie's notifications, see notify.targets.")
+    duress_code: str = _opt("", _Read(_code, "text", secret=True),
+                            help="A second code, for when someone forces them: it does what their code does, and tells "
+                                 "`duress.to` without a sign in the house. Written like `code`.")
+
+    @property
+    def google(self) -> bool:
+        return self.type == GOOGLE
+
+    @property
+    def visitor(self) -> Optional[int]:
+        """A visitor's: the s their visit lasts at least (0: while there is activity). None: not a visitor."""
+        return self.stay if self.type == VISITOR else None
+
+
+ACCESS_ONLY = {"presence": (RESIDENT, VISITOR), "stay": (VISITOR,), "notify": (RESIDENT,), "duress_code": (RESIDENT,)}  # field -> its types
+
+
+def _access(raw: Any) -> tuple[Access, ...]:
+    """access: [{name, type, …}]. What is wrong with Google's code never stops the alarm: it is then without one."""
+    out: list[Access] = []
+    for i, a in enumerate(cast("tuple[Access, ...]", _records(Access, raw, "access") or ())):
+        where = f"access[{i}]"
+        for key, types in ACCESS_ONLY.items():
+            if getattr(a, key) and a.type not in types:
+                raise ConfigError(f"{where}.{key}: not for a {a.type} (only {' or '.join(types)})")
+        if 0 < a.stay < 60:
+            raise ConfigError(f"{where}.stay: 0, or at least 60")
+        for key in ("code", "duress_code"):
+            if getattr(a, key) and not a.google and not _CODE_RE.fullmatch(getattr(a, key)):
+                raise ConfigError(f"{where}.{key}: must be 4 to 8 digits, in quotes")
+        if not a.google and not a.code and not a.presence:
+            raise ConfigError(f"{where}: a code or a presence, or it does nothing")
+        if a.type == RESIDENT and len(a.presence) > 1:
+            raise ConfigError(f"{where}.presence: one entity for a resident (a person.* can follow several devices)")
+        if a.duress_code and not a.code:
+            raise ConfigError(f"{where}.duress_code: beside a code")
+        out.append(a)
+    if len({a.name for a in out}) != len(out):
+        raise ConfigError("access: two with the same name")
+    for kind in (RESIDENT, VISITOR):
+        seen = [e for a in out if a.type == kind for e in a.presence]
+        if len(set(seen)) != len(seen):
+            raise ConfigError(f"access: two {kind}s with the same presence")
+    if len(own := [a.notify for a in out if a.notify]) != len(set(own)):
+        raise ConfigError("access: two residents with the same notify")
+    if sum(a.google for a in out) > 1:
+        raise ConfigError("access: at most one of type google")
+    typed = _typed(out)
+    if len(set(typed)) != len(typed):
+        raise ConfigError("access: the same code twice (the journal couldn't tell who it was, or a duress code from a plain one)")
+    if not any(a.type == RESIDENT and a.code for a in out):
+        raise ConfigError("access: at least one resident with a code")
+    return tuple(replace(a, code=_google_code(a.code, typed, f"access[{i}].code")) if a.google else a for i, a in enumerate(out))
+
+
+def _google_code(code: str, typed: list[str], where: str) -> str:
+    wrong = ("missing, or not in secrets.yaml" if not code else "must be 4 to 8 digits" if not _CODE_RE.fullmatch(code)
+             else "the PIN must not be a keypad code" if code in typed else "")
+    if not wrong:
+        return code
+    stricter(ConfigError(f"{where}: {wrong}"), f"{where}: {wrong}. The Google alarm entity refuses every command until it is fixed")
+    return ""
+
+
+def _typed(access: Iterable[Access]) -> list[str]:
+    """Everything the keypad takes: the codes and the duress codes."""
+    return [x for a in access if not a.google for x in (a.code, a.duress_code) if x]
 
 
 @dataclass(frozen=True)
 class Arming:
-    """arming: who lives here. The house is home while any resident is home; when the last one leaves, armed
-    away after `leave_after` s; the first one back disarms."""
-    residents: tuple[str, ...] = _opt((), _residents,
-                                      help="Who lives here: person.* or device_tracker.* (home) or binary_sensor.* "
-                                           "(on). When the last one leaves, armed away; the first one back disarms.")
+    """arming: with the residents (`access`). The house is home while any of them is; when the last one leaves, armed away after
+    `leave_after` s; the first one back disarms."""
     leave_after: int = _opt(60, _n(lo=1), unit="s",
                             help="The last resident gone for this long: armed away.")
 
 
-def _devices(v: Any, where: str) -> dict:
-    devices = v or {}
-    if not isinstance(devices, dict):
-        raise ConfigError(f"{where}: expected a mapping entity_id -> label")
-    return {_presence_entity(e, where): str(label or e) for e, label in devices.items()}
-
-
 @dataclass(frozen=True)
-class Visitors:
-    """visitors: devices (phones on the Wi-Fi) whose presence turns visitor mode on while the alarm is on."""
-    devices: dict[str, str] = field(default_factory=dict, metadata=_m(
-        _devices, help="Devices whose presence turns visitor mode on while armed (phones on the Wi-Fi): a mapping "
-                       "entity: label."))
+class Visits:
+    """visits: when a visit ends, and the visitor card. Who visits: `access`."""
     off_after: int = _opt(900, _n(lo=0), unit="s",
                           help="None of them present for this long: the visitor mode they started ends.")
     card: bool = _opt(False, _flag,
@@ -1437,13 +1458,13 @@ class WhatsApp:
     url: str = _opt("", _waha_url, required=True, kind="text",
                     help="WAHA's base URL, e.g. http://<add-on hostname>:3000.")
     api_key: str = _opt("", _secret_text, required=True,
-                        help="WAHA's X-Api-Key (!secret <key>).")
+                        help="WAHA's X-Api-Key, as it is or as !secret <key>.")
     session: str = _opt("default", _text,
                         help="The WAHA session.")
     webhook_id: str = _opt("", _secret_text, required=True,
-                           help="The Home Assistant webhook WAHA posts the messages to (!secret <key>).")
+                           help="The Home Assistant webhook WAHA posts the messages to: a long random text, as it is or as !secret <key>.")
     hmac_key: str = _opt("", _secret_text, required=True,
-                         help="WAHA signs every webhook with it (!secret <key>).")
+                         help="WAHA signs every webhook with it, as it is or as !secret <key>.")
     # groups told of an alarm going off while away (…@g.us): family, friends, neighbours…
     alert_chats: tuple = _opt((), _chats(("@g.us",), "a group id (…@g.us)"),
                               help="Groups told of an alarm going off while away (…@g.us): family, neighbours…")
@@ -1499,7 +1520,6 @@ class Config:
     notifications: dict[str, NotifySetting] = field(default_factory=dict)  # every notification kind
     cameras: dict[str, Camera] = field(default_factory=dict)  # the zones with a camera, by zone key
     blinds: Optional[str] = None
-    google_pin_secret: str = ""  # google_assistant.pin_secret: the secrets.yaml key of its PIN; "": no Google entity
     privacy: tuple = ()  # PrivacyCam
     entry: Entry = field(default_factory=Entry)
     tts: Tts = field(default_factory=Tts)
@@ -1516,7 +1536,7 @@ class Config:
     offline: Offline = field(default_factory=Offline)  # the person detections while the internet is down
     capture: Capture = field(default_factory=Capture)
     arming: Arming = field(default_factory=Arming)
-    visitors: Visitors = field(default_factory=Visitors)
+    visits: Visits = field(default_factory=Visits)
     panel: Panel = field(default_factory=Panel)
     entrance_light: EntranceLight = field(default_factory=EntranceLight)
     retention: Retention = field(default_factory=Retention)
@@ -1527,7 +1547,8 @@ class Config:
     storage: Storage = field(default_factory=Storage)
     language: str = "en"  # the messages' and notifications' language (LANGUAGES), and the summary's
     vacation: Vacation = field(default_factory=Vacation)  # presence simulation while away (core/vacation.py)
-    alarm: AlarmCore = field(default_factory=AlarmCore)  # Vigie as the alarm: delays and codes
+    alarm: AlarmCore = field(default_factory=AlarmCore)  # Vigie as the alarm: its delays
+    access: tuple[Access, ...] = ()  # who can come in: residents, visitors, Google
     hazards: dict[str, Hazard] = field(default_factory=dict)  # fire, leak and the house's own, by key
     duress: DuressCfg = field(default_factory=DuressCfg)  # a silent call for help (core/duress.py)
 
@@ -1535,6 +1556,26 @@ class Config:
     def language_name(self) -> str:
         """The language's English name, as the prompts say it (French)."""
         return LANGUAGES[self.language]
+
+    @property
+    def residents(self) -> tuple[Access, ...]:
+        """Who lives here."""
+        return tuple(a for a in self.access if a.type == RESIDENT)
+
+    @property
+    def resident_entities(self) -> tuple[str, ...]:
+        """What says that each resident is home (one without a presence doesn't count)."""
+        return tuple(e for a in self.residents for e in a.presence)
+
+    @property
+    def visitor_devices(self) -> dict[str, str]:
+        """What says that each visitor is here: entity -> their name."""
+        return {e: a.name for a in self.access if a.type == VISITOR for e in a.presence}
+
+    @property
+    def google(self) -> Optional[Access]:
+        """Google Assistant's entry (None: no Google entity)."""
+        return next((a for a in self.access if a.google), None)
 
     def label(self, entity: str) -> str:
         return self.main_doors.get(entity) or self.other_contacts.get(entity) or entity
@@ -1713,8 +1754,8 @@ class Config:
 # The configuration's sections (the parsers read each; any other key is a typo, an error)
 _TOP_KEYS = ("alarm", "zones", "sounds", "entry", "night", "tts", "notify", "blinds", "triggered", "garden", "tamper",
              "lights", "person_check", "capture", "arming", "gemini", "openai", "drive", "messages", "notifications", "panel",
-             "entrance_light", "retention", "summary", "whatsapp", "visitors", "prompts", "language", "storage",
-             "google_assistant", "vacation", "hazards", "offline", "sensor_health", "duress")
+             "entrance_light", "retention", "summary", "whatsapp", "visits", "prompts", "language", "storage",
+             "vacation", "hazards", "offline", "sensor_health", "duress", "access")
 
 
 def _on(raw: Any, where: str = "", needs: str = "") -> bool:
@@ -1748,32 +1789,16 @@ def parse_config(raw: Any, tolerated: Optional[list[str]] = None) -> Config:
         raise ConfigError(f"the configuration: bad value ({type(err).__name__}: {err})") from None
 
 
-def _alarm(raw: Any) -> AlarmCore:
-    """alarm: {exit, entry, trigger_time, codes}."""
-    if not isinstance(raw, dict):
-        raise ConfigError("alarm: a mapping {exit, entry, trigger_time, codes} (codes required)")
-    alarm = _section(AlarmCore, raw, "alarm")
-    codes = alarm.codes
-    if sum(c.google for c in codes) > 1:
-        raise ConfigError("alarm.codes: at most one code with google: true")
-    keypad = alarm.typed()
-    if len(set(keypad)) != len(keypad):
-        raise ConfigError("alarm.codes: the same code twice (the journal couldn't tell who it was, or a duress code from a plain one)")
-    if not any(not c.google and c.visitor is None for c in codes):
-        raise ConfigError("alarm.codes: at least one resident's keypad code (not google, not visitor)")
-    return alarm
-
-
 def _notify_targets(raw: Any) -> NotifyTargets:
     """notify: {targets: [notify.* | script.*], critical}. A bare list is the targets."""
     return _section(NotifyTargets, {"targets": raw} if isinstance(raw, list) else raw, "notify")
 
 
-def _visitors(raw: Any) -> Visitors:
-    visitors = _section(Visitors, raw, "visitors")
-    if visitors.max < visitors.idle:
-        raise ConfigError("visitors.max: at least visitors.idle")
-    return visitors
+def _visits(raw: Any) -> Visits:
+    visits = _section(Visits, raw, "visits")
+    if visits.max < visits.idle:
+        raise ConfigError("visits.max: at least visits.idle")
+    return visits
 
 
 def _recording_events(value: Any, where: str) -> str:
@@ -2147,7 +2172,7 @@ def _parse(raw: Any) -> Config:
     if not isinstance(raw, dict):
         raise ConfigError("the configuration: expected a mapping")
     _mapping(raw, "", _TOP_KEYS)
-    alarm = _alarm(_req(raw, "alarm", "the configuration"))
+    access = _access(raw.get("access"))
     zones, sirens, priv, contacts = _zones(_req(raw, "zones", "the configuration"))
     cams = {k: z.camera for k, z in zones.items() if z.camera is not None}
     main, other, rooms = {}, {}, {}
@@ -2174,20 +2199,15 @@ def _parse(raw: Any) -> Config:
     except MessageError as err:
         raise ConfigError(str(err)) from None
     panel = _section(Panel, raw.get("panel"), "panel")
-    ga = raw.get("google_assistant")
-    if ga is not None and not isinstance(ga, dict):
-        raise ConfigError("google_assistant: expected {pin_secret}")
-    ga = _mapping(ga, "google_assistant", ("pin_secret",))
     capture = _section(Capture, raw.get("capture"), "capture", rooms=tuple(k for k, c in cams.items() if c.capture))
 
     return Config(
-        alarm=alarm, main_doors=main, other_contacts=other, contact_rooms=rooms, sirens=sirens, speakers=speakers,
+        alarm=_section(AlarmCore, raw.get("alarm"), "alarm"), access=access, main_doors=main, other_contacts=other, contact_rooms=rooms, sirens=sirens, speakers=speakers,
         zones=zones,
         notify=_notify_targets(raw.get("notify")),
         messages=messages, notifications=notifications,
         cameras=cams, blinds=_entity(raw.get("blinds"), "cover", "blinds"),
         privacy=tuple(priv),
-        google_pin_secret=_secret_key(ga.get("pin_secret", "google_alarm_pin")) if "google_assistant" in raw else "",
         entry=entry, tts=tts, triggered=triggered, night=night,
         vision=_vision(raw),
         drive=_section(Drive, raw.get("drive"), "drive"),
@@ -2199,7 +2219,7 @@ def _parse(raw: Any) -> Config:
         person_check=_section(PersonCheck, raw.get("person_check"), "person_check"),
         offline=_offline(raw.get("offline")),
         capture=capture,
-        arming=_section(Arming, raw.get("arming"), "arming"), visitors=_visitors(raw.get("visitors")),
+        arming=_section(Arming, raw.get("arming"), "arming"), visits=_visits(raw.get("visits")),
         panel=panel,
         entrance_light=_section(EntranceLight, raw.get("entrance_light"), "entrance_light"),
         retention=_retention(raw.get("retention")),
@@ -2216,13 +2236,6 @@ def _vacation(raw: Any) -> Vacation:
         return parse_vacation(raw)  # its keys are checked there
     except VacationError as err:
         raise ConfigError(str(err)) from None
-
-
-def _secret_key(raw: Any) -> str:
-    key = str(raw or "")
-    if not re.fullmatch(r"[A-Za-z0-9_]+", key):
-        raise ConfigError(f"google_assistant.pin_secret: a secrets.yaml key (letters, digits, _), got {raw!r}")
-    return key
 
 
 def _language(raw: Any) -> str:
@@ -2302,8 +2315,6 @@ def _validate(cfg: Config) -> Config:
                           "without one, use check: trust (the detection alarms) or check: record (pictures only)")
     if bool(cfg.drive.credentials) != bool(cfg.drive.folder):
         raise ConfigError("drive: credentials and folder go together")
-    if cfg.alarm.google_code() and not cfg.google_pin_secret:
-        raise ConfigError("alarm.codes: a google code needs a google_assistant section (its PIN's secret)")
     if llm_sensors and not cfg.vision.fast:
         raise ConfigError(f"{vs}.fast: at least one model (the person check's first opinion)")
     rules = [("offline.rule", cfg.offline.rule)] + [(f"zones.{x.zone}.sensors: {x.entity}: offline", x.offline.over(cfg.offline.rule))
@@ -2341,8 +2352,12 @@ def _validate(cfg: Config) -> Config:
                 if (to == NOTIFY_GROUPS and not cfg.whatsapp.alert_chats) or (_CHAT.fullmatch(to) and not cfg.whatsapp.enabled):
                     raise ConfigError(f"hazards.{h.key}.notify[{i}].to: {to} needs "
                                       + ("whatsapp.alert_chats" if to == NOTIFY_GROUPS else "whatsapp"))
-    if any(c.duress_code for c in cfg.alarm.codes) and not cfg.duress.to:
-        raise ConfigError("alarm.codes: a duress code needs duress.to (who is told)")
+    if any(a.duress_code for a in cfg.access) and not cfg.duress.to:
+        raise ConfigError("access: a duress code needs duress.to (who is told)")
+    if NOTIFY_RESIDENTS in cfg.duress.to and not any(a.notify and a.presence for a in cfg.residents):
+        raise ConfigError("duress.to: residents needs the `notify` and the `presence` of at least one of them (told while they are out)")
+    if own := sorted({a.notify for a in cfg.residents if a.notify} & set(cfg.duress.to)):
+        raise ConfigError(f"duress.to: {', '.join(own)} is a resident's phone, told even when they are home: write residents instead")
     for to in cfg.duress.to:
         if (to == NOTIFY_GROUPS and not cfg.whatsapp.alert_chats) or (_CHAT.fullmatch(to) and not cfg.whatsapp.enabled):
             raise ConfigError(f"duress.to: {to} needs " + ("whatsapp.alert_chats" if to == NOTIFY_GROUPS else "whatsapp"))

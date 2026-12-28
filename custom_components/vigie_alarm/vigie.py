@@ -178,16 +178,15 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self.cfg = cfg
         self.loaded_at = time.time()  # Vigie's start (the Overview tab: sensors that haven't spoken since)
         self.engine = Engine(cfg)
-        self.codes = CodeCheck(cfg.alarm.codes)  # the panel's codes and lockout (alarm_control_panel.py)
+        self.codes = CodeCheck(cfg.access)  # the panel's codes and lockout (alarm_control_panel.py)
         self.hazards = Hazards(cfg, self.hazard_now, self.state_of, name_of=self.name_of)  # fire, leaks (hazards.py)
         self._hazard_opened: set[str] = set()
-        self.duress = Duress(cfg)  # a silent call for help (duress.py)
+        self.duress = Duress(cfg, out=self.duress_out)  # a silent call for help (duress.py)
         self._duress_opened: set[str] = set()  # the cameras it opened or kept open
         self._hazard_lock = asyncio.Lock()  # its commands, one batch at a time, in order
         self._hazard_session: Optional[str] = None  # its journal session
         self._hazard_muted: Optional[str] = None  # the hazard whose muted sirens were told
         self._saved_alarm: Optional[dict] = None  # the alarm's state in the Store, for start()
-        self.google_pin = ""  # Google Home's PIN (secrets.yaml google_assistant.pin_secret; alarm_control_panel.py)
         self.sounds_on = False  # the sirens really sound (Vigie tools › Settings); kept in Vigie's Store
         self.sirens = Sirens(hass, cfg, self._log, self._spawn)
         self.house_privacy = True  # each camera private outside its watch_during (the default); off: every camera
@@ -200,8 +199,9 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self.events_feed = self.feed()  # bus.py: the public events, the last ones kept for the panel
         self.waha = None  # the WhatsApp bridge's client (whatsapp.py), if configured
         self._saved_visit: Optional[dict] = None
-        self.visitor_watch = VisitorWatch(off_after=cfg.visitors.off_after)  # the visitors' devices (household.py)
+        self.visitor_watch = VisitorWatch(off_after=cfg.visits.off_after)  # the visitors' devices (household.py)
         self._resident_states: dict[str, Optional[str]] = {}
+        self.resident_left: dict[str, float] = {}  # resident's entity -> out since (household.py)
         self._visitor_timer: Optional[Callable[[], None]] = None
         self._visitor_lock = asyncio.Lock()  # one visitor decision at a time (household.py)
         self._vacation_handles: dict[str, Callable[[], None]] = {}  # the presence simulation's steps to come (vacation.py)
@@ -452,7 +452,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
             self._unsubs.append(async_track_time_change(hass, _daily_drive_test, hour=12, minute=0, second=0))
         # countdown notification buttons
         self._unsubs.append(hass.bus.async_listen("mobile_app_notification_action", self._on_notif_action))
-        if cfg.visitors.card:  # the visitor card's event (card.py): whoever can fire it silences the house
+        if cfg.visits.card:  # the visitor card's event (card.py): whoever can fire it silences the house
             self._unsubs.append(hass.bus.async_listen(CARD_EVENT, self._on_card))
 
         @callback

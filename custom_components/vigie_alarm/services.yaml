@@ -204,7 +204,7 @@ visit:
       selector:
         text:
     minutes:
-      description: For start, how long at least (1-1440). Without it, as long as someone moves (visitors.idle), at most visitors.max.
+      description: For start, how long at least (1-1440). Without it, as long as someone moves (visits.idle), at most visits.max.
       required: false
       example: 120
       selector:

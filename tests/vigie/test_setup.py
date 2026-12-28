@@ -8,13 +8,12 @@ import yaml
 import vigie_core as E  # noqa: E402 - loaded by conftest.py
 
 RAW = yaml.safe_load("""
-alarm: {codes: [{name: Alex, code: "1234"}, {name: Sitter, code: "5678", visitor: 7200}]}
+access: [{name: Alex, type: resident, code: "1234", presence: person.alex}, {name: Sitter, type: visitor, code: "5678", stay: 7200}]
 notify: {targets: [notify.mobile_app_phone]}
 tts: {entity: tts.test}
 entry: {zone: living}
 night: {zone: bedroom}
 garden: {zone: garden, light: light.floodlight}
-arming: {residents: [person.alex]}
 zones:
   living:
     camera: {image: camera.living, ping: binary_sensor.ping_living, privacy: {switch: switch.living_privacy}}

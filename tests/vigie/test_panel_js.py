@@ -191,6 +191,23 @@ console.log(JSON.stringify([V("CFG_GROUPS").flatMap((g) => Object.entries(g.icon
     assert {i for _, i in icons} <= set(known)
 
 
+def test_someone_s_type_decides_which_fields_show():
+    from vigie_core.schema import node_at
+
+    item = json.dumps(node_at("access").to_json()["item"])
+    out = page(f"""
+ctx.VIEW = "live";
+js("core", "config");
+ctx.ITEM = {item};
+V("CFG = {{ schema: [], values: {{}}, present: [], off: [] }}");
+const shown = (type) => [...V(`cfgTree(ITEM, ${{JSON.stringify(type ? {{ type }} : null)}}, "")`).matchAll(/data-key="(\\w+)" data-path="[^"]*"(?: data-types="[^"]*"( hidden)?)?/g)]
+  .filter((m) => !m[2]).map((m) => m[1]);
+console.log(JSON.stringify([null, "resident", "visitor", "google"].map(shown)));
+""")
+    assert out == [["name", "type", "code"], ["name", "type", "presence", "code", "notify", "duress_code"],
+                   ["name", "type", "presence", "code", "stay"], ["name", "type", "code"]]
+
+
 def test_a_section_in_no_group_is_still_shown():
     out = page("""
 ctx.VIEW = "live";

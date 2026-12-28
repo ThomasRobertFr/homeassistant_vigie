@@ -44,7 +44,7 @@ class HazardsMixin(VigieBase):
     # ------------------------------------------------------------------ in
     def hazard_now(self) -> str:
         e = self.engine
-        return hazard_situation(e.state, e.arm_mode, self.quiet.visit, e.person_state if self.cfg.arming.residents else None)
+        return hazard_situation(e.state, e.arm_mode, self.quiet.visit, e.person_state if self.cfg.resident_entities else None)
 
     def state_of(self, entity: str) -> Optional[str]:
         st = self.hass.states.get(entity)

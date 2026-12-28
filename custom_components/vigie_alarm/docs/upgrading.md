@@ -101,7 +101,7 @@ A save refuses these; an older version accepted them. A configuration that has o
 
 | Setting | Refused in a save | What Vigie does with it at a start | Write |
 |---|---|---|---|
-| `alarm.codes[].code` | A code without quotes, in `secrets.yaml` too | Uses the number YAML reads. **If the code starts with 0, it is another number: the code you type is refused** | `alarm_code: "012345"` |
+| `access[].code` (before: `alarm.codes`) | A code without quotes, in `secrets.yaml` too | Uses the number YAML reads. **If the code starts with 0, it is another number: the code you type is refused** | `alarm_code: "012345"` |
 | Any on/off setting | A text or a number (`"false"`, `0`) | Any text counts as true, even `"false"`; `0` as false | `true` or `false`, without quotes |
 | `garden`, `whatsapp` | An empty section (`{}`) | Off | Its settings, or no section |
 | `gemini`, `openai` | An empty section, `gemini` without `api_key`, or an empty one beside the other | Off; the other one is used | Its settings, or no section |
@@ -115,9 +115,9 @@ A save refuses these; an older version accepted them. A configuration that has o
 
 A zone's key can't be changed in the form: in **Settings › YAML**, write the zone under its new key, and change it in `entry.zone`, `night.zone`, `garden.zone` and the messages' `speakers`.
 
-**Google Home's PIN** (`google_assistant.pin_secret`) is in quotes too in `secrets.yaml`. Without them it works as YAML reads it: another PIN when it starts with 0.
+**Google Home's PIN** (the `code` of type `google`) is in quotes too in `secrets.yaml`. Without them it works as YAML reads it (another PIN when it starts with 0), and a save refuses it. A PIN that isn't in `secrets.yaml`, isn't 4 to 8 digits or is a keypad code is refused in a save too; at a start the alarm runs, and Google's commands are refused.
 
-A save also refuses a new code or API key written as a value: write `!secret <key>`. One already there can stay ([Secrets](configuration.md#editing-the-configuration)).
+A save also refuses a new Gemini or OpenAI key written as a value: write `!secret <key>`. One already there can stay ([Secrets](configuration.md#editing-the-configuration)).
 
 ### Different defaults
 
@@ -171,13 +171,35 @@ Nothing to change in your settings, unless someone who isn't a Home Assistant ad
 
 ## After 2.4.0
 
-Nothing to change in your settings. What behaves differently:
+**Who can come in is now one list, `access`** ([Who can come in](configuration.md#who-can-come-in)). It replaces `alarm.codes`, `arming.residents`, `visitors.devices` and `google_assistant`. The rest of `visitors` is now `visits`. Vigie converts them at each start, and a save writes the new form.
 
+```yaml
+# before
+alarm: {entry: 60, codes: [{name: Alice, code: !secret alarm_code}, {name: Cleaner, code: !secret cleaner_code, visitor: true}]}
+arming: {residents: [person.alice], leave_after: 60}
+visitors: {devices: {device_tracker.cleaner_phone: Cleaner}, card: true}
+google_assistant: {pin_secret: google_alarm_pin}
+# after
+access:
+  - {name: Alice, type: resident, code: !secret alarm_code, presence: person.alice}
+  - {name: Cleaner, type: visitor, code: !secret cleaner_code, presence: [device_tracker.cleaner_phone]}
+  - {name: Google, type: google, code: !secret google_alarm_pin}
+alarm: {entry: 60}
+arming: {leave_after: 60}
+visits: {card: true}
+```
+
+A resident is named after their entity (`person.anna_lee`: Anna Lee). Only exactly the same name makes one entry: someone whose code has another name gets two, one with the code and one with the presence. Both work; put them together when you like.
+
+What behaves differently:
+
+- **The alarm codes and WhatsApp's keys can be written as they are,** without `!secret` ([Secrets](configuration.md#editing-the-configuration)).
+- **Google's PIN always goes through the codes' check:** a wrong one is in the journal and notified, and five in a row lock every code for 2 minutes. Before, only with a `google: true` code.
 - **The cameras' losses share a notification,** and so do the sirens'. A camera that comes and goes sounds once, then only updates it ([Tampering](how-it-works.md#tampering)). `tamper.group_for: 0` gives each its own again.
 - **New notifications,** on by default: `contact_tampered` (a contact's own tamper switch, while armed) and `sensors_weak` (at arming, the sensors with a low battery, an open case or no sign of life: [Sensor health](configuration.md#sensor-health)).
 - **The `tamper` event has a new `what`:** `case`, a contact's case opened (`lost: true`) or closed.
 - **Vigie has entries in Home Assistant's Repairs,** and a [diagnostics download](panel.md#repairs-and-diagnostics).
-- **A silent call for help is new** (`duress`, `alarm.codes[].duress_code`, `vigie_alarm.duress`): off until you say who is told ([how to set it up](configuration.md#a-silent-call-for-help)).
+- **A silent call for help is new** (`duress`, `access[].duress_code`, `vigie_alarm.duress`): off until you say who is told ([how to set it up](configuration.md#a-silent-call-for-help)).
 
 ## How long old forms are accepted
 

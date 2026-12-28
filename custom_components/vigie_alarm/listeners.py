@@ -126,7 +126,7 @@ class ListenersMixin(VigieBase):
                 self._spawn(self.set_quiet(QUIET_SILENT, until, source=source), "silence from the notification")
             return
         if action == ACTION_ITS_ME:  # a person detected during a countdown: a visit stops it
-            if e.state == PENDING:  # as long as someone moves (visitors.idle), at most visitors.max
+            if e.state == PENDING:  # as long as someone moves (visits.idle), at most visits.max
                 self._spawn(self.set_quiet(QUIET_VISIT, time.time(), source=source), "visit from the notification")
             return
         cmds = self.engine.notification_action(action)

@@ -67,7 +67,7 @@ stateDiagram-v2
 
 **Who disarms:** a code (keypad, card), the Disarm button of the countdown's or the alarm's notifications, "stop" in a WhatsApp alert group, or the first resident coming home (not while the alarm goes off). Arming needs no code; disarming does. Five wrong codes in a row lock every code for 2 minutes.
 
-**Codes** (`alarm.codes`): a resident's code disarms. A visitor's code (`visitor: true`) never disarms: it starts a [visit](modes.md#visits). The Google code only works through Google Assistant ([Google Assistant](modes.md#google-assistant)).
+**Codes** ([`access`](configuration.md#who-can-come-in)): a resident's code disarms. A visitor's never disarms: it starts a [visit](modes.md#visits). The Google code only works through Google Assistant ([Google Assistant](modes.md#google-assistant)).
 
 ## What each event does
 
@@ -314,6 +314,7 @@ For someone made to turn the alarm off, or who can't be heard asking for help. T
 What follows, whatever the alarm's state:
 
 - **Those of `duress.to` are told at once**, by name or with the button's `reason`, with pictures of the cameras that watch, and asked to call the police rather than the house. They are told again at each time of `again` (1, 3 and 10 min after the call), with new pictures.
+- **`residents` in `duress.to`** are those with a `notify` who are surely out: away for 10 minutes, and more than 1 km from home when their position is known. They are also asked not to go home. Looked at before each message; when one comes home, the messages are taken off their phone. The one whose code was typed is never told: a phone may still say "away" when its owner has just been brought in. For the same reason a resident coming in with them could, rarely, still get the message.
 - **"I'm on it"**, a button of their phones' notification, ends the reminders and tells everyone who pressed it, by their Home Assistant name. The recording goes on. WhatsApp has no button.
 - **The cameras that watch go on watching** and are recorded for `record_for`, with everything sent to an incident's Drive folder. An alarm's recording goes on in the same folder. Then they go private as usual. A camera that was already private stays so, unless `open_cameras` is on: it can be seen moving.
 - **The WhatsApp alert groups**, if they were told of an alarm, don't get "disarmed" while it goes on: it would read as all is well.
@@ -323,7 +324,7 @@ What follows, whatever the alarm's state:
 **Nothing in the house tells it from a plain disarm:** not the keypad, the dashboards, the entities, the usual notifications, the journal or the logbook, even when Drive or WhatsApp fails meanwhile. What could:
 
 - a camera that usually turns away at the disarm, and doesn't;
-- a phone in the house that gets the message: one of `duress.to`, or in a WhatsApp group that is;
+- a phone in the house that gets the message: one of `duress.to`, in a WhatsApp group that is, or a resident's whose position is late;
 - an administrator's screen: the settings show that duress codes exist, and the day's uploads, Home Assistant's own log and the Drive folder show pictures being sent.
 
 It isn't a call to the police, and needs Home Assistant, the internet and someone who reads the message. Try it with `action: test`, then once for real with the people concerned.
@@ -374,14 +375,14 @@ Every notification goes to each `notify.targets` entry, at the level shown ([lev
 
 | Event | Vigie does |
 |---|---|
-| The last of `arming.residents` has been away for `leave_after` (60 s) | arms away, from disarmed, night or home mode |
+| The last of the [residents](configuration.md#who-can-come-in) has been away for `leave_after` (60 s) | arms away, from disarmed, night or home mode |
 | The first resident comes home | disarms, from armed or a countdown. While the alarm goes off: a notification only (someone may be inside), and disarmed once the alarm is over |
 | `night.at`, someone home, disarmed | arms night |
 | `night.wake_at` | disarms night mode (never home mode) |
 | Arming again in the same mode during the exit delay | armed at once ("Skip delay" on the keypad card) |
 | A visitor's phone joins the Wi-Fi, armed away | a [visit](modes.md#visits) |
 
-- **Residents** are `person.*` or `device_tracker.*` (present when `home`) or `binary_sensor.*` (present when on, for example a ping of a phone). The house is home while any of them is. Tracker glitches (`unknown`, `unavailable`) are ignored.
+- **What says a resident is home** (`presence`): `person.*` or `device_tracker.*` (present when `home`) or `binary_sensor.*` (present when on, for example a ping of a phone). The house is home while any of them is. Tracker glitches (`unknown`, `unavailable`) are ignored.
 - Never list a device that stays home (a phone left in a drawer): the house would never arm.
 
 ## Camera privacy

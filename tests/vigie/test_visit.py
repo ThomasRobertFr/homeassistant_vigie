@@ -45,10 +45,10 @@ def test_a_visit_without_an_end_has_no_times():
 # ---- config
 def test_visit_config_defaults_and_errors():
     cfg = E.parse_config(RAW)
-    assert (cfg.visitors.idle, cfg.visitors.max) == (IDLE, MAX)
+    assert (cfg.visits.idle, cfg.visits.max) == (IDLE, MAX)
     assert cfg.retention.visit == 15 * 86400
     raw = copy.deepcopy(RAW)
-    raw["visitors"] = {"idle": 600, "max": 300}
+    raw["visits"] = {"idle": 600, "max": 300}
     with pytest.raises(E.ConfigError, match="max"):
         E.parse_config(raw)
     raw = copy.deepcopy(RAW)
@@ -59,34 +59,32 @@ def test_visit_config_defaults_and_errors():
 
 def _codes(*extra):
     raw = copy.deepcopy(RAW)
-    raw["alarm"] = {"codes": [{"name": "Alice", "code": "1234"}, *extra]}
+    raw["access"] = [{"name": "Alice", "type": "resident", "code": "1234"}, *extra]
     return raw
 
 
 def test_visitor_codes():
-    cfg = E.parse_config(_codes({"name": "Guest", "code": "5678", "visitor": 10800},
-                                {"name": "Sitter", "code": "2468", "visitor": True}))
-    codes = E.CodeCheck(cfg.alarm.codes)
+    cfg = E.parse_config(_codes({"name": "Guest", "type": "visitor", "code": "5678", "stay": 10800},
+                                {"name": "Sitter", "type": "visitor", "code": "2468"}))
+    codes = E.CodeCheck(cfg.access)
     assert codes.check("1234").visitor is None  # a resident's
     assert codes.check("5678").visitor == 10800 and codes.check("5678").name == "Guest"
     assert codes.check("2468").visitor == 0  # while there is activity
 
 
 @pytest.mark.parametrize("extra,match", [
-    ({"name": "G", "google": True, "visitor": True}, "google"),
-    ({"name": "M", "code": "5678", "visitor": 5}, "visitor"),
+    ({"name": "G", "type": "google", "code": "5678", "stay": 600}, "not for a google"),
+    ({"name": "M", "type": "visitor", "code": "5678", "stay": 5}, "at least 60"),
 ])
 def test_bad_visitor_codes(extra, match):
     raw = _codes(extra)
-    if extra.get("google"):
-        raw["google_assistant"] = {}
     with pytest.raises(E.ConfigError, match=match):
         E.parse_config(raw)
 
 
 def test_a_resident_code_is_needed():
     raw = copy.deepcopy(RAW)
-    raw["alarm"] = {"codes": [{"name": "Guest", "code": "5678", "visitor": True}]}
+    raw["access"] = [{"name": "Guest", "type": "visitor", "code": "5678"}]
     with pytest.raises(E.ConfigError, match="resident"):
         E.parse_config(raw)
 

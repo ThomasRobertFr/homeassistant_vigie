@@ -30,39 +30,3 @@ from vigie_core.google_mirror import mirror_state  # noqa: E402 - loaded by conf
 ])
 def test_mirror_state(source, override, visitor, expected):
     assert mirror_state(source, override, visitor) == expected
-
-
-from vigie_core.google_mirror import pin_matches  # noqa: E402
-
-
-@pytest.mark.parametrize("code,pin,expected", [
-    ("2580", "2580", True),
-    ("1347", "2580", False),
-    ("", "2580", False),
-    (None, "2580", False),
-    ("2580", "", False),       # no PIN configured: refuse everything
-    ("2580", None, False),
-    ("", "", False),
-    (2580, "2580", True),      # a number from YAML
-])
-def test_pin_matches(code, pin, expected):
-    assert pin_matches(code, pin) is expected
-
-
-from vigie_core.google_mirror import check_pin  # noqa: E402
-
-
-@pytest.mark.parametrize("pin,ok", [("1234", True), (" 0123 ", True), ("12345678", True),
-                                    ("123", False), ("123456789", False), ("12a4", False), ("", False)])
-def test_check_pin(pin, ok):
-    if ok:
-        assert check_pin(pin) == pin.strip()
-    else:
-        with pytest.raises(ValueError):
-            check_pin(pin)
-
-
-def test_check_pin_refuses_keypad_code():
-    with pytest.raises(ValueError):
-        check_pin("4321", "4321")
-    assert check_pin("4321", "1111") == "4321"

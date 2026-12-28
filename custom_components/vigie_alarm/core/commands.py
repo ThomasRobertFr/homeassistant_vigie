@@ -223,9 +223,11 @@ class Operate:
 
 @dataclass(frozen=True)
 class ChatPost:
-    """A hazard's message to WhatsApp chats; to the test chat while the sounds are off."""
+    """A hazard's message to WhatsApp chats; to the test chat while the sounds are off. Or a silent call for help's (core/duress.py), with
+    the cameras' `pictures` or not."""
     chats: tuple
     text: str
+    pictures: bool = False
 
 
 @dataclass(frozen=True)

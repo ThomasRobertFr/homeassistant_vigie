@@ -78,7 +78,7 @@ def test_settled_waits_for_the_upload():
 
 
 RAW = yaml.safe_load("""
-alarm: {codes: [{name: Alice, code: "1234"}]}
+access: [{name: Alice, type: resident, code: "1234"}]
 language: en
 notify:
   targets: [notify.mobile_app_phone]

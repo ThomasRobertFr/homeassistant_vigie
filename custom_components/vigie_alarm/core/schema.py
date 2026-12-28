@@ -11,7 +11,7 @@ area (a form field), yaml (a YAML text box), section (its children). `widget` na
 offer instead of the YAML box (list; later mapping, zones, messages…); the panel falls back on the kind.
 
 A list's `item` says what one of its items is: a field's node (a list of texts, entities, numbers…) or a section
-(a list of records, e.g. alarm.codes: one field per key). The panel then edits it item by item. So does a keyed
+(a list of records, e.g. access: one field per key). The panel then edits it item by item. So does a keyed
 collection (widget "keyed": zones), a mapping of a key to an item; and so does a dictionary (widget "dict":
 messages…), a mapping of a key (info.keys: how it is picked, a choice, an entity or a text) to a value (`item`).
 messages and notifications also carry info.editor: the panel draws its own table of every kind (their catalogue
@@ -19,7 +19,9 @@ in info.keys: groups, kinds) over the same values. A record's info may carry:
 - short: the key a record holding only it is written as (sirens: `switch.x_alarm` for {entity: switch.x_alarm});
 - show: how a choice shows a value written another way (sensors' check: true shows as llm), and keep: how a
   choice's value is written back (llm as true);
-- secret: a save takes the value as a `!secret` reference only (core/document.py's new_literal), and the journal never says it;
+- types: the `type`s of its record this field is for (access): the panel hides it for the others;
+- secret: the journal never says it, nor do the diagnostics;
+- reference: a save takes the value as a `!secret` reference only (core/document.py's new_literal): the keys that can cost money;
 - suggest: for an entity, what fits the role, first in the panel's lists ("binary_sensor[door,window]": that
   device class; "switch.*_alarm": that suffix; "siren": the domain); off: the words of its `false` choice, when it has one."""
 
@@ -112,6 +114,10 @@ def _fields(cls: Any, path: str, part: str = "", **override: Node) -> tuple:
     return tuple(out)
 
 
+def _help(cls: Any, name: str) -> str:
+    return next(f.metadata["help"] for f in fields(cls) if f.name == name)
+
+
 def _section(path: str, help: str, children: tuple, *, optional: bool = False, required: bool = False,
              nullable: bool = False) -> Node:
     return Node(key=path.rsplit(".", 1)[-1], path=path, kind="section", help=help, children=children, optional=optional,
@@ -175,7 +181,7 @@ def _vision(provider: str) -> Node:
     return _section(provider, help + " One of gemini and openai at most; without one, sensors use check: trust or "
                     "record and there are no camera checks or summaries.", url + (
         _node(f"{provider}.api_key", "text", "The API key (!secret <key>).", required=provider == "gemini",
-              info={"secret": True}),
+              info={"secret": True, "reference": True}),
         _node(f"{provider}.fast", "yaml", "The person check's first opinion: model names, tried in order.",
               widget="list"),
         _node(f"{provider}.strong", "yaml", "The alarm's camera checks, the garden watch, double checks and "
@@ -318,19 +324,20 @@ def _record(path: str, children: tuple) -> Node:
 
 _MODEL = "A model name."
 _ITEMS: dict[str, Node] = {  # the lists edited item by item, by path
-    "alarm.codes": _record("alarm.codes", _fields(C.AlarmCode, "alarm.codes[]", visitor=_node(
-        "alarm.codes[].visitor", "yaml", "A visitor's code: starts a visit instead of disarming, for at least this "
-        "many seconds (60 to 86400), or true: while there is activity. Empty: a resident's code.", widget="scalar"))),
+    "access": _record("access", tuple(
+        replace(n, info={**n.info, "types": list(C.ACCESS_ONLY[n.key])}) if n.key in C.ACCESS_ONLY else n
+        for n in _fields(C.Access, "access[]", presence=_node(
+            "access[].presence", "yaml", _help(C.Access, "presence"), widget="list", default=[],
+            item=_item("access[].presence", "entity", info={"domain": list(C.PRESENCE_DOMAINS)}))))),
     "notify.targets": _item("notify.targets", "text", "notify.mobile_app_<phone>, or a script.*"),
     "notify.without_panel": _item("notify.without_panel", "text", "One of notify.targets"),
-    "arming.residents": _item("arming.residents", "entity", info={"domain": list(C.PRESENCE_DOMAINS)}),
     "triggered.check_backoff": _item("triggered.check_backoff", "decimal", unit="s", info={"lo": 5, "hi": 600}),
     "lights.exclude": _item("lights.exclude", "text", "light.<id>, or *<suffix>"),
     "lights.ignore_automations": _item("lights.ignore_automations", "entity", info={"domain": "automation"}),
     "tamper.camera_restarts": _item("tamper.camera_restarts", "text", "HH:MM-HH:MM"),
     "vacation.when": _item("vacation.when", "choice", info={"choices": list(ARMED_STATES)}),
     **{f"{p}.{k}": _item(f"{p}.{k}", "text", _MODEL) for p in ("gemini", "openai") for k in ("fast", "strong")},
-    "duress.to": _item("duress.to", "text", "A notify.* or script.* action, a chat id (…@g.us, …@c.us), or groups"),
+    "duress.to": _item("duress.to", "text", "A notify.* or script.* action, a chat id (…@g.us, …@c.us), residents or groups"),
     "duress.again": _item("duress.again", "int", unit="s", info={"lo": 30, "hi": 86400}),
     "whatsapp.alert_chats": _item("whatsapp.alert_chats", "text", "A group id (…@g.us)"),
     "whatsapp.visitor_chats": _item("whatsapp.visitor_chats", "text", "A chat id (…@g.us or …@c.us)"),
@@ -396,15 +403,12 @@ def _kinds(kinds: dict, groups: tuple) -> dict:
     return {"groups": [[title, list(keys)] for title, keys in groups], "kinds": {k: one(kinds[k]) for k in kinds}}
 
 
-_PRESENCE = list(C.PRESENCE_DOMAINS)
 _DICTS: dict[str, tuple[dict, Node]] = {  # the dictionaries edited key by key: (how a key is picked, the value)
     "messages": ({"kind": "choice", "choices": list(SPOKEN), "help": _kind_help(SPOKEN),
                   "defaults": {lang: {k: d[k] for k in SPOKEN} for lang, d in DEFAULT_MESSAGES.items()},
                   **_kinds(SPOKEN, SPOKEN_GROUPS)}, _MESSAGE),
     "notifications": ({"kind": "choice", "choices": list(NOTIFY), "help": _kind_help(NOTIFY),
                        **_kinds(NOTIFY, NOTIFY_GROUPS)}, _NOTIFICATION),
-    "visitors.devices": ({"kind": "entity", "domain": _PRESENCE}, _item("visitors.devices", "text", "Its name in the "
-                                                                         "journal and the notifications.")),
     "tts.options": ({"kind": "text"}, _item("tts.options", "yaml", "A value (a text, a number…). In quotes, a number stays a text: \"1.10\".", widget="scalar")),
 }
 
@@ -427,9 +431,11 @@ def _with_items(nodes: tuple) -> tuple:
 
 
 SCHEMA: tuple[Node, ...] = _with_items((
-    _section("alarm", "Vigie as the alarm: delays and codes.",
-             _fields(C.AlarmCore, "alarm", exit=_section("alarm.exit", "Exit delay by armed mode.", _EXIT)),
-             required=True),
+    _section("alarm", "Vigie as the alarm: its delays.",
+             _fields(C.AlarmCore, "alarm", exit=_section("alarm.exit", "Exit delay by armed mode.", _EXIT))),
+    _node("access", "yaml", "Who can come in, at least one resident with a code. A resident's code disarms, and their presence arms "
+          "(when the last one leaves) and disarms. A visitor's code or phone starts a visit. Google's PIN starts one by voice.",
+          widget="list", required=True),
     _section("notify", "Phone notifications: each one goes to every target, with Android's and iOS's fields.",
              _fields(C.NotifyTargets, "notify"), required=True),
     _node("language", "choice", "The language of the notifications, WhatsApp, entity states, the journal, the "
@@ -446,8 +452,8 @@ SCHEMA: tuple[Node, ...] = _with_items((
     _section("entry", "The entry countdown (main doors while away); its messages are in messages: welcome, entry_warning.", _fields(C.Entry, "entry"),
              required=True),
     _section("night", "Night mode (armed night).", _fields(C.Night, "night")),
-    _section("arming", "Who lives here: automatic arming and disarming.", _fields(C.Arming, "arming")),
-    _section("visitors", "Visits and visitor mode.", _fields(C.Visitors, "visitors")),
+    _section("arming", "Automatic arming and disarming, with the residents.", _fields(C.Arming, "arming")),
+    _section("visits", "When a visit ends, and the visitor card.", _fields(C.Visits, "visits")),
     _section("duress", "A silent call for help: a duress code, or a hidden button (vigie_alarm.duress).",
              _fields(C.DuressCfg, "duress")),
     _section("triggered", "The alarm going off.", _fields(C.Triggered, "triggered")),
@@ -488,10 +494,6 @@ SCHEMA: tuple[Node, ...] = _with_items((
     _section("whatsapp", "Alert groups and visitor chats through a WAHA bridge (docs/whatsapp.md). Absent: off.",
              _fields(C.WhatsApp, "whatsapp"), optional=True),
     _section("panel", "The panel's display.", _fields(C.Panel, "panel")),
-    _section("google_assistant", "Google Assistant sees alarm_control_panel.vigie_google: \"disarm\" with the PIN "
-             "starts a visit, \"arm\" ends it. Absent: no Google entity.", (
-                 _node("google_assistant.pin_secret", "text", "The secrets.yaml key of the PIN (also "
-                       "google_assistant's secure_devices_pin).", default="google_alarm_pin"),), optional=True),
     _node("messages", "yaml", "Spoken messages that differ from the defaults: {kind: text}, or {kind: {enabled, "
           "text, speakers, volume, before}}. Vigie's own list of kinds, each with its placeholders (docs/configuration.md)."),
     _node("notifications", "yaml", "Phone notifications that differ from the defaults: {kind: {enabled, title, "

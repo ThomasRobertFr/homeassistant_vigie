@@ -335,3 +335,46 @@ async def test_whatsapp_down_gives_nothing_away(hass, house, monkeypatch):
     await v._duress_chat("1@c.us", "help", pictures=False)
     await _settle()
     assert _told(calls) == [] and v.wa_stats == stats
+
+
+async def test_a_resident_who_is_out(hass, hass_storage, house, monkeypatch):
+    """Told while surely out; the message leaves their phone when they come home."""
+    v, calls = house
+    entry = hass.config_entries.async_entries("vigie_alarm")[0]
+    await hass.config_entries.async_unload(entry.entry_id)
+    away = {"latitude": hass.config.latitude + 1, "longitude": hass.config.longitude}
+    hass.states.async_set("person.alice", "not_home", away)
+    hass.states.async_set("person.bob", "not_home", away)
+    store = hass.data["vigie_alarm_config"]
+    text = HOUSE.replace("to: [notify.friend]", "to: [residents]").replace("}]\nlanguage", ", presence: person.alice, notify: notify.alice}, "
+        "{name: Bob, type: resident, presence: person.bob, notify: notify.bob}]\nlanguage")
+    from custom_components.vigie_alarm.core import document
+    hass_storage["vigie_alarm.config"]["data"]["doc"] = store.doc = document.load(text)
+
+    def phone(name):
+        async def run(call):
+            calls.append((name, dict(call.data)))
+        hass.services.async_register("notify", name, run)
+
+    phone("alice")
+    phone("bob")
+    await hass.config_entries.async_setup(entry.entry_id)
+    await _settle()
+    v = hass.data["vigie_alarm"]
+    assert v.duress_out() == set()  # out since when isn't known yet
+    for who in v.resident_left:
+        v.resident_left[who] -= 700
+    assert v.duress_out() == {"Alice", "Bob"}
+    calls.clear()
+    v.duress_start("Alice")
+    await _settle()
+    assert [n for n, _ in calls if n in ("alice", "bob")] == ["bob"]
+    hass.states.async_set("person.bob", "Work", away)  # from one place to another
+    await _settle()
+    assert v.duress_out() == {"Alice", "Bob"} and len([1 for n, _ in calls if n == "bob"]) == 1
+    hass.states.async_set("person.bob", "home")
+    await _settle()
+    assert [d["message"] for n, d in calls if n == "bob"][1:] == ["clear_notification"] * 2 and v.duress_out() == {"Alice"}
+    hass.states.async_set("person.alice", "not_home", {**away, "latitude": hass.config.latitude})  # at the corner
+    await _settle()
+    assert v.duress_out() == set()

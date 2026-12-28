@@ -18,7 +18,7 @@ WINDOW = "binary_sensor.kitchen_window"
 PRESENCE = "binary_sensor.vigie_presence_living"
 
 RAW = yaml.safe_load(f"""
-alarm: {{codes: [{{name: Alice, code: "1234"}}]}}
+access: [{{name: Alice, type: resident, code: "1234"}}]
 language: en
 notify:
   targets: [notify.mobile_app_phone]
@@ -133,7 +133,7 @@ def test_config_defaults():
 
 
 @pytest.mark.parametrize("mutate,match", [
-    (lambda r: r.pop("alarm"), "alarm"),
+    (lambda r: r.pop("access"), "access: at least one"),
     (lambda r: r["zones"]["kitchen"]["contacts"].append({"entity": MAIN, "name": "dup"}), "already in zones"),
     (lambda r: r["zones"]["living"]["contacts"].append({"entity": "light.x", "name": "bad"}), "contacts\\[2\\].entity: light.x is not a binary_sensor"),
     (lambda r: r["zones"]["living"]["contacts"].append({"entity": "binary_sensor.x", "main": True}), r"contacts\[2\]\.name: missing"),
@@ -1601,8 +1601,8 @@ def test_pc_escalation_rule(engA):
 
 RAWE = copy.deepcopy(RAWA)
 RAWE.update(yaml.safe_load("""
+access: [{name: Me, type: resident, code: "1234", presence: person.me}]
 arming:
-  residents: [person.me]
   leave_after: 60
 night:
   zone: bedroom
@@ -1627,7 +1627,7 @@ def engE(clk):
 def test_be_config():
     cfg = E.parse_config(RAWE)
     assert cfg.capture.rooms == ("living",) and cfg.capture.every == 10 and cfg.capture.hd_every == 20  # the defaults
-    assert cfg.night.at == "22:00" and cfg.night.wake_at == "07:00" and cfg.arming.residents == ("person.me",)
+    assert cfg.night.at == "22:00" and cfg.night.wake_at == "07:00" and cfg.resident_entities == ("person.me",)
     priv = {p.key: p for p in cfg.privacy}
     assert priv["bedroom"] == E.PrivacyCam("bedroom", "switch.bedroom_privacy",
                                            ("away", "vacation", "visit", "triggered"), True, "select.bedroom_preset")
@@ -1643,18 +1643,12 @@ def test_panel_timeline_hours():
 
 def test_panel_on_save_and_google_are_optional():
     cfg = E.parse_config(RAWE)
-    assert cfg.panel.on_save == "" and cfg.google_pin_secret == ""  # neither unless configured
+    assert cfg.panel.on_save == "" and cfg.google is None  # neither unless configured
     raw = copy.deepcopy(RAWE)
     raw["panel"] = {"on_save": "script.example_on_save"}
-    raw["google_assistant"] = None  # the section alone: the default secret
+    raw["access"].append({"name": "Google", "type": "google", "code": "4321"})
     cfg = E.parse_config(raw)
-    assert cfg.panel.on_save == "script.example_on_save" and cfg.google_pin_secret == "google_alarm_pin"
-    raw["google_assistant"] = {"pin_secret": "my_pin"}
-    assert E.parse_config(raw).google_pin_secret == "my_pin"
-    for bad, match in (({"pin_secret": "a b"}, "pin_secret"), ({"pin": "x"}, "unknown key"), ("yes", "google_assistant")):
-        raw["google_assistant"] = bad
-        with pytest.raises(E.ConfigError, match=match):
-            E.parse_config(raw)
+    assert cfg.panel.on_save == "script.example_on_save" and cfg.google.code == "4321"
 
 
 @pytest.mark.parametrize("panel,match", [
@@ -1673,11 +1667,11 @@ def test_panel_config_errors(panel, match):
 
 @pytest.mark.parametrize("patch,match", [
     ({"night": {"zone": "bedroom", "at": "25:00"}}, "HH:MM"),
-    ({"arming": {"residents": ["person.a", "light.x"]}}, "not a person"),
-    ({"arming": {"residents": ["person.a"], "person": "person.a"}}, "unknown"),
-    ({"arming": {"residents": "person.a"}}, "list"),
-    ({"visitors": {"devices": {"light.x": "X"}}}, "not a person"),
-    ({"visitors": {"devices": {}, "grace": 5}}, "unknown key"),
+    ({"access": [{"name": "A", "type": "resident", "presence": "light.x"}]}, "not a person"),
+    ({"arming": {"person": "person.a"}}, "unknown"),
+    ({"access": "person.a"}, "list"),
+    ({"access": [{"name": "X", "type": "visitor", "presence": ["light.x"]}]}, "not a person"),
+    ({"visits": {"grace": 5}}, "unknown key"),
     ({"arming": {"night_at": "22:00"}}, "arming: unknown key"),
     ({"privacy": {"cameras": {}}}, "the configuration: unknown key"),
     ({"zones": {"x": {"camera": {"image": "camera.x", "privacy": {"switch": "light.x"}}}}}, "not a switch"),

@@ -17,7 +17,7 @@ ROOM_LIGHT = "light.lampes_living"
 LAMP = "light.lampe_living"
 
 RAW = yaml.safe_load(f"""
-alarm: {{codes: [{{name: Alice, code: "1234"}}]}}
+access: [{{name: Alice, type: resident, code: "1234"}}]
 language: en
 notify:
   targets: [notify.mobile_app_phone]

@@ -16,18 +16,21 @@ What would give it away, and what is done about it:
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable
 from typing import Any, Optional
 
 from homeassistant.core import callback
 from homeassistant.helpers.event import async_call_later
+from homeassistant.util.location import distance
 
 from .base import VigieBase
 from .const import EVENT_PUBLIC
 from .core import CancelTimer, ChatPost, Notify, StartTimer
 from .core.const import INCIDENT_PREFIX
-from .core.duress import DuressRecord
+from .core.duress import DuressClear, DuressRecord, surely_out
 from .core.events import event_payload
+from .core.presence import is_present
 from .core.privacy import watches
 from .util import media_url
 
@@ -91,13 +94,15 @@ class DuressMixin(VigieBase):
                     self._spawn(self._duress_record(c.folder), "capture start")
                 else:
                     self._duress_over()
+            elif isinstance(c, DuressClear):
+                self._spawn(self._duress_clear(c.target), "notification")
             elif isinstance(c, Notify):
                 pictures = self._duress_pictures() if c.data.get("actions") else []  # the call itself
                 data = {**c.data, **({"image": media_url(pictures[0][0])} if pictures else {})}
                 self._spawn(self._notify(c.title, c.message, data, targets=c.targets), "notification")
             elif isinstance(c, ChatPost):
                 for chat in c.chats:
-                    self._spawn(self._duress_chat(chat, c.text, pictures=not self.duress.handler), "WhatsApp post")
+                    self._spawn(self._duress_chat(chat, c.text, pictures=c.pictures), "WhatsApp post")
         if cmds:
             self._save(1)
 
@@ -117,6 +122,33 @@ class DuressMixin(VigieBase):
         rooms = sorted(self.cfg.cameras, key=lambda r: r != self.cfg.entry.zone)
         got = [(p[0], self.cfg.zones[r].name) for r in rooms if not self._private(r) and (p := self._latest(r)) is not None]
         return got[:PICTURES]
+
+    async def _duress_clear(self, target: str) -> None:
+        domain, name = target.split(".", 1)
+        for tag in ("vigie_duress", "vigie_duress_handled"):
+            await self.hass.services.async_call(domain, name, {"title": "", "message": "clear_notification", "data": {"tag": tag}},
+                                                blocking=False)
+
+    def duress_out(self) -> set[str]:
+        """The residents who are surely out, by name."""
+        out, now, home = set(), time.time(), self.hass.config
+        for r in self.cfg.residents:
+            if not r.presence:
+                continue
+            [entity] = r.presence
+            st = self.hass.states.get(entity)
+            if st is None:
+                continue
+            lat, lon = st.attributes.get("latitude"), st.attributes.get("longitude")
+            far = distance(home.latitude, home.longitude, lat, lon) if lat is not None and lon is not None else None
+            if surely_out(is_present(st.state), self.resident_left.get(entity), now, far):
+                out.add(r.name)
+        return out
+
+    @callback
+    def duress_residents(self) -> None:
+        """A resident's state changed."""
+        self._duress_run(self.duress.back())
 
     async def _duress_chat(self, chat: str, text: str, pictures: bool) -> None:
         for pause in CHAT_TRIES:

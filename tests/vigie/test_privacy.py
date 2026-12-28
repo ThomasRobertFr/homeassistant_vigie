@@ -22,7 +22,7 @@ def _cam_cfg(privacy):
     cam = {"image": "camera.lounge"}
     if privacy is not ...:
         cam["privacy"] = privacy
-    return E.parse_config({"alarm": {"codes": [{"name": "Alice", "code": "1234"}]}, "language": "en",
+    return E.parse_config({"access": [{"name": "Alice", "type": "resident", "code": "1234"}], "language": "en",
                            "notify": {"targets": ["notify.mobile_app_phone"]}, "tts": {"entity": "tts.x"},
                            "entry": {"zone": "lounge"}, "gemini": {"api_key": "K", "strong": ["m"]},
                            "zones": {"lounge": {"camera": cam, "sirens": ["switch.lounge_siren_alarm"], "speakers": [{"entity": "media_player.lounge", "volume": 0.5}],
@@ -59,7 +59,7 @@ def test_watch_during_defaults_and_values():
 
 
 def test_watch_during_default_without_night_where_someone_sleeps():
-    raw = {"alarm": {"codes": [{"name": "Alice", "code": "1234"}]}, "language": "en",
+    raw = {"access": [{"name": "Alice", "type": "resident", "code": "1234"}], "language": "en",
            "notify": {"targets": ["notify.mobile_app_phone"]}, "tts": {"entity": "tts.x"},
            "entry": {"zone": "lounge"}, "gemini": {"api_key": "K", "strong": ["m"]},
            "zones": {"lounge": {"camera": {"image": "camera.lounge"}, "sirens": ["switch.lounge_siren_alarm"],

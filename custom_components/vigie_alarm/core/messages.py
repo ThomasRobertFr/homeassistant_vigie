@@ -517,7 +517,10 @@ def migrate(raw: Any) -> tuple[Any, bool]:
     - a camera's privacy: `drive: false` -> `auto: false`; `normal_when: away` -> `watch_during` without night;
       `normal_when` otherwise dropped (in a `night: off` zone, night written in, as it watched then); `privacy:
       null` (never private) -> `watch_during` with every situation (_migrate_privacy);
-    - person_check.stuck_reset_after and the zone sensors' stuck_reload: dropped (_drop_stuck)."""
+    - person_check.stuck_reset_after and the zone sensors' stuck_reload: dropped (_drop_stuck);
+    - alarm.codes, arming.residents, visitors.devices and google_assistant -> access, one entry per person: those
+      with exactly the same name are one; a resident is named after their entity (_migrate_access);
+    - visitors' other settings -> visits."""
     if not isinstance(raw, dict):
         return raw, False
     out = copy.deepcopy(raw)
@@ -554,6 +557,7 @@ def migrate(raw: Any) -> tuple[Any, bool]:
     changed = _migrate_sounds(out) or changed
     changed = _migrate_privacy(out) or changed
     changed = _drop_stuck(out) or changed
+    changed = _migrate_access(out) or changed
     return out, changed
 
 
@@ -567,6 +571,75 @@ def _migrate_sounds(raw: dict) -> bool:
     for k in old:
         files[k] = _SOUNDS + files[k].removeprefix(_OLD_SOUNDS)
     return bool(old)
+
+
+def _migrate_access(raw: dict) -> bool:
+    """Who can come in, from the four places that said it, into `access` (left as it is when it is there already), and
+    `visitors`' rules into `visits`. What is wrong in an entry is kept, for parse_config to name it. In place."""
+    alarm, arming, visitors = (_sub(raw, k) for k in ("alarm", "arming", "visitors"))
+    had = [k for k, there in (("codes", "codes" in (alarm if isinstance(alarm, dict) else {})),
+                              ("residents", "residents" in (arming if isinstance(arming, dict) else {})),
+                              ("visitors", "visitors" in raw), ("google", "google_assistant" in raw)) if there]
+    if not had:
+        return False
+    codes = alarm.pop("codes") if "codes" in had else None
+    residents = arming.pop("residents") if "residents" in had else None
+    visitors, google = raw.pop("visitors", None) or {}, raw.pop("google_assistant", None) or {}
+    for section, value in (("alarm", alarm), ("arming", arming)):
+        if value == {}:
+            raw.pop(section)
+    for where, value in (("alarm.codes", codes), ("arming.residents", residents)):
+        if value is not None and not isinstance(value, list):
+            raise MessageError(f"{where}: expected a list")
+    if not isinstance(visitors, dict):
+        raise MessageError("visitors: expected a mapping")
+    if not isinstance(google, dict) or set(google) - {"pin_secret"}:
+        raise MessageError("google_assistant: expected {pin_secret}")
+    pin = str(google.get("pin_secret") or "google_alarm_pin")
+    if not re.fullmatch(r"[A-Za-z0-9_]+", pin):
+        raise MessageError("google_assistant.pin_secret: a secrets.yaml key (letters, digits, _)")
+    devices = visitors.pop("devices", None) or {}
+    if not isinstance(devices, dict):
+        raise MessageError("visitors.devices: expected a mapping entity: label")
+    if visitors:
+        new = raw.get("visits")
+        raw["visits"] = {**visitors, **new} if isinstance(new, dict) else visitors if new is None else new
+    if raw.get("access") is not None:
+        return True
+
+    out: list[Any] = []
+
+    def add(name: str, kind: str, entity: str) -> None:
+        """This presence, on the entry of that name and type; else on one of its own, under a name nobody has."""
+        same = next((a for a in out if isinstance(a, dict) and a.get("name") == name and a.get("type") == kind), None)
+        if same is not None and (kind == "visitor" or "presence" not in same):
+            same.setdefault("presence", []).append(entity)
+            return
+        out.append({"name": entity if any(_sub(a, "name") == name for a in out) else name, "type": kind, "presence": [entity]})
+
+    for c in codes or ():
+        if not isinstance(c, dict):
+            out.append(c)
+            continue
+        rest = {k: v for k, v in c.items() if k not in ("name", "google", "visitor")}
+        stay = c.get("visitor")
+        kind = "google" if c.get("google") else "resident" if stay is None or stay is False else "visitor"
+        entry = {"name": c.get("name"), "type": kind, **rest}
+        if kind == "google" and "google" in had:
+            entry["code"] = {"!secret": pin}
+        if kind == "visitor" and stay is not True:
+            entry["stay"] = stay
+        out.append(entry)
+    for e in dict.fromkeys(str(x) for x in residents or ()):
+        add(e.split(".", 1)[-1].replace("_", " ").strip().title() or e, "resident", e)
+    for e, label in devices.items():
+        add(str(label or e), "visitor", str(e))
+    if "google" in had and not any(_sub(a, "type") == "google" for a in out):
+        name = "Google" if not any(_sub(a, "name") == "Google" for a in out) else "Google Assistant"
+        out.append({"name": name, "type": "google", "code": {"!secret": pin}})
+    if out:
+        raw["access"] = out
+    return True
 
 
 def _sub(d: Any, key: str) -> Any:
@@ -591,6 +664,10 @@ def deprecated(raw: Any) -> list[str]:
     for k in _OLD_ENTRY_WARNING:
         if k in (_sub(raw, "messages") or {}):
             old(f"messages.{k}", "messages.entry_warning")
+    for path in _old_access(raw):
+        old(path, "access")
+    if set(_sub(raw, "visitors") or {}) - {"devices"}:
+        old("visitors", "visits")
     files = _sub(_sub(_sub(raw, "sounds"), "alarm"), "speaker")
     for k in ("loud", "quiet"):
         if str(_sub(files, k)).startswith(_OLD_SOUNDS):
@@ -615,6 +692,12 @@ def deprecated(raw: Any) -> list[str]:
     return out
 
 
+def _old_access(raw: Any) -> list[str]:
+    """The old settings `access` replaces that are there."""
+    out = [f"{s}.{k}" for s, k in (("alarm", "codes"), ("arming", "residents"), ("visitors", "devices")) if k in (_sub(raw, s) or {})]
+    return out + (["google_assistant"] if isinstance(raw, dict) and "google_assistant" in raw else [])
+
+
 def superseded(raw: Any) -> list[str]:
     """The paths of the old keys whose value migrate leaves out, all or part of it, as the new key says otherwise."""
     out = []
@@ -623,6 +706,8 @@ def superseded(raw: Any) -> list[str]:
     if new and (not isinstance(new, dict) or any(new.get(k) is not None for k in ("text", "before", "!secret"))):
         out += ["entry.warnings"] if _sub(_sub(raw, "entry"), "warnings") is not None else []
         out += [f"messages.{k}" for k in _OLD_ENTRY_WARNING if _sub(msgs, k)]
+    if _sub(raw, "access") is not None:
+        out += _old_access(raw)
     zones = _sub(raw, "zones")
     for key, z in (zones.items() if isinstance(zones, dict) else ()):
         priv = _sub(_sub(z, "camera"), "privacy")

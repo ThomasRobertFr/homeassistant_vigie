@@ -1,11 +1,13 @@
 # The demo house's Vigie configuration: only what differs from Vigie's defaults (Vigie tools › Settings shows
 # every key, with its help). !secret values are made up by generate.py.
-alarm:
-  codes:
-    - name: Thomas
-      code: !secret alarm_code
-    - name: Google
-      google: true
+access:
+  - name: Thomas
+    type: resident
+    presence: [person.thomas]
+    code: !secret alarm_code
+  - name: Google
+    type: google
+    code: !secret google_alarm_pin
 notify:
   targets:
     - notify.mobile_app_phone
@@ -123,10 +125,7 @@ night:
   at: '22:00'
   wake_at: 07:00
   zone: living_room
-arming:
-  residents:
-    - person.thomas
-visitors:
+visits:
   card: true
 triggered:
   message_every: 30
@@ -187,7 +186,6 @@ whatsapp:
   alert_chats:
     - !secret whatsapp_neighbours_chat
   test_chat: !secret whatsapp_owner_chat
-google_assistant: {}
 messages:
   disarmed: Welcome back, {who}.
   entry_warning:

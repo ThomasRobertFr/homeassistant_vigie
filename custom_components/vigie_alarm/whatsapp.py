@@ -568,8 +568,8 @@ class WhatsAppMixin(VigieBase):
 
     async def _visit_expired(self, chat: str) -> None:
         """A visit's planned end came (core/visit.py): later if someone moved since (at most its ceiling),
-        else it ends and the house is armed again at once (nobody seen for `visitors.idle`)."""
-        now, idle, t = time.time(), self.cfg.visitors.idle, self.cfg.t
+        else it ends and the house is armed again at once (nobody seen for `visits.idle`)."""
+        now, idle, t = time.time(), self.cfg.visits.idle, self.cfg.t
         last = self.engine.visit_last
         asked = self.quiet.asked if self.quiet.asked is not None else now
         ceiling = self.quiet.ceiling if self.quiet.ceiling is not None else now

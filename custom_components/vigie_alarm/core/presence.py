@@ -58,7 +58,7 @@ class VisitorWatch:
 
     - A device present while the alarm is armed away or vacation (its exit delay, a countdown too; not night
       mode: a guest staying the night would make a real break-in a visit) and no silent alarm on: a visit,
-      ending when they leave and at the latest at its ceiling (the HA layer asks for start + `visitors.max`).
+      ending when they leave and at the latest at its ceiling (the HA layer asks for start + `visits.max`).
       A timed visit turned on another way (the NFC card, Google, WhatsApp) is taken over the same way.
     - Off only if the Wi-Fi turned it on (`owned`): `off_after` s after the last device left, or once not
       away any more (disarmed: someone who lives here is back; night mode). A visit turned on another way is never ended here.

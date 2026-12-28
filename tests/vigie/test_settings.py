@@ -17,6 +17,8 @@ from vigie_core.schema import SCHEMA, leaves, node_at
 
 
 def _fake_secret(key):
+    if "pin" in key:
+        return "4321"
     if "code" in key or "pin" in key:
         return "1234"
     if "chat" in key:
@@ -33,7 +35,7 @@ def test_the_layout_has_every_section_the_parser_reads():
 @pytest.mark.parametrize("section, cls, extra", [
     ("alarm", C.AlarmCore, set()), ("notify", C.NotifyTargets, set()), ("tts", C.Tts, set()),
     ("entry", C.Entry, set()), ("night", C.Night, set()), ("arming", C.Arming, set()),
-    ("visitors", C.Visitors, set()), ("triggered", C.Triggered, set()), ("capture", C.Capture, set()),
+    ("visits", C.Visits, set()), ("triggered", C.Triggered, set()), ("capture", C.Capture, set()),
     ("storage", C.Storage, set()), ("entrance_light", C.EntranceLight, set()),
     ("garden", C.Garden, {"warning_volume"}), ("tamper", C.Tamper, set()), ("lights", C.Lights, set()),
     ("person_check", C.PersonCheck, set()), ("prompts", C.Prompts, set()), ("drive", C.Drive, set()),
@@ -121,11 +123,11 @@ def test_turning_a_nullable_section_off_and_back():
 
 
 def test_secrets_stay_references():
-    doc = D.load("alarm:\n  codes:\n    - {name: A, code: !secret alarm_code}\n")
-    assert doc["alarm"]["codes"][0]["code"] == {"!secret": "alarm_code"}
+    doc = D.load("access:\n  - {name: A, code: !secret alarm_code}\n")
+    assert doc["access"][0]["code"] == {"!secret": "alarm_code"}
     assert "code: !secret alarm_code" in D.render(doc)
     assert D.secret_keys(doc) == {"alarm_code"}
-    assert D.resolve(doc, lambda k: "1234")["alarm"]["codes"][0]["code"] == "1234"
+    assert D.resolve(doc, lambda k: "1234")["access"][0]["code"] == "1234"
     with pytest.raises(E.ConfigError, match="alarm_code: not in secrets.yaml"):
         D.resolve(doc, lambda k: {}[k])
 
@@ -226,7 +228,7 @@ def test_the_secret_settings():
             yield from walk((*n.children, *((n.item,) if n.item else ())))
     every = list(walk(SCHEMA))
     secret = {n.path for n in every if n.info.get("secret")}
-    assert secret == {"alarm.codes[].code", "alarm.codes[].duress_code", "gemini.api_key",
+    assert secret == {"access[].code", "access[].duress_code", "gemini.api_key",
                       "openai.api_key", "whatsapp.api_key", "whatsapp.webhook_id",
                       "whatsapp.hmac_key"}
     # a new setting that looks like one: secret=True on its reader
@@ -236,15 +238,15 @@ def test_the_secret_settings():
 
 def test_a_new_secret_written_as_a_value_is_found_whatever_the_shape():
     ref = {"!secret": "k"}
-    codes = [{"name": "A", "code": ref}, {"name": "B", "code": "864209"}]
-    assert D.new_literal({}, {"alarm": {"codes": codes}, "openai": {"strong": ["m"]}}) == "alarm.codes[1].code"
-    assert D.new_literal({"alarm": {"codes": codes}}, {"alarm": {"codes": codes[::-1]}}) is None
-    assert D.new_literal({"alarm": {"codes": codes}}, {"gemini": {"api_key": "864209"}}) == "gemini.api_key"
+    codes = [{"name": "A", "code": ref}, {"name": "B", "type": "resident", "code": "864209"}]
+    assert D.new_literal({}, {"access": codes, "openai": {"strong": ["m"]}}) is None  # a code may be written as it is
+    assert D.new_literal({"access": codes}, {"gemini": {"api_key": "864209"}}) == "gemini.api_key"
     for v in (12, ["k"], "!secret two words", {"!secret": 5}):  # str() of any would be the key
-        assert D.new_literal({}, {"whatsapp": {"hmac_key": v}}) == "whatsapp.hmac_key"
+        assert D.new_literal({}, {"openai": {"api_key": v}}) == "openai.api_key"
+    assert D.new_literal({}, {"whatsapp": {"api_key": "k", "webhook_id": "w", "hmac_key": "h"}}) is None  # local: written as they are
     for v in (None, "", ref):
         assert D.new_literal({}, {"openai": {"api_key": v}}) is None
-    for doc in ({}, {"alarm": None}, {"alarm": {"codes": "x"}}, {"alarm": {"codes": ["x", None]}}, {"zones": {"a": None}}):
+    for doc in ({}, {"alarm": None}, {"access": "x"}, {"access": ["x", None]}, {"zones": {"a": None}}):
         assert D.new_literal(doc, doc) is None
 
 
@@ -266,23 +268,22 @@ def test_every_list_edited_item_by_item_is_a_list_node():
         assert n.kind == "yaml" and n.widget == "list" and "item" in n.to_json()
     lists = {n.path for n in leaves() if n.widget == "list"}
     assert lists - set(_ITEMS) == {"vacation.scenarios"}  # a new list setting: give it an item in _ITEMS
-    assert {c.key for c in node_at("alarm.codes").item.children} == {f.name for f in fields(C.AlarmCode)}
+    assert {c.key for c in node_at("access").item.children} == {f.name for f in fields(C.Access)}
 
 
 def test_a_list_of_records_round_trips_through_the_form():
-    codes = node_at("alarm.codes")
-    doc = [{"name": "A", "code": {"!secret": "a_code"}}, {"name": "G", "google": True},
-           {"name": "V", "code": "1234", "visitor": 600}]
+    codes = node_at("access")
+    doc = [{"name": "A", "code": {"!secret": "a_code"}}, {"name": "G", "type": "google", "code": {"!secret": "pin"}},
+           {"name": "V", "type": "visitor", "code": "1234", "stay": 600, "presence": ["device_tracker.v"]}]
     form = D.form_value(codes, doc)
-    assert form == [{"name": "A", "code": "!secret a_code"}, {"name": "G", "google": True},
-                    {"name": "V", "code": "1234", "visitor": 600}]
-    # as the panel reads it back: every key, empty ones null, the visitor field's text
-    typed = [{"name": "A", "code": "!secret a_code", "google": None, "visitor": None},  # a switch left at its default
-             {"name": "G", "code": None, "google": True, "visitor": None},
-             {"name": "V", "code": "1234", "google": None, "visitor": "600"},
-             {"name": None, "code": None, "google": None, "visitor": None}]  # an item added, left empty
+    assert form == [{"name": "A", "code": "!secret a_code"}, {"name": "G", "type": "google", "code": "!secret pin"},
+                    {"name": "V", "type": "visitor", "code": "1234", "stay": 600, "presence": ["device_tracker.v"]}]
+    # as the panel reads it back: every key, empty ones null, a number's text
+    typed = [{"name": "A", "code": "!secret a_code", "presence": [], "stay": None},
+             {"name": "G", "type": "google", "code": "!secret pin", "presence": None, "stay": None},
+             {"name": "V", "type": "visitor", "code": "1234", "stay": "600", "presence": ["device_tracker.v"]},
+             {"name": None, "type": None, "code": None, "presence": [], "stay": None}]  # an item added, left empty
     assert D.from_form(codes, typed) == doc
-    assert D.from_form(codes, [{"name": "W", "code": "5678", "visitor": "true"}])[0]["visitor"] is True
 
 
 def test_a_list_of_values_round_trips_through_the_form():
@@ -298,7 +299,7 @@ def test_a_list_of_values_round_trips_through_the_form():
 
 def test_a_list_its_fields_can_t_show_stays_yaml_text():
     assert D.form_value(node_at("notify.targets"), "notify.phone").strip() == "notify.phone"  # a bare target
-    assert isinstance(D.form_value(node_at("alarm.codes"), [{"name": "A", "extra": 1}]), str)
+    assert isinstance(D.form_value(node_at("access"), [{"name": "A", "extra": 1}]), str)
     assert isinstance(D.form_value(node_at("gemini.fast"), [["nested"]]), str)
 
 
@@ -416,9 +417,6 @@ def test_dictionaries_are_edited_key_by_key():
     opts = node_at("tts.options")
     assert D.from_form(opts, D.form_value(opts, {"voice": "orus", "speed": 1.2})) == {"voice": "orus", "speed": 1.2}
     assert D.from_form(opts, {"speed": "1.5"}) == {"speed": 1.5}  # a value read as YAML
-    devices = node_at("visitors.devices")
-    assert devices.info["keys"]["kind"] == "entity"
-    assert D.from_form(devices, {"device_tracker.guest": "Guest"}) == {"device_tracker.guest": "Guest"}
     E.parse_config({**RAW, "messages": {"intrusion": "Out!"}, "tts": {**RAW["tts"], "options": {"voice": "x"}}})
 
 
@@ -462,11 +460,11 @@ def test_the_short_forms_written_out_mean_the_same(doc):
 
 def test_the_short_forms_are_shown_as_fields():
     doc = D.expand({**_in_zone(contacts=None, camera={"image": "camera.y", "frigate": True, "privacy": True}),
-                    "notify": ["notify.a", "script.b"], "google_assistant": None})
-    assert doc["notify"] == {"targets": ["notify.a", "script.b"]} and doc["google_assistant"] == {}
+                    "notify": ["notify.a", "script.b"], "access": [{"name": "A", "presence": "person.a"}, {"presence": ""}, "x"]})
+    assert doc["notify"] == {"targets": ["notify.a", "script.b"]} and doc["access"] == [{"name": "A", "presence": ["person.a"]}, {"presence": []}, "x"]
     assert doc["zones"]["yard"] == {"camera": {"image": "camera.y", "frigate": {}}}
     assert "  targets:\n    - notify.a\n    - script.b\n" in D.render(doc)
-    secret = {"alarm": {"codes": [{"name": "A", "code": {"!secret": "alarm_code"}}]}, "tts": {"!secret": "x"}}
+    secret = {"codes": [{"name": "A", "type": "resident", "code": {"!secret": "alarm_code"}}], "tts": {"!secret": "x"}}
     assert D.expand(secret) == secret and D.load(D.render(secret)) == secret  # references stay
 
 

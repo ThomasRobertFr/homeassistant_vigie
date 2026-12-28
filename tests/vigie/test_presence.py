@@ -5,7 +5,8 @@ import yaml
 import vigie_core as E
 
 RAW = yaml.safe_load("""
-alarm: {codes: [{name: Alice, code: "1234"}]}
+access: [{name: A, type: resident, code: "1234", presence: person.a}, {name: B, type: resident, presence: [device_tracker.b]},
+         {name: Guest, type: visitor, presence: [device_tracker.phone]}, {name: X, type: visitor, presence: [binary_sensor.ping_x]}]
 language: en
 notify:
   targets: [notify.mobile_app_phone]
@@ -15,20 +16,19 @@ zones:
   living: {contacts: [{entity: binary_sensor.door, name: Door, main: true}], sirens: [switch.siren_1_alarm],
           speakers: [{entity: media_player.living}]}
   bedroom: {sirens: [switch.siren_2_alarm], speakers: [{entity: media_player.bedroom}]}
-arming: {residents: [person.a, device_tracker.b], leave_after: 60}
-visitors: {devices: {device_tracker.phone: Guest, binary_sensor.ping_x: X}, off_after: 600}
+arming: {leave_after: 60}
+visits: {off_after: 600}
 night: {zone: bedroom}
 """)
 
 
 def test_config():
     cfg = E.parse_config(RAW)
-    assert cfg.arming.residents == ("person.a", "device_tracker.b") and cfg.arming.leave_after == 60
-    assert cfg.visitors.devices == {"device_tracker.phone": "Guest", "binary_sensor.ping_x": "X"}
-    assert cfg.visitors.off_after == 600
-    old = dict(RAW)
-    old.pop("visitors")
-    assert E.parse_config(old).visitors.devices == {}
+    assert cfg.resident_entities == ("person.a", "device_tracker.b") and cfg.arming.leave_after == 60
+    assert cfg.visitor_devices == {"device_tracker.phone": "Guest", "binary_sensor.ping_x": "X"}
+    assert cfg.visits.off_after == 600
+    alone = {**RAW, "access": RAW["access"][:1]}
+    assert E.parse_config(alone).visitor_devices == {}
 
 
 def test_household():
@@ -109,7 +109,7 @@ def test_wifi_visit_has_a_ceiling_and_isnt_restarted_while_they_stay():
     w = _w()
     w.update("device_tracker.phone", "home", 0)
     assert w.decide(away=True, silent=False, visitor=False, until=None, now=0) == E.ON
-    w.mode_changed(by_wifi=True, visitor=True, until=14400)  # asked until start + visitors.max
+    w.mode_changed(by_wifi=True, visitor=True, until=14400)  # asked until start + visits.max
     assert w.owned
     assert w.decide(away=True, silent=True, visitor=True, until=14400, now=60) is None  # its own: not again
     w.mode_changed(by_wifi=False, visitor=False, until=None)  # the ceiling ended it, the phone still here

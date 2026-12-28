@@ -11,7 +11,7 @@ from vigie_core import frigate as F
 from vigie_core.config import ConfigError
 
 RAW = yaml.safe_load("""
-alarm: {codes: [{name: Alice, code: "1234"}]}
+access: [{name: Alice, type: resident, code: "1234"}]
 language: en
 notify: {targets: [notify.mobile_app_phone]}
 tts: {entity: tts.test}
