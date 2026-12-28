@@ -69,6 +69,7 @@ const FR = {
   "Checked once the internet was back": "Vérifié une fois Internet revenu",
   "LLM skipped: garden watch": "pas de vérification : jardin déjà surveillé",
   "trusted: alarm active": "cru : l'alarme sonne",
+  "checked by the LLM: alarm active": "vérifié par l'IA : l'alarme sonne",
   "visitor mode: recorded, no LLM": "visite : enregistré, sans vérification",
   "Periodic alarm check": "Vérification périodique pendant l'alarme",
   "Camera's own recording": "Enregistrement de la caméra",

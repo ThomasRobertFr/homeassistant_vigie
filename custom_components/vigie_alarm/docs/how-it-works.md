@@ -61,7 +61,7 @@ stateDiagram-v2
 | armed → pending | The incident starts: the capture goes to Drive with the 30 min before, camera LEDs on. The countdown notification and the welcome message (`no_door` instead, on every speaker, when nobody came in by a main door). |
 | pending or armed → triggered | The alarm goes off ([below](#the-alarm-going-off)). A garden watch ends. |
 | disarmed or arming → triggered | Only by the `vigie_alarm.trigger` service: [the alarm with people home](#set-off-by-an-automation). An exit delay is given up. |
-| triggered → armed | The incident ends: sirens, checks and uploads stop. "✅ Alarm over": how long, who was seen, the last summary's likelihood, a button to the Drive folder. Cameras recorded by Frigate (`camera.frigate`): their footage of the incident is copied to Vigie's storage and the Drive folder, half a minute later. An alarm that went off while disarmed ends the same way, back to disarmed. |
+| triggered → armed | The incident ends: sirens, checks and uploads stop. "✅ Alarm over": how long, who was seen, the last summary's likelihood, a button to the Drive folder. Cameras recorded by Frigate (`camera.frigate`): the last files of their footage follow within a minute. An alarm that went off while disarmed ends the same way, back to disarmed. |
 | any → disarmed | The same, plus every timer cancelled, the cameras private again after their `watch_during` while house privacy is on (the default), and "Alarm disarmed." said after a countdown or an alarm while away. From away or vacation, the `disarmed` notification says who and how (a code, coming home, WhatsApp, the notification's button). |
 | Home Assistant restarts | The saved state comes back, its delay going on (a countdown gets at least 30 s). An alarm still going off resumes as the same incident (same Drive folder), with the sirens only if someone was seen recently. The delay before arming an empty house goes on too (at least 30 s). A `night.at` or `night.wake_at` that passed less than an hour ago while Home Assistant was stopped is caught up. |
 
@@ -78,7 +78,7 @@ A **sign** means someone is inside: while the alarm goes off away, it keeps the 
 | A main door opens | – | the entry countdown: notification, welcome message and chime, reminders 1 min and 30 s before the end | the entry countdown: notification with "I'm leaving", message in the bedroom | – | sign |
 | Another contact opens (window, back door) | – | alarm at once | countdown, message in the bedroom | away: alarm at once | sign |
 | A contact bypassed at arming opens again | – | main door: the countdown · other: alarm at once | the countdown | – | sign |
-| A zone's presence sensor | – | per its `check:` ([The person check](#the-person-check)) | the garden only | checked by the model, or trusted without one: first alert per zone | the same; a person is a sign |
+| A zone's presence sensor | – | per its `check:` ([The person check](#the-person-check)) | the garden only | checked by the model, or trusted without one: first alert per zone | its camera is checked now, or trusted without the model; a person is a sign |
 | The garden camera detects something | – | floodlight at once | floodlight at once | floodlight at once | floodlight at once |
 | A light switched on | – | – | – | – | away: turned off again, a message (at most one a minute), sign |
 | A camera or siren offline for 60 s | – | alert | alert | alert | alert, strong sign |
@@ -104,16 +104,16 @@ Contacts are listed per zone; `main: true` marks a door you come in through.
 
 A zone's sensor turns on (a PIR, a camera's own motion or person detection). Its `check:` decides what happens while armed:
 
-| `check:` | Away, vacation (and the garden at night) | Countdown, alarm going off |
-|---|---|---|
-| `true` | The vision model looks at the zone's camera first (below) | the same, at most every 10 s. No answer from the model: a `person` sensor is trusted. [Without internet](#without-internet): at once |
-| `trust` | A presence: the entry countdown starts, with a notification and the picture | trusted |
-| `record` | Pictures and a notification, never an alarm | trusted (`person`) or pictures only (`motion`) |
-| `false` (default) | A mark on the zone's timeline | the same |
+| `check:` | Away, vacation (and the garden at night) | Countdown | Alarm going off |
+|---|---|---|---|
+| `true` | The vision model looks at the zone's camera first (below) | the same, at most every 10 s. No answer from the model: a `person` sensor is trusted. [Without internet](#without-internet): at once | the camera's next [check](#the-alarm-going-off) comes at once, at most every 10 s. No answer, or no internet: as in a countdown |
+| `trust` | A presence: the entry countdown starts, with a notification and the picture | trusted | trusted |
+| `record` | Pictures and a notification, never an alarm | trusted (`person`) or pictures only (`motion`) | the same |
+| `false` (default) | A mark on the zone's timeline | the same | the same |
 
 Disarmed, while arming, and indoors at night: nothing. A detection less than `person_check.lock` (45 s) after the zone's last check only adds its pictures; the last one is checked when the lock ends, on the pictures of its moment, so a cat never hides whoever comes after it. A check needs a live picture taken after the detection: the capture's, else a new one from `image`, its `fallback`, then an HD frame. Without any, you get "no image", never "nobody". That check completes the detection's event on the timeline.
 
-**Trusted** (during a countdown or the alarm): a presence, notified once per zone and incident ("🚨 Person detected — <zone>"), with the capture's latest picture.
+**Trusted** (during a countdown or the alarm): a presence, notified once per zone and incident ("🚨 Person detected — <zone>", or "🚨 Person seen — <zone>" while the alarm goes off), with the capture's latest picture.
 
 With `check: true`:
 
@@ -128,7 +128,7 @@ flowchart TD
   ESC -- no --> V
   S --> V{"a person, confidence at least confirm_threshold?"}
   V -- no --> J[journal only]
-  V -- "yes, countdown or alarm running" --> SIGN["a sign, no new countdown"]
+  V -- "yes, countdown running" --> SIGN["told once per zone, no new countdown"]
   V -- "yes, the garden" --> GW["the garden watch"]
   V -- "yes, away" --> PR["the entry countdown,<br/>photo on your phone"]
   F -. "every model failed" .-> UN["LLM unavailable notification,<br/>no countdown"]
@@ -208,7 +208,9 @@ stateDiagram-v2
 | Voice | `intrusion` on every zone's speakers, every `triggered.message_every` (45 s); `person_seen` the first time a camera check sees someone in a zone, instead of the next `intrusion` | `night_intrusion` in the bedroom, once |
 | Tampering | `tamper` on every zone's speakers | `tamper` in the night zone |
 | Buttons on its notifications | **Disarm (false alarm)** (only while the alarm counts down or goes off: an old notification's button does nothing), **Silence the house** (the silent alarm until this alarm is over: the sirens stop, capture and your notifications go on, the alert groups are held), **Tell the alert groups now** (until they are told) | the same |
-| Camera checks | every camera | every camera except zones with `night: "off"` |
+| Camera checks (below) | every camera | every camera except zones with `night: "off"` |
+
+**The camera checks** go to the strong model: every camera at once, then after 10, 15, 30 s and so on (`triggered.check_backoff`), sooner again once someone is seen. A detection by a zone's `check: true` sensor brings its camera's next check forward, on a picture taken after it, at most one every 10 s per camera. A zone left out of the checks (`check: false`, or `night: "off"` at night) stays out: its sensor's detections are ignored there, unless they are trusted. Someone seen is notified ("🚨 Person seen — <zone>") and is a sign.
 
 ### Set off by an automation
 

@@ -125,7 +125,8 @@ CHANGES_TEXT_MAX = 400  # characters of the burglary signs in one notification
 TAMPER_TAGS = {"camera": "vigie_cam_", "siren": "vigie_siren_"}  # notification tag + camera zone / siren key; grouped: + "lost"
 QUIET_UPDATE = {"level": "low", "alert_once": True}  # a notification updated without a sound (alert_once: Android)
 STILL_GONE = 300  # s: a loss told without a sound (it came and went before) is told aloud when it lasts this long
-ALERT_LOCK = 10  # s: during the countdown or the alarm, a zone's detections are checked at most this often
+ALERT_LOCK = 10  # s: during the countdown or the alarm, a zone's camera is checked at most this often for its detections
+CHECK_LASTS = 100  # s: a camera's check has answered, or never will (the HA layer gives it up after CHECK_TOTAL)
 OTHER_CAMERAS_DELAY = 30  # s: someone seen on one camera: the others are looked at within this (they miss people too)
 ROUND_JOIN = 2  # s: a camera whose check is due this soon joins the round starting now
 CHANGES_ROOM_EVERY = 600  # s: the same camera's burglary signs, compared with before the alarm, are told again after this
@@ -141,6 +142,14 @@ def siren_reachable(state: Optional[str]) -> Optional[bool]:
     if state is None:
         return None
     return state != "unavailable"
+
+
+@dataclass(frozen=True)
+class Detection:
+    """A zone sensor's detection that its camera's next check is for, while the alarm goes off."""
+    t: float
+    kind: str  # person or motion
+    sensor: str
 
 
 @dataclass
@@ -176,6 +185,10 @@ class Engine:
         self.last_changes_notify = 0.0
         self.check_steps: dict[str, int] = {}  # camera -> its checks since the last person seen (triggered.check_backoff)
         self.check_dues: dict[str, float] = {}  # camera -> when its next check starts
+        self.check_from: dict[str, float] = {}  # camera -> when its last check started
+        self.check_runs: set[str] = set()  # cameras whose check hasn't answered yet (check_answered)
+        self.check_for: dict[str, Detection] = {}  # camera -> the detection its check in progress is for
+        self.check_next: dict[str, Detection] = {}  # camera -> the one its next check is for
         self.changes_told: dict[str, float] = {}  # camera -> its burglary signs were last notified
         # garden
         self.garden_first: Optional[float] = None  # watch active while set
@@ -217,6 +230,7 @@ class Engine:
         self.offline_used = False  # the detections started a countdown already, in this outage
         self.offline_alarm = False  # they started the countdown or the alarm going on: one alone is no sign then
         self.pc_locked = False  # the last detection was inside person_check.lock (the `detection` event)
+        self.pc_round = False  # it brought its camera's next check round forward
         # the WhatsApp alert groups: this incident is posted there (away, whatsapp configured)
         self.id_prefix = "incident_"  # "drill_" during an alarm rehearsal (its folders and journal stand apart)
         self.group_incident: Optional[str] = None  # incident id
@@ -485,7 +499,8 @@ class Engine:
         tick = StartTimer(T_TICK, SIREN_TICK)
         if not (self.cfg.cameras and self.cfg.llm):
             return [tick]
-        self.check_steps, self.check_dues = {}, {}
+        self.check_steps, self.check_dues, self.check_from = {}, {}, {}
+        self.check_runs, self.check_for, self.check_next = set(), {}, {}
         return [*self._check_round(), tick]
 
     def _check_round(self) -> list[Command]:
@@ -498,8 +513,64 @@ class Engine:
             self.check_steps[r] = step + 1
             self.check_dues[r] = now + backoff[min(step, len(backoff) - 1)]
         delay = self._next_check(now)
-        out: list[Command] = [] if self.visitor or not rooms else [CheckCameras(rooms, self.incident or "", next_in=delay)]
-        return out + [StartTimer(T_CHECK, delay)]
+        if self.visitor or not rooms:
+            return [StartTimer(T_CHECK, delay)]
+        for r in rooms:
+            if not self._being_checked(r):  # else the HA layer lets it finish, and skips it this time
+                self.check_from[r] = now
+                self.check_runs.add(r)
+                self.check_for.pop(r, None)
+                if r in self.check_next:
+                    self.check_for[r] = self.check_next.pop(r)
+        return [CheckCameras(rooms, self.incident or "", next_in=delay,
+                             seen=tuple((r, self.check_for[r].t, self.check_for[r].sensor) for r in rooms if r in self.check_for)),
+                StartTimer(T_CHECK, delay)]
+
+    def _being_checked(self, room: str) -> bool:
+        return room in self.check_runs and self.clock() - self.check_from.get(room, -math.inf) < CHECK_LASTS
+
+    def _check_sooner(self, room: str, kind: str, sensor: str, at: Optional[float] = None) -> list[Command]:
+        """A detection in this zone while the alarm goes off: its camera's next check comes now, or ALERT_LOCK s after
+        the last one started; with one in progress, once it has answered (`check_answered`)."""
+        now, waiting = self.clock(), self.check_next.get(room)
+        if waiting is not None and waiting.kind == "person":  # a motion since doesn't make it less of a person
+            kind, sensor = "person", sensor if kind == "person" else waiting.sensor
+        self.check_next[room] = Detection(now if at is None else at, kind, sensor)
+        self.pc_round = self.pc_locked = True
+        if self._being_checked(room):
+            return []
+        due = self.check_from.get(room, -math.inf) + ALERT_LOCK
+        self.pc_locked = due > now
+        return self._check_at(room, max(now, due))
+
+    def _check_at(self, room: str, due: float) -> list[Command]:
+        """This camera's next check at `due`, unless one comes sooner."""
+        now, before = self.clock(), min(self.check_dues.values(), default=math.inf)
+        if self.check_dues.get(room, math.inf) <= due and due > now:
+            return []
+        self.check_dues[room] = due
+        if due <= now:
+            return self._check_round()
+        return [StartTimer(T_CHECK, max(1.0, due - now))] if due < before else []
+
+    def check_answered(self, room: str, seen: Optional[bool], incident: str, image: str = "") -> list[Command]:
+        """A camera's check is over (after human_seen, if someone is there). `seen`: None when nothing could be told: no
+        image, or no model answered. The detection it was for is then believed when a person sensor made it, as the
+        person check does; one made meanwhile gets its own check."""
+        self.check_runs.discard(room)
+        if self.state != TRIGGERED or self.incident is None:
+            return []
+        made, out = self.check_for.pop(room, None), []
+        if made is not None and incident != self.incident:  # another check ran (a test's), and this one's was skipped
+            self.check_next.setdefault(room, made)
+        elif made is not None and seen is False:
+            self.offline_rules.forget(room, made.t)
+        elif made is not None and seen is None and made.kind == "person" and (
+                not self.offline() or self._offline_believed("person", made.sensor, room)):
+            out = self.person_result(room, "trusted", None, 1 if image else 0, image)
+        if room in self.check_next:
+            out += self._check_at(room, max(self.clock(), self.check_from.get(room, -math.inf) + ALERT_LOCK))
+        return out
 
     def _next_check(self, now: float) -> float:
         dues = [self.check_dues[r] for r in self._check_rooms() if r in self.check_dues]
@@ -536,7 +607,8 @@ class Engine:
         if self.visitor:
             return []  # a check started before visitor mode: its result isn't news
         self._emit("round_person", {"zones": list(rooms), "description": description or None, "image": image or None})
-        out: list[Command] = []
+        out: list[Command] = [Presence(r, f"LLM check: {description}") for r in rooms
+                              if r in self.check_for and r != self.cfg.garden.zone]  # as the person check: its sensor's history
         now = self.clock()
         for room in rooms:
             if now - self.human_notified.get(room, -math.inf) < HUMAN_NOTIFY_EVERY:
@@ -1134,14 +1206,15 @@ class Engine:
     def person_detected(self, room: str, kind: str = "person", check: str = "llm", sensor: str = "") -> list[Command]:
         """A zone sensor turned on (see `_person_detected`), and the public `detection` event when Vigie acts on it:
         a check, a trusted detection, a record, a visit's pictures, or pictures only (`locked`: the zone was checked
-        less than person_check.lock ago)."""
-        self.pc_locked = False
+        less than person_check.lock ago). While the alarm goes off, a check is its camera's next round, brought forward
+        (`locked`: not at once)."""
+        self.pc_locked = self.pc_round = False
         held = self._offline_note(room, check, sensor)
         out = self._person_detected(room, kind, check, sensor)
         pc = next((c for c in out if isinstance(c, PersonCheck)), None)
-        if pc is not None:
+        if pc is not None or self.pc_round:
             self._emit("detection", {"zone": room, "sensor": sensor or None, "kind": kind,
-                                     "then": DETECTION_THEN.get(pc.mode, pc.mode), "locked": self.pc_locked})
+                                     "then": "check" if pc is None else DETECTION_THEN.get(pc.mode, pc.mode), "locked": self.pc_locked})
         return [*out, *held, *self._offline_look()]
 
     def sensor_cleared(self, sensor: str) -> list[Command]:
@@ -1214,8 +1287,9 @@ class Engine:
 
     def _person_detected(self, room: str, kind: str = "person", check: str = "llm", sensor: str = "") -> list[Command]:
         """A zone sensor with `check` turned on (`kind`: person, e.g. a camera's own person detection, or
-        motion): the person check of the zone's camera. While the countdown or the alarm runs, a sensor
-        with an LLM check keeps it (one per room every ALERT_LOCK s); a person sensor without one is trusted.
+        motion): the person check of the zone's camera. During the countdown, a sensor with an LLM check keeps it (one
+        per room every ALERT_LOCK s); while the alarm goes off, it brings its camera's next check round forward
+        (`_check_sooner`), if the rounds look at it. A person sensor without a check is trusted.
         `check` (the sensor's): "llm" as above; "trust": the detection is believed without an LLM ("detect":
         pictures, then an alarm indoors, the garden watch outside); "record": pictures and a notification."""
         cfg = self.cfg
@@ -1233,7 +1307,11 @@ class Engine:
                 return [*light, PersonCheck(room, "evidence", sensor)]
             if self.offline():  # at once: the model would only be waited for
                 return [*light, PersonCheck(room, "trusted" if self._offline_believed(kind, sensor, room) else "evidence", sensor)]
-            return [*light, *self._locked_check(room, kind, sensor, ALERT_LOCK)]
+            if state == PENDING:
+                return [*light, *self._locked_check(room, kind, sensor, ALERT_LOCK)]
+            if room in self._check_rooms():
+                return [*light, *self._check_sooner(room, kind, sensor)]
+            return [*light, PersonCheck(room, "evidence", sensor)]  # left out of the rounds: no check of it at all
         # Watched while armed: away, and the garden at night (indoors at night, and home mode: nothing, the occupants
         # are home).
         if not (state in AWAY_MODES or (state == ARMED_NIGHT and room == cfg.garden.zone)):
@@ -1283,6 +1361,8 @@ class Engine:
         if self.offline():
             return []  # noted when it was made (_offline_note)
         at, kind, sensor = missed
+        if self.state == TRIGGERED:  # the alarm went off meanwhile: the rounds look at its camera
+            return self._check_sooner(room, kind, sensor, at) if room in self._check_rooms() else []
         self.pc_locks[room] = self.clock()
         self.pc_asked[room] = (at, sensor)
         (self.pc_person.add if kind == "person" else self.pc_person.discard)(room)
@@ -1330,9 +1410,8 @@ class Engine:
                                                 "image": image or None})
                 more = (cfg.t("engine.summary_every", minutes=cfg.summary.every // 60 or 1)
                         if self._summaries() else "")
-                out.append(Notify(cfg.t("engine.person_title", room=room),
-                                  cfg.t("engine.camera_detection_body", state=self.state, more=more),
-                                  {**data, "tag": "vigie_human"}, "person_detected", {"zone": room}))
+                out.append(self._person_notify(room, cfg.t("engine.camera_detection_body", state=self.state, more=more),
+                                               {**data, "tag": "vigie_human"}))
             return out + sign + self._look_again([room])
         if mode == "record":  # check: record: the user is told, nothing else
             return [Notify(cfg.t("engine.person_title", room=room), cfg.t("engine.record_body", state=self.state),
@@ -1379,12 +1458,10 @@ class Engine:
             self._check_result(room, "person", verdict, first, image, "sign")
             told: list[Command] = []
             if not self.visitor and self._new_alert_rooms([room]):
-                self.human_notified[room] = self.clock()
                 self._emit("person_confirmed", {"zone": room, "confidence": verdict.confidence, "source": "check",
                                                 "image": image or None, "description": verdict.description})
-                told = [Notify(cfg.t("engine.person_title", room=room),
-                               cfg.t("engine.llm_confirmed_body", models=verdict.model, description=verdict.description),
-                               {**data, "tag": f"vigie_human_{room}"}, "person_detected", {"zone": room})]
+                told = [self._person_notify(room, cfg.t("engine.llm_confirmed_body", models=verdict.model, description=verdict.description),
+                                            {**data, "tag": f"vigie_human_{room}"})]
             if room != cfg.garden.zone and not self.visitor:
                 told = [Presence(room, f"LLM check ({verdict.model}, {verdict.confidence:.0%}): {verdict.description}"), *told]
             return told + self.sign(cfg.t("engine.sign_person_confirmed", room=room), zone=room) + self._look_again([room])
@@ -1403,6 +1480,14 @@ class Engine:
                 Notify(cfg.t("engine.person_title", room=room),
                        cfg.t("engine.llm_confirmed_body", models=models, description=verdict.description), data,
                        "person_detected", {"zone": room})]
+
+    def _person_notify(self, room: str, body: str, data: dict) -> Notify:
+        """The first person of a zone, told: "Person detected" before the alarm, "Person seen" while it goes off (the
+        rounds' own notification, which then waits HUMAN_NOTIFY_EVERY s)."""
+        if self.state == TRIGGERED:
+            self.human_notified[room] = self.clock()
+            return Notify(self.cfg.t("engine.human_title", room=room), body, data, "person_seen", {"zone": room, "description": body})
+        return Notify(self.cfg.t("engine.person_title", room=room), body, data, "person_detected", {"zone": room})
 
     def _check_result(self, room: str, result: str, verdict: Optional[Verdict], first: Optional[Verdict],
                       image: Optional[str], outcome: str) -> None:

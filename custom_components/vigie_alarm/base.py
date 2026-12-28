@@ -410,9 +410,6 @@ class VigieBase:
         async def _report_loop(self, inc: dict) -> None:
             ...
 
-        def footage_after(self, inc: dict) -> None:
-            ...
-
         async def _footage_live(self, inc: dict) -> None:
             ...
 

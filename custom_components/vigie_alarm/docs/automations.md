@@ -49,16 +49,16 @@ Its `type`, its own fields (below), then the **context**, the same on every even
 | `resumed` | Home Assistant restarted during the countdown or the alarm, and Vigie took it up again | `sirens` (they sound again: someone was seen recently) |
 | `lockdown` | Lockdown starts or ends | `on` |
 
-**Zone sensors and checks.** A zone sensor's detection fires `detection`; when the vision model looks, its verdict fires `check_result`; when Vigie concludes someone is there, `person_confirmed` follows.
+**Zone sensors and checks.** A zone sensor's detection fires `detection`; when the vision model looks, its verdict fires `check_result`; when Vigie concludes someone is there, `person_confirmed` follows. While the alarm goes off, the model's look is the camera's next round instead (below): no `check_result`, but `round_person` if someone is seen.
 
 | `type` | When | Its fields |
 |---|---|---|
-| `detection` | A zone sensor with a `check:` turns on while Vigie watches its zone (armed away, the garden at night, the countdown, the alarm going off). None for `check: false` sensors, nor while disarmed | `zone`, `sensor` (entity), `kind` (`person` or `motion`), `then` (`check`: the vision model looks · `trusted`: believed without a check · `record` · `visit`: pictures of the visit · `pictures`: pictures only), `locked` (the zone was checked less than `person_check.lock` ago: pictures only, no new check) |
+| `detection` | A zone sensor with a `check:` turns on while Vigie watches its zone (armed away, the garden at night, the countdown, the alarm going off). None for `check: false` sensors, nor while disarmed | `zone`, `sensor` (entity), `kind` (`person` or `motion`), `then` (`check`: the vision model looks, or while the alarm goes off its camera's next round comes sooner · `trusted`: believed without a check · `record` · `visit`: pictures of the visit · `pictures`: pictures only), `locked` (the zone was checked less than `person_check.lock` ago, 10 s during a countdown or an alarm: no check at once) |
 | `check_result` | The vision model's verdict on a detection, whatever it is | `zone`, `result` (`person`, `nobody`, `unavailable`: no model answered, `no_image`), `confidence` (0–1), `description`, `models` (`fast → strong` when escalated), `escalated`, `image`, `outcome` (what Vigie did: `countdown`, `sign`, `garden`, `none`) |
-| `person_confirmed` | Vigie concludes someone is in a zone: confirmed by a check, a trusted sensor during a countdown or an alarm (once per zone), or enough detections without internet | `zone`, `source` (`check`, `trusted`, or `offline`: enough detections [without internet](how-it-works.md#without-internet)), `confidence` (0–1, a check's), `description` (a check's), `image` |
+| `person_confirmed` | Vigie concludes someone is in a zone: confirmed by a check (before the alarm: during one, see `round_person`), a trusted sensor during a countdown or an alarm (once per zone), or enough detections without internet | `zone`, `source` (`check`, `trusted`, or `offline`: enough detections [without internet](how-it-works.md#without-internet)), `confidence` (0–1, a check's), `description` (a check's), `image` |
 | `llm_unavailable` | A check got no answer from the vision model (also a `check_result`) | `zone`, `why` (`no_answer`, `no_image`) |
 
-**While the alarm goes off.** Vigie also looks at every camera itself, in rounds: at once, then after 10, 15, 30 s and so on (`triggered.check_backoff`). No sensor is involved.
+**While the alarm goes off.** Vigie also looks at every camera itself, in rounds: at once, then after 10, 15, 30 s and so on (`triggered.check_backoff`). A zone sensor's detection only brings its camera's next round forward.
 
 | `type` | When | Its fields |
 |---|---|---|

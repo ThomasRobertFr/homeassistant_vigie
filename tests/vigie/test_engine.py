@@ -1466,30 +1466,136 @@ def test_pc_confirmed_after_countdown_started_notified_once_per_zone(engA):
     assert kinds(engA.person_result("living", "llm", V_HUMAN, 5)) == ["Presence"]
 
 
-def test_pc_cat_during_the_alarm_keeps_nothing_going(engA, clk):
-    trigger(engA)
-    clk.t += 290
+# ---- a detection while the alarm goes off: its camera's next check round, brought forward
+
+def rounds(cmds):
+    return [c for c in cmds if isinstance(c, E.CheckCameras)]
+
+
+def quiet_alarm(eng, clk, night=False):
+    """The alarm goes off, its first checks saw nobody, and its next round is 120 s away."""
+    trigger(eng, E.ARMED_NIGHT if night else E.ARMED_AWAY)
+    for d in (0, 10, 15, 30, 60, 90):
+        clk.t += d
+        if d:
+            eng.timer_fired(E.T_CHECK)
+        for r in eng._check_rooms():
+            assert eng.check_answered(r, False, eng.incident) == []
+    clk.t += 20
+    eng.drain_events()
+
+
+def detections(eng):
+    return [(d["then"], d["locked"]) for t, d in eng.drain_events() if t == "detection"]
+
+
+def test_a_detection_brings_its_camera_s_check_forward(engA, clk):
+    quiet_alarm(engA, clk)
+    (check,) = rounds(engA.person_detected("living", sensor="binary_sensor.living_person"))
+    assert check.rooms == ("living",) and check.seen == (("living", clk.t, "binary_sensor.living_person"),)
+    assert detections(engA) == [("check", False)]
     sign = engA.last_sign
-    assert engA.person_detected("living") == [E.PersonCheck("living", "llm")]
-    assert engA.person_result("living", "llm", V_NOBODY, 4) == [] and engA.last_sign == sign
+    assert engA.check_answered("living", False, engA.incident) == [] and engA.last_sign == sign  # a cat: nothing goes on for it
+    clk.t += 4
+    assert engA.person_detected("living") == [E.StartTimer(E.T_CHECK, 6)]  # at most one every 10 s
+    assert engA.person_detected("living") == [] and detections(engA) == [("check", True)] * 2
+    clk.t += 6
+    (check,) = rounds(engA.timer_fired(E.T_CHECK))
+    assert check.rooms == ("living",) and check.seen[0][1] == clk.t - 6
 
 
-@pytest.mark.parametrize("verdict_images", [0, 4])
-def test_pc_unanswered_check_of_a_person_sensor_is_believed_during_the_alarm(engA, clk, verdict_images):
-    trigger(engA)
-    clk.t += 300
-    engA.timer_fired(E.T_TICK)  # sirens off
-    engA.person_detected("living", "person")
-    assert E.SirensOn(E.FULL_AWAY) in engA.person_result("living", "llm", None, verdict_images)
+def test_a_detection_during_a_check_gets_its_own_after_it(engA, clk):
+    quiet_alarm(engA, clk)
+    engA.person_detected("living")
+    clk.t += 12
+    assert engA.person_detected("living") == []  # the first one still waits for its answer
+    clk.t += 5
+    (check,) = rounds(engA.check_answered("living", False, engA.incident))
+    assert check.rooms == ("living",) and check.seen[0][1] == clk.t - 5
+    clk.t += 101  # an answer that never came holds nothing back
+    assert rounds(engA.person_detected("living"))
 
 
-def test_pc_unanswered_check_of_a_motion_sensor_is_not(engA, clk):
-    trigger(engA)
-    sign = engA.last_sign
+def test_a_person_seen_after_a_detection(engA, clk):
+    quiet_alarm(engA, clk)
+    engA.timer_fired(E.T_TICK)
+    engA.person_detected("living")
+    out = engA.human_seen(["living"], "living : un homme", engA.incident, "/x.jpg")
+    assert [c.kind for c in out if isinstance(c, E.Notify)][0] == "person_seen" and E.Presence("living") in out
+    engA.check_answered("living", True, engA.incident, "/x.jpg")
+    types = [t for t, _ in engA.drain_events()]
+    assert "round_person" in types and "check_result" not in types
+    assert not any(isinstance(c, E.Presence) for c in engA.human_seen(["living"], "x", engA.incident))  # a round on its own
+
+
+@pytest.mark.parametrize("image", ["", "/x.jpg"])
+def test_a_person_sensor_is_believed_when_nothing_can_be_told(engA, clk, image):
+    quiet_alarm(engA, clk)
     clk.t += 100
+    engA.timer_fired(E.T_TICK)  # sirens off
+    engA.check_answered("living", None, engA.incident)  # no detection: nothing to believe
+    assert not engA.sirens_on
+    engA.person_detected("living", "person")
+    out = engA.check_answered("living", None, engA.incident, image)
+    assert E.SirensOn(E.FULL_AWAY) in out
+    (told,) = [c for c in out if isinstance(c, E.Notify) and c.kind.startswith("person")]
+    assert told.kind == "person_seen" and told.title == "🚨 Person seen — living"
+
+
+def test_a_motion_sensor_is_not(engA, clk):
+    quiet_alarm(engA, clk)
+    sign = engA.last_sign
     engA.person_detected("living", "motion")
-    engA.person_result("living", "llm", None, 4)
-    assert engA.last_sign == sign
+    assert engA.check_answered("living", None, engA.incident) == [] and engA.last_sign == sign
+    clk.t += 10
+    engA.person_detected("living", "person")
+    clk.t += 1
+    engA.person_detected("living", "motion")
+    engA.check_answered("living", False, engA.incident)
+    clk.t += 9
+    engA.timer_fired(E.T_CHECK)
+    assert engA.check_for["living"].kind == "motion"  # a check answered the person
+
+
+def test_a_trusted_sensor_waits_for_no_check(engA, clk):
+    quiet_alarm(engA, clk)
+    assert engA.person_detected("living", "person", "trust") == [E.PersonCheck("living", "trusted")]
+
+
+def test_a_camera_left_out_of_the_rounds_stays_out(clk):
+    raw = copy.deepcopy(RAWA)
+    raw["zones"]["living"]["check"] = False
+    eng = E.Engine(E.parse_config(raw), clock=clk)
+    quiet_alarm(eng, clk)
+    assert eng.person_detected("living") == [E.PersonCheck("living", "evidence")] and detections(eng) == [("pictures", False)]
+    eng = E.Engine(E.parse_config(RAWA), clock=clk)
+    quiet_alarm(eng, clk, night=True)
+    assert eng.person_detected("bedroom") == [E.PersonCheck("bedroom", "evidence")]  # night: off
+    assert rounds(eng.person_detected("living"))
+
+
+def test_a_detection_waiting_as_the_alarm_goes_off_joins_the_rounds(engA, clk):
+    arm(engA)
+    pending(engA, MAIN)
+    engA.person_detected("living")
+    clk.t += 5
+    at = clk.t
+    engA.person_detected("living", sensor="binary_sensor.living_person")  # inside the lock
+    entry_over(engA)
+    engA.check_answered("living", False, engA.incident)
+    clk.t += 5
+    assert engA.timer_fired(E.T_RECHECK_PREFIX + "living") == []  # the next round is as soon
+    clk.t += 5
+    (check,) = rounds(engA.timer_fired(E.T_CHECK))
+    assert ("living", at, "binary_sensor.living_person") in check.seen
+
+
+def test_another_incident_s_answer_leaves_the_detection_waiting(engA, clk):
+    quiet_alarm(engA, clk)
+    engA.person_detected("living")
+    clk.t += 10
+    (check,) = rounds(engA.check_answered("living", True, "test_1"))  # a test's check was running, this one was skipped
+    assert check.seen[0][1] == clk.t - 10
 
 
 def test_pc_detection_during_the_lock_is_checked_when_it_ends(engA, clk):

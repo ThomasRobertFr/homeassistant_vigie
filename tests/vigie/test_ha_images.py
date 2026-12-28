@@ -162,6 +162,28 @@ async def test_no_live_image_at_all_is_never_nobody(yard, way, running):
     assert ev["status"] == "possible_human" and not asked and told == ["no_image"]
 
 
+@pytest.mark.parametrize("way", ["live", "stuck", "refused"])
+async def test_a_check_after_a_detection_sees_a_newer_image(yard, monkeypatch, tmp_path, way):
+    """While the alarm goes off: the capture's image of after the detection, else a new one, never one of before."""
+    v, how, _d, capturing, _a, _t, calls = yard
+    monkeypatch.setattr(cameras, "CHECK_FRAME_WAIT", 0.6)
+    await capturing()
+    if way != "live":  # the capture takes nothing any more
+        for task in v._capture["tasks"].values():
+            task.cancel()
+    if way == "refused":
+        how.update(yard="refused", yard_own="refused", yard_hd="refused")
+    await asyncio.sleep(0.05)
+    assert v._fresh_frame("yard", None)  # a round of its own would take this one
+    calls.clear()
+    at = time.time()
+    got = await v._check_image("yard", str(tmp_path / "check.jpg"), None, at)
+    if way == "refused":
+        assert got is None  # no image: the engine then believes a person sensor
+    else:
+        assert got[2] >= at and (way == "live" or calls)
+
+
 async def test_a_frozen_image_leaves_the_capture_and_comes_back(yard):
     v, how, _, capturing, *_ = yard
     await capturing()

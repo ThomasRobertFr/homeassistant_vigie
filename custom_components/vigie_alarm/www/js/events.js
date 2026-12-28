@@ -19,6 +19,7 @@ const WHY_TEXT = {
   sensor_late: $t("Checked once the internet was back"),
   sensor_garden_watch: $t("LLM skipped: garden watch"),
   sensor_alarm_active: $t("trusted: alarm active"),
+  sensor_round: $t("checked by the LLM: alarm active"),
   sensor_visitor: $t("visitor mode: recorded, no LLM"),
   // started by Vigie, a door, the camera's own upload or a test
   alarm_check: $t("Periodic alarm check"),

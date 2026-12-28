@@ -97,6 +97,8 @@ class ListenersMixin(VigieBase):
         cmds = self.engine.person_detected(room, sensor.kind, sensor.check, ent)
         if cmds:  # nothing when disarmed: no image, no history entry (by design)
             self._run(cmds)
+        elif self.engine.pc_round:  # it waits for its camera's next round: its public event all the same
+            self.refresh()
 
     @callback
     def _on_notif_action(self, event: Event) -> None:

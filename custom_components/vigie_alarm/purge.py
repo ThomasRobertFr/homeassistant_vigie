@@ -75,7 +75,7 @@ class PurgeMixin(VigieBase):
     def _incident_spans(self, now: float) -> list[tuple]:
         """When incidents and hazards ran, with the backfill before each (what went to their Drive folders), kept to
         retention.keep; and visits, the same way, kept to retention.visit (core.retention.in_spans)."""
-        b = self.cfg.drive.backfill
+        b = max(self.cfg.drive.backfill, *(c.frigate.before if c.frigate else 0 for c in self.cfg.cameras.values()), 0)
         out: list[tuple] = []
         for s in self.sessions.sessions:
             for sp in incident_spans(s):

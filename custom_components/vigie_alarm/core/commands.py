@@ -72,11 +72,13 @@ class CheckGarden:
 
 @dataclass(frozen=True)
 class CheckCameras:
-    """Snapshot these rooms, upload, ask Gemini; the HA layer reports back with human_seen()."""
+    """Snapshot these rooms, upload, ask Gemini; the HA layer reports back with human_seen() and check_answered()."""
     rooms: tuple
     incident: str  # folder / file prefix for this incident
     why: str = field(default="alarm_check", compare=False)
     next_in: float = field(default=0, compare=False)  # s until the next round (the capture times its HD frames)
+    seen: tuple = field(default=(), compare=False)  # (room, epoch, sensor) of the zone sensors' detections it answers: the
+    #   camera's image must be newer
 
 
 @dataclass(frozen=True)

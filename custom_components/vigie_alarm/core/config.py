@@ -344,11 +344,10 @@ class FrigateCam:
                                       "entity is Frigate's.")
     copy: bool = _opt(True, _flag,
                       help="Keep an incident's footage in Vigie's storage and its Drive folder, deleted with the incident "
-                           "(Frigate deletes its own sooner): Frigate's files as they come, where `files` is readable, "
-                           "and its clips once the incident is over.")
+                           "(Frigate deletes its own sooner): Frigate's files, as they come.")
     files: str = _opt("/media/frigate/recordings", _text,
                       help="Frigate's recordings folder, as Home Assistant sees it. Not there (Frigate on another "
-                           "machine): only the clips after the incident.")
+                           "machine): clips asked from Frigate once the incident is over.")
     before: int = _opt(60, _n(lo=0, hi=600), unit="s",
                        help="The copy starts this long before the incident.")
     max: int = _opt(1800, _n(lo=60, hi=7200), unit="s",

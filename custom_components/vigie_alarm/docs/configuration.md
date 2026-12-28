@@ -148,8 +148,9 @@ zones:
     - A change applies to new uploads; those already there keep their type.
   - `reindex: true`, beside `path` (off by default): Vigie rewrites each new clip with its index first, so it opens faster in the panel, mostly from outside. Nothing is re-encoded, and the camera's file is replaced only once the copy is proven to hold the same video and sound. It takes no more room, but writes each clip to the disk again. Useful for a camera whose clips have no index (a Reolink); `ffmpeg` does it.
 - **A camera recorded all the time by [Frigate](https://frigate.video)** (through Frigate's Home Assistant integration): `frigate: true`, or `frigate: {camera: living_room}` to name its Frigate camera. The whole setup, step by step: [Vigie with Frigate](frigate.md). With `true` (or `{}`), the name is that of the `image` entity when that entity is Frigate's; otherwise the Overview tab says what is missing. Absent, empty or `false`: off.
-  - During an incident, Vigie sends Frigate's own files (about 10 s each, `<zone>_<date>_<time>_seg.mp4`) to the incident's Drive folder as Frigate writes them, 15 to 45 s after the fact, and those of the last `drive.backfill` as archives. It reads them from `files` (`/media/frigate/recordings`, the Frigate add-on's folder) and asks Frigate nothing. They stay in `<storage.root>/footage/<incident>/` too, as hard links: no extra room until Frigate deletes its own. Without that folder (Frigate on another machine), only the clips below.
-  - When an incident ends, Vigie copies each such camera's footage of it, from `before` (60 s) before its start to its end, at most `max` (30 min), into its own storage (`<storage.root>/footage/<incident>/`, about 1.3 MB a minute for a sub-stream) and the incident's Drive folder. The copy is kept and deleted with the incident (`retention.keep`), whatever Frigate's own retention. `copy: false`: no copy.
+  - During an incident, Vigie keeps Frigate's own files (about 10 s each, `<zone>_<date>_<time>_seg.mp4`) in `<storage.root>/footage/<incident>/` as Frigate writes them, 15 to 45 s after the fact: from `before` (60 s) before its start to its end, at most `max` (30 min). They are kept and deleted with the incident (`retention.keep`), whatever Frigate's own retention. They are hard links: no extra room until Frigate deletes its own, then about 1.3 MB a minute for a sub-stream. `copy: false`: none are kept.
+  - With Drive, each one also goes to the incident's Drive folder at once, and those of the last `drive.backfill` before it as archives.
+  - Vigie reads them from `files` (`/media/frigate/recordings`, the Frigate add-on's folder) and asks Frigate nothing. For a camera whose files it can't read there (Frigate on another machine), it asks Frigate for the same footage once the incident is over, in clips of 5 min.
   - `events: true` (off by default, needs detection on in Frigate): Frigate's detections (its review items) become the camera's events, as traces like a doorbell's clips: on its timeline with Frigate's thumbnail (copied, kept `retention.recordings`), ▶ playing the footage. One whose Frigate sensor already made an event (a `check`) joins it.
   - `pause_in_privacy` (on by default): Frigate stops recording the camera while it is private and records again when it leaves privacy (see [Camera privacy](#camera-privacy)). Vigie then owns the camera's Frigate recordings switch: it keeps it on whenever the camera isn't private. `false`: Vigie leaves it alone.
   - Vigie measures how much of the footage is missing and keeps it with the cameras' health ([Monitoring](panel.md#monitoring)). It expects continuous recording in Frigate (`record.continuous`): with motion-only recording, the rest counts as missing.
@@ -584,8 +585,8 @@ The level shown is the one Vigie gives. Six kinds vary, their highest is shown: 
 | `triggered` | The alarm goes off. | alarm | `{reason}` | on |
 | `home_during_alarm` | A resident comes home while the alarm goes off: it is not disarmed. | alarm | – | on |
 | `resume` | Home Assistant restarted during an alarm. | alarm | – | on |
-| `person_detected` | The person check (or a trusted sensor) confirms someone. | alarm | `{zone}` | on |
-| `person_seen` | A camera check round sees someone during the alarm. | alarm | `{zone}`, `{description}` | on |
+| `person_detected` | Before the alarm goes off: the person check (or a trusted sensor) confirms someone. | alarm | `{zone}` | on |
+| `person_seen` | While the alarm goes off: a camera check sees someone, or a trusted sensor detects them. | alarm | `{zone}`, `{description}` | on |
 | `no_image` | A detection the camera gave no image for: not checked. | alarm | `{zone}`, `{state}` | on |
 | `llm_unavailable` | A detection the vision model couldn't check. | alarm | `{zone}`, `{state}` | on |
 | `armed_quiet` | Armed away or vacation while the sirens won't sound: sounds off, silent alarm or a visit. | important | `{why}` | on |
@@ -665,7 +666,7 @@ The cameras are captured all the time, so an incident has the pictures from befo
 | Events and incidents | their pictures, 45 days | depends on how many |
 | Visits | their capture, 15 days | |
 | Camera health | a file per day, 30 days (`retention.metrics`) | about 1 MB a day, 0.3 MB more with Frigate cameras |
-| Frigate footage (`camera.frigate`) | each incident's and of the 30 min before it, with the incident (45 days) | about 1.3 MB a minute per camera, twice that during the incident (files and clips) |
+| Frigate footage (`camera.frigate`) | each incident's and of the 30 min before it, with the incident (45 days) | about 1.3 MB a minute per camera |
 
 - **More costs disk fast:** a day of every image (`retention.full: 86400`) is about 1.2 GB per camera.
 - **To use less:** shorten `retention`, or capture less often (`capture`).

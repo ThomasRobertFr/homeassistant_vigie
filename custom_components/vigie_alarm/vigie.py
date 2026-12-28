@@ -164,7 +164,7 @@ from .vacation import VacationMixin
 _LOGGER = logging.getLogger(__package__)
 # _spawn's tasks that send an incident's files to Drive
 SENDING_TASKS = frozenset({"past-hour upload", "hazard backfill", "test backfill", "Drive upload", "Drive resend",
-                           "footage copy", "Frigate files", "incident report"})
+                           "Frigate files", "incident report"})
 
 
 class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, PingMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,

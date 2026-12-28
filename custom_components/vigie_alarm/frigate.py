@@ -8,14 +8,14 @@ The rules are core/frigate.py's. Here:
   integration's own proxy does. Frigate's integration is a HACS one that Vigie doesn't import: its config entries
   and `hass.data["frigate"]` are read as plain data, and any surprise gives None. Nothing here runs at setup, and
   nothing can stop the alarm.
-- `copy_footage(...)`: when an incident ends (capture.py's `stop_capture`), `SETTLE` s later, each such camera's
-  footage of the incident, by clips of `WINDOW` s, into `<storage.root>/footage/<incident>/`, then to the
-  incident's Drive folder. A clip already there is skipped; a failed one is tried once more. Each file's time is
-  set inside the incident, so the purge keeps and deletes it with the incident (core/frigate.py). A restart during
-  the copy leaves it unfinished.
 - `_footage_live(inc)`: while an incident runs, each such camera's new files on Frigate's disk (core.take_segments), looked
-  for every SEGMENTS_LOOK s, go to the incident's Drive folder one by one, in the backfill's slots; `recent_segments`: those
-  of the backfill before it (incident.py). Frigate itself is never asked.
+  for every SEGMENTS_LOOK s, are kept in `<storage.root>/footage/<incident>/` and, with Drive, go to the incident's folder
+  one by one, in the backfill's slots; `recent_segments`: those of the backfill before it (incident.py). Frigate itself is
+  never asked.
+- `copy_footage(...)`: only for a camera whose files can't be read (Frigate on another machine): once the incident is
+  over, its footage asked from Frigate, by clips of `WINDOW` s, into the same folder and to Drive. A clip already
+  there is skipped; a failed one is tried once more. Each file's time is set inside the incident, so the purge keeps
+  and deletes it with the incident (core/frigate.py). A restart during the copy leaves it unfinished.
 - `frigate.pause_in_privacy`: a camera's Frigate recording is off while it is private and on while it isn't, whoever
   made it private (it follows its privacy switch's state: its shutter's, or Vigie's own, switch.py); also checked
   every PRIVACY_CHECK s and after startup. Frigate's recordings switch is found in the entity registry. A doubt (a state unavailable) changes
@@ -212,15 +212,21 @@ class FrigateMixin(VigieBase):
         return await self._segments(folder, self._footage_rooms(), now - seconds, now, set())
 
     async def _footage_live(self, inc: dict) -> None:
-        """An incident runs: Frigate's files to its Drive folder as they come, the last ones a little after its end."""
+        """An incident runs: Frigate's files kept with it, and sent to its Drive folder, as they come; the last ones a
+        little after its end. Each look covers the incident from its start (its folder's name): after a restart, the
+        files of meanwhile are taken too. A camera none came from (Frigate on another machine) gets clips instead.
+        A real incident's are all the cameras with `frigate.copy`, captured or not; a test's, those it captured."""
         folder, rooms = inc["folder"], copy_rooms(self._footage_rooms(), set(inc["rooms"]), bool(inc["test"]))
         if not rooms:
             return
-        try:  # after a restart during the alarm: what the folder already holds
-            await self._incident_folder(folder)
-        except Exception as err:  # noqa: BLE001 - Drive down: the files wait for it
-            _LOGGER.debug("vigie_alarm: incident folder %s not listed: %s", folder, err)
+        if self.drive:
+            try:  # after a restart during the alarm: what the folder already holds
+                await self._incident_folder(folder)
+            except Exception as err:  # noqa: BLE001 - Drive down: the files wait for it
+                _LOGGER.debug("vigie_alarm: incident folder %s not listed: %s", folder, err)
+        start = copy_start(folder_start(folder), inc["started"])
         done: set[str] = set()
+        without = set(rooms)  # the cameras none of whose files could be read
         ended: Optional[float] = None
         while True:
             if ended is None and not any(x is inc for x in self.incident_captures()):
@@ -228,24 +234,20 @@ class FrigateMixin(VigieBase):
             for room in rooms:
                 cam = self.cfg.cameras[room].frigate
                 assert cam is not None
-                until = min(ended or time.time(), inc["started"] + cam.max)
-                for _, path in await self._segments(folder, [room], inc["started"] - SEGMENTS_BEFORE, until, done):
+                # the backfill misses the files filed late: with Drive, the last minute before the incident at least
+                before = max(cam.before, SEGMENTS_BEFORE) if self.drive else cam.before
+                until = min(ended or time.time(), start - cam.before + cam.max)
+                for _, path in await self._segments(folder, [room], start - before, until, done):
+                    without.discard(room)
                     self._send_to_incident([path], folder, quiet=True, sem=self._backfill_sem)
             if ended is not None and time.time() - ended > SEGMENTS_SETTLE:
                 break
             await asyncio.sleep(SEGMENTS_LOOK)
         if done:
-            await self._log(f"🎬 {folder}: {len(done)} of Frigate's files sent as they came", detail=False)
-
-    def footage_after(self, inc: dict) -> None:
-        """An incident's capture ended: copy its cameras' Frigate footage, in the background. A real incident's
-        are all the cameras with `frigate.copy`, captured or not; a test's, those it captured. It starts at the
-        incident's start (its folder's name): after a restart during the alarm, the capture's `started` is the
-        restart's, while Frigate kept recording."""
-        rooms = copy_rooms(self._footage_rooms(), set(inc["rooms"]), bool(inc["test"]))
-        if rooms:
-            start = copy_start(folder_start(inc["folder"]), inc["started"])
-            self._spawn(self.copy_footage(inc["folder"], start, time.time(), rooms), "footage copy")
+            await self._log(f"🎬 {folder}: {len(done)} of Frigate's files kept" + (" and sent" if self.drive else "")
+                            + " as they came", detail=False)
+        if without:
+            await self.copy_footage(folder, start, ended, [r for r in rooms if r in without])
 
     async def copy_footage(self, folder: str, start: float, end: float, rooms: list[str]) -> None:
         await asyncio.sleep(max(0.0, end + SETTLE - time.time()))  # Frigate serves only closed segments

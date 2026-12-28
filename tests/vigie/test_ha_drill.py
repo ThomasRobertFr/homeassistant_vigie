@@ -68,7 +68,7 @@ async def house(hass, hass_storage, monkeypatch):
         async def send_text(self, chat, text):
             posts.append((chat, text))
 
-    async def nobody(room, _folder, why=None):
+    async def nobody(room, _folder, why=None, seen=()):
         return room, None, {"frames": [], "why": why}
 
     v.waha = Waha()
@@ -129,7 +129,7 @@ async def test_a_rehearsal_checks_and_notifies_and_touches_nothing(hass, house, 
 
     v, calls, posts, events = house
 
-    async def someone(room, _folder, why=None):
+    async def someone(room, _folder, why=None, seen=()):
         return room, RoomCheck(human=True, confidence=0.9, description="a man", burglary=False, changes="", model="m"), {
             "frames": ["/x.jpg"], "why": why}
 
@@ -290,12 +290,11 @@ async def test_a_door_and_a_person_are_part_of_the_rehearsal(hass, house):
     """Someone home moves about: signs of the rehearsal's alarm, which goes on. The house stays disarmed."""
     v, calls, _, events = house
     await _drill(hass, v)
-    checks = []
-    v._person_check = lambda room, mode, **_: checks.append((room, mode)) or _nothing()
     hass.states.async_set(DOOR, "on")
     hass.states.async_set(PERSON, "on")
     await hass.async_block_till_done()
-    assert v.drill is not None and v.engine.state == "triggered" and checks == [("living", "llm")]
+    assert v.drill is not None and v.engine.state == "triggered"
+    assert [(e["zone"], e["then"], e["rehearsal"]) for e in events if e["type"] == "detection"] == [("living", "check", True)]
     assert [(e["what"], e["rehearsal"]) for e in events if e["type"] == "sign"] == [("contact", True)]
     assert hass.states.get(ALARM).state == "disarmed" and _devices(calls) == set()
     await v.drill_stop()

@@ -467,8 +467,11 @@ class Sim:
         changes: dict[str, str] = {}
         for room in cmd.rooms:
             res, entry = self.room_check(room, cmd.incident, "check", ALARM_GOING_OFF)
+            if any(r == room for r, _t, _s in cmd.seen):  # cameras.py: the sensor it answers
+                entry.update(why="sensor_round", sensor_name="Camera Person Detection", sensor_kind="person")
             if res is None:
                 status[room] = "no image"
+                self.handle(self.engine.check_answered(room, None, cmd.incident))
                 continue
             seen = res.human and res.confidence >= self.cfg.person_check.confirm
             status[room] = (f"human {res.confidence:.0%}" if seen else "nobody") + (" + changes" if res.burglary else "") + (
@@ -477,6 +480,7 @@ class Sim:
             if seen:
                 self.handle(self.engine.human_seen([room], f"{room} : {res.description}", cmd.incident,
                                                    image=entry["frames"][-1]))
+            self.handle(self.engine.check_answered(room, seen, cmd.incident, entry["frames"][-1]))
             if res.burglary:
                 changes[room] = res.changes or res.description
         self.log("📷 check: " + " · ".join(f"{r} {s}" for r, s in status.items()) + f" ({', '.join(sorted(models))})")

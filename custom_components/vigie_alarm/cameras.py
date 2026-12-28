@@ -26,6 +26,8 @@ Camera check (while the alarm goes off; every camera in parallel, one `strong` c
 - Up to 90 s per camera. Each camera on its own: a person it sees is acted on as soon as its answer comes,
   and a camera still checking skips the next rounds while the others go on. Burglary signs are reported
   once per round. A result only applies to the incident it was started for.
+- A zone sensor's detection brings its camera's next check forward (CheckCameras.seen): the image is then one taken
+  after it, the capture's, else a new one. The person check is for what comes before the alarm.
 """
 
 from __future__ import annotations
@@ -93,10 +95,14 @@ class CamerasMixin(VigieBase):
                 return img, ev["t"]
         return None
 
-    def _fresh_frame(self, room: str, exclude: Optional[str]) -> Optional[tuple[str, str, float]]:
-        """The capture's image for a check: its HD frame if recent, else its latest direct image."""
+    def _fresh_frame(self, room: str, exclude: Optional[str], since: Optional[float] = None) -> Optional[tuple[str, str, float]]:
+        """The capture's image for a check: its HD frame if recent, else its latest direct image. `since`: only one
+        that shows the camera after this moment (a detection's)."""
         st, now = self._cam(room), time.time()
         hd, direct = st.latest.get("hd"), st.latest.get("direct")
+        if since is not None:
+            hd = hd if hd and self._seen_since(room, [(*hd, True)], since) else None
+            direct = direct if direct and self._seen_since(room, [(*direct, False)], since) else None
         if hd and hd[0] != exclude and now - hd[1] <= HD_MAX_AGE:
             return hd[0], "hd", hd[1]
         if direct and direct[0] != exclude and now - direct[1] <= 3 * self.cfg.capture_pace(room)[0]:
@@ -120,19 +126,21 @@ class CamerasMixin(VigieBase):
             return None, 0, 0.0
         return out, len(found), found[-1][0] - found[0][0]
 
-    async def _check_image(self, room: str, path: str, exclude: Optional[str]) -> Optional[tuple[str, str, float]]:
-        """(image, source, time) for a check. During a capture: its images, never a new request.
+    async def _check_image(self, room: str, path: str, exclude: Optional[str], since: Optional[float] = None) -> Optional[tuple[str, str, float]]:
+        """(image, source, time) for a check. During a capture: its images, never a new request, but for a check
+        after a detection (`since`) that the capture has no newer image for.
         Otherwise one HD frame (else a direct image) into `path`, uploaded."""
         cap = self._capture
         if cap is not None and room in cap["rooms"]:
             deadline = time.monotonic() + CHECK_FRAME_WAIT
-            while (got := self._fresh_frame(room, exclude)) is None and time.monotonic() < deadline:
+            while (got := self._fresh_frame(room, exclude, since)) is None and time.monotonic() < deadline:
                 await asyncio.sleep(0.5)
-            return got
+            if got is not None or since is None:
+                return got
         cam = self.cfg.cameras[room]
         for kind in ("hd", "direct"):
             out = path.replace(".jpg", "_hd.jpg") if kind == "hd" else path  # "_hd.jpg": an HD image (prompts, panel)
-            if (kind == "direct" or cam.hd) and await self._snap(room, kind, out):
+            if (kind == "direct" or cam.hd) and await self._snap(room, kind, out, prove=since is not None):
                 self._evidence([out])
                 return out, kind, time.time()
         _LOGGER.warning("vigie_alarm: no image at all from the %s camera", room)
@@ -140,8 +148,10 @@ class CamerasMixin(VigieBase):
 
     async def _check_room(self, room: str, folder: str, situation: str = ALARM_GOING_OFF,
                           mode: str = "check", why: Optional[str] = None,
-                          deadline: Optional[float] = None) -> tuple[str, Optional[RoomCheck], dict]:
-        """One camera: latest image -> Gemini with the previous image -> its timeline.
+                          deadline: Optional[float] = None,
+                          seen: tuple = ()) -> tuple[str, Optional[RoomCheck], dict]:
+        """One camera: latest image -> Gemini with the previous image -> its timeline. `seen`: (epoch, sensor) of the
+        detection it answers.
 
         `deadline` (monotonic): when the whole check is given up; Gemini gets what the image left of it."""
         if deadline is None:
@@ -150,11 +160,11 @@ class CamerasMixin(VigieBase):
         stamp = dt_util.now().strftime("%H%M%S")
         path = f"{self.cfg.storage.root}/{folder}/{folder}_check_{stamp}_{room}.jpg"
         reason = why or ("garden_watch" if mode == "garden" else "alarm_check")
-        entry: dict[str, Any] = {"t": now, "mode": mode, "why": reason, "incident": folder}
+        entry: dict[str, Any] = {"t": now, "mode": mode, "why": reason, "incident": folder, **self._sensor_info(seen[1] if seen else "")}
         prev = self._previous_frame(room, now)
         if prev is not None and not await self.hass.async_add_executor_job(os.path.exists, prev[0]):
             prev = None
-        got = await self._check_image(room, path, prev[0] if prev else None)
+        got = await self._check_image(room, path, prev[0] if prev else None, seen[0] if seen else None)
         if got is None:
             entry["done"] = time.time()
             entry["status"] = STATUS_TRACE
@@ -187,12 +197,12 @@ class CamerasMixin(VigieBase):
         self._history_add(room, entry)
         return room, res, entry
 
-    async def _check_room_capped(self, room: str, folder: str,
-                                 why: Optional[str] = None) -> tuple[str, Optional[RoomCheck], dict]:
+    async def _check_room_capped(self, room: str, folder: str, why: Optional[str] = None,
+                                 seen: tuple = ()) -> tuple[str, Optional[RoomCheck], dict]:
         """_check_room within CHECK_TOTAL s; a timeout or a crash is that camera's result only."""
         try:
             async with asyncio.timeout(CHECK_TOTAL):
-                return await self._check_room(room, folder, why=why)
+                return await self._check_room(room, folder, why=why, seen=seen)
         except Exception as err:  # noqa: BLE001 - TimeoutError included
             what = "timed out" if isinstance(err, TimeoutError) else f"failed: {type(err).__name__} {err}"
             if not isinstance(err, TimeoutError):
@@ -241,15 +251,18 @@ class CamerasMixin(VigieBase):
         await self.handle(self.engine.changes_seen(changes, cmd.incident))
 
     async def _check_one(self, room: str, cmd: CheckCameras) -> tuple[str, Optional[RoomCheck], dict]:
-        """One camera of a round; a person seen goes to the engine at once (not after the slowest camera)."""
+        """One camera of a round; its answer goes to the engine at once (not after the slowest camera)."""
+        seen = next(((t, sensor) for r, t, sensor in cmd.seen if r == room), ())
         try:
-            room, res, entry = await self._check_room_capped(room, cmd.incident, why=cmd.why)
-            if res is not None and self._seen(res):
-                frames = entry.get("frames") or []  # [previous image, this check's image]
-                await self.handle(self.engine.human_seen([room], f"{room} : {res.description}", cmd.incident,
-                                                         image=media_url(frames[-1]) if frames else ""))
+            room, res, entry = await self._check_room_capped(room, cmd.incident, why="sensor_round" if seen else cmd.why, seen=seen)
         finally:
             self._checking_rooms.discard(room)  # its next round may start, even if others are still running
+        frames = entry.get("frames") or []  # [previous image, this check's image]
+        image = media_url(frames[-1]) if frames else ""
+        there = None if res is None else self._seen(res)
+        if res is not None and there:
+            await self.handle(self.engine.human_seen([room], f"{room} : {res.description}", cmd.incident, image=image))
+        await self.handle(self.engine.check_answered(room, there, cmd.incident, image))
         return room, res, entry
 
     # ------------------------------------------------------------------ person check

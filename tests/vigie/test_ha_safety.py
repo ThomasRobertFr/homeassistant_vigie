@@ -4,6 +4,8 @@ pytest-homeassistant-custom-component, see docs/development.md): the sirens, the
 from __future__ import annotations
 
 import asyncio
+import copy
+import dataclasses
 import io
 import json
 import os
@@ -258,18 +260,24 @@ def frigate(drive, tmp_path, monkeypatch):
     return record
 
 
+def _incident_at(t):
+    return time.strftime("incident_%Y%m%d_%H%M%S", time.localtime(t))
+
+
 async def test_frigates_files_go_to_drive_during_the_incident_and_before_it(hass, drive, frigate, monkeypatch):
     v, d, _, picture = drive
     now, record = time.time(), frigate
     for ago in (1700, 900, 40):  # filed before the alarm; the last one both ways would send twice (FakeDrive refuses)
         record(now - ago)
-    inc = {"folder": INCIDENT, "rooms": {"yard"}, "test": False, "started": now}
+    incident = _incident_at(now)
+    inc = {"folder": incident, "rooms": {"yard"}, "test": False, "started": now}
     running = [inc]
     monkeypatch.setattr(v, "incident_captures", lambda: [x for x in running if x])
     monkeypatch.setattr(v, "_recent_items", lambda _since: [(now - 5, picture(1))])
+    monkeypatch.setattr(v, "frigate_get", None)  # its files are there: no clip is asked
     live = hass.async_create_task(v._footage_live(inc))
-    await v.upload_recent(INCIDENT, 1800)
-    folder = d.files[INCIDENT]
+    await v.upload_recent(incident, 1800)
+    folder = d.files[incident]
     assert len([n for n in _in_drive(folder) if n.endswith("_seg.mp4")]) == 3
     assert any(n.startswith("backfill_footage_") for n in folder)
     before = len(folder)
@@ -310,15 +318,53 @@ async def test_frigates_files_of_an_outage_come_in_an_archive(hass, drive, friga
     v, d, *_ = drive
     now = time.time()
     d.error = CUT
-    inc = {"folder": INCIDENT, "rooms": {"yard"}, "test": False, "started": now}
+    incident = _incident_at(now)
+    inc = {"folder": incident, "rooms": {"yard"}, "test": False, "started": now}
     monkeypatch.setattr(v, "incident_captures", lambda: [])
     for ago in range(6):
         frigate(now - 10 - ago)
     await v._footage_live(inc)
-    await _until(lambda: len(v._held.get(INCIDENT, ())) == 6)
+    await _until(lambda: len(v._held.get(incident, ())) == 6)
     d.error = None
     await _until(lambda: not v._held and v._resending.done())
-    assert len(_in_drive(d.files[INCIDENT])) == 6 and all(n.startswith("late_") for n in d.files[INCIDENT])
+    assert len(_in_drive(d.files[incident])) == 6 and all(n.startswith("late_") for n in d.files[incident])
+
+
+@pytest.mark.parametrize("with_drive", [True, False])
+async def test_frigates_files_of_a_restart_are_kept_with_or_without_drive(hass, drive, frigate, monkeypatch, with_drive):
+    v, d, *_ = drive
+    now = time.time()
+    incident = _incident_at(now - 300)
+    if not with_drive:
+        v.drive = None
+    for ago in (400, 340, 200, 100):  # too early, the minute before, then while Home Assistant was stopped
+        frigate(now - ago)
+    monkeypatch.setattr(v, "incident_captures", lambda: [])
+    monkeypatch.setattr(v, "frigate_get", None)
+    await v._footage_live({"folder": incident, "rooms": {"yard"}, "test": False, "started": now})  # its capture started again
+    kept = os.listdir(f"{v.cfg.storage.root}/footage/{incident}")
+    assert len(kept) == 3 and all(n.endswith("_seg.mp4") for n in kept)
+    if with_drive:
+        await _until(lambda: _in_drive(d.files.get(incident, {})) == set(kept))
+    else:
+        assert not d.files
+
+
+async def test_clips_only_for_a_camera_whose_files_cannot_be_read(hass, drive, frigate, monkeypatch):
+    v, *_ = drive
+    now, asked = time.time(), []
+    v.cfg.cameras["far"] = copy.copy(v.cfg.cameras["yard"])
+    object.__setattr__(v.cfg.cameras["far"], "frigate", dataclasses.replace(v.cfg.cameras["yard"].frigate, files="/not/here"))
+    frigate(now - 100)
+    monkeypatch.setattr(v, "incident_captures", lambda: [])
+
+    async def clips(folder, start, end, rooms):
+        asked.append((folder, round(now - start), rooms))
+
+    monkeypatch.setattr(v, "copy_footage", clips)
+    incident = _incident_at(now - 120)
+    await v._footage_live({"folder": incident, "rooms": {"yard", "far"}, "test": False, "started": now})
+    assert asked == [(incident, asked[0][1], ["far"])] and 119 <= asked[0][1] <= 121
 
 
 async def test_a_refused_picture_is_not_kept(hass, drive):

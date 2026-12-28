@@ -195,6 +195,8 @@ A resident is named after their entity (`person.anna_lee`: Anna Lee). Only exact
 
 What behaves differently:
 
+- **While the alarm goes off, a camera is checked in one way.** A detection of a `check: true` sensor brings its camera's next check forward, instead of starting a person check beside it. For your automations: it is no longer followed by `check_result` or `llm_unavailable` then, but by `round_person` if someone is seen. "Person detected" is for before the alarm, "Person seen" for during it: if you turned one of them off or gave it its own recipients (`person_detected`, `person_seen`), look at the other. A zone with `check: false` is never sent to the model during an alarm, even when its sensor detects someone.
+- **Frigate's video of an incident is kept once.** Its files of about 10 s stay, and are kept without Drive too. The clips of 5 min that came after the incident, with the same video, are only made for a camera whose files Vigie can't read (Frigate on another machine).
 - **The alarm codes and WhatsApp's keys can be written as they are,** without `!secret` ([Secrets](configuration.md#editing-the-configuration)).
 - **Google's PIN always goes through the codes' check:** a wrong one is in the journal and notified, and five in a row lock every code for 2 minutes. Before, only with a `google: true` code.
 - **The cameras' losses share a notification,** and so do the sirens'. A camera that comes and goes sounds once, then only updates it ([Tampering](how-it-works.md#tampering)). `tamper.group_for: 0` gives each its own again.

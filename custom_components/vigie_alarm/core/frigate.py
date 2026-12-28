@@ -8,16 +8,16 @@ Assistant integration:
   Frigate instance is that entity's, else the only one there is.
 - **Frigate's API** (`clip_path`, `still_path`): a clip of any past span, and a still frame of any past second.
   Frigate writes 10-s segments and serves only closed ones, so footage is complete only `SETTLE` s after the fact.
-- **An incident's copy** (`copy_windows`): Frigate deletes its footage after its own retention, often sooner than
-  an incident is kept. When an incident ends, Vigie copies each such camera's footage, from `frigate.before` before
-  its start to its end (at most `frigate.max`), in clips of `WINDOW` s, into `<storage.root>/footage/<incident>/`.
-  Each clip's file time is set to a moment inside the incident (`file_time`), so the purge keeps it with the
-  incident (core/retention.py's spans) and deletes it with it; Frigate's own files are never touched.
-- **An incident's files as they come** (`take_segments`): Frigate writes each camera's footage in files of about 10 s,
-  `<frigate.files>/<YYYY-MM-DD>/<HH>/<camera>/<MM.SS>.mp4` (UTC), filed in batches up to 30 s after the fact. Where Vigie
-  can read them, it takes them during the incident, and those of the backfill before it, without asking Frigate anything:
-  hard-linked (copied on another disk) beside the clips as `<zone>_<date>_<time>_seg.mp4`, their time kept. A file is taken
-  once unchanged for `FILE_DONE` s: Frigate may still be writing it.
+- **An incident's files** (`take_segments`): Frigate deletes its footage after its own retention, often sooner than an
+  incident is kept, so Vigie keeps it, from `frigate.before` before the incident to its end (at most `frigate.max`), in
+  `<storage.root>/footage/<incident>/`. Frigate writes each camera's footage in files of about 10 s,
+  `<frigate.files>/<YYYY-MM-DD>/<HH>/<camera>/<MM.SS>.mp4` (UTC), filed in batches up to 30 s after the fact. Vigie takes
+  them during the incident, and with Drive those of the backfill before it, without asking Frigate anything: hard-linked
+  (copied on another disk) as `<zone>_<date>_<time>_seg.mp4`, their time kept. A file is taken once unchanged for
+  `FILE_DONE` s: Frigate may still be writing it. Frigate's own files are never touched.
+- **Clips instead** (`copy_windows`), for a camera whose files Vigie can't read (Frigate on another machine): once the
+  incident is over, the same footage asked from Frigate, in clips of `WINDOW` s. Each clip's file time is set to a moment
+  inside the incident (`file_time`), so the purge keeps it with the incident (core/retention.py's spans).
 - **Privacy** (`recording_action`): a private camera (its shutter closed, or kept private by Vigie) is not recorded:
   Vigie turns its Frigate recording off while it is private and on again when it isn't (`frigate.pause_in_privacy`).
 - **Frigate's detections** (`frigate.events`, `review_event`): each ended review item of the camera becomes one of its
