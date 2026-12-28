@@ -9,7 +9,7 @@ from typing import Optional
 
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from .util import media_url
+from .util import SIMULATED, media_url
 from .base import VigieBase
 from .core import ARMED_NIGHT, DISARMED, Command
 from .core.const import GARDEN_SPEAKER
@@ -26,9 +26,12 @@ class TestingMixin(VigieBase):
 
     # ------------------------------------------------------------------ services
     async def simulate(self, scenario: str, room: Optional[str], entity: Optional[str]) -> None:
-        """Inject an event into the engine, as if it had really happened. `room`: a siren key for the siren
+        """Inject an event into the engine, as if it had really happened. Only in test mode. What follows from it is marked 🧪
+        on the phones (util.SIMULATED, kept by the tasks and timers it starts). `room`: a siren key for the siren
         scenarios, a camera zone for the camera ones (default: the first of the configuration); unused by the others."""
-        e, cfg = self.engine, self.cfg
+        cfg = self.cfg
+        if not self.test_mode.on:
+            raise ServiceValidationError("simulate: only in test mode (Vigie tools › Settings, or switch.vigie_test_mode)")
         if scenario in SIREN_SCENARIOS or scenario in ROOM_SCENARIOS:
             keys, what = (cfg.sirens, "siren key") if scenario in SIREN_SCENARIOS else (cfg.cameras, "camera zone")
             room = room or next(iter(keys), None)
@@ -42,7 +45,16 @@ class TestingMixin(VigieBase):
             raise ServiceValidationError("main_link_lost: needs offline.ping (a second internet link); else internet_lost")
         target = entity or (room if scenario in SIREN_SCENARIOS | ROOM_SCENARIOS else None)
         await self._log(f"🧪 simulation: {scenario}" + (f" ({target})" if target else ""))
-        cmds = {
+        token = SIMULATED.set(True)
+        try:
+            await self.handle(self._simulated(scenario, room, entity, door))
+        finally:
+            SIMULATED.reset(token)
+
+    def _simulated(self, scenario: str, room: Optional[str], entity: Optional[str], door: Optional[str]) -> list[Command]:
+        """The engine's answer to a simulated event."""
+        e, cfg = self.engine, self.cfg
+        return {
             "garden_person": lambda: e.garden_human(),
             "garden_seen": lambda: e.garden_result(True),
             "garden_empty": lambda: e.garden_result(False),
@@ -58,7 +70,6 @@ class TestingMixin(VigieBase):
             "human_seen": lambda: e.human_seen([str(room)], "simulation"),
             "contact_open": lambda: e.contact_changed(str(door), "off", "on"),
         }[scenario]()
-        await self.handle(cmds)
 
     def _internet_simulated(self, main: bool, other: bool) -> list[Command]:
         """Both pings' states; the other link's first, so that the main one cut alone is never an outage."""
@@ -67,7 +78,7 @@ class TestingMixin(VigieBase):
 
     async def test_message(self, key: str, speaker: str, volume: float) -> None:
         """One of the spoken messages (the configuration's `messages:`; a timed one's entry as <kind>.<seconds>) on one
-        speaker, at a test volume, with made-up values (Config.sample_messages). Ignores the mute, the silent alarm
+        speaker, at a test volume, with made-up values (Config.sample_messages). Ignores test mode's noise, a visit
         and the message's own `enabled`, like test_sounds."""
         text = self.cfg.sample_messages().get(key) or self.cfg.message(key)
         await self._log(f"🧪 test message '{key}' on {speaker} at {volume:.0%}: {text}")
@@ -100,8 +111,8 @@ class TestingMixin(VigieBase):
         await self._notify(n.title, n.message, data)
 
     async def test_sounds(self, targets: list[str]) -> None:
-        """Play each requested sound once (ignores the mute switch). `chime_<siren key>`, `say_<zone>` (or
-        say_garden), `alarm_<zone>`: 10 s of the alarm sound (loud or quiet, as set) on that zone's speaker
+        """Play each requested sound once (whatever test mode's noise). `chime_<siren key>`, `say_<zone>` (or
+        say_garden), `alarm_<zone>`: 10 s of the alarm sound (the quiet one in test mode) on that zone's speaker
         sirens, then stopped, the way an alarm plays and stops it. `siren_<siren key>`: a short burst of that siren's full
         alarm (`_test_siren`), only while disarmed. No target: the entry and night zones'
         chimes and messages ("say_garden", heard outdoors, only when asked for)."""
@@ -139,7 +150,7 @@ class TestingMixin(VigieBase):
         result = await self.sirens.burst(key, self._sirens_free)
         if result in ("busy", "interrupted"):
             await self._log(f"🧪 test siren {key}: {result}, the alarm comes first", rooms=[siren.zone])
-            raise ServiceValidationError(f"siren {key}: only tested while the alarm is disarmed, with no rehearsal, fire or leak going on")
+            raise ServiceValidationError(f"siren {key}: only tested while the alarm is disarmed, with no test alarm, fire or leak going on")
         now = time.time()
         self.siren_tests[siren.entity] = {"t": now, "result": result,
                                           "ok": now if result == "ok" else self.siren_tests.get(siren.entity, {}).get("ok")}

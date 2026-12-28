@@ -273,7 +273,7 @@ async def test_apply_is_refused_when_the_alarm_is_needed(hass: HomeAssistant, ha
     await refused("armed")
     await v.alarm_request("disarm", by="Alice")
     v.drill = {}
-    await refused("rehearsal", force=True)
+    await refused("test_alarm", force=True)
     v.drill = None
     v.hazards.record = "hazard_1"
     await refused("hazard", force=True)
@@ -369,8 +369,8 @@ async def test_without_vigie_each_command_says_the_alarm_is_off(hass: HomeAssist
     settings = {"config", "config_check", "config_save", "config_apply", "config_yaml", "setup"}
     fields = {"capture_images": {"room": "living", "at": 1}, "camera_health": {"since": 0, "until": 60, "step": 60},
               "image": {"room": "living"}, "frigate_still": {"room": "living", "t": 1},
-              "frigate_vod": {"room": "living", "start": 1, "end": 2}, "set_flag": {"flag": "sounds", "on": True},
-              "set_quiet": {"mode": "silent"}}
+              "frigate_vod": {"room": "living", "start": 1, "end": 2}, "set_test_mode": {"on": False},
+              "set_quiet": {"mode": "visit"}}
     commands = {c.removeprefix("vigie_alarm/") for c in hass.data["websocket_api"] if c.startswith("vigie_alarm/")}
     assert len(commands - settings) == 11
     for c in commands - settings:

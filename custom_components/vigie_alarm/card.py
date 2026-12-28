@@ -1,7 +1,7 @@
 """The visitor card: an HA event (`vigie_nfc_visitor`) that starts a visit. Mixed into Vigie.
 
 Typically an NFC card tapped on a phone left in the entrance, whose automation fires the event. It starts a
-**visit** (journal.set_quiet) that lasts while someone moves (core/visit.py), never the plain silent alarm:
+**visit** (journal.set_quiet) that lasts while someone moves (core/visit.py):
 it never disarms; doors and people are recorded, never a countdown. A tap during the countdown or the alarm
 stops it (the visitor set it off). The owner is notified at every tap, with 'Pas prévu → alarme'.
 
@@ -50,6 +50,5 @@ class CardMixin(VigieBase):
         now = time.time()
         await self._log(f"{who}: visit" + (f" until {_hhmm(until)} at least" if until else ", while someone moves")
                         + (" (already going on)" if self.quiet.visit else ""), detail=False)
-        self._wa_end_asked = False
         return await self.set_quiet(QUIET_VISIT, until=until or now, chat=self.quiet.chat if self.quiet.visit else "",
                                     source=source)

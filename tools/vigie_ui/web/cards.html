@@ -61,7 +61,6 @@ const states = {
     bypassed_sensors: ["binary_sensor.kitchen_window"] }),
   "binary_sensor.vigie_contacts_open": st("on", { open: ["binary_sensor.kitchen_window"], labels: ["Kitchen window"], zones }),
   "sensor.vigie_level": st("0", { internet_up: true, sounds_on: true }),
-  "binary_sensor.vigie_silent_alarm": st("off"),
   "switch.vigie_privacy": st("off"),
 };
 for (const z of zones) for (const c of z.contacts) states[c.entity] = st(c.entity === "binary_sensor.kitchen_window" ? "on" : "off", { friendly_name: c.name });

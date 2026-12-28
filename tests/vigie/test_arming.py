@@ -149,7 +149,7 @@ def test_home_mode_the_nights_rules_for_people_awake(eng, clk):
     note = next(c for c in out if isinstance(c, E.Notify) and c.kind == "countdown")
     assert "ALARM_ARM_AWAY" in [a["action"] for a in note.data["actions"]]  # "I'm leaving"
     out = fire(eng, E.T_ENTRY)
-    assert eng.state == E.TRIGGERED and eng.incident_night
+    assert eng.state == E.TRIGGERED and eng.incident_home
     assert E.SirensOn(E.FULL_AWAY) in out and not any(isinstance(c, E.AllLightsOff) for c in out)
     assert E.StartTimer(E.T_NIGHT_STOP, eng.cfg.night.sirens_for) in out and not any(isinstance(c, E.CloseBlinds) for c in out)
     clk.t += 1800

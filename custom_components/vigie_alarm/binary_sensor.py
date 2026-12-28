@@ -6,11 +6,8 @@
 - binary_sensor.vigie_garden_watch: the garden watch is running.
 - binary_sensor.vigie_camera_<room>_unreachable: a monitored camera stopped answering pings.
 - binary_sensor.vigie_siren_<key>_unreachable: a monitored NEO siren unavailable (Zigbee2MQTT availability).
-- binary_sensor.vigie_silent_alarm: the silent alarm is on (visitor mode included); attributes `until` (ISO, or
-  None: no end) and `visitor`.
-  The keypad card (cards/vigie-alarm-cards.js) shows it.
-- binary_sensor.vigie_lockdown: the house must not respond (an away or vacation alarm going off, not silent; a
-  rehearsal counts): users' automations (wall buttons, scenes) gate on it. core/events.is_lockdown.
+- binary_sensor.vigie_lockdown: the house must not respond (an away or vacation alarm going off; a test
+  alarm counts): users' automations (wall buttons, scenes) gate on it. core/events.is_lockdown.
 - binary_sensor.vigie_hazard_<key>: a detector of this hazard (fire, leak, the house's own) is on; attributes `labels`
   (their names), `warning` (nobody has seen it yet) and `name`.
 - binary_sensor.vigie_problem: something Vigie depends on is failing now; attribute `issues`.
@@ -59,7 +56,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
                                    "mdi:bell-off-outline", BinarySensorDeviceClass.PROBLEM,
                                    lambda e, k=key: k in e.sirens_lost))
     others.append(ContactsOpenSensor(vigie))
-    others.append(SilentSensor(vigie))
     others.append(LockdownSensor(vigie))
     others.append(ProblemSensor(vigie))
     used = {d.hazard for d in vigie.cfg.detectors().values()}
@@ -159,23 +155,6 @@ class ContactsOpenSensor(VigieEntity, BinarySensorEntity):
         return [{"key": z.key, "name": z.name, "icon": f"mdi:{z.icon}" if z.icon else "",
                  "contacts": [{"entity": c, "name": cfg.label(c), "main": c in cfg.main_doors} for c in z.contacts]}
                 for z in cfg.zones.values() if z.contacts]
-
-
-class SilentSensor(VigieEntity, BinarySensorEntity):
-    """Silent alarm (Vigie's Store, not the engine), with its end and whether it is visitor mode."""
-
-    _attr_unique_id = "vigie_silent_alarm"
-    _attr_icon = "mdi:incognito"
-
-    def __init__(self, vigie) -> None:
-        super().__init__(vigie)
-        self.entity_id = "binary_sensor.vigie_silent_alarm"
-        self._attr_name = vigie.cfg.t("entities.silent")
-
-    def _read(self) -> None:
-        self._attr_is_on = bool(self._vigie.quiet.silent)
-        self._attr_extra_state_attributes = {"until": iso(self._vigie.quiet.until),
-                                             "visitor": bool(self._vigie.quiet.visit)}
 
 
 class LockdownSensor(VigieEntity, BinarySensorEntity):

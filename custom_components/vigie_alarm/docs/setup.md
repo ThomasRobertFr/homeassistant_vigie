@@ -69,7 +69,7 @@ openai:
 
 - **The model must see images and follow a JSON schema** (`response_format: json_schema`). Most current vision models served by Ollama, vLLM, OpenAI and OpenRouter do. Vigie asks for temperature 0: a model that refuses it (some reasoning models do) fails every call, so pick a non-reasoning vision model and check its first calls.
 - **A local model keeps every picture at home**, but it needs a GPU to answer in a few seconds: the camera checks give each call up to 30 s, the person check up to 40 s. When a model fails or is too slow, the next one of the chain is tried. When they all fail, a person check notifies you ("LLM unavailable", with the photo) and **does not set the alarm off**, and a camera check during an alarm is skipped for that round. So an unreliable local server weakens the alarm.
-- **Test before you rely on it.** Run **Vigie tools › Tests › All cameras › Ask the AI** and an alarm rehearsal, then read the answers in **Vigie tools › Monitoring › LLM calls**. A model that misses people or sees burglars in every shadow is worse than `check: trust`.
+- **Test before you rely on it.** Run **Vigie tools › Tests › All cameras › Ask the AI** and a [test alarm](modes.md#test-alarm), then read the answers in **Vigie tools › Monitoring › LLM calls**. A model that misses people or sees burglars in every shadow is worse than `check: trust`.
 - Chains can mix nothing: all models of the section go to the same `url`. To fall back from a local model to a cloud one, use a router that does it (OpenRouter, LiteLLM).
 
 ## Google Drive (off-site copies)
@@ -116,9 +116,9 @@ Vigie uses an OAuth client of your own with the narrowest scope, `drive.file`. W
 
 Vigie talks on WhatsApp through [WAHA](https://waha.devlike.pro/), a self-hosted WhatsApp HTTP API linked to a WhatsApp account of its own, like WhatsApp Web.
 
-- **Alert groups** (`alert_chats`): family, friends, neighbours. They are told when the alarm has been going off for 30 s while you're away (`start_after`), then get every summary with its pictures. **Anyone in the group can answer "stop" to disarm** once they've been told. Nothing is posted at night, for a countdown, or while the sirens are muted ("Sounds" off).
+- **Alert groups** (`alert_chats`): family, friends, neighbours. They are told when the alarm has been going off for 30 s while you're away (`start_after`), then get every summary with its pictures. **Anyone in the group can answer "stop" to disarm** once they've been told. Nothing is posted at night, for a countdown, or in [test mode](modes.md#test-mode).
 - **Visitor chats** (`visitor_chats`): a cleaner, guests. "visit" (or "visit 2h") starts a visit (only while armed), "end" ends it, "status" and "help" answer.
-- **Test chat** (`test_chat`): your own chat with Vigie's number. Every command works there, and it gets what the alert groups would have got while they are held (sounds off, a rehearsal).
+- **Test chat** (`test_chat`): your own chat with Vigie's number. Every command works there, and it gets what the alert groups would have got while they are held (test mode, a test alarm).
 
 Being in a chat is the permission. Keep each group's "only admins can add members" setting on. You're notified of every command, with the sender's name and the last digits of their number.
 

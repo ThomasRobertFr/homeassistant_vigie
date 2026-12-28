@@ -1,6 +1,6 @@
 // ---- The alarm at hand, on both pages: what needs someone now, in bands under the top bar, and the keypad.
 // - The bands (renderBands, at each poll): a fire or a leak while a detector is on ("I've seen it" while the house is being
-//   warned); the exit delay, the countdown, the alarm, a rehearsal, someone in the garden. Nothing while all is calm. What
+//   warned); the exit delay, the countdown, the alarm, a test alarm, someone in the garden. Nothing while all is calm. What
 //   goes on is said here only, the top bar keeps the house's standing state: the alarm's pill goes while a band says its state.
 // - The keypad: a click on that pill, or a band's button. It is the dashboards' own (cards/vigie-alarm-cards.js,
 //   vigie-alarm-keypad-plain: its rules, its refusals), loaded the first time beside the page, on the frontend's `hass`.
@@ -15,10 +15,11 @@ function bandsPut(bands) {  // [a band's html, its text]: the buttons stay the s
   tickLeft();
 }
 const bandFact = (icon, text, short) => `<span class="f">${icon ? `${ic(icon)} ` : ""}${short === undefined ? text : `<span class="l">${text}</span><span class="s">${short}</span>`}</span>`;  // `short`: on a phone
-function sirensFact(e) {  // what is heard, not only what the engine asks for: the silent alarm and the mute hold it back
-  if (S.quiet?.mode === "silent") return bandFact("incognito", $t("No sound in the house"), $t("No sound"));
+const sirensMuted = () => S.test_mode?.on && S.test_mode.noise !== "quiet";
+const testNoise = () => ({ none: $t("Nothing sounds."), voice: $t("The voice only: the sirens are muted."), quiet: $t("Everything sounds, the cameras' alarm sound being the quiet one.") })[S.test_mode.noise];
+function sirensFact(e) {  // what is heard, not only what the engine asks for: test mode holds it back
   if (!e.sirens_on) return bandFact("volume-off", $t("Sirens stopped"));
-  if (!S.sounds_on) return bandFact("volume-off", $t("Sirens muted"));
+  if (sirensMuted()) return bandFact("volume-off", $t("Sirens muted"));
   if (!(e.sustain_until > Date.now() / 1000)) return bandFact("volume-high", $t("Sirens on"));  // at night: no time left known
   const left = leftLater(e.sustain_until);
   return bandFact("volume-high", $t`Sirens on, ${left} left`, left);
@@ -55,8 +56,8 @@ function renderBands(a, e) {  // true: the alarm's state is in a band
   const st = a.state, left = a.delay ? leftLater(a.since + a.delay) : "", disarm = btn("open", "lock-open-variant", $t("Disarm"));
   const g = e.garden || {};
   if (S.drill) {  // the real alarm stays disarmed: its pill keeps saying so
-    out.push(band("info", ic("alarm-light"), `${$t("REHEARSAL")} · ${leftLater(S.drill.until)}`,
-      [bandFact("", $t("Not a real alarm")), bandFact("volume-off", $t("Sounds held back"), $t("No sound")), ...incidentFacts(e)], btn("drill", "stop", $t("Stop"))));
+    out.push(band("info", ic("alarm-light"), `${$t("TEST ALARM")} · ${leftLater(S.drill.until)}`,
+      [bandFact("", $t("Not a real alarm")), sirensFact(e), ...incidentFacts(e)], btn("drill", "stop", $t("Stop"))));
   } else if (st === "arming") {
     const open = S.contacts.filter((c) => c.state === "on").map((c) => c.label);  // bypassed once armed
     out.push(band("warn", modeIcon(e.arm_mode), [`${ALARM.arming[0]} · ${esc(sessionName({ mode: e.arm_mode }))}`, left && $t`${left} to leave`].filter(Boolean).join(" · "),
@@ -66,8 +67,8 @@ function renderBands(a, e) {  // true: the alarm's state is in a band
     out.push(band("warn", ic(ALARM.pending[2]), left ? $t`${left} to disarm` : ALARM.pending[0],
       (e.opened || []).map((o) => S.contacts.some((c) => c.label === o) ? bandFact("door-open", $t`${esc(o)} opened`) : bandFact("alert-outline", esc(o))), disarm));
   } else if (st === "triggered") {
-    const why = cfgHass().states?.[ALARM_ENTITY]?.attributes?.trigger_reason, silent = S.quiet?.mode === "silent", lasted = a.since ? ` · ${lastedLater(a.since)}` : "";
-    out.push(band("bad", ic(ALARM.triggered[2]), silent ? `${$t("SILENT ALARM")}${lasted && `<span class="l">${lasted}</span>`}` : ALARM.triggered[0] + lasted,
+    const why = cfgHass().states?.[ALARM_ENTITY]?.attributes?.trigger_reason, lasted = a.since ? ` · ${lastedLater(a.since)}` : "";
+    out.push(band("bad", ic(ALARM.triggered[2]), ALARM.triggered[0] + lasted,
       [...(why ? [bandFact("", esc(why))] : []), sirensFact(e), ...incidentFacts(e)], disarm));
   } else if (g.active) {
     out.push(band("warn", ic("tree"), $t("Someone in the garden"),
@@ -83,7 +84,7 @@ $("bands").onclick = async (ev) => {
   if (!act) return;
   if (act === "open" || act === "cancel") return openAlarm(act === "cancel");
   b.disabled = true;
-  if (act === "drill") await run($t("Rehearsal stopped"), () => svc("drill", { action: "stop" }));
+  if (act === "drill") await run($t("Test alarm stopped"), () => svc("test_alarm", { action: "stop" }));
   else if (act === "seen") await run($t("I've seen it"), () => haSvc("button", "press", { entity_id: "button.vigie_hazard_seen" }));
   else await run($t("Skip delay"), () => haSvc("alarm_control_panel", ARM_SERVICES[S.engine.arm_mode], { entity_id: ALARM_ENTITY }));  // the same mode again
   b.disabled = false;

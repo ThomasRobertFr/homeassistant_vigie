@@ -17,6 +17,7 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from test_config_store import VIGIE_YAML, _custom, _start  # noqa: E402,F401
 
 from custom_components.vigie_alarm.capture import CaptureMixin  # noqa: E402
+from custom_components.vigie_alarm.core import Say, TestMode  # noqa: E402
 
 SMOKE, LEAK, MAINS, SIREN = "binary_sensor.smoke", "binary_sensor.leak", "switch.water_main", "switch.siren_1_alarm"
 HOUSE = VIGIE_YAML.replace("summary:", """  bedroom:
@@ -62,7 +63,7 @@ async def house(hass, hass_storage, monkeypatch):
               "tts.speak", "notify.mobile_app_phone", "light.turn_off"):
         service(n)
     v = hass.data["vigie_alarm"]
-    v.sounds_on = True
+    v.use_test_mode(TestMode(False))
     yield v, calls
     if "vigie_alarm" in hass.data:
         hass.data["vigie_alarm"].stop()
@@ -149,31 +150,46 @@ async def test_seen_leaves_an_intrusions_sirens_on(hass, house):
     assert "off" not in _switched(calls, SIREN) and v.engine.sirens_on
 
 
-@pytest.mark.parametrize("quiet", ["silent", "visit"])
-async def test_neither_the_silent_alarm_nor_a_visit_silences_a_fire(hass, house, quiet):
+async def test_a_visit_does_not_silence_a_fire(hass, house):
     v, calls = house
     await v.alarm_request("arm", "armed_away", by="Alice")
     await v.handle(v.engine.timer_fired("alarm_exit"))
-    await v.set_quiet(quiet, time.time() + 3600)
+    await v.set_quiet("visit", time.time() + 3600)
     await _set(hass, SMOKE, "on")
-    assert _switched(calls, SIREN) == ["on"] and v.quiet.mode == quiet and v.engine.state == "armed_away"
+    assert _switched(calls, SIREN) == ["on"] and v.quiet.visit and v.engine.state == "armed_away"
 
 
-async def test_sounds_off_mutes_the_sirens_once_told(hass, house):
+async def test_test_mode_mutes_the_sirens_once_told(hass, house):
     v, calls = house
-    v.sounds_on = False
+    v.use_test_mode(TestMode(True, "voice"))
     await _set(hass, SMOKE, "on")
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
     await _settle(hass)
     await v._hazard_sirens(True)
     assert _switched(calls, SIREN).count("on") == 0
-    assert sum("muted" in str(e) for n, e, _ in calls if n == "notify.mobile_app_phone") == 1
+    phone = [d for n, _, d in calls if n == "notify.mobile_app_phone"]
+    assert sum(d["data"].get("tag") == "vigie_muted" for d in phone) == 1
+    await v._hazard_execute(Say("living", "Fire"))
+    await _settle(hass)
+    assert "tts.speak" in {n for n, *_ in calls}
+    [fire] = [d for d in phone if "Test mode: the sirens are muted." in d["message"]]
+    assert "🧪" not in fire["title"]  # it may be a real one
 
 
-async def test_a_real_fire_ends_a_rehearsal(hass, house):
+async def test_test_mode_without_noise_mutes_a_hazards_voice(hass, house):
+    v, calls = house
+    v.use_test_mode(TestMode(True, "none"))
+    await _set(hass, SMOKE, "on")
+    await v._hazard_execute(Say("living", "Fire"))
+    await _settle(hass)
+    assert not {n for n, *_ in calls} & {"tts.speak", "media_player.play_media"} and _switched(calls, SIREN).count("on") == 0
+
+
+async def test_a_real_fire_ends_a_test_alarm(hass, house):
     v, calls = house
     await v.alarm_request("disarm")
     v.engine.state = "disarmed"
+    v.use_test_mode(TestMode(True, "quiet"))
     await v.drill_start(3)
     assert v.drill is not None
     await _set(hass, SMOKE, "on")

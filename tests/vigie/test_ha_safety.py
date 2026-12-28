@@ -1,5 +1,5 @@
 """What must hold when something around Vigie fails, inside a real Home Assistant (skipped without
-pytest-homeassistant-custom-component, see docs/development.md): the sirens, the notifications, the arming, a visit or the silent alarm over a restart."""
+pytest-homeassistant-custom-component, see docs/development.md): the sirens, the notifications, the arming, a visit over a restart."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from test_config_store import VIGIE_YAML, _custom, _start  # noqa: E402,F401
 
 from custom_components.vigie_alarm.const import SIGNAL_UPDATE  # noqa: E402
-from custom_components.vigie_alarm.core import Chime, GardenSiren, SirensOff  # noqa: E402
+from custom_components.vigie_alarm.core import Chime, GardenSiren, SirensOff, TestMode  # noqa: E402
 from custom_components.vigie_alarm.core.clients import ApiError  # noqa: E402
 
 HOUSE = VIGIE_YAML.replace("type: resident", "type: resident, presence: person.a").replace("[notify.mobile_app_phone]", "[notify.gone, notify.mobile_app_phone]").replace(
@@ -65,7 +65,7 @@ async def house(hass, hass_storage, monkeypatch):
               "media_player.play_media", "media_player.media_stop", "tts.speak", "light.turn_off", "notify.mobile_app_phone"):
         service(n)  # notify.gone doesn't exist: a phone removed from Home Assistant
     v = hass.data["vigie_alarm"]
-    v.sounds_on = True
+    v.use_test_mode(TestMode(False))
     yield v, calls, fail, hang
     if "vigie_alarm" in hass.data:
         hass.data["vigie_alarm"].stop()
@@ -414,7 +414,7 @@ async def test_a_visit_stops_the_sirens_whatever_fails(hass, house, monkeypatch)
     async def broken(*a, **k):
         raise RuntimeError("bad text")
 
-    monkeypatch.setattr(v, "_quiet_told", broken)
+    monkeypatch.setattr(v, "_visit_told", broken)
     assert await v.set_quiet("visit", time.time(), source="Bob")
     assert v.engine.state == "armed_away" and "switch.turn_off" in calls
 
@@ -846,7 +846,7 @@ async def test_at_night_only_the_night_zones_sirens(hass, loud):
     await v.alarm_request("arm", "armed_night", by="Alice")
     await v.handle(v.engine.timer_fired("alarm_exit"))
     await v.alarm_request("trigger", reason="test")
-    assert v.engine.state == "triggered" and v.engine.incident_night
+    assert v.engine.state == "triggered" and v.engine.incident_home
     assert dev.of("switch.turn_on", "siren.turn_on", "media_player.play_media") == [ZIGBEE[0]]
 
 
@@ -863,7 +863,7 @@ async def test_home_mode_from_home_assistant(hass, loud):
     state = await call("alarm_arm_home")
     assert (state.state, state.attributes["arm_mode"]) == ("armed_home", "armed_home")
     await call("alarm_trigger")
-    assert v.engine.state == "triggered" and v.engine.incident_night
+    assert v.engine.state == "triggered" and v.engine.incident_home
     rang = dev.of("switch.turn_on", "siren.turn_on", "media_player.play_media")
     assert set(ZIGBEE) <= set(rang) and len(rang) > len(ZIGBEE)  # the zones silent at night too
     await v.alarm_request("disarm", by="Alice")
@@ -890,9 +890,9 @@ async def test_a_disarm_while_the_sirens_wait_their_turn(hass, loud):
     assert dev.said("not started: no longer wanted") and "🚨 sirens (away)" not in dev.lines
 
 
-async def test_sounds_off_the_alarm_is_only_journalled(hass, loud):
+async def test_sirens_muted_the_alarm_is_only_journalled(hass, loud):
     v, dev = loud
-    v.sounds_on = False
+    v.use_test_mode(TestMode(True, "voice"))
     await v.handle([Chime("living"), GardenSiren(5)])
     assert dev.of("switch.turn_on") == [ZIGBEE[0]]  # the chime isn't an alarm: it still plays
     await _go_off(v)
@@ -958,30 +958,91 @@ async def test_a_speaker_that_falls_silent_during_the_alarm_plays_again(hass, lo
     assert dev.played() == ["/loud.mp3"] * 2
 
 
-async def test_the_quiet_alarm_sound_applies_at_the_next_play_and_is_kept(hass, loud, hass_storage, hass_ws_client):
+async def test_test_mode_from_the_panel_quietens_the_cameras_and_is_kept(hass, loud, hass_storage, hass_ws_client):
     v, dev = loud
     await v.handle([GardenSiren(5)])
     client = await hass_ws_client(hass)
-    await client.send_json_auto_id({"type": "vigie_alarm/set_flag", "flag": "camera_loud", "on": False})
+    await client.send_json_auto_id({"type": "vigie_alarm/set_test_mode", "on": True, "noise": "quiet"})
     r = await client.receive_json()
-    assert r["success"] and r["result"]["camera_loud"] is False
-    assert dev.said("🔊 camera alarm sound: quiet (/quiet.mp3)")
+    assert r["success"] and r["result"]["test_mode"] == {"on": True, "noise": "quiet"}
     await v.handle([GardenSiren(5)])
     assert dev.played() == ["/loud.mp3", "/quiet.mp3"]
     await client.send_json_auto_id({"type": "vigie_alarm/state"})
-    assert (await client.receive_json())["result"]["camera_loud"] is False
+    assert (await client.receive_json())["result"]["test_mode"] == {"on": True, "noise": "quiet"}
     await v.async_flush()
-    assert hass_storage["vigie_alarm.journal"]["data"]["camera_loud"] is False
+    data = hass_storage["vigie_alarm.journal"]["data"]
+    assert data["test_mode"] == {"on": True, "noise": "quiet"} and data["sounds_on"] is True
 
 
-async def test_the_quiet_alarm_sound_after_a_restart(hass, hass_storage):
-    hass_storage["vigie_alarm.journal"] = {"version": 1, "minor_version": 1, "key": "vigie_alarm.journal",
-                                           "data": {"sounds_on": True, "camera_loud": False}}
+@pytest.mark.parametrize("saved, test, played", [
+    ({"sounds_on": True, "camera_loud": False}, {"on": False, "noise": "voice"}, ["/loud.mp3"]),  # 2.4.0's: off is always loud
+    ({"sounds_on": False}, {"on": True, "noise": "voice"}, []),
+    ({"sounds_on": True, "test_mode": {"on": True, "noise": "quiet"}}, {"on": True, "noise": "quiet"}, ["/quiet.mp3"]),
+    ({}, {"on": True, "noise": "voice"}, []),  # a first installation
+])
+async def test_test_mode_after_a_restart(hass, hass_storage, saved, test, played):
+    hass_storage["vigie_alarm.journal"] = {"version": 1, "minor_version": 1, "key": "vigie_alarm.journal", "data": saved}
     await _start(hass, hass_storage, LOUD_HOUSE)
-    dev = Devices(hass)
-    await hass.data["vigie_alarm"].handle([GardenSiren(5)])
-    assert dev.played() == ["/quiet.mp3"]
+    dev, v = Devices(hass), hass.data["vigie_alarm"]
+    assert v.test_mode.dump() == test
+    await v.handle([GardenSiren(5)])
+    assert dev.played() == played
+    v.stop()
+
+
+async def test_test_mode_changed_during_the_alarm_applies_at_once(hass, loud):
+    v, dev = loud
+    await _go_off(v)
+    dev.calls.clear()
+    await v.set_test_mode(True, "voice")
+    assert dev.of("switch.turn_off") == ZIGBEE and dev.of("media_player.media_stop") == [YARD]
+    await v.set_test_mode(True, "quiet")
+    assert dev.of("switch.turn_on") == ZIGBEE and dev.played() == ["/quiet.mp3"]
+    await v.set_test_mode(False)
+    assert dev.played() == ["/quiet.mp3", "/loud.mp3"] and v.engine.state == "triggered"
+
+
+async def test_without_any_noise_nothing_is_heard(hass, loud):
+    v, dev = loud
+    v.use_test_mode(TestMode(True, "none"))
+    await v.handle([Chime("living")])
+    await _go_off(v)
+    await v.set_quiet("visit", time.time(), source="Bob")  # its own message too
+    await hass.async_block_till_done()
+    assert dev.of("switch.turn_on", "siren.turn_on", "media_player.play_media", "tts.speak") == []
+    assert dev.said("🔇 muted, would have played: the chime living")
+
+
+async def test_the_test_mode_switch_keeps_the_noise(hass, loud):
+    v, _ = loud
+    switch = hass.data["entity_components"]["switch"].get_entity("switch.vigie_test_mode")
+    v.use_test_mode(TestMode(False, "none"))
+    for to in ("on", "off"):
+        await getattr(switch, f"async_turn_{to}")()  # the service is the devices'
+        await hass.async_block_till_done()
+        state = hass.states.get("switch.vigie_test_mode")
+        assert (state.state, state.attributes["noise"]) == (to, "none") and v.sounds_on == (to == "off")
+
+
+async def test_the_entities_of_before_leave_the_registry(hass, hass_storage):
+    from homeassistant.helpers import entity_registry as er
+
+    reg = er.async_get(hass)
+    old = [reg.async_get_or_create(domain, "vigie_alarm", unique_id).entity_id for domain, unique_id in (
+        ("switch", "vigie_sounds"), ("switch", "vigie_silent_alarm"), ("binary_sensor", "vigie_silent_alarm"))]
+    await _start(hass, hass_storage, LOUD_HOUSE)
+    assert [reg.async_get(e) for e in old] == [None] * 3 and reg.async_get("switch.vigie_test_mode") is not None
+    assert not hass.services.has_service("vigie_alarm", "silent") and not hass.services.has_service("vigie_alarm", "drill")
     hass.data["vigie_alarm"].stop()
+
+
+async def test_its_a_visitor_stops_the_alarm(hass, house):
+    v, calls, *_ = house
+    await _go_off(v)
+    calls.clear()
+    hass.bus.async_fire("mobile_app_notification_action", {"action": "VIGIE_ITS_ME"})
+    await hass.async_block_till_done()
+    assert v.quiet.visit and v.engine.state == "armed_away" and "switch.turn_off" in calls
 
 
 async def test_stopped_nothing_sounds_or_stops_later(hass, loud):
@@ -995,7 +1056,7 @@ async def test_stopped_nothing_sounds_or_stops_later(hass, loud):
     assert dev.calls == []
 
 
-# ---- a visit or the silent alarm over a restart, from what is written in the Store (an older one too)
+# ---- a visit over a restart, from what is written in the Store (an older one too)
 VISITED = LOUD_HOUSE.replace("camera: {image: camera.yard, capture: false}", "camera: {image: camera.yard}")
 HOUR = 3600
 
@@ -1049,11 +1110,11 @@ async def test_an_interrupted_visit_goes_on(hass, restarted):
     assert v.quiet.visit and e.visitor and e.watch_situation() == "visit"
     assert (e.visit_started, e.visit_last) == (now - HOUR, now - 600)
     assert folders == [e.visit_record] == ["visit_20270101_100000"]  # the same record goes on
-    assert v.visitor_watch.owned and "wa_silent_end" in v._timers
+    assert v.visitor_watch.owned and "visit_end" in v._timers
     data = v._data_to_save()
     assert data["quiet"] == quiet and data["visit"] == visit  # written back as it was read
     state = hass.states.get("alarm_control_panel.vigie")
-    assert state.attributes["visit"] is True and hass.states.get("binary_sensor.vigie_silent_alarm").state == "on"
+    assert state.state == "armed_custom_bypass" and state.attributes["visit"] is True
     await _door_opens(hass)
     assert e.state == "armed_away" and e.visit_last > now - 600  # no countdown: activity
     hass.states.async_set(DOOR, "off")
@@ -1070,7 +1131,7 @@ async def test_an_interrupted_visit_goes_on(hass, restarted):
 async def test_a_visit_from_a_store_without_its_record_starts_one(hass, restarted, quiet):
     v, _, folders = await restarted(quiet)
     e = v.engine
-    assert v.quiet.visit and e.visitor and v.quiet.until is None and "wa_silent_end" not in v._timers
+    assert v.quiet.visit and e.visitor and v.quiet.until is None and "visit_end" not in v._timers
     assert folders == [e.visit_record] and folders[0].startswith("visit_")
     assert time.time() - e.visit_started < 60 and not v.visitor_watch.owned
     await _door_opens(hass)
@@ -1083,35 +1144,22 @@ async def test_a_visit_over_while_stopped_ends_and_the_house_is_watched(hass, re
                                  "source": "Bob"}, {"record": "visit_x", "started": now - 4 * HOUR, "last": now - 2 * HOUR})
     assert v.quiet.visit and v.engine.visitor  # until its timer
     await _later(hass, 2)
-    assert not v.quiet.silent and not v.engine.visitor and v.engine.state == "armed_away"
+    assert not v.quiet.visit and not v.engine.visitor and v.engine.state == "armed_away"
     await _door_opens(hass)
     assert v.engine.state == "pending"
 
 
 async def test_a_visit_saved_with_the_house_disarmed_ends_at_the_start(hass, restarted):
     v, dev, folders = await restarted({"mode": "visit", "until": None}, alarm="disarmed")
-    assert not v.quiet.silent and not v.engine.visitor and folders == []
+    assert not v.quiet.visit and not v.engine.visitor and folders == []
     await _go_off(v)
     assert dev.of("switch.turn_on") == ZIGBEE
 
 
-async def test_a_silent_alarm_goes_on_after_a_restart(hass, restarted):
-    until = time.time() + HOUR
-    v, dev, _ = await restarted({"mode": "silent", "until": until}, {"record": "visit_x", "started": 1.0, "last": 1.0})
-    assert v.quiet.silent and not v.quiet.visit and not v.engine.visitor and v.engine.visit_record is None
-    assert v.quiet.until == until and "wa_silent_end" in v._timers
-    await _door_opens(hass)
-    assert v.engine.state == "pending"  # unlike a visit
-    await v.alarm_request("trigger", reason="test")
-    assert v.engine.sirens_on and dev.of("switch.turn_on", "siren.turn_on", "media_player.play_media") == []
-    await v.set_quiet("off", source="Alice")  # what it held back starts now
-    assert dev.of("switch.turn_on") == ZIGBEE and dev.of("siren.turn_on") == [HALL]
-
-
-@pytest.mark.parametrize("quiet", [None, {"mode": "off"}, {"mode": "bogus", "until": 5}, "visit", {"until": 5}])
+@pytest.mark.parametrize("quiet", [None, {"mode": "off"}, {"mode": "bogus", "until": 5}, {"mode": "silent", "until": None}, "visit", {"until": 5}])
 async def test_an_unreadable_quiet_mode_is_off(hass, restarted, quiet):
     v, _, _ = await restarted(quiet, {"record": "visit_x", "started": 1.0, "last": 1.0}, wifi={"owned": True})
-    assert not v.quiet.silent and not v.engine.visitor and not v.visitor_watch.owned
+    assert not v.quiet.visit and not v.engine.visitor and not v.visitor_watch.owned
     await _door_opens(hass)
     assert v.engine.state == "pending"
 
@@ -1120,14 +1168,14 @@ async def test_a_visit_starts_and_ends_in_both_the_engine_and_the_house(hass, re
     """Whatever the change, `Vigie.quiet` and the engine agree, and what is written says so."""
     v, _, folders = await restarted(None)
     seen = []
-    for mode, kw in (("visit", {"source": "Bob"}), ("visit", {"until": time.time() + HOUR}), ("silent", {}), ("visit", {}),
-                     ("off", {"exit_delay": True}), ("silent", {"until": time.time() + HOUR}), ("off", {})):
+    for mode, kw in (("visit", {"source": "Bob"}), ("visit", {"until": time.time() + HOUR}), ("off", {}), ("visit", {}),
+                     ("off", {"exit_delay": True}), ("off", {})):
         assert await v.set_quiet(mode, **kw)
         saved = v._data_to_save()
         assert v.engine.visitor == v.quiet.visit == (saved["visit"] is not None) == (mode == "visit")
         assert (saved["quiet"] or {"mode": "off"})["mode"] == v.quiet.mode == mode
         seen.append(v.engine.state)
-    assert seen == ["armed_away"] * 4 + ["arming"] * 3 and len(folders) == 2
+    assert seen == ["armed_away"] * 4 + ["arming"] * 2 and len(folders) == 2
     await v.alarm_request("disarm", by="Alice")
     assert not await v.set_quiet("visit", source="Bob") and not v.engine.visitor  # nothing to keep quiet
 

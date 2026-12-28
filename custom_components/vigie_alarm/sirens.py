@@ -23,8 +23,7 @@ be overtaken by a pending "on".
 
 Cameras' built-in sirens are not used (a Tapo plays its manual alarm only ~1-2 s per trigger, whatever its
 siren duration: tapo_control issues #850, #920). Instead each camera's speaker plays an alarm
-sound file (`sounds.alarm.speaker`, loud or quiet as chosen on the panel: `loud`, `camera_loud` in Vigie's
-Store), 5 min long, played again at each siren refresh and stopped at "off". tapo_control streams it with
+sound file (`sounds.alarm.speaker`: loud, or quiet in test mode, `loud`), 5 min long, played again at each siren refresh and stopped at "off". tapo_control streams it with
 HA's ffmpeg into the camera's talk session (PCMA 8 kHz, after 1 s of silence); `media_stop` ends it at
 once, and the sound ends with HA too. Playing audio doesn't slow the camera's image requests, so it
 doesn't mark the camera `urgent`.
@@ -79,7 +78,7 @@ class Sirens:
 
     def __init__(self, hass: HomeAssistant, cfg: Config, log: Callable[..., Any], spawn: Callable[..., Any]) -> None:
         self.hass, self.cfg, self._log, self._spawn = hass, cfg, log, spawn
-        self.loud = True  # the speakers' alarm sound: loud, else quiet (Settings); in Vigie's Store
+        self.loud = True  # the speakers' alarm sound: loud, else quiet (test mode: Vigie.use_test_mode)
         self._lock = asyncio.Lock()  # on, off, chime never interleave (a disarm during a trigger)
         self._sounding: dict[str, object] = {}  # speaker -> its alarm sound's token
         self._timers: dict[str, Callable[[], None]] = {}  # speaker -> the end of a timed alarm sound

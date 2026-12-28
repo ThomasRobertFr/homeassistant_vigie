@@ -69,7 +69,7 @@ console.log(JSON.stringify([
 def test_an_incident_is_named_by_its_mode():
     out = page("""
 js("core", "state");
-const name = (arm_mode, incident_night) => V("incidentName")({ arm_mode, incident_night });
+const name = (arm_mode, incident_home) => V("incidentName")({ arm_mode, incident_home });
 console.log(JSON.stringify([name("armed_away", false), name("armed_night", true), name("armed_home", true), name(null, true)]));
 """)
     assert out == ["Away", "Night", "Home", "Home"]  # the last: set off while disarmed
@@ -997,17 +997,17 @@ console.log(JSON.stringify([look("off", "off"), look("unavailable", "off"), look
 def test_monitoring_tells_what_is_down_while_disarmed():
     out = page("""
 js("core", "state", "events", "monitor");
-const of = (o) => { V("(x) => { S = x; }")({ cameras: [], contacts: [{ label: "Door", state: "off" }], sirens: { a: { state: "off" }, b: { state: "off" } }, sounds_on: true,
+const of = (o) => { V("(x) => { S = x; }")({ cameras: [], contacts: [{ label: "Door", state: "off" }], sirens: { a: { state: "off" }, b: { state: "off" } },
   zone_info: [{ key: "k", name: "Kitchen", chimes: ["a", "b"] }], ...o }); return ctx.monProblems({ lost: [], sirens_lost: [] }); };
 console.log(JSON.stringify([of({}), of({ contacts: [{ label: "Door", state: "unavailable" }] }), of({ contacts: [{ label: "Door", state: "missing" }, { label: "Bay", state: "unavailable" }] }),
-  of({ sirens: { a: { state: "off" }, b: { state: "unavailable" } } }), of({ sounds_on: false, hazards: [{ key: "leak", name: "Water leak", labels: ["Sink"] }] }),
+  of({ sirens: { a: { state: "off" }, b: { state: "unavailable" } } }), of({ hazards: [{ key: "leak", name: "Water leak", labels: ["Sink"] }] }),
   ...[["off", "on"], ["off", "off"], ["on", "off"]].map(([main, other]) => of({ internet: { state: main }, online: { state: other } })), of({ internet: { state: "off" }, online: null })]));
 """)
     down = [["bad", "The internet is down"]]
     assert out[5:] == [[["bad", "The main internet link is down, Vigie uses the other one"]], down, [], down]
     assert out[:5] == [[], [["bad", "A door or window doesn't answer: opening it wouldn't set the alarm off (Door)"]],
                    [["bad", "2 doors or windows don't answer: opening them wouldn't set the alarm off (Door, Bay)"]],
-                   [["bad", "The Kitchen siren 2 doesn't answer"]], [["bad", "Water leak: Sink"], ["warn", "Sounds are off: the sirens won't play"]]]
+                   [["bad", "The Kitchen siren 2 doesn't answer"]], [["bad", "Water leak: Sink"]]]
 
 
 def test_an_old_state_is_not_shown_as_the_alarms():
@@ -1051,13 +1051,13 @@ console.log(JSON.stringify(out));
     assert out == [1, 1, 1, 2]
 
 
-def test_a_rehearsal_starts_and_ends_on_two_rows():
+def test_a_test_alarm_starts_and_ends_on_two_rows():
     out = page("""
 for (const id of ["c-activity", "vevents"]) ctx.document.getElementById(id).addEventListener = () => {};
 js("core", "state", "events", "activity");
-console.log(JSON.stringify(ctx.activityRows([{ t: 1, type: "rehearsal", on: true }, { t: 181, type: "rehearsal", on: false }]).map((r) => [r.html, r.n])));
+console.log(JSON.stringify(ctx.activityRows([{ t: 1, type: "test_alarm", on: true }, { t: 181, type: "test_alarm", on: false }]).map((r) => [r.html, r.n])));
 """)
-    assert out == [["<b>Rehearsal over</b>", 1], ["<b>Alarm rehearsal</b>", 1]]
+    assert out == [["<b>Test alarm over</b>", 1], ["<b>Test alarm</b>", 1]]
 
 
 def test_the_sensors_and_the_row_say_it_with_bubble_card_too():
@@ -1114,7 +1114,7 @@ V("(x) => { S = x; }")({ cameras: [], sessions: [{ id: "s1", incidents: [{ kind:
 BANDS = """
 js("core", "state", "alarm");
 Object.assign(ctx, { cfgHass: () => ({ states: { "alarm_control_panel.vigie": { attributes: { trigger_reason: "Door <b>" } } } }) });
-const T = now / 1000, base = { hazards: [], sounds_on: true, contacts: [{ entity: "d", label: "Door", state: "on" }, { entity: "w", label: "Window", state: "off" }], zone_info: [{ key: "l", name: "Living" }] };
+const T = now / 1000, base = { hazards: [], test_mode: { on: false, noise: "voice" }, contacts: [{ entity: "d", label: "Door", state: "on" }, { entity: "w", label: "Window", state: "off" }], zone_info: [{ key: "l", name: "Living" }] };
 const show = (alarm, engine = {}, state = {}) => { V("(x) => { S = x; }")({ ...base, ...state, alarm });
   const hides = ctx.renderBands(alarm, { arm_mode: "armed_away", lost: [], garden: {}, ...engine }), html = els.bands.innerHTML.replace(/<div class="t" id="(.*?)"[^>]*>/g, (m, id) => m + els[id].innerHTML);
   const text = html.replace(/<span class="s">.*?<\\/span>/g, "").replace(/<svg.*?<\\/svg>/g, "").replace(/<b data-left[^>]*><\\/b>/g, "0:00").replace(/<button.*?<\\/button>/g, "").replace(/<\\/(b|span)>/g, "|").replace(/<[^>]*>/g, "");
@@ -1141,20 +1141,19 @@ console.log(JSON.stringify([show({ state: "disarmed" }), show({ state: "armed_ni
 
 
 def test_the_alarms_band_says_what_is_heard_and_lost():
-    """Sirens the silent alarm, the mute or a rehearsal hold back are never said to be on, though the engine asks for them."""
+    """Sirens test mode holds back are never said to be on, though the engine asks for them."""
     out = page(BANDS + """
 const alarm = { state: "triggered" }, on = { sirens_on: true, sustain_until: T + 60, incident: "i", capture: "i" };
 const facts = (r) => r[2].slice(2);
-console.log(JSON.stringify([facts(show(alarm, on)), facts(show(alarm, on, { quiet: { mode: "silent" } })), show(alarm, on, { quiet: { mode: "silent" } })[2][0],
-  facts(show(alarm, on, { sounds_on: false })), facts(show(alarm, { ...on, sirens_on: false })),
+console.log(JSON.stringify([facts(show(alarm, on)), facts(show(alarm, on, { test_mode: { on: true, noise: "voice" } })), facts(show(alarm, { ...on, sirens_on: false })),
   facts(show(alarm, { ...on, lost: ["l"], strong_until: T + 60 }, { summary: { incident: "i", likelihood: 0.9, text: "Someone took a bag" } })), els["band-0"].dataset.tip.split("\\n")[0],
   facts(show(alarm, { ...on, strong_until: T + 60 }, { summary: { incident: "before", likelihood: 0.9 } })),
-  show({ state: "disarmed" }, on, { drill: { until: T + 60 } })]));
+  ...["none", "quiet"].map((noise) => show({ state: "disarmed" }, on, { drill: { until: T + 60 }, test_mode: { on: true, noise } }))]));
 """)
-    assert out == [["Sirens on, 0:00 left"], ["No sound in the house"], "SILENT ALARM", ["Sirens muted"], ["Sirens stopped"],
+    assert out == [["Sirens on, 0:00 left"], ["Sirens muted"], ["Sirens stopped"],
                    ["Sirens on, 0:00 left", "Lost: Living", "Burglary 90%"], "Someone took a bag",
                    ["Sirens on, 0:00 left", "Tampering detected"],
-                   [False, ["drill"], ["REHEARSAL · 0:00", "Not a real alarm", "Sounds held back"]]]
+                   *([False, ["drill"], ["TEST ALARM · 0:00", "Not a real alarm", s]] for s in ("Sirens muted", "Sirens on, 0:00 left"))]
 
 
 def test_a_band_keeps_its_button_while_its_text_changes():

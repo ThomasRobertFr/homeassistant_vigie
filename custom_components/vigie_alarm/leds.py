@@ -3,7 +3,7 @@
 They go on with the capture (a countdown or the alarm) and off when it ends, whatever they were before;
 pending then triggered doesn't toggle them. Done in the background, at most twice per camera; the capture
 goes on meanwhile, and a switch the camera refuses is tried again with the capture held off it
-(core/camcommand.py). Skipped in the silent alarm and visits.
+(core/camcommand.py). Skipped during visits.
 """
 
 from __future__ import annotations

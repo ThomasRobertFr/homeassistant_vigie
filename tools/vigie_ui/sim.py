@@ -218,7 +218,7 @@ class Sim:
         e, last = self.engine, (self.sm.sessions[-1] if self.sm.sessions else None)
         recent = last is not None and (last.get("ended") is None or self.t - float(last["ended"]) < 5)
         return event_context(state=e.state, arm_mode=e.arm_mode, visit=e.visitor, visit_source=self.visit_source,
-                             silent=False, sounds_on=True, rehearsal=False,
+                             test_mode=False, test_alarm=False,
                              session_id=last.get("id") if last is not None and recent else None,
                              incident=e.incident or e.capture)
 

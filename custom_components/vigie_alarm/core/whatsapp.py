@@ -232,7 +232,7 @@ def parse_webhook(data: Any, session: str) -> Optional[Incoming]:
 # --------------------------------------------------------------------------- what the alert groups get
 
 def group_start_text(cfg: Config, people_home: bool = False, reason: str = "", seconds: Optional[int] = None) -> str:
-    """`people_home`: the alarm at night, in home mode or set off while disarmed (Engine.incident_night), for `reason`.
+    """`people_home`: the alarm at night, in home mode or set off while disarmed (Engine.incident_home), for `reason`.
     `seconds`: since it went off (the button may come long after); None: whatsapp.start_after."""
     every = cfg.summary.every // 60 if cfg.summary.every and cfg.llm else 0
     kw = {"home": home_name(cfg), "seconds": cfg.whatsapp.start_after if seconds is None else seconds}
@@ -307,7 +307,7 @@ class ReplayPost:
 
 
 def replay_session(session: dict, cfg: Config) -> tuple[list[ReplayPost], str]:
-    """What the alert groups would have got from an arm session (the sounds on, silent alarm off):
+    """What the alert groups would have got from an arm session (test mode off, no visit):
     (posts, why there are none)."""
     events = [e for e in (session.get("events") or []) if isinstance(e, dict)]
     trigs = [e for e in events if e.get("kind") == "alarm" and e.get("milestone") == "triggered"]

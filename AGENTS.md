@@ -11,7 +11,7 @@ Vigie is a Home Assistant custom integration: an alarm (`alarm_control_panel.vig
 | What Vigie does, in short | the root `README.md` |
 | The code layout, the checks, the conventions | [docs/development.md](custom_components/vigie_alarm/docs/development.md) |
 | What Vigie does for each event, in each alarm state | [docs/how-it-works.md](custom_components/vigie_alarm/docs/how-it-works.md) |
-| Sounds off, silent alarm, visits, rehearsal, presence simulation | [docs/modes.md](custom_components/vigie_alarm/docs/modes.md) |
+| Test mode, test alarm, simulated events, visits, presence simulation | [docs/modes.md](custom_components/vigie_alarm/docs/modes.md) |
 | Every setting of the configuration | [docs/configuration.md](custom_components/vigie_alarm/docs/configuration.md) |
 | Vigie with Frigate: setup and possibilities | [docs/frigate.md](custom_components/vigie_alarm/docs/frigate.md) |
 | WhatsApp, the panel, cards, entities, services | [docs/whatsapp.md](custom_components/vigie_alarm/docs/whatsapp.md), [docs/panel.md](custom_components/vigie_alarm/docs/panel.md) |
@@ -26,7 +26,7 @@ Vigie is a Home Assistant custom integration: an alarm (`alarm_control_panel.vig
 - **Every text in both languages:** `core/lang/`, `FR` and `EN` with the same keys (`test_i18n*.py` checks them); the panel's through `$t` / `$n`, their French in `www/js/fr.js` ([development.md](custom_components/vigie_alarm/docs/development.md#conventions)).
 - **Before calling a change done:** `./tools/vigie_check.sh` (from the repository root). The tests, ruff and pyright must all report nothing; pyright's 0 errors is the rule.
 - **Code changes need an HA restart; configuration changes only a reload of Vigie** (**Apply now** in Settings, `vigie_alarm/config_apply`). A new background task that sends an incident's files goes in `SENDING_TASKS` (`vigie.py`). A configuration Vigie refuses at startup means no alarm at all: a stricter check in the code can refuse a configuration saved before it.
-- **Don't weaken a safety behaviour without saying so:** what sets the alarm off, what silences it (visits, the silent alarm, WhatsApp "stop", the visitor card), what silences a fire or a leak ("I've seen it", a code, and nothing else), what could show a silent call for help in the house (`duress.py`), the admin-only services and panel.
+- **Don't weaken a safety behaviour without saying so:** what sets the alarm off, what silences it (visits, test mode, WhatsApp "stop", the visitor card), what silences a fire or a leak ("I've seen it", a code, and nothing else), what could show a silent call for help in the house (`duress.py`), the admin-only services and panel.
 
 ## Keep the docs in step
 
@@ -37,7 +37,7 @@ When a change alters behaviour, update the page that describes it in the same ch
 | A new or changed setting | `core/config.py` (with its `help`; `core/schema.py` for a key a parser reads by hand), then [docs/configuration.md](custom_components/vigie_alarm/docs/configuration.md) |
 | What an event does, a delay, a notification | [docs/how-it-works.md](custom_components/vigie_alarm/docs/how-it-works.md); the README's "How it works" block if it shows it |
 | What Vigie does with Frigate (`camera.frigate`) | [docs/frigate.md](custom_components/vigie_alarm/docs/frigate.md) |
-| A mode, visits, the rehearsal | [docs/modes.md](custom_components/vigie_alarm/docs/modes.md) |
+| A mode, visits, the test alarm | [docs/modes.md](custom_components/vigie_alarm/docs/modes.md) |
 | A service, an entity, a card, the panel | [docs/panel.md](custom_components/vigie_alarm/docs/panel.md); [docs/automations.md](custom_components/vigie_alarm/docs/automations.md) if automations use it |
 | A public event or a field of one | `core/events.py` (`EVENT_TYPES`), [docs/automations.md](custom_components/vigie_alarm/docs/automations.md) |
 | A new effect or issue code in `core/setup.py` (the Overview tab) | its words in `www/js/setup.js` (`EFFECT`, `ISSUE`); `test_setup` fails otherwise |

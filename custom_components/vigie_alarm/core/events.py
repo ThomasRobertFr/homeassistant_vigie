@@ -4,12 +4,12 @@ One HA bus event, `vigie_alarm_event`, and the `event.vigie` entity carry the sa
 fields, then the context (`event_context`), the situation the event happened in. Four sources:
 
 - the engine's decisions: `Engine.events`, appended next to the notification they come with and drained by the
-  HA layer after it ran the commands (so an event is never muted, silenced or held back by a rehearsal): the
+  HA layer after it ran the commands (so an event is never muted, silenced or held back by a test alarm): the
   alarm's states, the house left empty, an alarm resumed, the zone sensors' detections and their checks, the
   camera check rounds, the signs, tampering, a vision model down;
 - state edges seen by the HA layer after each change (`state_events`): lockdown, the sirens, the garden watch;
 - the hazards' (core/hazards.py: fire, leaks), beside the alarm's: detected, seen, shut off, over;
-- the HA layer's own facts: summaries, visits, rehearsals, refused codes;
+- the HA layer's own facts: summaries, visits, test alarms (`test_alarm`), refused codes;
 - `duress` (duress.py), on the bus only: never on `event.vigie` nor in the panel's list, which people in the house can see.
 
 The types and their fields are an API: add, never rename.
@@ -31,7 +31,7 @@ EVENT_TYPES = (
     "arming", "armed", "disarmed", "countdown", "triggered", "alarm_over", "house_empty", "resumed", "lockdown",
     "detection", "check_result", "person_confirmed", "llm_unavailable", "round_person", "round_changes", "summary",
     "sign", "sirens", "garden_level", "tamper",
-    "visit_started", "visit_ended", "rehearsal", "code_refused",
+    "visit_started", "visit_ended", "test_alarm", "code_refused",
     "hazard", "hazard_seen", "hazard_shut_off", "hazard_over",
 )
 HIDDEN_TYPES = ("duress",)  # on the bus only: not among event.vigie's types, nor on the panel
@@ -40,34 +40,30 @@ HIDDEN_TYPES = ("duress",)  # on the bus only: not among event.vigie's types, no
 DETECTION_THEN = {"llm": "check", "trusted": "trusted", "detect": "trusted", "record": "record", "visit": "visit",
                   "evidence": "pictures"}
 
-CONTEXT_KEYS = ("state", "arm_mode", "visit", "visit_source", "silent", "sounds_on", "lockdown", "rehearsal",
-                "session_id", "incident")
+CONTEXT_KEYS = ("state", "arm_mode", "visit", "visit_source", "test_mode", "lockdown", "test_alarm", "session_id", "incident")
 
 LOCKDOWN_MODES = (ARMED_AWAY, ARMED_VACATION)
 
 
-def is_lockdown(state: Optional[str], arm_mode: Optional[str], silent: bool) -> bool:
-    """The house must not respond (wall buttons, scenes): an away or vacation alarm going off, not silent. A
-    rehearsal counts (the engine is triggered then): it rehearses the house's reaction too. A visit is never
-    triggered (one started during an alarm stops it). Never a `home_alarm` (vigie_alarm.trigger with people
-    home: they need the lights)."""
-    return state == TRIGGERED and arm_mode in LOCKDOWN_MODES and not silent
+def is_lockdown(state: Optional[str], arm_mode: Optional[str]) -> bool:
+    """The house must not respond (wall buttons, scenes): an away or vacation alarm going off. A
+    test alarm counts (the engine is triggered then): it tests the house's reaction too. A visit is never
+    triggered (one started during an alarm stops it). Never one set off while disarmed (vigie_alarm.trigger):
+    people are home, they need the lights."""
+    return state == TRIGGERED and arm_mode in LOCKDOWN_MODES
 
 
 def event_context(*, state: Optional[str], arm_mode: Optional[str], visit: bool, visit_source: str,
-                  silent: bool, sounds_on: bool, rehearsal: bool, session_id: Optional[str],
-                  incident: Optional[str]) -> dict:
-    """The context of every event. `silent`: the silent alarm itself, never a visit (they are two flags, never
-    both true)."""
+                  test_mode: bool, test_alarm: bool, session_id: Optional[str], incident: Optional[str]) -> dict:
+    """The context of every event. `test_alarm`: it comes from a test alarm (drill.py)."""
     return {
         "state": state,
         "arm_mode": arm_mode if state not in (None, "disarmed") else None,
         "visit": visit,
         "visit_source": (visit_source or None) if visit else None,
-        "silent": silent and not visit,
-        "sounds_on": sounds_on,
-        "lockdown": is_lockdown(state, arm_mode, silent and not visit),
-        "rehearsal": rehearsal,
+        "test_mode": test_mode,
+        "lockdown": is_lockdown(state, arm_mode),
+        "test_alarm": test_alarm,
         "session_id": session_id,
         "incident": incident,
     }

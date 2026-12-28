@@ -1,7 +1,7 @@
 """Vigie runtime: a silent call for help (a duress code, `vigie_alarm.duress`). Mixed into Vigie.
 
 core/duress.py decides (`Duress`); this carries its commands out, apart from the alarm's (`Vigie.handle`): none of the
-filters applies, sounds off included (nothing sounds, and a call for help is never a false alarm to hold back).
+filters applies, test mode included (nothing sounds, and a call for help is never a false alarm to hold back).
 
 What would give it away, and what is done about it:
 - the alarm's entity, the keypad, Google: nothing to hide, the alarm really does what was asked;

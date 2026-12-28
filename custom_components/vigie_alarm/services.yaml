@@ -1,7 +1,7 @@
 # Every vigie service is admin-only (services.py). The fields that list the installation's zones, sirens, speakers,
 # messages, chats or contacts are filled from the configuration at setup (core/service_options.py): no installation's keys here.
 test_sounds:
-  description: Plays each sound once, whatever the mute and the silent alarm. Without targets, the entry and night zones' chimes and messages.
+  description: Plays each sound once, whatever test mode and visits. Without targets, the entry and night zones' chimes and messages.
   fields:
     targets:
       description: chime_<siren>, say_<zone with speakers> (say_garden, the garden warning, is heard outdoors), alarm_<zone> (10 s of the alarm sound on its speaker sirens), siren_<siren> (3 s of its full alarm, LOUD; only while disarmed).
@@ -25,7 +25,7 @@ person_check:
       selector:
         text:
 simulate:
-  description: Injects an event into the engine, which reacts as to the real thing (it can close the blinds, call the LLM or trigger the alarm, depending on the alarm state). main_link_lost needs offline.ping, a second internet link.
+  description: Only in test mode. Injects an event into the engine, which reacts as to the real thing, its notifications marked 🧪 (it can close the blinds, call the LLM or trigger the alarm, depending on the alarm state). main_link_lost needs offline.ping, a second internet link.
   fields:
     scenario:
       required: true
@@ -121,14 +121,14 @@ summary_test:
   description: One incident summary now, without an alarm, from the pictures of the last 15 min (capture images, camera events); notified like a real one.
   fields: {}
 whatsapp_test:
-  description: Sends a test message to a WhatsApp chat (only when `whatsapp:` is configured), whatever the mute and the silent alarm.
+  description: Sends a test message to a WhatsApp chat (only when `whatsapp:` is configured), whatever test mode and visits.
   fields:
     chat:
       description: test (the owner's test chat, the default), visitor (every visitor chat) or alert (every alert group); only those configured.
       selector:
         text:
 whatsapp_simulate:
-  description: Sends to the WhatsApp test chat what the alert groups would have got from an arm session (the sounds on, silent alarm off), with each message's time after the alarm went off. Without a session, the latest one that went off; if none ever did, a live run (start message, a summary of the last 15 min, the disarm message).
+  description: Sends to the WhatsApp test chat what the alert groups would have got from an arm session (test mode off, no visit), with each message's time after the alarm went off. Without a session, the latest one that went off; if none ever did, a live run (start message, a summary of the last 15 min, the disarm message).
   fields:
     session:
       description: Arm session id, as in the Vigie panel's journal (session_YYYYMMDD_HHMMSS).
@@ -138,7 +138,7 @@ whatsapp_simulate:
 whatsapp_check:
   description: Checks the WhatsApp link (WAHA's session status) and notifies the result to your phone. Also runs at startup and daily at 12:00 (notifying only when it is down or back).
 test_message:
-  description: Plays one of the spoken messages (the configuration's messages) on one speaker at a test volume, whatever the mute and the silent alarm. night_door and home_door use the first main door's name.
+  description: Plays one of the spoken messages (the configuration's messages) on one speaker at a test volume, whatever test mode and visits. night_door and home_door use the first main door's name.
   fields:
     message:
       description: A key of the configuration's messages.
@@ -166,8 +166,8 @@ test_notification:
       required: true
       selector:
         text:
-drill:
-  description: Alarm rehearsal. start runs a whole away alarm through the engine, the real alarm staying disarmed (only while disarmed) for `minutes`; captures, checks and summaries as for real, the shutters open, sirens, speech, blinds, lights and arming held back, notifications marked 🧪, the alert groups' WhatsApp posts sent to the test chat. stop ends it. Anything real (an an arm or disarm request, the person tracker, night arming) ends it at once.
+test_alarm:
+  description: Test alarm, only in test mode and while disarmed. start runs a whole away alarm through the engine for `minutes`, the real alarm staying disarmed; captures, checks and summaries as for real, the shutters open, the sirens and the voice as test mode's noise says, blinds, lights and arming held back, notifications marked 🧪, the alert groups' WhatsApp posts sent to the test chat. stop ends it. Anything real (an arm or disarm request, the person tracker, night arming) ends it at once.
   fields:
     action:
       description: start or stop.
@@ -217,32 +217,8 @@ visit:
       example: true
       selector:
         boolean:
-silent:
-  description: Turns the silent alarm on (optionally for `minutes`) or off from an automation. The alarm still goes off, but nothing is seen or heard in the house; capture, checks, summaries and notifications go on. Never ends or replaces a visit. switch.vigie_silent_alarm does the same without an end.
-  fields:
-    action:
-      description: on or off.
-      required: true
-      example: "on"
-      selector:
-        select:
-          options: ["on", "off"]
-    minutes:
-      description: For on, it ends by itself after this many minutes (1-1440). Without it, until turned off.
-      required: false
-      example: 120
-      selector:
-        number:
-          min: 1
-          max: 1440
-    source:
-      description: Who asks, as the journal and the notifications show it.
-      required: false
-      example: Night routine
-      selector:
-        text:
 trigger:
-  description: Sets the alarm off for real, from an automation (a panic button), in any state, disarmed included. Armed, it is the alarm of that mode. Disarmed or during the exit delay, it is home mode's, and the house is disarmed again when the trigger time is over. Does nothing while the alarm already goes off. The sounds switch and the silent alarm still apply. A visit going on ends first.
+  description: Sets the alarm off for real, from an automation (a panic button), in any state, disarmed included. Armed, it is the alarm of that mode. Disarmed or during the exit delay, it is home mode's, and the house is disarmed again when the trigger time is over. Does nothing while the alarm already goes off. Test mode still applies. A visit going on ends first.
   fields:
     reason:
       description: Why, as the notification, the journal and the alert groups' message show it.

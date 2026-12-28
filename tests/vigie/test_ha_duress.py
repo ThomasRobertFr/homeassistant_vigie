@@ -15,7 +15,7 @@ from homeassistant.exceptions import ServiceValidationError  # noqa: E402
 from test_config_store import VIGIE_YAML, _custom, _start  # noqa: E402,F401
 
 from custom_components.vigie_alarm.capture import CaptureMixin  # noqa: E402
-from custom_components.vigie_alarm.core import GroupPost  # noqa: E402
+from custom_components.vigie_alarm.core import GroupPost, TestMode  # noqa: E402
 from custom_components.vigie_alarm.core.clients import ApiError  # noqa: E402
 
 ALARM, FRIEND, OWNER = "alarm_control_panel.vigie", "notify.friend", "notify.mobile_app_phone"
@@ -50,7 +50,7 @@ async def house(hass, hass_storage, monkeypatch):
               "tts.speak", "light.turn_off", FRIEND, OWNER, "logbook.log"):
         service(n)
     v = hass.data["vigie_alarm"]
-    v.sounds_on = True
+    v.use_test_mode(TestMode(False))
     yield v, calls
     if "vigie_alarm" in hass.data:
         hass.data["vigie_alarm"].stop()

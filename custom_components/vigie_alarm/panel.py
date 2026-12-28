@@ -23,7 +23,7 @@ the saved configuration):
   and so are the dashboard cards, for the page's keypad, CARDS_BESIDE_URL).
 - `vigie_alarm/camera_health`: the cameras' health in bins (health.py, core/cam_metrics.py), for the Monitoring tab's
   Camera health card and the camera timelines' health line.
-- `vigie_alarm/llm_calls` (the call log, on demand), `vigie_alarm/events` (the last public events, on demand), `vigie_alarm/set_flag`, `vigie_alarm/set_quiet` (the
+- `vigie_alarm/llm_calls` (the call log, on demand), `vigie_alarm/events` (the last public events, on demand), `vigie_alarm/set_test_mode`, `vigie_alarm/set_quiet` (the
   Settings tab's modes; both answer Vigie's own flags). The configuration editor's commands
   are config_panel.py's.
 - `vigie_alarm/setup`: the Overview tab (core/setup.py): the configuration's zones and roles with each entity's live
@@ -57,7 +57,8 @@ from .core.const import VIGIE_ALARM
 from .core.page import assemble_page
 from .core.panel_state import panel_state
 from .core.setup import entities as setup_entities, setup_view
-from .core.visit import QUIET_MODES, QUIET_OFF
+from .core.test_mode import NOISES
+from .core.visit import QUIET_OFF, QUIET_VISIT
 from .util import contact_area
 
 WWW_DIR = Path(__file__).parent / "www"
@@ -178,7 +179,7 @@ def async_setup_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_frigate_still)
     websocket_api.async_register_command(hass, ws_frigate_vod)
     websocket_api.async_register_command(hass, ws_live_subscribe)
-    websocket_api.async_register_command(hass, ws_set_flag)
+    websocket_api.async_register_command(hass, ws_set_test_mode)
     websocket_api.async_register_command(hass, ws_set_quiet)
     websocket_api.async_register_command(hass, ws_setup)
 
@@ -223,8 +224,7 @@ def ws_state(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     alarm = hass.states.get(VIGIE_ALARM)
     run = {
         "engine": vigie.engine.snapshot(),
-        "sounds_on": vigie.sounds_on,
-        "camera_loud": vigie.sirens.loud,
+        "test_mode": vigie.test_mode.dump(),
         "house_privacy": vigie.house_privacy,
         "private_rooms": set(vigie.private_rooms),
         "quiet": {"mode": vigie.quiet.mode, "until": vigie.quiet.until},
@@ -412,38 +412,28 @@ def ws_live_subscribe(hass: HomeAssistant, connection, msg: dict[str, Any]) -> N
 
 
 def _settings_result(vigie) -> dict:
-    return {"sounds_on": vigie.sounds_on, "camera_loud": vigie.sirens.loud,
+    return {"test_mode": vigie.test_mode.dump(),
             "quiet": {"mode": vigie.quiet.mode, "until": vigie.quiet.until}}
 
 
 @websocket_api.require_admin
-@websocket_api.websocket_command({vol.Required("type"): "vigie_alarm/set_flag",
-                                  vol.Required("flag"): vol.In(["sounds", "camera_loud"]),
-                                  vol.Required("on"): bool})
+@websocket_api.websocket_command({vol.Required("type"): "vigie_alarm/set_test_mode",
+                                  vol.Required("on"): bool, vol.Optional("noise"): vol.In(NOISES)})
 @websocket_api.async_response
-async def ws_set_flag(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
-    """Sounds (the sirens really sound) and the camera alarm sound (loud or quiet): Vigie's own settings, kept in
-    its Store."""
+async def ws_set_test_mode(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """Test mode and its noise (core/test_mode.py), kept in Vigie's Store."""
     if (vigie := _running(hass, connection, msg)) is None:
         return
-    if msg["flag"] == "sounds":
-        await vigie.switch_sounds(msg["on"])
-    elif msg["flag"] == "camera_loud":
-        if vigie.sirens.loud != msg["on"]:
-            vigie.sirens.loud = msg["on"]  # from the next play (a refresh, the next alarm)
-            vigie._save(1)
-            await vigie._log(f"🔊 camera alarm sound: {'loud' if msg['on'] else 'quiet'} ({vigie.sirens.sound_url()})",
-                             detail=False)
-            vigie.refresh()
+    await vigie.set_test_mode(msg["on"], msg.get("noise"), vigie.cfg.t("journal.source_panel"))
     connection.send_result(msg["id"], _settings_result(vigie))
 
 
 @websocket_api.require_admin
-@websocket_api.websocket_command({vol.Required("type"): "vigie_alarm/set_quiet", vol.Required("mode"): vol.In(QUIET_MODES),
+@websocket_api.websocket_command({vol.Required("type"): "vigie_alarm/set_quiet", vol.Required("mode"): vol.In([QUIET_OFF, QUIET_VISIT]),
                                   vol.Optional("minutes"): vol.All(int, vol.Range(5, 1440))})
 @websocket_api.async_response
 async def ws_set_quiet(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
-    """Off, the silent alarm or a visit; `minutes`: it ends by itself then (the panel's 1 / 2 / 3 h)."""
+    """Off or a visit; `minutes`: it ends by itself then (the panel's 1 / 2 / 3 h)."""
     if (vigie := _running(hass, connection, msg)) is None:
         return
     on = msg["mode"] != QUIET_OFF
@@ -461,7 +451,7 @@ def overview(hass: HomeAssistant, cfg: Any, vigie: Any) -> tuple[dict, dict]:
         st = _state(hass, e)
         if st and st["state"] != "missing":
             states[e] = {k: v for k, v in st.items() if k != "entity"}
-    runtime = {} if vigie is None else {"sounds_on": vigie.sounds_on, "quiet": vigie.quiet.mode,
+    runtime = {} if vigie is None else {"quiet": vigie.quiet.mode,
                                         "loaded_at": vigie.loaded_at, "now": time.time(),
                                         "sensors": vigie.sensor_looks(), "siren_tests": vigie.siren_tests,
                                         "pings": vigie.camera_pings(), "ping_failing": vigie.ping_failing, "wa_chats": vigie.wa_stats.get("chats"),

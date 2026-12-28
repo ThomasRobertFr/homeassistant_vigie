@@ -17,7 +17,7 @@ FR: dict[str, str] = {
     "hazards.lost_body": "{labels} : aucune alerte possible tant qu'il ne répond pas.",
     "hazards.button_seen": "J'ai vu",
     "hazards.chat": "🚨 {home} : {hazard}, {label}, à {time}.",
-    "hazards.chat_held": "🧪 (sons coupés) Aurait été envoyé : {text}",
+    "hazards.chat_held": "🧪 (mode test) Aurait été envoyé : {text}",
     "hazards.entity": "Vigie danger {hazard}",
     "hazards.entity_seen": "Vigie danger vu",
 }
@@ -39,7 +39,7 @@ EN: dict[str, str] = {
     "hazards.lost_body": "{labels}: no warning is possible until it answers.",
     "hazards.button_seen": "I've seen it",
     "hazards.chat": "🚨 {home}: {hazard}, {label}, at {time}.",
-    "hazards.chat_held": "🧪 (sounds off) Would have been sent: {text}",
+    "hazards.chat_held": "🧪 (test mode) Would have been sent: {text}",
     "hazards.entity": "Vigie hazard {hazard}",
     "hazards.entity_seen": "Vigie hazard seen",
 }

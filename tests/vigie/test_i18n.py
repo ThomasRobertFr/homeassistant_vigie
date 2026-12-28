@@ -40,7 +40,7 @@ def test_every_entity_name_renders():
         cfg = E.parse_config({**RAW, "language": lang})
         for key, kw in (("entities.presence", {"zone": "living"}), ("entities.camera_lost", {"zone": "living"}),
                         ("entities.siren_lost", {"key": "living"}), ("entities.sirens", {}),
-                        ("entities.garden_watch", {}), ("entities.silent", {}), ("entities.contacts_open", {}), ("entities.level", {}),
+                        ("entities.garden_watch", {}), ("entities.contacts_open", {}), ("entities.level", {}),
                         ("entities.privacy", {}), ("entities.google_alarm", {}),
                         *((f"entities.level_{i}", {}) for i in range(4))):
             assert cfg.t(key, **kw)

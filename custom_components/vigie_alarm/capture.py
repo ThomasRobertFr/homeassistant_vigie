@@ -46,7 +46,7 @@ The capture (`_capture`): every camera with `capture` (default) whose privacy sw
 (k = hd_every / every); with `separate_queues` the HD
 slots' frames are taken in the background, so the direct slots after them stay on time. Day and night, each written
 to disk as it comes (core/capstore.py's layout). From a countdown on (StartCapture: the incident's folder;
-also a rehearsal, a test capture) each one is also uploaded to the incident's Drive folder, until StopCapture. The images on disk
+also a test alarm, a test capture) each one is also uploaded to the incident's Drive folder, until StopCapture. The images on disk
 are indexed in memory (`capture_index`, core.CaptureIndex): the panel's bands, the incident's upload and
 report. Old ones are thinned and deleted by retention.py.
 """
@@ -561,7 +561,7 @@ class CaptureMixin(VigieBase):
         self.refresh()
 
     def incident_capture(self) -> Optional[dict]:
-        """The incident (or rehearsal, or test) whose images are uploaded now, or None."""
+        """The incident (or test alarm, or test capture) whose images are uploaded now, or None."""
         cap = self._capture
         return cap["incident"] if cap is not None else None
 
@@ -574,7 +574,7 @@ class CaptureMixin(VigieBase):
     async def start_capture(self, folder: str, rooms: Optional[list] = None, seconds: Optional[float] = None,
                             slot: str = "incident") -> None:
         """From now on, the capture's images of these cameras (default: all) are written at once and
-        uploaded to Drive folder `folder`: an incident from its countdown (StartCapture), a rehearsal, or
+        uploaded to Drive folder `folder`: an incident from its countdown (StartCapture), a test alarm, or
         a test for `seconds`. `slot`: "hazard" for a hazard's, beside them. Its latest image of each camera before
         now is the checks' "before" picture."""
         cap = self._capture

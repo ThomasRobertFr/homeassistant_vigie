@@ -58,9 +58,9 @@ class TtsMixin(VigieBase):
 
     async def _say_to_visitor(self, cmds: list) -> None:
         """The visit's own messages (visit_start, visit_ending, visit_over): for whoever is in the house, so the
-        visit's silence (no deterrent) doesn't hold them. A kind turned off never gets here (Config.say)."""
+        visit's silence (no deterrent) doesn't hold them (test mode without any noise does). A kind turned off never gets here (Config.say)."""
         for cmd in cmds:
-            await self._safe(self._execute, cmd)
+            await self._safe(self._execute if self.test_mode.voice else self._log_muted, cmd)
 
     @staticmethod
     def _known_texts(cfg: Config) -> list[str]:

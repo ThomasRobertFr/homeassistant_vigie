@@ -93,7 +93,7 @@ privacy: {watch_during: [disarmed, night, away, vacation, visit, triggered]}
 
 **Vigie's own alarm sounds, named by their address:** `/vigie_static/sounds/…` is now `/vigie_alarm_static/sounds/…` (`sounds.alarm.speaker`).
 
-**Settings that do nothing any more:** `person_check.stuck_reset_after`, a sensor's `stuck_reload` and `entrance_light` (after 2.4.0). Vigie ignores them and a save removes them.
+**Settings that do nothing any more:** `person_check.stuck_reset_after`, a sensor's `stuck_reload`, `entrance_light`, `notifications.armed_quiet` and `notifications.silent_started` (after 2.4.0). Vigie ignores them and a save removes them.
 
 ### Stricter checks
 
@@ -193,7 +193,31 @@ A resident is named after their entity (`person.anna_lee`: Anna Lee). Only exact
 
 **The entrance light is now an automation.** Vigie no longer turns a light on when a main door opens after dark: `entrance_light` does nothing. If you used it, copy [the recipe](automations.md#recipes) and put your door and your light in it, before you update.
 
-What behaves differently:
+**Test mode replaces the switches made for testing** ([Test mode](modes.md#test-mode)): **Sounds**, **Loud camera alarm sound**, the silent alarm and the rehearsal, which is now the **test alarm**. Vigie converts what you had:
+
+| Before | After |
+|---|---|
+| Sounds on | Test mode off. The camera speakers always play the loud file then, even if you had chosen the quiet one |
+| Sounds off | Test mode on, with the voice only: the same noise as before, for a fire too |
+
+- **A test alarm and simulated events need test mode.** `vigie_alarm.test_alarm` and `vigie_alarm.simulate` are refused without it. A test alarm now makes test mode's noise: it was always silent. Choose "No noise" to keep it so.
+- **The notifications of a simulated event are marked 🧪.**
+- **These names are gone, with nothing kept of the old ones.** If one of your automations or dashboards uses them, change it:
+
+| Gone | Instead |
+|---|---|
+| `switch.vigie_sounds` | `switch.vigie_test_mode`, its opposite, with the attribute `noise` |
+| `switch.vigie_silent_alarm`, `vigie_alarm.silent` | Nothing: the silent alarm is gone. Disarm, or start a visit |
+| `binary_sensor.vigie_silent_alarm` (on during a visit) | The attributes `visit` and `visit_until` of `alarm_control_panel.vigie` |
+| `vigie_alarm.drill` | `vigie_alarm.test_alarm`, with the same fields |
+| The event `rehearsal`, and `rehearsal` in every event and on `alarm_control_panel.vigie` | `test_alarm` |
+| `silent` in every event | Nothing |
+| `sounds_on` in every event | `test_mode`, and the switch's `noise` |
+
+- **"It's a visitor" replaces "Silence the house"** on the alarm's notifications: a visit starts, which stops the alarm and leaves the house armed.
+- **The notification "Alarm on without sirens" (`armed_quiet`) is gone.** The panel's top bar says that test mode is on.
+
+What else behaves differently:
 
 - **The alarm with people home has one set of rules,** at night and in home mode:
   - **The blinds are left open,** as people may need to get out. They were closed.

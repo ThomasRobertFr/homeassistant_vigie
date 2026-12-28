@@ -47,12 +47,12 @@ function render() {
 }
 
 function renderHeaderExtra(e, a) {
-  // Modes and faults, as short pills (the details are in their tooltips). What an alarm, a rehearsal or the garden watch says is in its band (alarm.js).
+  // Modes and faults, as short pills (the details are in their tooltips). What an alarm, a test alarm or the garden watch says is in its band (alarm.js).
   const out = [], pill = (cls, html, tip) => out.push(`<span class="pill ${cls}"${tip ? ` data-tipid="pill-${out.length}" data-tip="${esc(tip)}"` : ""}>${html}</span>`);
   const alarm = a.state === "triggered";
+  if (S.test_mode?.on) pill("warn", `${ic("test-tube")} ${$t("Test mode")}`, `${testNoise()}\n${$t("The alert groups aren't told. Turn it off in Vigie tools › Settings.")}`);
   const until = S.quiet?.until ? $t` until ${hm(S.quiet.until)}` : "";
   if (S.quiet?.mode === "visit") pill("warn ico-only", ic("account"), $t`Visit${until}: doors and people are recorded, nothing sets the alarm off`);
-  else if (S.quiet?.mode === "silent" && !alarm) pill("warn ico-only", ic("incognito"), $t`Silent alarm${until}: it goes off, records and notifies, without a sound`);
   if (!S.house_privacy) pill("info ico-only", ic("eye-outline"), $t("House privacy off (Settings): every camera keeps capturing while you're home"));
   const bypass = a.bypassed_sensors || [];
   if (bypass.length) pill("warn", `${ic("door-open")} ${bypass.length}`, bypass.map(label).join(", "));

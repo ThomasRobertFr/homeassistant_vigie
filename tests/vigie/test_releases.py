@@ -261,6 +261,14 @@ def test_the_entrance_light_is_ignored_with_a_warning():
     assert deprecated(raw_with(entrance_light=None)) == [w]  # an empty section too
 
 
+def test_notifications_that_are_gone_are_ignored_with_a_warning():
+    raw = raw_with(notifications={"armed_quiet": {"level": "info"}, "silent_started": {"enabled": False}, "armed": {"enabled": True}})
+    doc = D.current(raw)
+    assert doc["notifications"] == {"armed": {"enabled": True}} and D.current(doc) == doc
+    E.parse_config(doc)
+    assert [w.split(",")[0] for w in deprecated(raw)] == [f"notifications.{k}: does nothing any more" for k in ("armed_quiet", "silent_started")]
+
+
 def test_two_people_never_become_one():
     """Only the same name and type are one entry; a name someone else has gives way to the entity."""
     doc = D.current(old(alarm={"codes": [{"name": "Thomas", "code": "1234"}, {"name": "Bob", "code": "5678", "visitor": True}]},

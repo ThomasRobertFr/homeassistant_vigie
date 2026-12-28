@@ -172,7 +172,7 @@ def running(cfg: Any, week: sim.Week, lookup: dict, story: Any, pool: dict) -> d
 
     day = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
     return {
-        "engine": week.engine, "sounds_on": True, "camera_loud": True, "house_privacy": False, "private_rooms": set(),
+        "engine": week.engine, "test_mode": {"on": False, "noise": "voice"}, "house_privacy": False, "private_rooms": set(),
         "quiet": {"mode": "off", "until": None}, "drill": None, "hazards": [], "summary": week.last_summary, "alarm": week.alarm,
         "person": {"state": household({e: lookup[e]["state"] for e in cfg.resident_entities if e in lookup}),
                    "residents": [{"entity": e, "state": lookup.get(e, {}).get("state")} for e in cfg.resident_entities],
@@ -257,7 +257,7 @@ def make(doc: dict, cfg: Any, ents: dict, week: sim.Week, pool: dict, label: str
     state = panel_state(cfg, state_of, lambda e: cfg.contact_rooms.get(e), mgr, run,
                         {"since": 0, "history": 0}, now)
     setup_states = {e: {k: v for k, v in lookup[e].items() if k != "entity"} for e in setup_entities(cfg) if e in lookup}
-    setup = setup_view(cfg, setup_states, {"sounds_on": True, "quiet": "off", "loaded_at": now - 3 * 3600, "now": now,
+    setup = setup_view(cfg, setup_states, {"quiet": "off", "loaded_at": now - 3 * 3600, "now": now,
                                            "sensors": sensor_looks(cfg, now), "siren_tests": siren_tests(cfg, now),
                                            "wa_chats": WA_CHATS})
     sessions = {s["id"]: session_detail(mgr, s["id"]) for s in story.sessions}

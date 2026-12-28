@@ -1,7 +1,7 @@
 """Vigie runtime: fire, leaks and the house's own hazards. Mixed into Vigie.
 
 core/hazards.py decides (`Hazards`); this feeds it the detectors' states and carries its commands out, apart from the
-alarm's (`Vigie.handle`): none of the alarm's filters applies (the silent alarm, a visit, a rehearsal, which a real
+alarm's (`Vigie.handle`): none of the alarm's filters applies (a visit, a test alarm, which a real
 hazard ends), only the sounds switch, for the sirens and the chats.
 
 What it shares with the alarm, neither one ending the other's:
@@ -137,7 +137,7 @@ class HazardsMixin(VigieBase):
         elif isinstance(c, HazardSirens):
             await self._hazard_sirens(c.on)
         elif isinstance(c, Say):
-            self._spawn(self._safe(self._execute, c), "hazard message")
+            self._spawn(self._safe(self._execute if self.test_mode.voice else self._log_muted, c), "hazard message")
         elif isinstance(c, Operate):
             self._spawn(self._hazard_operate(c), "hazard shut off")
         elif isinstance(c, ChatPost):
@@ -190,7 +190,7 @@ class HazardsMixin(VigieBase):
 
     def _alarm_audible(self) -> bool:
         """The alarm's own sirens sound now."""
-        return self.engine.sirens_on and not self.quiet.silent and self.sounds_on and self.drill is None
+        return self.engine.sirens_on and not self.quiet.visit and self.sounds_on and self.drill is None
 
     async def _hazard_operate(self, c: Operate) -> None:
         service = SERVICES[c.to]
@@ -203,11 +203,11 @@ class HazardsMixin(VigieBase):
             await self._log(f"⚠️ {self.name_of(c.entity)}: {service} failed: {type(err).__name__} {err}".strip(), detail=False)
 
     async def _hazard_chats(self, c: ChatPost) -> None:
-        """To each chat; while the sounds are off, to the test chat only, as the alert groups' messages."""
+        """To each chat; in test mode, to the test chat only, as the alert groups' messages."""
         chats, text = c.chats, c.text
-        if not self.sounds_on:
+        if self.test_mode.on:
             test = self.cfg.whatsapp.test_chat
-            await self._log(f"💬 hazard message held (sounds off): {text}", detail=False)
+            await self._log(f"💬 hazard message held (test mode): {text}", detail=False)
             chats, text = ((test,) if test else ()), self.cfg.t("hazards.chat_held", text=text)
         sent = [await self._wa_send(chat, text) for chat in chats]
         if sent:

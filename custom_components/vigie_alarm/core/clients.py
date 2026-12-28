@@ -15,7 +15,7 @@ Vision model (`VisionClient.ask`: prompt, JPEG images, JSON schema -> the answer
 Google Drive (only during an incident; scope `drive.file`, the token refreshed from the OAuth file
 `drive.credentials`, which is only read):
 - Each file goes to a sub-folder of `drive.folder`: the incident (`incident_<date>_<time>`, `drill_` for a
-  rehearsal, `test_` for a test capture) or `tests`. One lookup or creation per folder name at a time, so
+  test alarm, `test_` for a test capture) or `tests`. One lookup or creation per folder name at a time, so
   no duplicates; a folder deleted in Drive is created again.
 - One multipart request per file up to 5 MB; above (clips, the backfill's archives), a resumable upload
   streamed from disk. Every file takes the same path.

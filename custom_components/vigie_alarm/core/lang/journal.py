@@ -1,11 +1,9 @@
 """Strings of Vigie's journal texts (see lang/__init__.py): the owner's phone notifications sent by the HA
-layer (visitor mode and the silent alarm, Drive, drills, alarm), the panel's few texts, the sources of a mode."""
+layer (visitor mode, Drive, test alarms, alarm), the panel's few texts, the sources of a mode."""
 
 FR: dict[str, str] = {
-    # visitor / silent alarm on (journal.py, set_quiet)
+    # visits (journal.py, set_quiet)
     "journal.mode_title_visitor": "👋 Visite",
-    "journal.mode_title_silent": "🤫 Alarme silencieuse",
-    "journal.mode_until": "Jusqu'à {time}",
     "journal.mode_until_stopped": "Jusqu'à son arrêt",
     "journal.mode_body": "{end}{source}. L'alarme reste armée, sans bruit ni lumière. {what}",
     "journal.mode_what_visitor": "Portes et passages enregistrés, jamais de compte à rebours ; caméras enregistrées et "
@@ -28,7 +26,6 @@ FR: dict[str, str] = {
     "journal.visit_why_disarmed": "alarme désarmée par {who}",
     "journal.visit_why_not_expected": "pas prévue : alarme déclenchée",
     "journal.visit_alarm_reason": "Visite non prévue (bouton de la notification)",
-    "journal.mode_what_silent": "Analyse et notifications normales.",
     "journal.source_card": "carte NFC",
     "journal.source_card_named": "carte NFC, {name}",
     "journal.source_panel": "panneau Vigie",
@@ -43,15 +40,15 @@ FR: dict[str, str] = {
     "journal.drive_test_failed": "Les preuves d'une intrusion ne seraient pas sauvegardées : {error}",
     "journal.drive_test_ok_title": "☁️ Drive : test d'envoi réussi",
     "journal.drive_test_ok": "Vigie peut envoyer ses images sur Drive.",
-    # drills (drill.py)
-    "journal.drill_refused_title": "🧪 Exercice refusé",
-    "journal.drill_start_title": "🧪 Exercice d'alarme",
+    # test alarms (drill.py)
+    "journal.drill_refused_title": "🧪 Alarme de test refusée",
+    "journal.drill_start_title": "🧪 Alarme de test",
     "journal.drill_start": "Une alarme en absence pendant {minutes} min, l'alarme réelle restant désarmée : captures, vérifications et "
-                           "résumés comme en vrai ; sirènes, messages, volets et lumières retenus ; WhatsApp vers "
-                           "votre chat de test seulement.",
-    "journal.drill_over_title": "🧪 Exercice terminé",
+                           "résumés comme en vrai, avec le bruit choisi pour le mode test ; volets et lumières retenus ; "
+                           "WhatsApp vers votre chat de test seulement.",
+    "journal.drill_over_title": "🧪 Alarme de test terminée",
     "journal.drill_over": "{reason} · {minutes:.1f} min · dossier {incident}",
-    "journal.drill_group_prefix": "🧪 [exercice, aux groupes d'alerte]\n",
+    "journal.drill_group_prefix": "🧪 [alarme de test, aux groupes d'alerte]\n",
     # the alarm (vigie.py, incident.py)
     "journal.code_refused_title": "🔐 Code d'alarme refusé",
     "journal.code_refused": "Code faux pour « {what} ».",
@@ -59,8 +56,12 @@ FR: dict[str, str] = {
     "journal.armed_away_title": "Alarme",
     "journal.armed_away_delay": "Armée en absence (sortie : {delay} s).",
     "journal.armed_away": "Armée en absence.",
-    "journal.muted_title": "🔇 Vigie (sons coupés)",
+    "journal.muted_title": "🔇 Vigie (mode test)",
     "journal.muted": "Aurait joué : {what}",
+    # on a real alarm's notification too (vigie.py)
+    "journal.test_mode_none": "Mode test : rien ne sonne.",
+    "journal.test_mode_voice": "Mode test : les sirènes sont coupées.",
+    "journal.test_mode_quiet": "Mode test : le son d'alarme des caméras est discret.",
     "journal.summary_title": "🧠 Résumé — {label} ({likelihood:.0%})",
     # panel and tests (panel.py, testing.py)
     "journal.door_fallback": "Porte",
@@ -68,8 +69,6 @@ FR: dict[str, str] = {
 
 EN: dict[str, str] = {
     "journal.mode_title_visitor": "👋 Visit",
-    "journal.mode_title_silent": "🤫 Silent alarm",
-    "journal.mode_until": "Until {time}",
     "journal.mode_until_stopped": "Until turned off",
     "journal.mode_body": "{end}{source}. The alarm stays armed, with no sound or light. {what}",
     "journal.mode_what_visitor": "Doors and people recorded, never a countdown; the cameras record and go to Drive, "
@@ -92,7 +91,6 @@ EN: dict[str, str] = {
     "journal.visit_why_disarmed": "alarm disarmed by {who}",
     "journal.visit_why_not_expected": "not expected: alarm set off",
     "journal.visit_alarm_reason": "Visit not expected (notification button)",
-    "journal.mode_what_silent": "Analysis and notifications as usual.",
     "journal.source_card": "NFC card",
     "journal.source_card_named": "NFC card, {name}",
     "journal.source_panel": "Vigie panel",
@@ -106,22 +104,25 @@ EN: dict[str, str] = {
     "journal.drive_test_failed": "The evidence of an intrusion would not be saved: {error}",
     "journal.drive_test_ok_title": "☁️ Drive: upload test passed",
     "journal.drive_test_ok": "Vigie can upload its pictures to Drive.",
-    "journal.drill_refused_title": "🧪 Drill refused",
-    "journal.drill_start_title": "🧪 Alarm drill",
+    "journal.drill_refused_title": "🧪 Test alarm refused",
+    "journal.drill_start_title": "🧪 Test alarm",
     "journal.drill_start": "An away alarm for {minutes} min, the real alarm staying disarmed: captures, checks and summaries as for "
-                           "real; sirens, spoken messages, blinds and lights held back; WhatsApp to your test chat "
-                           "only.",
-    "journal.drill_over_title": "🧪 Drill over",
+                           "real, with the noise chosen for test mode; blinds and lights held back; WhatsApp to your "
+                           "test chat only.",
+    "journal.drill_over_title": "🧪 Test alarm over",
     "journal.drill_over": "{reason} · {minutes:.1f} min · folder {incident}",
-    "journal.drill_group_prefix": "🧪 [drill, to the alert groups]\n",
+    "journal.drill_group_prefix": "🧪 [test alarm, to the alert groups]\n",
     "journal.code_refused_title": "🔐 Alarm code refused",
     "journal.code_refused": 'Wrong code for "{what}".',
     "journal.code_locked": 'Wrong code for "{what}": {n} tries, every code is locked for {seconds} s.',
     "journal.armed_away_title": "Alarm",
     "journal.armed_away_delay": "Armed away (exit delay: {delay} s).",
     "journal.armed_away": "Armed away.",
-    "journal.muted_title": "🔇 Vigie (sounds muted)",
+    "journal.muted_title": "🔇 Vigie (test mode)",
     "journal.muted": "Would have played: {what}",
+    "journal.test_mode_none": "Test mode: nothing sounds.",
+    "journal.test_mode_voice": "Test mode: the sirens are muted.",
+    "journal.test_mode_quiet": "Test mode: the cameras' alarm sound is the quiet one.",
     "journal.summary_title": "🧠 Summary — {label} ({likelihood:.0%})",
     "journal.door_fallback": "Door",
 }

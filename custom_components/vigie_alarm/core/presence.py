@@ -57,7 +57,7 @@ class VisitorWatch:
     and runs what `decide` returns (`set_quiet`, then `mode_changed(by_wifi=True, ...)`).
 
     - A device present while the alarm is armed away or vacation (its exit delay, a countdown too; not night
-      mode: a guest staying the night would make a real break-in a visit) and no silent alarm on: a visit,
+      mode: a guest staying the night would make a real break-in a visit): a visit,
       ending when they leave and at the latest at its ceiling (the HA layer asks for start + `visits.max`).
       A timed visit turned on another way (the NFC card, Google, WhatsApp) is taken over the same way.
     - Off only if the Wi-Fi turned it on (`owned`): `off_after` s after the last device left, or once not
@@ -65,7 +65,6 @@ class VisitorWatch:
     - Turned off by someone else while a device is present (the panel, Google 'arme', its ceiling reached):
       `blocked`, not turned on again until every device has been gone `off_after` s, or the next disarm / night
       mode.
-    - plain silent alarm (the panel) is left alone.
     """
 
     off_after: float
@@ -92,8 +91,7 @@ class VisitorWatch:
             return None
         return max(0.0, self.gone_since + self.off_after - now)
 
-    def decide(self, *, away: bool, silent: bool, visitor: bool, until: Optional[float],
-               now: float) -> Optional[str]:
+    def decide(self, *, away: bool, visitor: bool, until: Optional[float], now: float) -> Optional[str]:
         """ON, OFF or None (nothing to do)."""
         if not away:  # disarmed or night mode
             self.blocked = False  # the next away arming starts afresh
@@ -106,14 +104,14 @@ class VisitorWatch:
             return None
         if self.blocked:
             return None
-        if not silent:
+        if not visitor:
             return ON
-        if visitor and until is not None and not self.owned:
+        if until is not None and not self.owned:
             return ON  # a timed visit turned on another way: taken over (it ends when they leave)
         return None
 
     def mode_changed(self, *, by_wifi: bool, visitor: bool, until: Optional[float]) -> None:
-        """Silent alarm / visitor mode changed (after `set_quiet`)."""
+        """Visitor mode changed (after `set_quiet`)."""
         if by_wifi:
             self.owned = visitor
             return

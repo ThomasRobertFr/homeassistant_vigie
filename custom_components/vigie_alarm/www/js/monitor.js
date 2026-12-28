@@ -23,8 +23,6 @@ function monProblems(e) {  // [level, text], the worst first
   for (const [k, s] of Object.entries(S.sirens || {})) if (down(s) || (e.sirens_lost || []).includes(k)) add("bad", $t`The ${esc(sirenName(k))} doesn't answer`);
   const mute = S.contacts.filter(down).map((c) => c.label);
   if (mute.length) add("bad", `${$n(mute.length, "A door or window doesn't answer: opening it wouldn't set the alarm off", "# doors or windows don't answer: opening them wouldn't set the alarm off")} (${esc(mute.join(", "))})`);
-  if (!S.sounds_on) add("warn", $t("Sounds are off: the sirens won't play"));
-  if (S.quiet?.mode === "silent") add("warn", $t("The silent alarm is on"));
   const L = S.llm_stats || {}, U = S.uploads || {}, W = S.whatsapp, disk = S.storage?.disk;
   if (L.last_error && now - L.last_error.t < RECENT_ERROR) add("warn", $t`An AI check failed ${ago(L.last_error.t)}`);
   if (S.drive && U.last_error && U.last_error.t > (U.last_ok || 0)) add("warn", $t`The last upload to Drive failed ${ago(U.last_error.t)}`);

@@ -21,7 +21,7 @@ recording events `recordings`.
 The cameras' health files (core/cam_metrics.py: `<root>/metrics/<YYYY-MM-DD>.jsonl`): a day's file goes once the
 day ended more than `metrics` (30 days) ago.
 
-Drive (drive.cleanup): Vigie's sub-folders, by the date in their name: an incident's or a rehearsal's
+Drive (drive.cleanup): Vigie's sub-folders, by the date in their name: an incident's or a test alarm's
 (`incident_` / `drill_` / `hazard_` + date) after `keep`, a visit's (`visit_`) after `visit`, the others (test captures `test_`, garden checks
 `garden_`) after `thin_until`. Others (`tests`) are left alone.
 """

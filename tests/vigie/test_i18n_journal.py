@@ -3,46 +3,21 @@
 The HA layer has no unit tests, so these pin the templates it fills (journal.py, cloud.py, drill.py,
 vigie.py, incident.py) against the literal French wording."""
 
-import time
-
 from vigie_core.lang import tr
 
 
-def mode_notice(lang: str, visitor: bool, until, source: str) -> tuple[str, str]:
-    """As journal.py's set_silent builds it."""
-    end = (tr(lang, "journal.mode_until", time=time.strftime("%H:%M", time.localtime(until))) if until
-           else tr(lang, "journal.mode_until_stopped"))
-    what = tr(lang, "journal.mode_what_visitor" if visitor else "journal.mode_what_silent")
-    return (tr(lang, "journal.mode_title_visitor" if visitor else "journal.mode_title_silent"),
-            tr(lang, "journal.mode_body", end=end, source=f" ({source})" if source else "", what=what))
+def visit_notice(lang: str, source: str) -> tuple[str, str]:
+    """As journal.py's _visit_told builds it, for a visit without an end."""
+    return (tr(lang, "journal.mode_title_visitor"),
+            tr(lang, "journal.mode_body", end=tr(lang, "journal.mode_until_stopped"), source=f" ({source})" if source else "",
+               what=tr(lang, "journal.mode_what_visitor")))
 
 
-def old_mode_notice(visitor: bool, until, source: str) -> tuple[str, str]:
-    """The French wording as literal text, the reference the catalogue must reproduce."""
-    end = f"jusqu'à {time.strftime('%H:%M', time.localtime(until))}" if until else "jusqu'à son arrêt"
-    what = ("Enregistrement des caméras sans analyse ni alerte ; une notification par pièce et par minute "
-            "au plus si quelqu'un est vu." if visitor else "Analyse et notifications normales.")
-    return ("👋 Mode visiteur" if visitor else "🤫 Alarme silencieuse",
-            f"{end.capitalize()}" + (f" ({source})" if source else "")
-            + f". L'alarme reste armée, sans bruit ni lumière. {what}")
-
-
-def test_mode_notice_french_unchanged():
-    until = time.mktime((2026, 12, 8, 18, 30, 0, 0, 0, -1))
-    for visitor in (False,):  # the silent alarm's: unchanged (the visit's changed with visits)
-        for u in (until, None):
-            for source in ("NFC card, Alex", ""):
-                assert mode_notice("fr", visitor, u, source) == old_mode_notice(visitor, u, source)
-
-
-def test_mode_notice_english():
-    until = time.mktime((2026, 12, 8, 18, 30, 0, 0, 0, -1))
-    title, body = mode_notice("en", True, until, tr("en", "journal.source_card_named", name="Alex"))
-    assert title == "👋 Visit"
-    assert mode_notice("fr", True, until, "")[0] == "👋 Visite"
-    assert body.startswith("Until 18:30 (NFC card, Alex). The alarm stays armed, with no sound or light. ")
-    assert mode_notice("en", False, None, "")[1] == ("Until turned off. The alarm stays armed, with no sound or "
-                                                      "light. Analysis and notifications as usual.")
+def test_visit_notice():
+    title, body = visit_notice("en", tr("en", "journal.source_card_named", name="Alex"))
+    assert title == "👋 Visit" and body.startswith("Until turned off (NFC card, Alex). The alarm stays armed, with no sound or light. ")
+    title, body = visit_notice("fr", "")
+    assert title == "👋 Visite" and body.startswith("Jusqu'à son arrêt. L'alarme reste armée, sans bruit ni lumière. ")
 
 
 def test_drive_and_drill_french_unchanged():
@@ -54,8 +29,8 @@ def test_drive_and_drill_french_unchanged():
     minutes = 3
     assert tr("fr", "journal.drill_start", minutes=minutes) == (
         f"Une alarme en absence pendant {minutes} min, l'alarme réelle restant désarmée : "
-        "captures, vérifications et résumés comme en vrai ; sirènes, messages, volets et lumières "
-        "retenus ; WhatsApp vers votre chat de test seulement.")
+        "captures, vérifications et résumés comme en vrai, avec le bruit choisi pour le mode test ; "
+        "volets et lumières retenus ; WhatsApp vers votre chat de test seulement.")
     mins, d = 2.345, {"incident": "drill_20261208_101500"}
     assert tr("fr", "journal.drill_over", reason="time up", minutes=mins, incident=d.get("incident")) == (
         f"time up · {mins:.1f} min · dossier {d.get('incident')}")

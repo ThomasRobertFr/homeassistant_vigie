@@ -39,7 +39,7 @@ EFFECTS = ("countdown", "alarm", "none", "check", "check_garden", "believed", "r
            "rings", "silent", "chime")
 ISSUES = ("missing", "unavailable", "unavailable_private", "unavailable_since_start", "open", "no_ping", "no_check",
           "zone_silent", "no_main_door", "no_sirens", "night_silent", "no_residents", "duress_residents_only", "no_internet_ping",
-          "sounds_off", "quiet_silent", "quiet_visit", "frigate_no_frigate", "frigate_not_frigate",
+          "quiet_visit", "frigate_no_frigate", "frigate_not_frigate",
           "frigate_which_frigate", "hazard_untold", "hazard_unused", "ping_failing", "siren_untested", *CODES)
 
 ISSUE_LEVELS = ("error", "warn", "info")
@@ -174,11 +174,8 @@ def _issues(cfg: Any, zones: list[dict], house: dict, states: Mapping[str, Mappi
     def add(level: str, code: str, **kw: Any) -> None:
         out.append({"level": level, "code": code, **kw})
 
-    if not runtime.get("sounds_on", True):
-        add("warn", "sounds_off")
-    quiet = runtime.get("quiet") or "off"
-    if quiet != "off":
-        add("warn" if quiet == "silent" else "info", f"quiet_{quiet}")
+    if runtime.get("quiet") == "visit":
+        add("info", "quiet_visit")
     private = {x["entity"] for z in zones if z["camera"] and (z["camera"]["privacy"] or {}).get("state") == "on"
                for x in [z["camera"], *z["sensors"]]}  # a camera's shutter closed: its own entities may go away
     loaded = runtime.get("loaded_at")
@@ -250,7 +247,7 @@ def _issues(cfg: Any, zones: list[dict], house: dict, states: Mapping[str, Mappi
 
 def setup_view(cfg: Any, states: Mapping[str, Mapping[str, Any]], runtime: Optional[Mapping[str, Any]] = None) -> dict:
     """The Setup view. `states`: entity -> {state, name, since} for every entity of `entities(cfg)` that
-    exists (absent: missing); `runtime`: {sounds_on, quiet (off, silent, visit), loaded_at (Vigie's start, a
+    exists (absent: missing); `runtime`: {quiet (off, visit), loaded_at (Vigie's start, a
     timestamp), now, frigate ({zone: why} of the zones whose Frigate camera isn't found, core/frigate.py), sensors
     ({entity: its health}, core/sensor_health.py), siren_tests ({entity: {t, result, ok}}, sirens.py)}."""
     runtime = runtime or {}

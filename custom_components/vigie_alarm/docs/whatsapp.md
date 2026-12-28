@@ -17,9 +17,9 @@ Being in a chat is the permission: there is no list of people. `alert_chats` and
 2. **Every summary:** the vision model's key picture, captioned "🧠 Likely burglary (80%) — …", then up to `summary_collages` (2) mosaics of 4 pictures, each labelled with its zone. The mosaics favour pictures with a person, then one per camera not shown yet.
 3. **"✅ Alarm disarmed by …"** when someone disarms it. Nothing when the trigger time runs out.
 
-**Held** while the sounds are off (a false alarm must not reach the groups) and while the silent alarm or a visit is on. What they would have got goes to the test chat. A whole incident or none of it: once one post is held, the rest of that incident is too, so turning the sounds on mid-alarm never starts a feed of pictures without its first message.
+**Held** in [test mode](modes.md#test-mode) and during a visit. What they would have got goes to the test chat. A whole incident or none of it: once one post is held, the rest of that incident is too, so turning test mode off mid-alarm never starts a feed of pictures without its first message.
 
-A fire's or a leak's message is also held to the test chat while the sounds are off, but not by the silent alarm or a visit.
+A fire's or a leak's message also goes to the test chat in test mode, but isn't held by a visit.
 
 ## Keeping WhatsApp Business alive
 

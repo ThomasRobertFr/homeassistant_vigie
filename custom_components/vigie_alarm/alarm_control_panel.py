@@ -1,7 +1,7 @@
 """The alarm panels: alarm_control_panel.vigie (Vigie as the alarm) and alarm_control_panel.vigie_google.
 
 alarm_control_panel.vigie: the engine's state (Engine.alarm_attributes: arm_mode, delay,
-open_sensors, bypassed_sensors, changed_by, expires_at), shown `disarmed` during a rehearsal (the house is), and
+open_sensors, bypassed_sensors, changed_by, expires_at), shown `disarmed` during a test alarm (the house is), and
 `armed_custom_bypass` ('Visite', translations/) while a visit goes on and the house is armed (attributes `visit`,
 `visit_until`, `visit_limit`; `arm_mode` still says which). Arming needs no code (the same mode again during
 its exit delay skips the delay: Engine.arm)
@@ -116,11 +116,11 @@ class VigieAlarm(AlarmControlPanelEntity):
         self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_UPDATE, self._write))
 
     def _read(self) -> None:
-        """The engine's state and attributes (a rehearsal: disarmed, the house is), before each write."""
+        """The engine's state and attributes (a test alarm: disarmed, the house is), before each write."""
         e = self._vigie.engine
         if self._vigie.drill is not None:
             self._attr_alarm_state = AlarmControlPanelState.DISARMED
-            self._attr_extra_state_attributes = {"changed_by": e.changed_by, "rehearsal": True}
+            self._attr_extra_state_attributes = {"changed_by": e.changed_by, "test_alarm": True}
             return
         v = self._vigie
         visiting = v.quiet.visit and e.state in ARMED_STATES

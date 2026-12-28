@@ -1,9 +1,11 @@
-"""Commands: what the engine asks the HA layer to do, and the mute rule."""
+"""Commands: what the engine asks the HA layer to do, and what test mode mutes."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Optional, Union
+
+from .test_mode import TestMode
 
 # --------------------------------------------------------------------------- commands
 
@@ -11,13 +13,13 @@ from typing import Optional, Union
 @dataclass(frozen=True)
 class Say:
     speaker: str  # speaker key: a zone, or GARDEN_SPEAKER
-    text: str  # never muted by sounds off (only sirens are); a kind turned off is never sent (Config.say)
+    text: str  # muted by test mode without any noise only; a kind turned off is never sent (Config.say)
     volume: Optional[float] = None  # the message's own (messages.<kind>.volume); None: each speaker's
 
 
 @dataclass(frozen=True)
 class Chime:
-    siren: str  # siren key; polite, never muted
+    siren: str  # siren key; polite, muted as Say
 
 
 @dataclass(frozen=True)
@@ -38,7 +40,7 @@ class CloseBlinds:
 
 @dataclass(frozen=True)
 class GardenSiren:
-    """The alarm sound on the garden camera's speaker for `seconds` (a siren: muted, held in silent alarm)."""
+    """The alarm sound on the garden camera's speaker for `seconds` (a siren: muted, held during a visit)."""
     seconds: int
 
 
@@ -179,7 +181,7 @@ class RecordEvent:
 @dataclass(frozen=True)
 class GroupPost:
     """A message (and pictures) to the WhatsApp alert groups. Only sent while the sounds are on and
-    the silent alarm is off (GroupGate); `kind` lets the HA layer complete it ("disarmed": who disarmed)."""
+    no visit is going on (GroupGate); `kind` lets the HA layer complete it ("disarmed": who disarmed)."""
     text: str
     images: tuple = ()  # local paths; the first one carries the text as its caption
     kind: str = ""  # start, summary, disarmed
@@ -219,7 +221,7 @@ class Operate:
 
 @dataclass(frozen=True)
 class ChatPost:
-    """A hazard's message to WhatsApp chats; to the test chat while the sounds are off. Or a silent call for help's (core/duress.py), with
+    """A hazard's message to WhatsApp chats; to the test chat in test mode. Or a silent call for help's (core/duress.py), with
     the cameras' `pictures` or not."""
     chats: tuple
     text: str
@@ -244,23 +246,14 @@ Command = Union[Say, Chime, SirensOff, SirensOn, CloseBlinds, CheckCameras, Trig
                 HazardSirens, HazardRecord, Operate, ChatPost]
 
 
-def is_annoying(cmd: Command) -> bool:
-    """Commands muted while sounds are off: the sirens only (spoken messages always play)."""
-    return isinstance(cmd, (SirensOn, GardenSiren))
-
-
-def split_muted(commands: list[Command], sounds_on: bool) -> tuple[list[Command], list[Command]]:
-    """(to execute, muted) given the mute switch."""
-    if sounds_on:
-        return list(commands), []
-    run = [c for c in commands if not is_annoying(c)]
-    muted = [c for c in commands if is_annoying(c)]
-    return run, muted
+def split_muted(commands: list[Command], test: TestMode) -> tuple[list[Command], list[Command]]:
+    """(to execute, muted) given test mode's noise: the sirens, and with no noise at all the voice and the chimes."""
+    mute = (*(() if test.sirens else (SirensOn, GardenSiren)), *(() if test.voice else (Say, Chime)))
+    return [c for c in commands if not isinstance(c, mute)], [c for c in commands if isinstance(c, mute)]
 
 
 def is_deterrent(cmd: Command) -> bool:
-    """Commands skipped while the silent alarm is on: everything an intruder (or a visitor) would see or
-    hear. Captures, uploads, checks, summaries and the owner's notifications go on."""
+    """Commands skipped during a visit: everything a visitor would see or hear. Captures, uploads, checks, summaries and the owner's notifications go on."""
     if isinstance(cmd, CameraLeds):
         return cmd.on  # switching them off at the end is harmless
     if isinstance(cmd, LightOff):
@@ -268,18 +261,19 @@ def is_deterrent(cmd: Command) -> bool:
     return isinstance(cmd, (Say, Chime, SirensOn, GardenSiren, AllLightsOff, CloseBlinds, LightOn))
 
 
-def split_silent(commands: list[Command], silent: bool) -> tuple[list[Command], list[Command]]:
-    """(to execute, skipped) given the silent alarm."""
-    if not silent:
+def split_visit(commands: list[Command], visit: bool) -> tuple[list[Command], list[Command]]:
+    """(to execute, skipped) given whether a visit is going on."""
+    if not visit:
         return list(commands), []
     return [c for c in commands if not is_deterrent(c)], [c for c in commands if is_deterrent(c)]
 
 
-# An alarm rehearsal (drill) runs the live engine, the real alarm staying disarmed: only these commands are carried out.
+# A test alarm (drill) runs the live engine, the real alarm staying disarmed: only these commands are carried out.
 # An allow-list, so a command type added later is held back by default. GroupPost goes to the owner's
-# test chat instead (split_drill returns it apart); Privacy opens the shutters, so the pictures aren't black.
+# test chat instead (split_drill returns it apart); Privacy opens the shutters, so the pictures aren't black. What
+# sounds is let through: test mode's noise decides (split_muted).
 DRILL_ALLOWED = (StartCapture, StopCapture, CheckCameras, Summarize, UploadRecent, StartTimer, CancelTimer,
-                 Notify, RecordEvent, Privacy, PersonCheck)
+                 Notify, RecordEvent, Privacy, PersonCheck, Say, Chime, SirensOn, SirensOff, GardenSiren)
 
 
 def split_drill(commands: list[Command]) -> tuple[list[Command], list[GroupPost], list[Command]]:
@@ -311,16 +305,14 @@ def drill_notify(n: Notify) -> Notify:
 
 
 class GroupGate:
-    """The WhatsApp alert groups' rule. A post is held while the sirens are muted (phase 1: a false
-    alarm must not reach the groups) or while the silent alarm is on (a visitor is in). Once a post of an
-    incident is held, the rest of that incident is held too, for the same reason: unmuting, or the visitor
-    leaving, mid-alarm never starts a feed of pictures without its start message. Neither split_muted
-    nor split_silent touches GroupPost: this is its only rule."""
+    """The WhatsApp alert groups' rule. A post is held in test mode or during a visit. Once a post of an incident is held, the rest of that incident is held too, for the same reason: test
+    mode turned off, or the visitor leaving, mid-alarm never starts a feed of pictures without its start message. Neither split_muted
+    nor split_visit touches GroupPost: this is its only rule."""
 
     KEEP = 20  # incidents remembered
 
     def __init__(self) -> None:
-        self.held: dict[str, str] = {}  # incident -> why its posts are held ("sounds off" / "silent alarm")
+        self.held: dict[str, str] = {}  # incident -> why its posts are held ("test mode" / "visit")
 
     def split(self, commands: list[Command], why_not: Optional[str]) -> tuple[list[Command], list[tuple[GroupPost, str]]]:
         """`why_not`: why the group can't be posted to now (None: it can). -> (to execute, [(held, why)])."""

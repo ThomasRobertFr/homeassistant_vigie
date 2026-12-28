@@ -15,6 +15,8 @@ from homeassistant.util import dt as dt_util  # noqa: E402
 from pytest_homeassistant_custom_component.common import async_fire_time_changed  # noqa: E402
 from test_config_store import VIGIE_YAML, _custom, _start  # noqa: E402,F401
 
+from custom_components.vigie_alarm.core import TestMode  # noqa: E402
+
 PING, DOOR, SENSOR, HOLDS = ("binary_sensor.internet", "binary_sensor.front_door", "binary_sensor.kitchen_person",
                              "binary_sensor.kitchen_nvr")
 HOUSE = VIGIE_YAML.replace("summary:", f"""  kitchen:
@@ -334,6 +336,7 @@ async def test_a_ping_that_cannot_tell_yet_does_not_end_an_outage(hass, hass_sto
 
 async def test_simulated_outages(hass, hass_storage):
     v = await _two_links(hass, hass_storage, "on", "on")
+    v.use_test_mode(TestMode(True))
     await v.simulate("main_link_lost", None, None)
     assert not v.engine.internet_up and v.engine.online() and v._outage is None
     await v.simulate("internet_lost", None, None)

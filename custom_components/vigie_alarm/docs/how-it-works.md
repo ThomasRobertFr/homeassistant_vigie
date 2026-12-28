@@ -56,7 +56,7 @@ stateDiagram-v2
 
 | Change | Vigie does |
 |---|---|
-| disarmed → arming or armed | The cameras that watch in that mode leave privacy ([Camera privacy](#camera-privacy)). The cameras and sirens that answer are watched; the others get one alert. Said in the entry zone: `arming` with the exit delay, then `open_at_arming` naming what is open (at night, in the night zone). Contacts still open when the exit delay ends are bypassed: "⚠️ Alarm armed with bypassed sensors". Arming away while the sirens won't sound (sounds off, the silent alarm, a visit): "🔕 Alarm on without sirens". |
+| disarmed → arming or armed | The cameras that watch in that mode leave privacy ([Camera privacy](#camera-privacy)). The cameras and sirens that answer are watched; the others get one alert. Said in the entry zone: `arming` with the exit delay, then `open_at_arming` naming what is open (at night, in the night zone). Contacts still open when the exit delay ends are bypassed: "⚠️ Alarm armed with bypassed sensors". |
 | arming → armed | `armed` said in the entry zone, `night_armed` in the night zone (both off by default); the `armed` notification (off by default). |
 | armed → pending | The incident starts: the capture goes to Drive with the 30 min before, camera LEDs on. The countdown notification and the welcome message (`no_door` instead, on every speaker, when nobody came in by a main door). |
 | pending or armed → triggered | The alarm goes off ([below](#the-alarm-going-off)). A garden watch ends. |
@@ -195,7 +195,7 @@ stateDiagram-v2
 
 - Each step needs a sighting at the last check (at most 45 s old). A failed check (no picture, the model down) is neither "seen" nor "nobody".
 - With a `check: trust` sensor in the garden, its detections replace the checks.
-- The garden speaker is kept out of the intrusion messages. The warning is spoken even with the sounds off.
+- The garden speaker is kept out of the intrusion messages. The warning is spoken in test mode too, unless its noise is "none".
 
 ## The alarm going off
 
@@ -208,7 +208,7 @@ stateDiagram-v2
 | Voice | `intrusion` on every zone's speakers, every `triggered.message_every` (45 s); `person_seen` the first time a camera check sees someone in a zone, instead of the next `intrusion` | `night_intrusion` once, in the bedroom (home mode: in the entry zone) |
 | Tampering | `tamper` on every zone's speakers | `tamper` in the bedroom (home mode: in the entry zone) |
 | WhatsApp alert groups | told after `whatsapp.start_after` | told by the notifications' button only |
-| Buttons on its notifications | **Disarm (false alarm)** (only while the alarm counts down or goes off: an old notification's button does nothing), **Silence the house** (the silent alarm until this alarm is over: the sirens stop, capture and your notifications go on, the alert groups are held), **Tell the alert groups now** (until they are told) | the same |
+| Buttons on its notifications | **Disarm (false alarm)** (only while the alarm counts down or goes off: an old notification's button does nothing), **It's a visitor** (a [visit](modes.md#visits) starts: the alarm stops and the house stays armed; not for an alarm set off while disarmed), **Tell the alert groups now** (until they are told) | the same |
 | Camera checks (below) | every camera | every camera; at night, except zones with `night: "off"` |
 
 **The camera checks** go to the strong model: every camera at once, then after 10, 15, 30 s and so on (`triggered.check_backoff`), sooner again once someone is seen. A detection by a zone's `check: true` sensor brings its camera's next check forward, on a picture taken after it, at most one every 10 s per camera. A zone left out of the checks (`check: false`, or `night: "off"` at night) stays out: its sensor's detections are ignored there, unless they are trusted. Someone seen is notified ("🚨 Person seen — <zone>") and is a sign.
@@ -222,12 +222,12 @@ stateDiagram-v2
 - **The WhatsApp alert groups** are told by **Tell the alert groups now**, with the reason, unless the house is armed away: they then hear of it by themselves.
 - **While the alarm already goes off,** the service does nothing.
 
-The sounds switch and the silent alarm apply as usual: **with the sounds off, a panic button makes no noise**, and the alert groups are not told.
+Test mode applies as usual: **in test mode, a panic button makes only the noise chosen**, and the alert groups are not told.
 
 #### Testing it
 
-1. **Quietly first:** turn the [sounds off](modes.md#sounds-off) (`switch.vigie_sounds`), disarmed and with someone home, then press the button. The phones get "Alarm triggered" with your reason and "Would have played" for the sirens; the alert groups get nothing.
-2. **Disarm** with a code or the notification's **Disarm (false alarm)**, and turn the sounds back on.
+1. **Quietly first:** turn on [test mode](modes.md#test-mode), disarmed and with someone home, then press the button. The phones get "Alarm triggered" with your reason and "Would have played" for the sirens; the alert groups get nothing.
+2. **Disarm** with a code or the notification's **Disarm (false alarm)**, and turn test mode off.
 3. **Then for real,** if you want to hear it: warn the neighbours and the alert groups. Disarmed or with someone home, the groups hear nothing unless you press **Tell the alert groups now**; armed away, disarm before `whatsapp.start_after` (30 s).
 
 The test leaves a session in the journal: `vigie_alarm.delete_session` removes it, with its pictures and Drive folder if `pictures: true`.
@@ -295,13 +295,13 @@ flowchart LR
 - **The cameras:** those that watch when the alarm goes off (`privacy.watch_during`) leave privacy, whatever the state, then go private again. A camera that was private has no pictures from before. The recording ends `record_for` after the last detector went off, even if it is still on. It has its own session in the journal, kept like an incident's.
 - **No vision model** looks at these pictures.
 - **With an intrusion alarm at the same time,** both go on: disarming without a code, or the alarm ending, stops neither the fire's sirens nor its recording.
-- **The silent alarm and visits don't silence it.** With the sounds off, the sirens are muted and the chats' messages go to the test chat; the voice and the phones go on. A rehearsal ends when a real detector goes off.
+- **A visit doesn't silence it.** In [test mode](modes.md#test-mode), it makes the noise chosen and the chats' messages go to the test chat; the phones are told all the same. A test alarm ends when a real detector goes off.
 - **After a restart** it goes on where it was, without telling anyone twice. A detector that went off meanwhile counts.
 - **A detector unavailable for 10 minutes** is notified, in any alarm state. For one that is unavailable whenever it has nothing to say, turn the `detector_lost` notification off: it still counts when it goes from unavailable to on. `binary_sensor.vigie_problem` and the Overview go on listing it.
 
 Vigie adds to a detector's own siren, it doesn't replace it: it needs Home Assistant, the network and power.
 
-**To try it,** turn the [sounds off](modes.md#sounds-off) and press the detector's test button. What `shut_off` lists is really shut off.
+**To try it,** turn on [test mode](modes.md#test-mode) and press the detector's test button. What `shut_off` lists is really shut off.
 
 ## A silent call for help
 
@@ -317,7 +317,7 @@ What follows, whatever the alarm's state:
 - **"I'm on it"**, a button of their phones' notification, ends the reminders and tells everyone who pressed it, by their Home Assistant name. The recording goes on. WhatsApp has no button.
 - **The cameras that watch go on watching** and are recorded for `record_for`, with everything sent to an incident's Drive folder. An alarm's recording goes on in the same folder. Then they go private as usual. A camera that was already private stays so, unless `open_cameras` is on: it can be seen moving.
 - **The WhatsApp alert groups**, if they were told of an alarm, don't get "disarmed" while it goes on: it would read as all is well.
-- **Sounds off and the silent alarm change nothing.** A rehearsal ends.
+- **Test mode changes nothing:** those of `duress.to` are really told. A test alarm ends.
 - **After a restart** it goes on where it was.
 
 **Nothing in the house tells it from a plain disarm:** not the keypad, the dashboards, the entities, the usual notifications, the journal or the logbook, even when Drive or WhatsApp fails meanwhile. What could:
@@ -338,7 +338,6 @@ Every notification goes to each `notify.targets` entry, at the level shown ([lev
 | 🚨 Alarm triggered, 🧠 Summary | the alarm goes off, each summary | with the alarm's buttons ([above](#the-alarm-going-off)) |
 | ✅ Alarm over | the trigger time is over | – |
 | Alarm disarmed by … | a disarm from away or vacation | – |
-| 🔕 Alarm on without sirens | arming away with the sounds off, the silent alarm or a visit | – |
 | 🛡️ Alarm on (off by default) | armed | – |
 | 👋 Visit ends at … (off by default) | `before` the end of a visit that has one (5 min) | – |
 | 🚨 Person detected — zone | the person check confirms someone (away), a countdown or an alarm included, or a trusted sensor then | once per zone and incident; during a countdown, its **Alarm now** button sets the alarm off, and its **It's me / a visitor** button starts a [visit](modes.md#visits) lasting as long as someone moves, which stops the countdown |
@@ -355,7 +354,7 @@ Every notification goes to each `notify.targets` entry, at the level shown ([lev
 | 🙈 Vigie can't see, 📵 Frigate gives no more images | images stopped while armed | once, then "back" |
 | 🚨 Alarm still going off | HA restarted during an alarm | – |
 | 🚨 The alarm is going off at home | a resident comes home during an alarm: it is not disarmed | with the alarm's buttons |
-| 🔇 Vigie (sounds muted) | a siren that would have sounded, sounds off | – |
+| 🔇 Vigie (test mode) | what test mode mutes | – |
 | WhatsApp alert groups | away only: start message, every summary, "Alarm disarmed" | [WhatsApp](whatsapp.md) |
 
 ## Tampering

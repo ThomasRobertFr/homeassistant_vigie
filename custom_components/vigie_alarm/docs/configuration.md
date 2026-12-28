@@ -51,7 +51,7 @@ When you save:
 
 **Apply now** starts Vigie again on the saved settings, new zones included. Home Assistant goes on.
 
-- **It takes a few seconds, with no alarm meanwhile.** Vigie refuses unless the alarm is disarmed, with no rehearsal, fire or leak going on.
+- **It takes a few seconds, with no alarm meanwhile.** Vigie refuses unless the alarm is disarmed, with no test alarm, fire or leak going on.
 - **What Vigie was doing in the background stops:** a camera check, or the files of an incident still going to Drive. It asks first about the files.
 - **A configuration Vigie would refuse is not applied,** e.g. when a secret has gone from `secrets.yaml`: Vigie goes on with the settings it runs.
 - **A restart of Home Assistant applies the saved settings too.** You only need one after an update of Vigie, or to change [Google Home's PIN](setup.md#google-assistant).
@@ -252,7 +252,7 @@ zones:
 - It stays on while someone is there (Frigate, many PIRs): `detections: 1` with an `on_for` longer than what a pet makes. The journal keeps how long each detection lasted (`lasted`, in seconds, in `.storage/vigie_alarm.journal`).
 - It flickers: `apart`.
 
-**To try it:** turn the [sounds off](modes.md#sounds-off), arm away, call `vigie_alarm.simulate` with `internet_lost`, wait `tamper.internet_lost_after`, then walk around. `internet_back` ends it.
+**To try it:** turn on [test mode](modes.md#test-mode), arm away, call `vigie_alarm.simulate` with `internet_lost`, wait `tamper.internet_lost_after`, then walk around. `internet_back` ends it.
 
 ## Sirens
 
@@ -444,7 +444,7 @@ template:
 - **Check it before relying on it:** unplug the main line. `internet_ping` must go off and stay off, `offline.ping` must be on again once the backup has taken over.
 - **`offline.after`** (empty: `tamper.internet_lost_after`) is how long neither sensor must be on before the detections' [own rules](#without-internet) apply. Make it longer than the switch from one link to the other plus the pings' interval: Home Assistant's ping sensors look every 30 s, so 60 s for a switch of 15 s.
 - **`offline.ping` unavailable:** `tamper.internet_ping` decides alone. Vigie refuses the same sensor in both.
-- **To try Vigie's side:** `vigie_alarm.simulate` with `main_link_lost` cuts the main link only, `internet_lost` both. `internet_back` ends either one: don't forget it, the sensors say nothing until they change.
+- **To try Vigie's side:** in [test mode](modes.md#test-mode), `vigie_alarm.simulate` with `main_link_lost` cuts the main link only, `internet_lost` both. `internet_back` ends either one: don't forget it, the sensors say nothing until they change.
 
 ## Sensor health
 
@@ -492,7 +492,7 @@ Each notification goes to every target (or to its kind's own `targets`: [below](
 | alarm | the countdown, a person seen, a likely burglary | alarm channel: loud, through Do Not Disturb | critical alert with `critical: true`, else time-sensitive |
 | important | a camera or siren offline, the garden watch, contacts bypassed at arming, armed without sirens, the alarm over, disarmed after a countdown or an alarm | high priority | time-sensitive |
 | info | disarmed from away, the internet lost, a detection only recorded | default | default |
-| low | the sirens muted, armed | low priority | passive |
+| low | what test mode mutes, armed | low priority | passive |
 
 - **Android:** give the `alarm_stream` channel a loud sound in the Companion app's notification settings.
 - **iOS:** allow the app's critical alerts.
@@ -543,7 +543,7 @@ notifications:
 - **Placeholders:** each kind lists its own; any other is refused. A literal brace is doubled: `{{`. A spoken message takes the name alone (`{seconds_left}`); a notification's `title` or `message` may format it (`{likelihood:.0%}`).
 - **Timed kinds** (`entry_warning`, `arming`, `visit_ending`) take `before`: a list of seconds, or of `{before, text}` for a text of its own. A time that doesn't fit (a 60 s warning in a 45 s countdown) is skipped. For none at all, turn the kind off (`enabled: false`).
 - **Without internet:** the messages whose words are known in advance are generated when Vigie starts or applies its settings, so a cloud voice still says them.
-- **A spoken message turned off** is a mute of its own. The filters apply in this order: the [rehearsal](modes.md#rehearsal), the [silent alarm](modes.md#silent-alarm) (visits included), the message's own `enabled`, [sounds off](modes.md#sounds-off) (sirens only). The visit's own messages (`visit_start`, `visit_ending`, `visit_over`) are said during the visit.
+- **A spoken message turned off** is a mute of its own. The filters apply in this order: the [test alarm](modes.md#test-alarm), [visits](modes.md#visits), the message's own `enabled`, [test mode](modes.md#test-mode)'s noise. The visit's own messages (`visit_start`, `visit_ending`, `visit_over`) are said during the visit.
 - **New kinds that are on by default** start talking after an update: `arming`, `open_at_arming`, the visit messages, `person_seen`, `tamper`. Turn off the ones you don't want.
 
 ### Spoken messages
@@ -589,7 +589,6 @@ The level shown is the one Vigie gives. Six kinds vary, their highest is shown: 
 | `person_seen` | While the alarm goes off: a camera check sees someone, or a trusted sensor detects them. | alarm | `{zone}`, `{description}` | on |
 | `no_image` | A detection the camera gave no image for: not checked. | alarm | `{zone}`, `{state}` | on |
 | `llm_unavailable` | A detection the vision model couldn't check. | alarm | `{zone}`, `{state}` | on |
-| `armed_quiet` | Armed away or vacation while the sirens won't sound: sounds off, silent alarm or a visit. | important | `{why}` | on |
 | `camera_lost` | A watched camera stops answering. | important | `{name}`, `{seconds}` | on |
 | `siren_lost` | A watched siren becomes unreachable. | important | `{name}`, `{seconds}` | on |
 | `internet_lost` | The internet is down while armed (with a second link: the main one). | important | `{seconds}` | on |
@@ -616,12 +615,11 @@ The level shown is the one Vigie gives. Six kinds vary, their highest is shown: 
 | `leaving` | The countdown's I'm leaving button: armed away. | info | `{seconds}` | on |
 | `disarmed` | Disarmed from away or vacation: who and how. | important | `{who}`, `{how}` | on |
 | `code_refused` | A wrong alarm code (and the lock after too many). | important | `{what}` | on |
-| `muted` | Sounds off: a siren that would have sounded. | low | `{what}` | on |
+| `muted` | Test mode: a siren (or a message) that would have sounded. | low | `{what}` | on |
 | `visit_started` | A visit starts. | info | `{end}`, `{source}` | on |
 | `visit_person` | Someone seen during a visit (recorded, no alert). | important | `{zone}` | off |
 | `visit_ending` | A visit ends soon. Timed: `before` [300] s by default (5 min). | info | `{seconds_left}`, `{minutes_left}`, `{until}` | off |
 | `visit_over` | A visit is over. | info | `{duration}` | on |
-| `silent_started` | The silent alarm is turned on. | info | `{end}`, `{source}` | on |
 | `garden` | Someone in the garden while armed: the first level. | important | `{what}` | on |
 | `garden_still` | Still someone in the garden: the outdoor siren. | important | `{minutes}` | on |
 | `garden_clear` | Nobody left in the garden: the watch is over. | info | – | on |
@@ -636,9 +634,9 @@ The level shown is the one Vigie gives. Six kinds vary, their highest is shown: 
 | `whatsapp_up` | Vigie's WhatsApp is back. | info | – | on |
 | `whatsapp_keepalive` | The weekly reminder to open WhatsApp Business. | info | – | on |
 | `whatsapp_disarm_failed` | A disarm asked from WhatsApp failed. | important | `{name}` | on |
-| `whatsapp_visit` | A visit or silent alarm ended or extended from WhatsApp. | important | `{name}` | on |
+| `whatsapp_visit` | A visit ended from WhatsApp. | important | `{name}` | on |
 
-Tests, rehearsals and the Tests tab's notifications have no kind: they are always sent.
+Tests, test alarms and the Tests tab's notifications have no kind: they are always sent.
 
 ## Night mode
 

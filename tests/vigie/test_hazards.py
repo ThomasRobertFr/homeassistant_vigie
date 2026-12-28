@@ -520,7 +520,7 @@ def test_the_panel_knows_a_detector_is_on():
     raw = conf()
     raw["zones"]["cellar"]["hide_empty"] = True
     cfg = parse_config(raw)
-    run = {k: None for k in ("engine", "sounds_on", "camera_loud", "house_privacy", "quiet", "drill", "hazards", "summary", "alarm", "person", "last_check",
+    run = {k: None for k in ("engine", "test_mode", "house_privacy", "quiet", "drill", "hazards", "summary", "alarm", "person", "last_check",
                              "capture", "llm_stats", "uploads", "storage", "drive")} | {"images": {}, "presence": (), "captures": {}, "timelines": {},
                                                                                        "private_rooms": ()}
     states = {CELLAR: {"entity": CELLAR, "state": "on"}}

@@ -383,15 +383,6 @@ def test_armed_notification_only_when_turned_on():
     assert n.message == "Bypassed sensors: Kitchen window." and n.data["level"] == "low"
 
 
-def test_armed_quiet():
-    from vigie_core.notify import armed_quiet
-    t = E.parse_config(RAW).t
-    assert armed_quiet(t, True, False, False) is None
-    n = armed_quiet(t, False, True, False)
-    assert n.kind == "armed_quiet" and n.fields["why"] == "sounds off, silent alarm"
-    assert armed_quiet(t, True, True, True).fields["why"] == "a visit going on"  # a visit is silent too: said once
-
-
 def test_incident_over():
     from vigie_core.notify import incident_over
     t = E.parse_config(RAW).t
@@ -425,12 +416,22 @@ def test_alarm_buttons():
     pending(eng, MAIN)
     out = eng.trigger("Front door")
     n = next(c for c in out if isinstance(c, E.Notify) and c.kind == "triggered")
-    assert [a["action"] for a in n.data["actions"]] == [E.ACTION_FALSE_ALARM, E.ACTION_SILENCE, E.ACTION_TELL_GROUPS]
+    assert [a["action"] for a in n.data["actions"]] == [E.ACTION_FALSE_ALARM, E.ACTION_ITS_ME, E.ACTION_TELL_GROUPS]
     told = eng.notification_action(E.ACTION_TELL_GROUPS)
     assert told[0] == E.CancelTimer(E.T_GROUP_START) and isinstance(told[1], E.GroupPost)
     assert eng.notification_action(E.ACTION_TELL_GROUPS) == [E.CancelTimer(E.T_GROUP_START)]  # told once
-    assert [a["action"] for a in eng.alarm_buttons()] == [E.ACTION_FALSE_ALARM, E.ACTION_SILENCE]
+    assert [a["action"] for a in eng.alarm_buttons()] == [E.ACTION_FALSE_ALARM, E.ACTION_ITS_ME]
     assert eng.notification_action(E.ACTION_FALSE_ALARM) == [E.Disarm("notification")]
+
+
+def test_no_visitor_button_when_the_house_was_disarmed():
+    """A visit would leave it armed (visit_can_start)."""
+    from test_engine import RAW2
+    from test_arming import run
+    eng = E.Engine(E.parse_config(RAW2))
+    eng.restore_alarm(None)
+    run(eng, eng.trigger("Panic button", anytime=True))
+    assert eng.unarmed_alarm and [a["action"] for a in eng.alarm_buttons()] == [E.ACTION_FALSE_ALARM]
 
 
 def test_an_old_alarm_button_never_disarms_an_armed_house():

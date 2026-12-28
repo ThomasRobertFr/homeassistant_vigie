@@ -34,6 +34,7 @@ from .sensor_health import *  # noqa: F401,F403
 from .setup import *  # noqa: F401,F403
 from .repairs import *  # noqa: F401,F403
 from .sessions import *  # noqa: F401,F403
+from .test_mode import *  # noqa: F401,F403
 from .summary import *  # noqa: F401,F403
 from .notify import *  # noqa: F401,F403
 from .uplink import *  # noqa: F401,F403

@@ -24,7 +24,7 @@ from urllib.parse import urlencode
 
 from .commands import Notify
 
-__all__ = ["NOTIFY_LEVELS", "platform_data", "armed_quiet", "incident_over", "panel_link", "open_panel"]
+__all__ = ["NOTIFY_LEVELS", "platform_data", "incident_over", "panel_link", "open_panel"]
 
 NOTIFY_LEVELS = ("alarm", "important", "info", "low")
 
@@ -89,18 +89,6 @@ def open_panel(data: dict[str, Any], link: str, admin: bool, drive: str) -> dict
             out["actions"] = [*(out.get("actions") or ()), {"action": "URI", "title": drive, "uri": url}]
         out["url"] = link
     return out
-
-
-def armed_quiet(t: Callable[..., str], sounds_on: bool, silent: bool, visit: bool) -> Optional[Notify]:
-    """Arming away or vacation while the sirens won't sound (notifications.armed_quiet): sounds off, the
-    silent alarm, a visit going on. `t`: Config.t. None: they will sound."""
-    why = [t(k) for k, on in (("engine.quiet_sounds", not sounds_on), ("engine.quiet_visit", visit),
-                              ("engine.quiet_silent", silent and not visit)) if on]
-    if not why:
-        return None
-    text = ", ".join(why)
-    return Notify(t("engine.quiet_title"), t("engine.quiet_body", why=text), {"tag": "vigie_quiet", "level": "important"},
-                  "armed_quiet", {"why": text})
 
 
 def incident_over(t: Callable[..., str], ended: dict, zone_names: dict, summary: Optional[dict], label: str,

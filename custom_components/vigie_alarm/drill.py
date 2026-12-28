@@ -1,18 +1,19 @@
-"""Alarm rehearsal ("drill"): a whole away alarm through the live engine, the real alarm staying disarmed. Mixed into Vigie.
+"""Test alarm (the `drill` of the code, its folders' names): a whole away alarm through the live engine, the
+real alarm staying disarmed. Mixed into Vigie.
 
-Started from the Vigie tools panel (`vigie_alarm.drill`), only while the alarm is disarmed. The engine is fed
-disarmed → arming → armed away → triggered (no countdown), and runs as in a real alarm: camera
-checks every 30 s, the capture, the summaries, the alert groups' start message 30 s in. Only the
-commands of core.DRILL_ALLOWED are carried out (the shutters open, so the pictures aren't black);
-sirens, speech, blinds, lights, LEDs and any arming or disarming are held back and journalled.
+Started from the Vigie tools panel or `vigie_alarm.test_alarm`, only in test mode and while the
+alarm is disarmed. The engine is fed disarmed → arming → armed away → triggered (no countdown), and runs as in a real
+alarm: camera checks at its rhythm, the capture, the summaries, the alert groups' start message 30 s in. Only the
+commands of core.DRILL_ALLOWED are carried out (the shutters open, so the pictures aren't black); blinds, lights, LEDs
+and any arming or disarming are held back and journalled. What sounds is up to test mode's noise, as for a real alarm.
 What the alert groups would get goes to the owner's test chat, and every phone notification is
 marked 🧪 (Vigie._notify). The incident is `drill_<date>_<time>` (its capture and Drive folders too).
 
 It doesn't start while a departure is about to arm the house (`Engine.leave_at`). It ends after its duration
-(`drill_stop`), with the panel's Stop, or at once on anything real: an arm, disarm or trigger request, a visit asked for,
+(`drill_stop`), with the panel's Stop, with test mode, or at once on anything real: an arm, disarm or trigger request, a visit asked for,
 the person tracker (a departure must arm the house), a scheduled night arming or wake (`_drill_abort`). The engine is then disarmed as after a real alarm
-(the shutters close again) and the real event is handled normally. Nothing of the drill is saved as
-an incident in progress; a restart during a drill closes the shutters it opened.
+(the shutters close again) and the real event is handled normally. Nothing of it is saved as
+an incident in progress; a restart meanwhile closes the shutters it opened.
 """
 
 from __future__ import annotations
@@ -27,7 +28,8 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_call_later
 
 from .base import VigieBase
-from .core import ARMED_AWAY, ARMING, DISARMED, TRIGGERED, Command, Privacy, split_drill
+from .journal import NOISE_WORDS
+from .core import ARMED_AWAY, ARMING, DISARMED, TRIGGERED, Chime, Command, Privacy, Say, SirensOff, split_drill
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,26 +52,27 @@ class DrillMixin(VigieBase):
             self._drill_close_shutters(left.get("private"))
             self._drill_leftover = None  # forgotten only once done: another restart before then still closes them
             self._save(1)
-            self._spawn(self._log("🧪 drill interrupted by a restart: shutters closed again", detail=False), "drill log")
+            self._spawn(self._log("🧪 test alarm interrupted by a restart: shutters closed again", detail=False), "drill log")
 
         self._unsubs.append(async_call_later(self.hass, 60, _close))
 
     def strong_models(self) -> tuple:
         """The models of the alarm checks, double checks and summaries: the strong models, or the fast ones during
-        a rehearsal started with `cheap` (a test of the rhythm, not of the verdicts)."""
+        a test alarm started with `cheap` (a test of the rhythm, not of the verdicts)."""
         if self.drill is not None and self.drill.get("cheap") and self.cfg.vision.fast:
             return self.cfg.vision.fast
         return self.cfg.vision.strong
 
     async def drill_start(self, minutes: int = 3, cheap: bool = False) -> None:
-        why = ("a drill is already running" if self.drill is not None
+        why = ("test mode is off" if not self.test_mode.on
+               else "a test alarm is already running" if self.drill is not None
                else "the alarm isn't disarmed" if self.engine.state != DISARMED
-               # its timer would end inside the rehearsal, and the empty house stay disarmed
+               # its timer would end inside the test alarm, and the empty house stay disarmed
                else "everyone just left, the house arms soon" if self.engine.leave_at is not None
                else "a fire or a leak is going on" if self.hazards.record is not None
                else "an incident's capture is running" if self.incident_capture() is not None else "")
         if why:
-            await self._log(f"🧪 drill refused: {why}", detail=False)
+            await self._log(f"🧪 test alarm refused: {why}", detail=False)
             await self._notify(self.cfg.t("journal.drill_refused_title"), why)
             return
         minutes = max(DRILL_MINUTES[0], min(DRILL_MINUTES[1], int(minutes)))
@@ -80,8 +83,8 @@ class DrillMixin(VigieBase):
         d = self.drill = {"started": time.time(), "until": time.time() + minutes * 60, "minutes": minutes,
                           "incident": None, "cheap": cheap, "private": private}
         e.id_prefix = "drill_"
-        self._emit("rehearsal", {"on": True, "minutes": minutes, "reason": None})
-        await self._log(f"🧪 drill: a {minutes}-min away alarm rehearsal, the real alarm disarmed (sirens, speech, blinds, "
+        self._emit("test_alarm", {"on": True, "minutes": minutes, "reason": None})
+        await self._log(f"🧪 test alarm: {minutes} min of an away alarm, the real one disarmed ({NOISE_WORDS[self.test_mode.noise]}; blinds, "
                         "lights and arming held back; WhatsApp to the test chat)"
                         + (f"; cheap models: {', '.join(self.cfg.vision.fast)}" if cheap else ""), detail=False)
         await self._notify(self.cfg.t("journal.drill_start_title"), self.cfg.t("journal.drill_start", minutes=minutes))
@@ -89,8 +92,9 @@ class DrillMixin(VigieBase):
             return  # ended meanwhile, by something real or Stop: the engine is the real alarm's again
         cmds: list[Command] = []
         e.arm_mode = ARMED_AWAY
-        for state in (ARMING, ARMED_AWAY, TRIGGERED):
-            cmds += e.enter(state)
+        for state in (ARMING, ARMED_AWAY):  # at once: nothing of them is said
+            cmds += [c for c in e.enter(state) if not isinstance(c, (Say, Chime))]
+        cmds += e.enter(TRIGGERED)
         d["incident"] = e.incident
 
         @callback
@@ -121,26 +125,29 @@ class DrillMixin(VigieBase):
         filtered), then carry out its end and report in the background (the returned task)."""
         if self.drill is None:
             return None
+        rang = self.sounds_on
         run = self._drill_end_commands()
-        self._fire_events()  # its disarm, still marked as the rehearsal's
+        self._fire_events()  # its disarm, still marked as the test's
         d = self._drill_clear()
-        self._emit("rehearsal", {"on": False, "minutes": d.get("minutes") if d else None, "reason": reason})
+        self._emit("test_alarm", {"on": False, "minutes": d.get("minutes") if d else None, "reason": reason})
 
         async def _finish() -> None:
+            if rang:  # not the sirens of a real alarm set off since, which ended this one
+                await self.sirens.off(unless=lambda: self._alarm_audible() or (self.hazards.sirens_on and self.sounds_on))
             await self.handle(run)
             await self._drill_report(d, reason)
 
         return self._spawn(_finish(), "drill end")
 
     def _drill_end_commands(self) -> list[Command]:
-        """The engine disarmed as after a real alarm, filtered. Its privacy request (the shutters close) is made
+        """The engine disarmed as after a real alarm, filtered. Nothing is said, and `_drill_end` stops the sirens. Its privacy request (the shutters close) is made
         here, synchronously: a real event handled right after (an arming that opens them) must come later, since
         the latest privacy request wins."""
         e = self.engine
         run = self._drill_filter(e.enter(DISARMED) if e.state == TRIGGERED else [])
         if any(isinstance(c, Privacy) for c in run):
             self._drill_close_shutters((self.drill or {}).get("private"))
-        return [c for c in run if not isinstance(c, Privacy)]
+        return [c for c in run if not isinstance(c, (Privacy, SirensOff, Say, Chime))]
 
     def _drill_close_shutters(self, private: Optional[list]) -> None:
         """The end of a drill, as a disarm: each camera as the real situation wants it (core/privacy.py). Those that
@@ -160,12 +167,12 @@ class DrillMixin(VigieBase):
 
     async def _drill_report(self, d: dict, reason: str) -> None:
         mins = (time.time() - float(d.get("started") or time.time())) / 60
-        await self._log(f"🧪 drill {d.get('incident')} over ({reason}) after {mins:.1f} min", detail=False)
+        await self._log(f"🧪 test alarm {d.get('incident')} over ({reason}) after {mins:.1f} min", detail=False)
         await self._notify(self.cfg.t("journal.drill_over_title"),
                            self.cfg.t("journal.drill_over", reason=reason, minutes=mins, incident=d.get('incident')))
 
     def _drill_filter(self, cmds: list[Command]) -> list[Command]:
-        """During a drill: only core.DRILL_ALLOWED runs; the alert groups' posts go to the test chat."""
+        """During a test alarm: only core.DRILL_ALLOWED runs; the alert groups' posts go to the test chat."""
         run, posts, held = split_drill(cmds)
         test = self.cfg.whatsapp.test_chat
         for post in posts:
@@ -174,10 +181,10 @@ class DrillMixin(VigieBase):
                                               self.cfg.t("journal.drill_group_prefix")),
                             "drill WhatsApp post")
             else:
-                self._spawn(self._log(f"🧪 drill, alert groups' post (no test chat): {post.text[:80]}"), "drill log")
+                self._spawn(self._log(f"🧪 test alarm, alert groups' post (no test chat): {post.text[:80]}"), "drill log")
         if held:
             names = ", ".join(sorted({type(c).__name__ for c in held}))
-            self._spawn(self._log(f"🧪 drill, held back: {names}"), "drill log")
+            self._spawn(self._log(f"🧪 test alarm, held back: {names}"), "drill log")
         return run
 
     def drill_state(self) -> Optional[dict]:

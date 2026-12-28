@@ -3,8 +3,8 @@
 Each topic is a mixin in its own module (listeners, journal, cameras, cloud, privacy, tts,
 testing…), or an object that gets what it needs (`Sirens`); this module keeps setup, start/stop, handle() and _execute().
 
-`handle()` passes the engine's commands through the filters, in this order: the rehearsal (drill.py), the
-silent alarm and visits (core.split_silent), the alert groups' gate (core.GroupGate), sounds off
+`handle()` passes the engine's commands through the filters, in this order: the test alarm (drill.py), the
+visits (core.split_visit), the alert groups' gate (core.GroupGate), test mode's noise
 (core.split_muted).
 
 Executing commands:
@@ -72,8 +72,6 @@ from .core import (
     AlarmChanged,
     CodeCheck,
     ARMED_STATES,
-    ARMING,
-    AWAY_MODES,
     DISARMED,
     PENDING,
     visit_can_start,
@@ -114,6 +112,7 @@ from .core import (
     SirensOff,
     SirensOn,
     StartCapture,
+    TestMode,
     StartTimer,
     StopCapture,
     Summarize,
@@ -121,7 +120,7 @@ from .core import (
     UploadRecent,
     light_watched,
     missed,
-    split_silent,
+    split_visit,
     split_muted,
 )
 from .core.cam_ping import PingWatch
@@ -131,7 +130,7 @@ from .core.hazards import Hazards
 from .core.live_image import SourceWatch
 from .core.sensor_health import Companions, SensorLife
 from .core.messages import all_targets, apply_notify
-from .core.notify import armed_quiet, incident_over, open_panel, panel_link, platform_data
+from .core.notify import incident_over, open_panel, panel_link, platform_data
 from .core.summary import likelihood_label
 from .incident import IncidentMixin
 from .journal import JournalMixin
@@ -154,7 +153,7 @@ from .repairs import RepairsMixin
 from .sensor_health import SensorHealthMixin
 from .ping import PingMixin
 from .tts import TtsMixin
-from .util import _is_light_event, _read_json
+from .util import SIMULATED, _is_light_event, _read_json
 from .whatsapp import WhatsAppMixin
 from .card import CardMixin
 from .drill import DrillMixin
@@ -186,14 +185,13 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self._hazard_session: Optional[str] = None  # its journal session
         self._hazard_muted: Optional[str] = None  # the hazard whose muted sirens were told
         self._saved_alarm: Optional[dict] = None  # the alarm's state in the Store, for start()
-        self.sounds_on = False  # the sirens really sound (Vigie tools › Settings); kept in Vigie's Store
         self.sirens = Sirens(hass, cfg, self._log, self._spawn)
+        self.use_test_mode(TestMode())  # on until the Store says otherwise (core/test_mode.py); Vigie tools › Settings
         self.house_privacy = True  # each camera private outside its watch_during (the default); off: every camera
         # watches, they keep capturing while someone is home (switch.vigie_privacy); in the Store
         self.private_rooms: set[str] = set()  # cameras Vigie keeps private itself (no shutter): those private now; in the Store
-        # Off, the silent alarm (the alarm still goes off, records, checks, uploads and notifies the owner, but
-        # nothing is seen or heard in the house; not the mute, sounds_on) or a visit (silent too, and nothing sets
-        # the alarm off: Engine.set_visitor). Changed by journal.set_quiet only; in the Store.
+        # Off or a visit (nothing sets the alarm off: Engine.set_visitor; nothing is seen or heard in the house).
+        # Changed by journal.set_quiet only; in the Store.
         self.quiet = Quiet()
         self.events_feed = self.feed()  # bus.py: the public events, the last ones kept for the panel
         self.waha = None  # the WhatsApp bridge's client (whatsapp.py), if configured
@@ -208,7 +206,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self.wa_stats: dict = {"day": "", "sent": 0, "failed": 0, "last_ok": None, "last_error": None,
                                "last_in": None, "ok": None, "status": None, "status_text": "", "checked": None}
         self._wa_gate = GroupGate()  # the alert groups' rule (core.GroupGate)
-        self.drill: Optional[dict] = None  # the alarm rehearsal running (drill.py)
+        self.drill: Optional[dict] = None  # the test alarm running (drill.py)
         self._card_at = 0.0  # the last NFC card tap handled (card.py)
         self._drill_leftover: Optional[dict] = None  # one interrupted by a restart (its shutters to close)
         self.last_summary: Optional[dict] = None  # the incident's latest summary (incident.py)
@@ -330,10 +328,15 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self._timers.clear()
         self.save_final()
 
+    @property
+    def sounds_on(self) -> bool:
+        """The sirens really sound (sensor.vigie_level's `sounds_on`)."""
+        return self.test_mode.sirens
+
     def busy(self) -> Optional[str]:
         """Why Vigie can't be reloaded to apply its settings now (config_panel.REFUSALS), None when it can."""
         if self.drill is not None:
-            return "rehearsal"
+            return "test_alarm"
         if self.engine.state != DISARMED:  # a visit too: it goes on with the alarm armed
             return "armed"
         if self.hazards.record is not None:
@@ -494,7 +497,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
             self._handling -= 1
 
     async def _handle(self, cmds: list[Command]) -> None:
-        if self.drill is not None:  # an alarm rehearsal: only its allow-list runs (drill.py)
+        if self.drill is not None:  # a test alarm: only its allow-list runs (drill.py)
             cmds = self._drill_filter(cmds)
         cmds = self._alarm_requests(cmds)
         if self.duress.record is not None:  # "disarmed" would tell the alert groups that all is well
@@ -502,13 +505,13 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         if not cmds:
             self.refresh()  # the engine's events of the call that returned nothing (bus.py)
             return
-        cmds, skipped = split_silent(cmds, self.quiet.silent)
+        cmds, skipped = split_visit(cmds, self.quiet.visit)
         if skipped:
-            await self._log("🤫 silent alarm, skipped: " + ", ".join(sorted({type(c).__name__ for c in skipped})))
+            await self._log("🤫 visit, skipped: " + ", ".join(sorted({type(c).__name__ for c in skipped})))
         cmds, held = self._wa_gate.split(cmds, self._group_why_not())
         for post, why in held:
             await self._group_held(post, why)  # a journal line; the test chat in the background
-        run, muted = split_muted(cmds, self.sounds_on)
+        run, muted = split_muted(cmds, self.test_mode)
         # Timers first (instant, and a slow action must not delay the next check), in their order.
         for cmd in run:
             if isinstance(cmd, (StartTimer, CancelTimer)):
@@ -542,7 +545,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
     async def alarm_request(self, action: str, mode: Optional[str] = None, by: Optional[str] = None,
                             reason: str = "", how: str = "", anytime: bool = False) -> None:
         """Arm, disarm or trigger from outside the engine (the panel entity, WhatsApp).
-        A rehearsal running ends first: the request then finds the engine disarmed, as the house is.
+        A test alarm running ends first: the request then finds the engine disarmed, as the house is.
         `anytime`: a trigger that also works while disarmed (vigie_alarm.trigger)."""
         if action == "disarm" and how == "code":  # someone is there and knows: a fire's or a leak's warning too
             self.hazard_seen(by or "")
@@ -586,14 +589,9 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self.refresh()
 
     def _alarm_notifications(self, old: str, new: str) -> None:
-        """The notifications of a state change that need the HA layer's knowledge: arming away without sirens
-        (sounds, the silent alarm, a visit: armed_quiet), an alarm over by itself (its summary, its Drive folder)."""
+        """The notifications of a state change that need the HA layer's knowledge: an alarm over by itself (its summary, its Drive folder)."""
         e, cfg = self.engine, self.cfg
         notes: list[Notify] = []
-        if old == DISARMED and new in (ARMING, *AWAY_MODES) and e.arm_mode in AWAY_MODES:
-            n = armed_quiet(cfg.t, self.sounds_on, self.quiet.silent, self.quiet.visit)
-            if n is not None:
-                notes.append(n)
         if old == TRIGGERED and new in (DISARMED, *ARMED_STATES) and e.last_incident:  # none when someone disarmed
             ended, e.last_incident = e.last_incident, None
             summary = self.last_summary if (self.last_summary or {}).get("incident") == ended["id"] else None
@@ -781,6 +779,8 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         elif isinstance(cmd, SirensOn):
             night = ", ".join(z.name for z in self.cfg.zones.values() if z.night == "full")
             what = "the sirens " + (f"for the night ({night})" if cmd.group == FULL_NIGHT else "(all)")
+        elif isinstance(cmd, Chime):
+            what = f"the chime {cmd.siren}"
         elif isinstance(cmd, GardenSiren):
             what = f"the garden alarm sound ({cmd.seconds} s)"
         else:
@@ -823,9 +823,13 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
                 await self._log(f"🔕 notification {kind} turned off: {title}", detail=False)
                 return
             title, message, data, targets = out.title, out.message, out.data, out.targets
-        if self.drill is not None and title:  # an alarm rehearsal: marked, its own tags, no buttons
+        if self.drill is not None and title:  # a test alarm: marked, its own tags, no buttons
             n = drill_notify(Notify(title, message, data or {}))
             title, data = n.title, n.data
+        elif title and SIMULATED.get() and not title.startswith("🧪"):  # what follows from a simulated event: its buttons work
+            title = f"🧪 {title}"
+        if self.test_mode.on and kind in ("triggered", "hazard"):  # a real one too: why the house is quiet
+            message = f"{message}\n{cfg.t(f'journal.test_mode_{self.test_mode.noise}')}"
         link = "" if self.drill is not None else self._panel_link(kind, fields or {})
         for target in targets:
             domain, name = target.split(".", 1)

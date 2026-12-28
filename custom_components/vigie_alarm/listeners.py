@@ -11,7 +11,7 @@ from homeassistant.core import Event, EventStateChangedData, callback
 
 from .base import VigieBase
 from .core.const import ACTION_DURESS_ACK
-from .core import (ACTION_HAZARD_SEEN, ACTION_ITS_ME, ACTION_SILENCE, ACTION_VISIT_ALARM, PENDING, QUIET_SILENT, QUIET_VISIT,
+from .core import (ACTION_HAZARD_SEEN, ACTION_ITS_ME, ACTION_VISIT_ALARM, PENDING, QUIET_VISIT,
                    TRIGGERED, siren_reachable)
 
 _LOGGER = logging.getLogger(__package__)
@@ -114,14 +114,8 @@ class ListenersMixin(VigieBase):
             self.hazard_seen(source)
             return
         e = self.engine
-        if action == ACTION_SILENCE:  # the alarm's notifications: the house quiet, everything else goes on
-            if e.state in (PENDING, TRIGGERED) and not self.quiet.silent and e.deadline:
-                # until this alarm is over (a countdown: its end, then the trigger time): never the next one
-                until = e.deadline + (self.cfg.alarm.trigger_time if e.state == PENDING else 0)
-                self._spawn(self.set_quiet(QUIET_SILENT, until, source=source), "silence from the notification")
-            return
-        if action == ACTION_ITS_ME:  # a person detected during a countdown: a visit stops it
-            if e.state == PENDING:  # as long as someone moves (visits.idle), at most visits.max
+        if action == ACTION_ITS_ME:  # a countdown or the alarm: a visit stops it
+            if self.drill is None and e.state in (PENDING, TRIGGERED):  # as long as someone moves (visits.idle), at most visits.max
                 self._spawn(self.set_quiet(QUIET_VISIT, time.time(), source=source), "visit from the notification")
             return
         cmds = self.engine.notification_action(action)

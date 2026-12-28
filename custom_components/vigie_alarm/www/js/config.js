@@ -645,7 +645,7 @@ function cfgResult(r) {
 // "Apply now", here and on the Overview tab: Vigie alone starts again on the saved settings (config_panel.py config_apply).
 const CFG_WAIT = {  // why not now (config_panel.py REFUSALS)
   starting: () => $t("Home Assistant is still starting: try again in a minute"),
-  rehearsal: () => $t("a rehearsal is running: stop it first"),
+  test_alarm: () => $t("a test alarm is running: stop it first"),
   armed: () => $t("only while the alarm is disarmed"),
   hazard: () => $t("a fire or a leak is going on: once it is over"),
   finishing: () => $t("Vigie is still finishing something: try again in a few seconds"),

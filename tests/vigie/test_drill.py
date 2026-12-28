@@ -1,4 +1,4 @@
-"""Alarm rehearsal (drill): the engine fed disarmed → arming → armed away → triggered, and the allow-list."""
+"""Test alarm (drill): the engine fed disarmed → arming → armed away → triggered, and the allow-list."""
 
 import vigie_core as E  # noqa: E402 - loaded by conftest.py
 
@@ -27,23 +27,24 @@ def test_split_drill_is_an_allow_list():
             E.StartTimer("t", 1), E.CancelTimer("t"), E.Notify("a", "b"), E.Privacy("away"),
             E.GroupPost("start", kind="start")]
     run, posts, held = E.split_drill(cmds)
-    assert [type(c).__name__ for c in run] == ["StartCapture", "CheckCameras", "Summarize", "StartTimer",
+    # what sounds: up to test mode's noise (split_muted)
+    assert [type(c).__name__ for c in run] == ["SirensOn", "Say", "Chime", "GardenSiren", "StartCapture", "CheckCameras", "Summarize", "StartTimer",
                                               "CancelTimer", "Notify", "Privacy"]
     assert posts == [E.GroupPost("start", kind="start")]
-    assert {type(c).__name__ for c in held} == {"SirensOn", "Say", "CloseBlinds", "AllLightsOff", "TriggerAlarm",
+    assert {type(c).__name__ for c in held} == {"CloseBlinds", "AllLightsOff", "TriggerAlarm",
                                                 "Disarm", "ArmAway", "ArmNight", "Presence", "CameraLeds", "LightOn",
-                                                "Chime", "GardenSiren", "ClearNotification"}
+                                                "ClearNotification"}
 
 
 def test_drill_runs_a_real_away_incident_with_its_own_id():
     clk = Clock()
     eng = E.Engine(cfg_with(WA, RAW2), clock=clk)
     cmds = drill(eng)
-    assert eng.state == E.TRIGGERED and eng.incident.startswith("drill_") and not eng.incident_night
+    assert eng.state == E.TRIGGERED and eng.incident.startswith("drill_") and not eng.incident_home
     run, posts, held = E.split_drill(cmds)
     kinds = {type(c).__name__ for c in run}
     assert "CheckCameras" in kinds  # the camera checks run (this config has no capture or privacy camera)
-    assert any(isinstance(c, E.SirensOn) for c in held)  # never heard
+    assert any(isinstance(c, E.CloseBlinds) for c in held) and any(isinstance(c, E.SirensOn) for c in run)
     assert E.StartTimer(E.T_GROUP_START, 30) in run  # the alert groups' start message, 30 s in
     clk.t += 30
     run, posts, _ = E.split_drill(eng.timer_fired(E.T_GROUP_START))
@@ -51,14 +52,14 @@ def test_drill_runs_a_real_away_incident_with_its_own_id():
     # the end: disarmed as after a real alarm, the shutters close again
     run, posts, held = E.split_drill(drill_end(eng))
     assert eng.state == E.DISARMED and eng.incident is None
-    assert posts[0].kind == "disarmed" and not any(isinstance(c, E.Say) for c in run)
+    assert posts[0].kind == "disarmed" and E.SirensOff() in run
     eng.id_prefix = "incident_"
     assert eng._new_id(clk.t).startswith("incident_")
 
 
 def test_drill_runs_no_delay_and_leaves_the_real_alarm_alone():
-    """After a night armed for real, a window open: the rehearsal is an away alarm with nothing bypassed, announces no
-    state of the real alarm and starts none of its delays (the end of one would end the rehearsal)."""
+    """After a night armed for real, a window open: the test alarm is an away alarm with nothing bypassed, announces no
+    state of the real alarm and starts none of its delays (the end of one would end it)."""
     clk = Clock()
     eng = E.Engine(cfg_with(WA, RAW2), clock=clk)
     eng.arm(E.ARMED_NIGHT, "Alice")

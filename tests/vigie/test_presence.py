@@ -61,13 +61,13 @@ def _w(**kw):
 def test_visitor_on_while_away_only():
     w = _w()
     w.update("device_tracker.phone", "home", 0)
-    assert w.decide(away=False, silent=False, visitor=False, until=None, now=0) is None
-    assert w.decide(away=True, silent=False, visitor=False, until=None, now=1) == E.ON
+    assert w.decide(away=False, visitor=False, until=None, now=0) is None
+    assert w.decide(away=True, visitor=False, until=None, now=1) == E.ON
     w.mode_changed(by_wifi=True, visitor=True, until=None)
     assert w.owned
-    assert w.decide(away=True, silent=True, visitor=True, until=None, now=2) is None  # already on
+    assert w.decide(away=True, visitor=True, until=None, now=2) is None  # already on
     # the disarm (someone who lives here is back) ends it
-    assert w.decide(away=False, silent=True, visitor=True, until=None, now=3) == E.OFF
+    assert w.decide(away=False, visitor=True, until=None, now=3) == E.OFF
     w.mode_changed(by_wifi=True, visitor=False, until=None)
     assert not w.owned
 
@@ -81,44 +81,43 @@ def test_visitor_off_after_the_last_device_left():
     assert w.due_in(100) is None  # X still here
     w.update("binary_sensor.ping_x", "unavailable", 200)  # a glitch counts as gone
     assert w.due_in(200) == 600
-    assert w.decide(away=True, silent=True, visitor=True, until=None, now=500) is None
+    assert w.decide(away=True, visitor=True, until=None, now=500) is None
     w.update("binary_sensor.ping_x", "on", 550)  # back before the end: nothing changes
     assert w.due_in(560) is None
     w.update("binary_sensor.ping_x", "off", 600)
-    assert w.decide(away=True, silent=True, visitor=True, until=None, now=1200) == E.OFF
+    assert w.decide(away=True, visitor=True, until=None, now=1200) == E.OFF
 
 
 def test_visitor_never_ends_a_visit_it_did_not_start():
     w = _w()
     w.mode_changed(by_wifi=False, visitor=True, until=None)  # the panel's, with no end
     w.update("device_tracker.phone", "home", 0)
-    assert w.decide(away=True, silent=True, visitor=True, until=None, now=0) is None
+    assert w.decide(away=True, visitor=True, until=None, now=0) is None
     w.update("device_tracker.phone", "not_home", 10)
-    assert w.decide(away=True, silent=True, visitor=True, until=None, now=1000) is None
-    assert w.decide(away=False, silent=True, visitor=True, until=None, now=1001) is None
+    assert w.decide(away=True, visitor=True, until=None, now=1000) is None
+    assert w.decide(away=False, visitor=True, until=None, now=1001) is None
 
 
-def test_visitor_takes_over_a_timed_visit_and_leaves_a_plain_silent_alarm_alone():
+def test_visitor_takes_over_a_timed_visit():
     w = _w()
     w.update("device_tracker.phone", "home", 0)
-    assert w.decide(away=True, silent=True, visitor=True, until=3600, now=0) == E.ON  # the NFC card's hour
-    assert w.decide(away=True, silent=True, visitor=False, until=None, now=0) is None
+    assert w.decide(away=True, visitor=True, until=3600, now=0) == E.ON  # the NFC card's hour
 
 
 def test_wifi_visit_has_a_ceiling_and_isnt_restarted_while_they_stay():
     w = _w()
     w.update("device_tracker.phone", "home", 0)
-    assert w.decide(away=True, silent=False, visitor=False, until=None, now=0) == E.ON
+    assert w.decide(away=True, visitor=False, until=None, now=0) == E.ON
     w.mode_changed(by_wifi=True, visitor=True, until=14400)  # asked until start + visits.max
     assert w.owned
-    assert w.decide(away=True, silent=True, visitor=True, until=14400, now=60) is None  # its own: not again
+    assert w.decide(away=True, visitor=True, until=14400, now=60) is None  # its own: not again
     w.mode_changed(by_wifi=False, visitor=False, until=None)  # the ceiling ended it, the phone still here
     assert w.blocked
-    assert w.decide(away=True, silent=False, visitor=False, until=None, now=14500) is None
+    assert w.decide(away=True, visitor=False, until=None, now=14500) is None
     w.update("device_tracker.phone", "not_home", 15000)
-    assert w.decide(away=True, silent=False, visitor=False, until=None, now=15600) is None  # gone off_after: unblocked
+    assert w.decide(away=True, visitor=False, until=None, now=15600) is None  # gone off_after: unblocked
     w.update("device_tracker.phone", "home", 16000)
-    assert w.decide(away=True, silent=False, visitor=False, until=None, now=16000) == E.ON  # back later: a new visit
+    assert w.decide(away=True, visitor=False, until=None, now=16000) == E.ON  # back later: a new visit
 
 
 def test_visitor_turned_off_by_hand_stays_off_until_they_leave():
@@ -127,23 +126,23 @@ def test_visitor_turned_off_by_hand_stays_off_until_they_leave():
     w.mode_changed(by_wifi=True, visitor=True, until=None)
     w.mode_changed(by_wifi=False, visitor=False, until=None)  # the panel, or Google “arm”
     assert w.blocked and not w.owned
-    assert w.decide(away=True, silent=False, visitor=False, until=None, now=10) is None
+    assert w.decide(away=True, visitor=False, until=None, now=10) is None
     w.update("device_tracker.phone", "not_home", 20)
     w.update("device_tracker.phone", "home", 100)  # a sleeping phone: not gone long enough
-    assert w.decide(away=True, silent=False, visitor=False, until=None, now=100) is None
+    assert w.decide(away=True, visitor=False, until=None, now=100) is None
     w.update("device_tracker.phone", "not_home", 200)
     assert w.due_in(200) == 600
-    assert w.decide(away=True, silent=False, visitor=False, until=None, now=800) is None
+    assert w.decide(away=True, visitor=False, until=None, now=800) is None
     assert not w.blocked
     w.update("device_tracker.phone", "home", 900)
-    assert w.decide(away=True, silent=False, visitor=False, until=None, now=900) == E.ON
+    assert w.decide(away=True, visitor=False, until=None, now=900) == E.ON
 
 
 def test_visitor_block_ends_at_the_disarm():
     w = _w(blocked=True)
     w.update("device_tracker.phone", "home", 0)
-    assert w.decide(away=False, silent=False, visitor=False, until=None, now=0) is None
-    assert w.decide(away=True, silent=False, visitor=False, until=None, now=1) == E.ON
+    assert w.decide(away=False, visitor=False, until=None, now=0) is None
+    assert w.decide(away=True, visitor=False, until=None, now=1) == E.ON
 
 
 def test_visitor_night_mode_is_not_away():
@@ -151,6 +150,6 @@ def test_visitor_night_mode_is_not_away():
     w = _w()
     w.update("device_tracker.phone", "home", 0)
     w.mode_changed(by_wifi=True, visitor=True, until=None)  # on while away
-    assert w.decide(away=False, silent=True, visitor=True, until=None, now=10) == E.OFF  # 22:00, night mode
+    assert w.decide(away=False, visitor=True, until=None, now=10) == E.OFF  # 22:00, night mode
     w.mode_changed(by_wifi=True, visitor=False, until=None)
-    assert w.decide(away=False, silent=False, visitor=False, until=None, now=20) is None
+    assert w.decide(away=False, visitor=False, until=None, now=20) is None

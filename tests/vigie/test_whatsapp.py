@@ -227,19 +227,19 @@ def test_group_gate():
     a1, a2, b1 = E.GroupPost("a1", incident="A"), E.GroupPost("a2", incident="A"), E.GroupPost("b1", incident="B")
     other = E.SirensOn(E.FULL_AWAY)
     assert gate.split([a1, other], None) == ([a1, other], [])
-    run, held = gate.split([b1, other], "sounds off")
-    assert run == [other] and held == [(b1, "sounds off")]
-    # incident B stays held even once allowed (unmuted mid-alarm: no feed without its start)
-    assert gate.split([E.GroupPost("b2", incident="B")], None)[1][0][1] == "sounds off"
+    run, held = gate.split([b1, other], "test mode")
+    assert run == [other] and held == [(b1, "test mode")]
+    # incident B stays held even once allowed (test mode turned off mid-alarm: no feed without its start)
+    assert gate.split([E.GroupPost("b2", incident="B")], None)[1][0][1] == "test mode"
     assert gate.split([a2], None) == ([a2], [])  # A was never held
-    # neither the mute nor silent alarm touches a group post: the gate is its only rule
-    assert a1 in E.split_muted([a1], False)[0] and a1 in E.split_silent([a1], True)[0]
+    # neither test mode's noise nor a visit touches a group post: the gate is its only rule
+    assert a1 in E.split_muted([a1], E.TestMode(True, "none"))[0] and a1 in E.split_visit([a1], True)[0]
 
 
 def test_group_gate_forgets_old_incidents():
     gate = E.GroupGate()
     for i in range(30):
-        gate.split([E.GroupPost("x", incident=str(i))], "silent alarm")
+        gate.split([E.GroupPost("x", incident=str(i))], "visit")
     assert len(gate.held) == E.GroupGate.KEEP and "29" in gate.held and "0" not in gate.held
 
 

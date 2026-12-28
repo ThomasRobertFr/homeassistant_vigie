@@ -806,7 +806,7 @@
   .tl-item.new { animation: flash 2s ease-out; }
   @keyframes flash { from { background: var(--tint); } to { background: transparent; } }
 
-  /* Tests: the rehearsal card, then a row per zone / camera / channel, Advanced folded */
+  /* Tests: the test alarm card, then a row per zone / camera / channel, Advanced folded */
   .tests-intro { margin: -4px 4px 12px; }
   .card.drill h3 .mdi { width: 1.4em; height: 1.4em; color: var(--accent); }
   .card.drill p { margin: 0 0 10px; max-width: 70ch; }

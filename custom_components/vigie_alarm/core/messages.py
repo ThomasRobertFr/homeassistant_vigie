@@ -126,8 +126,6 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
                placeholders=("zone", "state")),
     NotifyKind("llm_unavailable", "A detection the vision model couldn't check.", "alarm",
                placeholders=("zone", "state")),
-    NotifyKind("armed_quiet", "Armed away or vacation while the sirens won't sound: sounds off, silent alarm or a "
-               "visit.", "important", placeholders=("why",)),
     # tampering
     NotifyKind("camera_lost", "A watched camera stops answering.", "important",
                placeholders=("name", "seconds")),
@@ -174,15 +172,14 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
                placeholders=("who", "how")),
     NotifyKind("code_refused", "A wrong alarm code (and the lock after too many).", "important",
                placeholders=("what",)),
-    NotifyKind("muted", "Sounds off: a siren that would have sounded.", "low", placeholders=("what",)),
-    # visits and the silent alarm
+    NotifyKind("muted", "Test mode: a siren (or a message) that would have sounded.", "low", placeholders=("what",)),
+    # visits
     NotifyKind("visit_started", "A visit starts.", placeholders=("end", "source")),
     NotifyKind("visit_person", "Someone seen during a visit (recorded, no alert).", "important", enabled=False,
                placeholders=("zone",)),
     NotifyKind("visit_ending", "A visit ends soon.", enabled=False, placeholders=(*_LEFT, "until"), timed=True,
                before=(300,)),
     NotifyKind("visit_over", "A visit is over.", placeholders=("duration",)),
-    NotifyKind("silent_started", "The silent alarm is turned on.", placeholders=("end", "source")),
     # the garden
     NotifyKind("garden", "Someone in the garden while armed: the first level.", "important", placeholders=("what",)),
     NotifyKind("garden_still", "Still someone in the garden: the outdoor siren.", "important",
@@ -206,7 +203,7 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
     NotifyKind("whatsapp_up", "Vigie's WhatsApp is back."),
     NotifyKind("whatsapp_keepalive", "The weekly reminder to open WhatsApp Business."),
     NotifyKind("whatsapp_disarm_failed", "A disarm asked from WhatsApp failed.", "important", placeholders=("name",)),
-    NotifyKind("whatsapp_visit", "A visit or silent alarm ended or extended from WhatsApp.", "important",
+    NotifyKind("whatsapp_visit", "A visit ended from WhatsApp.", "important",
                placeholders=("name",)),
 )}
 
@@ -225,12 +222,12 @@ SPOKEN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 NOTIFY_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("The alarm itself", ("countdown", "triggered", "home_during_alarm", "resume", "person_detected", "person_seen", "no_image",
-                          "llm_unavailable", "armed_quiet")),
+                          "llm_unavailable")),
     ("Tampering", ("camera_lost", "siren_lost", "internet_lost", "internet_recap", "camera_back", "siren_back", "cameras_down",
                    "sirens_down", "contacts_lost", "contacts_back", "contact_tampered", "sensors_weak", "camera_blind", "camera_sees", "frigate_down", "frigate_back")),
     ("The alarm going off", ("changes_seen", "summary", "sirens_stopped", "sirens_restarted", "incident_over")),
     ("Arming and disarming", ("armed", "bypassed", "leaving", "disarmed", "code_refused", "muted")),
-    ("Visits and the silent alarm", ("visit_started", "visit_person", "visit_ending", "visit_over", "silent_started")),
+    ("Visits", ("visit_started", "visit_person", "visit_ending", "visit_over")),
     ("Garden", ("garden", "garden_still", "garden_clear")),
     ("Fire and leaks", ("hazard", "hazard_unseen", "hazard_over", "shut_off_failed", "detector_lost")),
     ("Services", ("drive_failed", "drive_back", "whatsapp_down", "whatsapp_up", "whatsapp_keepalive", "whatsapp_disarm_failed",
@@ -242,7 +239,7 @@ NOTIFY_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 SAMPLE: dict[str, Any] = {
     "label": "Door", "labels": "Door, Window", "zone": "Living room", "zones": "Living room", "who": "Alex",
     "how": "code", "name": "Camera", "seconds": 60, "detections": 3, "seconds_left": 30, "minutes_left": 2, "minutes": 5,
-    "reason": "Door opened", "description": "a person", "state": "armed_away", "why": "sounds off",
+    "reason": "Door opened", "description": "a person", "state": "armed_away",
     "sirens": "Siren", "changes": "a drawer is open", "likelihood": 0.5, "text": "Summary",
     "what": "Door", "persons": 1, "folder": "https://drive.google.com", "mode": "away", "end": "18:30",
     "source": "keypad", "duration": "2 h", "error": "timeout", "until": "18:30", "hazard": "Smoke",
@@ -479,7 +476,7 @@ def render(template: str, fields: dict, fallback: str) -> str:
 def apply_notify(settings: dict[str, NotifySetting], default_targets: tuple, kind: str, title: str,
                  message: str, data: dict, fields: dict) -> Optional[NotifyOut]:
     """A notification after its kind's settings; None: turned off. A kind Vigie doesn't list ("": a test, a
-    rehearsal's own) is sent as it is."""
+    test alarm's own) is sent as it is."""
     s = settings.get(kind)
     if s is None:
         return NotifyOut(title, message, dict(data), default_targets)
@@ -521,7 +518,8 @@ def migrate(raw: Any) -> tuple[Any, bool]:
     - alarm.codes, arming.residents, visitors.devices and google_assistant -> access, one entry per person: those
       with exactly the same name are one; a resident is named after their entity (_migrate_access);
     - visitors' other settings -> visits;
-    - entrance_light: dropped (Vigie turns no light on for people coming in)."""
+    - entrance_light: dropped (Vigie turns no light on for people coming in);
+    - notifications.armed_quiet and silent_started: dropped (no such notifications any more)."""
     if not isinstance(raw, dict):
         return raw, False
     out = copy.deepcopy(raw)
@@ -560,10 +558,14 @@ def migrate(raw: Any) -> tuple[Any, bool]:
     changed = _drop_stuck(out) or changed
     changed = _migrate_access(out) or changed
     changed = out.pop("entrance_light", _ABSENT) is not _ABSENT or changed
+    if isinstance(out.get("notifications"), dict):
+        for kind in _OLD_NOTIFICATIONS:
+            changed = out["notifications"].pop(kind, _ABSENT) is not _ABSENT or changed
     return out, changed
 
 
 _ABSENT = object()
+_OLD_NOTIFICATIONS = {"armed_quiet": "the panel's top bar says that test mode is on", "silent_started": "there is no silent alarm"}
 _OLD_SOUNDS, _SOUNDS = "/vigie_static/sounds/", "/vigie_alarm_static/sounds/"  # config.py's SOUNDS_URL
 
 
@@ -677,6 +679,9 @@ def deprecated(raw: Any) -> list[str]:
             old(f"sounds.alarm.speaker.{k}", f"{_SOUNDS}…")
     if isinstance(raw, dict) and "entrance_light" in raw:
         out.append("entrance_light: does nothing any more, an automation does it (docs/automations.md, Recipes). The next save in Settings removes it")
+    for kind, why in _OLD_NOTIFICATIONS.items():
+        if kind in (_sub(raw, "notifications") or {}):
+            out.append(f"notifications.{kind}: does nothing any more, {why}. The next save in Settings removes it")
     if "stuck_reset_after" in (_sub(raw, "person_check") or {}):
         out.append("person_check.stuck_reset_after: does nothing any more. The next save in Settings removes it")
     zones = _sub(raw, "zones")

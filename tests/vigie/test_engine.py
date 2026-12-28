@@ -418,11 +418,23 @@ def test_split_muted():
     cmds = [E.Say("living", "a"), E.Chime("living"),
             E.Say("bedroom", "b"), E.TriggerAlarm("x")]
     cmds.append(E.SirensOn(E.FULL_AWAY))
-    run, muted = E.split_muted(cmds, sounds_on=False)
+    run, muted = E.split_muted(cmds, E.TestMode(True, "voice"))
     assert muted == [E.SirensOn(E.FULL_AWAY)]  # only the sirens: every message plays
     assert run == cmds[:-1]
-    run, muted = E.split_muted(cmds, sounds_on=True)
-    assert muted == [] and run == cmds
+    for test in (E.TestMode(False, "none"), E.TestMode(True, "quiet")):
+        run, muted = E.split_muted(cmds, test)
+        assert muted == [] and run == cmds
+    run, muted = E.split_muted(cmds, E.TestMode(True, "none"))
+    assert run == [E.TriggerAlarm("x")]
+
+
+def test_test_mode_from_the_store():
+    assert E.TestMode.load(None) == E.TestMode(True, "voice")  # a first installation
+    for test in (E.TestMode(False, "quiet"), E.TestMode(True, "none")):
+        assert E.TestMode.load(test.dump(), sounds_on=not test.on) == test
+    assert E.TestMode.load(None, sounds_on=True) == E.TestMode(False)  # 2.4.0's: the alarm that rang goes on ringing
+    assert E.TestMode.load(None, sounds_on=False) == E.TestMode(True, "voice")
+    assert E.TestMode.load({"on": True, "noise": "?"}) == E.TestMode(True, "voice")
 
 
 # ======================================================================= the alarm going off
@@ -545,7 +557,7 @@ def test_trigger_away_starts_everything(eng2):
 
 
 def test_sirens_are_muted_but_blinds_and_messages_are_not(eng2):
-    run, muted = E.split_muted(trigger(eng2), sounds_on=False)
+    run, muted = E.split_muted(trigger(eng2), E.TestMode(True, "voice"))
     assert E.SirensOn(E.FULL_AWAY) in muted and E.CloseBlinds() in run
     assert not any(isinstance(c, E.Say) for c in muted) and any(isinstance(c, E.Say) for c in run)
 
@@ -874,9 +886,9 @@ def test_garden_spots_stay_on_at_disarm(engG):
 
 def test_garden_siren_is_muted(engG):
     arm(engG)
-    run, muted = E.split_muted(engG.garden_human(), sounds_on=False)
+    run, muted = E.split_muted(engG.garden_human(), E.TestMode(True, "voice"))
     assert muted == [E.GardenSiren(10)] and E.LightOn("light.garden_floodlight_timed") in run
-    assert any(isinstance(c, E.Say) for c in run)  # spoken messages are never muted
+    assert any(isinstance(c, E.Say) for c in run)  # spoken messages are heard
 
 
 def garden_tick(eng, clk, seen, seconds=30):
@@ -2254,7 +2266,7 @@ def test_camera_night_accepts_yaml_false():
     assert E.parse_config(raw).cameras["bedroom"].night == "off"
 
 
-# ======================================================================= summary, backfill, silent alarm, glow
+# ======================================================================= summary, backfill, visits, glow
 
 RAWS = copy.deepcopy(RAWE)
 RAWS["drive"] = {"credentials": "/config/creds.json", "folder": "FOLDER"}
@@ -2329,17 +2341,17 @@ def test_privacy_when_disarmed_is_gone():
         E.parse_config(raw)
 
 
-def test_silent_alarm_skips_what_can_be_seen_or_heard():
+def test_a_visit_skips_what_can_be_seen_or_heard():
     cmds = [E.Say("living", "x"), E.Chime("living"), E.SirensOn(E.FULL_AWAY), E.GardenSiren(120),
             E.AllLightsOff(), E.LightOff("light.a"), E.LightOff("light.spots", tamper=False),
             E.CloseBlinds(), E.LightOn("light.garden"), E.CameraLeds(True), E.CameraLeds(False),
             E.StartCapture("f"), E.Notify("t", "m"), E.CheckCameras(("living",), "f"), E.Summarize("f"),
             E.UploadRecent("f", 3600), E.SirensOff(), E.TriggerAlarm("x")]
-    run, skipped = E.split_silent(cmds, silent=True)
+    run, skipped = E.split_visit(cmds, True)
     assert [type(c).__name__ for c in skipped] == ["Say", "Chime", "SirensOn", "GardenSiren",
                                                    "AllLightsOff", "LightOff", "CloseBlinds", "LightOn", "CameraLeds"]
     assert E.LightOff("light.spots", tamper=False) in run and E.CameraLeds(False) in run
-    assert E.split_silent(cmds, silent=False) == (cmds, [])
+    assert E.split_visit(cmds, False) == (cmds, [])
 
 
 def P(path, t, room, hd=False, human=False):

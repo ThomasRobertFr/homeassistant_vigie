@@ -1,4 +1,4 @@
-// ---- Tests (Vigie tools): what a user checks before relying on the alarm, by question: the rehearsal (the whole
+// ---- Tests (Vigie tools): what a user checks before relying on the alarm, by question: the test alarm (the whole
 // chain), can I hear it (a row per zone), will I be told (phone, WhatsApp), do the cameras see (a row per camera),
 // then Advanced, folded (simulations, any message, summaries, replays, privacy). Rows and buttons for what the
 // configuration doesn't set up (no vision model, Drive or garden) are left out.
@@ -13,9 +13,12 @@ function renderDrill() {  // at each poll
   renderCapResult();
   renderSirenTests();
   $("t-drill-stop").hidden = !S.drill;
-  $("t-drill-go").disabled = !!S.drill || S.alarm?.state !== "disarmed";
+  $("t-drill-go").disabled = !!S.drill || !S.test_mode.on || S.alarm?.state !== "disarmed";
+  $("t-sim").disabled = !S.test_mode.on;
+  $("t-sim-off").hidden = S.test_mode.on;
   $("t-drill-cost").hidden = $("t-drill-cheap").checked || !S.config?.llm;
   $("t-drill-state").textContent = S.drill ? $t`running, ends at ${new Date(S.drill.until * 1000).toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit" })}`
+    : !S.test_mode.on ? $t("Only in test mode: turn it on in Settings.")
     : S.alarm?.state !== "disarmed" ? $t("Available once the alarm is disarmed.") : "";
 }
 
@@ -41,7 +44,7 @@ function hearRows() {
       last.push(` <span class="tres" id="tsir-${k}"></span>`); acts.push(snd(`siren_${k}`, "alarm-light", n, `${z.name} · ${n}`,
         $t`Sound the ${z.name} siren for 3 s, at the alarm's FULL VOLUME? Cover your ears.` + out)); });
     if (z.alarm) acts.push(snd(`alarm_${z.key}`, "alarm-light", $t("Alarm sound"), `${z.name} · ${$t("Alarm sound")}`,
-      $t`Play 10 s of the camera alarm sound (loud or quiet, as set in Settings) on the ${z.name} camera?` + out));
+      $t`Play 10 s of the camera alarm sound (LOUD, or quiet in test mode) on the ${z.name} camera?` + out));
     return acts.length ? trow(esc(z.name), acts, (z.outdoors ? risk($t("outdoors")) : "") + last.join("")) : "";
   });
   if (gardenSpk && !gz) rows.push(trow($t("Garden"), [snd("say_garden", "tree", $t("Garden warning"), $t("Garden warning"), $t("Play the garden warning?") + OUT)], risk($t("outdoors"))));
@@ -174,7 +177,7 @@ function fillSelects() {
 
 $("t-sim").onclick = async () => {
   const room = $("t-scn-room").hidden ? undefined : $("t-scn-room").value;
-  if (!await sure($t`Simulate “${$("t-scn").selectedOptions[0].text}”${room ? ` (${$("t-scn-room").selectedOptions[0].text})` : ""}? The engine reacts as to the real thing (alarm: ${stateWord(S?.alarm?.state)}).`, $t("Simulate"))) return;
+  if (!await sure($t`Simulate “${$("t-scn").selectedOptions[0].text}”${room ? ` (${$("t-scn-room").selectedOptions[0].text})` : ""}? Vigie reacts as to the real thing (alarm: ${stateWord(S?.alarm?.state)}).`, $t("Simulate"))) return;
   run($t("Simulation"), () => svc("simulate", { scenario: $("t-scn").value, ...(room ? { room } : {}) }));
 };
 $("t-msg-go").onclick = async () => {
@@ -190,10 +193,10 @@ $("t-notif-go").onclick = async () => {
 $("t-drill-cheap").onchange = () => { if (S) renderDrill(); };
 $("t-drill-go").onclick = async () => {
   const cheap = $("t-drill-cheap").checked;
-  if (!await sure($t`Start a 3-minute alarm rehearsal? The cameras open (they move), the AI checks every camera (at once, then 10 s, 15 s, 30 s… after the last person seen) and makes summaries${cheap ? $t(" with the cheaper models") : $t(" (about $0.25)")}, you get 🧪 notifications, and what the neighbours would get goes to your WhatsApp test chat. No siren, voice, blind or light. Anything real (arming, disarming, leaving home) stops it at once.`, $t("Start"))) return;
-  run($t("Rehearsal"), () => svc("drill", { action: "start", minutes: 3, cheap }));
+  if (!await sure($t`Start a 3-minute test alarm? The cameras open (they move), the AI checks every camera (at once, then 10 s, 15 s, 30 s… after the last person seen) and makes summaries${cheap ? $t(" with the cheaper models") : $t(" (about $0.25)")}, you get 🧪 notifications, and what the neighbours would get goes to your WhatsApp test chat. ${testNoise()} No blind or light moves. Anything real (arming, disarming, leaving home) stops it at once.`, $t("Start"))) return;
+  run($t("Test alarm"), () => svc("test_alarm", { action: "start", minutes: 3, cheap }));
 };
-$("t-drill-stop").onclick = () => run($t("Rehearsal stopped"), () => svc("drill", { action: "stop" }));
+$("t-drill-stop").onclick = () => run($t("Test alarm stopped"), () => svc("test_alarm", { action: "stop" }));
 $("t-wa-test").onclick = async () => {
   if (await sure($t("Send a test message to your own WhatsApp chat?"), $t("Send"))) run($t("WhatsApp test (my chat)"), () => svc("whatsapp_test", { chat: "test" }));
 };

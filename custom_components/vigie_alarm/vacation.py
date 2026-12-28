@@ -3,7 +3,7 @@
 Each step of each scenario is scheduled at its own moment (core.plan_around: the plan is drawn from the day,
 so a restart or the midnight replan schedules the same steps). At its moment a step runs only while the
 alarm is in one of `vacation.when`'s states: never during a countdown or an alarm going off (the alarm turns
-every light off then), never disarmed. The silent alarm and visitor mode don't stop it: the house looks lived in
+every light off then), never disarmed. Visits don't stop it: the house looks lived in
 whoever is inside. Its light changes carry Vigie's own context, so a light it switched on is never taken
 for a human sign (listeners._on_state_changed)."""
 
@@ -70,7 +70,7 @@ class VacationMixin(VigieBase):
         return _fire
 
     def vacation_active(self) -> bool:
-        """The steps run now: the alarm is in one of `vacation.when`'s states (the real one, not a rehearsal's)."""
+        """The steps run now: the alarm is in one of `vacation.when`'s states (the real one, not a test's)."""
         return self.drill is None and self.engine.state in self.cfg.vacation.when
 
     def vacation_is_own(self, context: Any) -> bool:

@@ -21,7 +21,7 @@
     return both.filter((e, i) => i >= first || (cutoff <= Math.max(e.t || 0, e.clip?.[1] || 0) && (e.t || 0) <= hi));
   }
 
-  const settings = { sounds_on: D.state.sounds_on, camera_loud: D.state.camera_loud, quiet: { ...D.state.quiet } };
+  const settings = { test_mode: { ...D.state.test_mode }, quiet: { ...D.state.quiet } };
   let config = D.config;
 
   // ?cameras=7 (up to 12), Vigie tools only: the Monitoring tab of a bigger house. The kitchen's and the garden's cameras
@@ -260,7 +260,7 @@
     },
     "vigie_alarm/image": (m) => liveNow(m.room, m.want),
     "vigie_alarm/camera_health": (m) => moreHealth(cameraHealth(m)),
-    "vigie_alarm/set_flag": (m) => { settings[m.flag === "sounds" ? "sounds_on" : "camera_loud"] = m.on; return settings; },
+    "vigie_alarm/set_test_mode": (m) => { settings.test_mode = { on: m.on, noise: m.noise || settings.test_mode.noise }; return settings; },
     "vigie_alarm/set_quiet": (m) => {
       settings.quiet = { mode: m.mode, until: m.mode !== "off" && m.minutes ? now() + m.minutes * 60 : null };
       return settings;

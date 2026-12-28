@@ -3,7 +3,7 @@
 Each one goes on HA's bus as `vigie_alarm_event` and to `event.vigie` (event.py), with the same payload: its type,
 its fields, the context. Fired from `refresh()`, after every change Vigie makes: the engine's events
 (`Engine.drain_events`), then the edges of lockdown, the sirens and the garden watch. The HA layer's own
-facts (summaries, visits, rehearsals, refused codes) call `_emit` where they happen. Docs: docs/automations.md.
+facts (summaries, visits, test alarms, refused codes) call `_emit` where they happen. Docs: docs/automations.md.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .base import VigieBase
 from .const import EVENT_PUBLIC, SIGNAL_EVENT
-from .core import QUIET_SILENT, EventFeed, event_context, is_lockdown
+from .core import EventFeed, event_context, is_lockdown
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,14 +34,13 @@ class EventsMixin(VigieBase):
         last = self.sessions.last
         recent = last is not None and (last.get("ended") is None or time.time() - float(last["ended"]) < SESSION_GRACE)
         return event_context(state=e.state, arm_mode=e.arm_mode, visit=self.quiet.visit,
-                             visit_source=self.quiet.source, silent=self.quiet.mode == QUIET_SILENT,
-                             sounds_on=self.sounds_on, rehearsal=self.drill is not None,
+                             visit_source=self.quiet.source, test_mode=self.test_mode.on, test_alarm=self.drill is not None,
                              session_id=last.get("id") if last is not None and recent else None,
                              incident=e.incident or e.capture)
 
     @property
     def lockdown(self) -> bool:
-        return is_lockdown(self.engine.state, self.engine.arm_mode, self.quiet.mode == QUIET_SILENT)
+        return is_lockdown(self.engine.state, self.engine.arm_mode)
 
     def _send_event(self, payload: dict) -> None:
         self.hass.bus.async_fire(EVENT_PUBLIC, payload)

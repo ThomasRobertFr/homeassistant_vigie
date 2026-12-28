@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from homeassistant.helpers.storage import Store
 
     from .capture import CamState
-    from .core import CamMetrics, HealthCache, CaptureIndex, CodeCheck, LiveHub, Command, GroupGate, Config, Engine, Quiet, RoomCheck, SessionManager, Uplink, Verdict, VisitorWatch
+    from .core import CamMetrics, HealthCache, CaptureIndex, CodeCheck, LiveHub, Command, GroupGate, Config, Engine, Quiet, RoomCheck, SessionManager, TestMode, Uplink, Verdict, VisitorWatch
     from .core.live_image import SourceWatch
     from .core.cam_ping import PingWatch
     from .core.clients import ApiError, Drive, VisionClient
@@ -34,7 +34,7 @@ class VigieBase:
     hass: HomeAssistant
     cfg: Config
     engine: Engine
-    sounds_on: bool
+    test_mode: TestMode
     house_privacy: bool
     private_rooms: set[str]
     _timers: dict[str, Callable[[], None]]
@@ -125,10 +125,9 @@ class VigieBase:
     _frame_tried: set[str]
     _span_tried: set[str]
     _ffmpeg_missing: bool
-    quiet: Quiet  # off, the silent alarm or a visit, and until when (core/visit.py)
+    quiet: Quiet  # off or a visit, and until when (core/visit.py)
     _saved_visit: Optional[dict]  # the visit in the Store, for start() (Engine.resume_visit)
     visitor_watch: VisitorWatch
-    _wa_end_asked: bool
     _visit_endings_done: set[tuple[str, int]]
     _card_at: float
     wa_stats: dict
@@ -142,6 +141,28 @@ class VigieBase:
     codes: CodeCheck
 
     if TYPE_CHECKING:
+        @property
+        def sounds_on(self) -> bool:
+            ...
+
+        async def set_test_mode(self, on: bool, noise: Optional[str]=None, source: str="") -> None:
+            ...
+
+        def use_test_mode(self, test: TestMode) -> None:
+            ...
+
+        async def _hazard_sirens(self, on: bool) -> None:
+            ...
+
+        def _alarm_audible(self) -> bool:
+            ...
+
+        async def _log_muted(self, cmd: Command) -> None:
+            ...
+
+        def silent_is_old(self, what: str) -> None:
+            ...
+
         def internet_changed(self, ping: Optional[bool], other: bool=False) -> list:
             ...
 
@@ -162,7 +183,7 @@ class VigieBase:
                               source: str="", by_wifi: bool=False, exit_delay: bool=False) -> bool:
             ...
 
-        def _schedule_silent_end(self) -> None:
+        def _schedule_visit_end(self) -> None:
             ...
 
         async def visit_not_expected(self) -> None:

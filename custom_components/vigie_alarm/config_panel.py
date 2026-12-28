@@ -38,7 +38,7 @@ _LOGGER = logging.getLogger(__name__)
 
 REFUSALS = {  # why the settings can't be applied now: the error's code (the panel's words: www/js/config.js CFG_WAIT) and text
     "starting": "Home Assistant is still starting",
-    "rehearsal": "An alarm rehearsal is running",
+    "test_alarm": "A test alarm is running",
     "armed": "The alarm isn't disarmed",
     "hazard": "A fire, a leak or another hazard is going on",
     "finishing": "Vigie is still carrying out what follows the last change",

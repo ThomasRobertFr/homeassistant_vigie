@@ -134,7 +134,7 @@ def test_groups_told_of_an_alarm_hear_it_ended_even_once_a_visit_silences_the_ho
     run, held = gate.split([start], None)
     assert run == [start]
     over = E.GroupPost("✅", kind="disarmed", incident="incident_x")
-    run, held = gate.split([over], "silent alarm")  # a visit stopped it: the silent alarm is on now
+    run, held = gate.split([over], "visit")  # a visit stopped it: it is going on now
     assert run == [over] and held == []
     muted = E.GroupPost("🚨", kind="start", incident="incident_y")
     gate.split([muted], "sounds off")  # never told: its “disarmed” stays held
@@ -142,22 +142,13 @@ def test_groups_told_of_an_alarm_hear_it_ended_even_once_a_visit_silences_the_ho
     assert run == [] and len(held) == 1
 
 
-# ---- Quiet: off, the silent alarm or a visit, as kept in the Store
-
-def test_quiet_modes_and_their_meaning():
-    from vigie_core.visit import QUIET_OFF, QUIET_SILENT, QUIET_VISIT, Quiet
-    assert not Quiet().silent and not Quiet().visit and Quiet().mode == QUIET_OFF
-    assert Quiet(mode=QUIET_SILENT).silent and not Quiet(mode=QUIET_SILENT).visit
-    assert Quiet(mode=QUIET_VISIT).silent and Quiet(mode=QUIET_VISIT).visit  # a visit is silent too
-
+# ---- Quiet: off or a visit, as kept in the Store
 
 def test_quiet_store_round_trip_and_bad_data():
-    from vigie_core.visit import QUIET_SILENT, QUIET_VISIT, Quiet
+    from vigie_core.visit import QUIET_VISIT, Quiet
     v = Quiet(mode=QUIET_VISIT, until=100.0, chat="c@g.us", asked=90.0, ceiling=200.0)
-    assert Quiet.load(v.dump()) == v
-    s = Quiet(mode=QUIET_SILENT, until=50.0)
-    assert Quiet.load(s.dump()) == s
-    assert Quiet().dump() is None and Quiet.load(None) == Quiet()
+    assert Quiet.load(v.dump()) == v and v.visit
+    assert not Quiet().visit and Quiet().dump() is None and Quiet.load(None) == Quiet()
     assert Quiet.load({"mode": "bogus", "until": 5}) == Quiet()
-    # a silent alarm never carries a visit's times; unreadable numbers are dropped
-    assert Quiet.load({"mode": "silent", "until": "x", "asked": 1, "ceiling": 2}) == Quiet(mode=QUIET_SILENT)
+    assert Quiet.load({"mode": "silent", "until": None}) == Quiet()  # the silent alarm of 2.4.0 and before: the alarm sounds
+    assert Quiet.load({"mode": "visit", "until": "x", "asked": 1}) == Quiet(mode=QUIET_VISIT, asked=1.0)  # unreadable numbers are dropped

@@ -32,7 +32,7 @@ const SESSION_MODES = {
 // A session's name: its mode, "Visit (Away)" for a visit's own session; its icon likewise
 // (no mode: the alarm set off while disarmed, vigie_alarm.trigger)
 const sessionName = (s) => s?.kind === "hazard" ? s.name || $t("Hazard") : SESSION_MODES[s?.mode] || (s?.triggered ? $t("Disarmed") : $t("Armed"));
-const incidentName = (e) => (!e.incident_night ? $t("Away") : e.arm_mode === "armed_night" ? $t("Night") : $t("Home"));
+const incidentName = (e) => (!e.incident_home ? $t("Away") : e.arm_mode === "armed_night" ? $t("Night") : $t("Home"));
 const hazardIcon = (keys) => ic(keys?.includes("fire") ? "fire" : keys?.includes("leak") ? "water" : "alert-outline");
 const sessionIcon = (s) => s?.kind === "hazard" ? hazardIcon(s.hazards) : modeIcon(s?.mode);
 const camRank = (r) => { const zs = S && S.zone_info || [], i = zs.findIndex((z) => z.key === r); return i < 0 ? zs.length : i; };
@@ -74,7 +74,7 @@ function cameraTrigger(c) {
   }
   const inc = incidentState();
   if (!inc) return null;
-  const parts = [], sign = inc === "triggered" && !S.engine.incident_night;
+  const parts = [], sign = inc === "triggered" && !S.engine.incident_home;
   if (c.person) {
     if (visitor) parts.push("detection recorded (visitor mode)" + (sign ? ", a human sign" : ""));
     else parts.push("detection → person notified" + (sign ? ", a human sign" : ""));  // the garden too: it's closed

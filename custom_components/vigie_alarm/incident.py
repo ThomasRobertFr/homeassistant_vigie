@@ -354,7 +354,7 @@ class IncidentMixin(VigieBase):
         e = self.engine
         situation = (alarm_for(e.clock() - e.incident_started, e.trigger_reason if e.unarmed_alarm else None) if state == TRIGGERED else
                      "an entry countdown is running (the alarm goes off unless disarmed)" if state == PENDING
-                     else f"the alarm is {state}") + (f" — {'night mode, ' if self.engine.arm_mode == ARMED_NIGHT else ''}the owner is inside" if self.engine.incident_night
+                     else f"the alarm is {state}") + (f" — {'night mode, ' if self.engine.arm_mode == ARMED_NIGHT else ''}the owner is inside" if self.engine.incident_home
                                                       or self.engine.arm_mode in NIGHT_MODES else "")
         notes = {r: c.note for r, c in self.cfg.cameras.items() if c.note and c.summary}
         prompt = summary_prompt(picked, situation, self._summary_events(since),

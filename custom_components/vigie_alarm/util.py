@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any
 
@@ -13,6 +14,10 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.util import dt as dt_util
 
 from .const import SIGNAL_UPDATE
+
+
+# Set while a simulated event is handled (testing.py), and in all that follows from it: a task or a timer started there keeps it.
+SIMULATED: ContextVar[bool] = ContextVar("vigie_alarm_simulated", default=False)
 
 
 def contact_area(hass: Any, cfg: Any, entity: str) -> Any:

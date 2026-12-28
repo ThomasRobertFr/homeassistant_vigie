@@ -90,7 +90,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
                 msg: dict, now: float) -> dict:
     """vigie_alarm/state's answer. `msg`: the request (history, browse, hours, since, until, session_id). `run`: Vigie's
     running parts:
-    - engine (its snapshot), sounds_on, camera_loud, house_privacy, private_rooms (the cameras Vigie keeps private
+    - engine (its snapshot), test_mode {on, noise}, house_privacy, private_rooms (the cameras Vigie keeps private
       itself that are private now), quiet {mode, until}, drill, hazards, summary, alarm
       ({state, since, delay, bypassed_sensors, changed_by} or None), person (the household), last_check, capture,
       llm_stats, uploads, storage, drive (bool), wa_stats (None: WhatsApp off), siren_tests (by siren entity);
@@ -154,8 +154,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
     wa = run.get("wa_stats")
     return {
         "engine": run["engine"],
-        "sounds_on": run["sounds_on"],
-        "camera_loud": run["camera_loud"],
+        "test_mode": run["test_mode"],
         "house_privacy": run["house_privacy"],
         "quiet": run["quiet"],
         "drill": run["drill"],

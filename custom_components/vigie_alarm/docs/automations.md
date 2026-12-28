@@ -4,7 +4,7 @@ Vigie tells your own automations what it does: an event for each thing that happ
 
 - [Events](#events)
 - [Entities](#entities)
-- [Visits and the silent alarm](#visits-and-the-silent-alarm)
+- [Visits](#visits)
 - [Recipes](#recipes)
 
 ## Events
@@ -14,7 +14,7 @@ Every event is fired twice, with the same data:
 - **`vigie_alarm_event` on Home Assistant's event bus**, for YAML automations (`trigger: event`, `event_type: vigie_alarm_event`, filtered with `event_data: {type: …}`);
 - **the `event.vigie` entity**, which the automation editor offers ("Vigie event, event type: countdown"). Its state is the time of the last event; the data are its attributes.
 
-A rehearsal's events are fired too, with `rehearsal: true`. A restart replays none: it only fires `resumed` when it finds the countdown or the alarm going on.
+A [test alarm](modes.md#test-alarm)'s events are fired too, with `test_alarm: true`. A restart replays none: it only fires `resumed` when it finds the countdown or the alarm going on.
 
 ### What each event carries
 
@@ -26,10 +26,9 @@ Its `type`, its own fields (below), then the **context**, the same on every even
 | `arm_mode` | `armed_away`, `armed_home`, `armed_night` or `armed_vacation`; null when disarmed, and while an alarm set off from disarmed (`vigie_alarm.trigger`) goes off |
 | `visit` | A visit is going on |
 | `visit_source` | Who started it (a code's name, the visitor card, a WhatsApp sender…); null without a visit |
-| `silent` | The silent alarm is on. Never true during a visit |
-| `sounds_on` | The sirens really sound (Vigie starts with them off) |
+| `test_mode` | [Test mode](modes.md#test-mode) is on (it is after a first installation). What it mutes: the `noise` of `switch.vigie_test_mode` |
 | `lockdown` | The house must not respond: see `binary_sensor.vigie_lockdown` |
-| `rehearsal` | The event comes from a rehearsal: the real alarm is disarmed |
+| `test_alarm` | The event comes from a test alarm: the real alarm is disarmed |
 | `session_id` | The arm session in Vigie's journal (for `disarmed`: the one it closed), or null |
 | `incident` | The incident going on (its capture folder, from the countdown on), or null |
 
@@ -65,7 +64,7 @@ Its `type`, its own fields (below), then the **context**, the same on every even
 | `round_person` | A round sees someone | `zones`, `description`, `image` |
 | `round_changes` | A round sees signs of a burglary between a camera's two last pictures (a drawer opened, objects moved). Never a sign: the alarm itself changes the house | `zones` (zone → what changed) |
 | `sign` | A sign that someone is inside, while an away alarm goes off: it keeps the sirens on, or turns them back on | `what` (`contact`, `light`, `person`, `tamper`), `zone`, `entity`, `strong` (a camera or siren lost, the internet down: keeps them on longer) |
-| `sirens` | The sirens should start or stop (also while muted: see `sounds_on`) | `on`, `reason` (on: `triggered`, `resumed`, `sign` · off: `sustain_over`, `night_timer`, `alarm_over`, `disarmed`, `visit`) |
+| `sirens` | The sirens should start or stop (also while muted: see `test_mode`) | `on`, `reason` (on: `triggered`, `resumed`, `sign` · off: `sustain_over`, `night_timer`, `alarm_over`, `disarmed`, `visit`) |
 | `summary` | An incident summary | `likelihood` (0–1), `text`, `image` |
 
 **The rest**
@@ -80,7 +79,7 @@ Its `type`, its own fields (below), then the **context**, the same on every even
 | `hazard_seen` | Someone has seen it: the voice and the sirens stop | `hazard`, `by` |
 | `hazard_shut_off` | Something it shuts off is in the state wanted, or didn't answer | `hazard`, `entity`, `done` |
 | `hazard_over` | Its recording is over | `hazards`, `minutes`, `ended` (its folder) |
-| `rehearsal` | A rehearsal starts or ends (its own events come in between, with `rehearsal: true`) | `on`, `minutes`, `reason` (how it ended: `time over`, `stopped`, `aborted: …`) |
+| `test_alarm` | A test alarm starts or ends (its own events come in between, with `test_alarm: true`) | `on`, `minutes`, `reason` (how it ended: `time over`, `stopped`, `aborted: …`) |
 | `code_refused` | A wrong code, or a code that can't do that | `what` (`disarm`…), `reason`, `user`, `locked` (every code now locked for a while) |
 
 `image` is the notification's picture: a Home Assistant media URL, which needs a signed-in session to open.
@@ -92,29 +91,25 @@ What your automations can read or switch. Entity ids are the same in every langu
 | Entity | For an automation |
 |---|---|
 | `alarm_control_panel.vigie` | The alarm. Attributes: `arm_mode`, `open_sensors`, `bypassed_sensors`, `changed_by`, `trigger_reason` and `trigger_zone` (while it goes off), `visit`, `visit_until`, `visit_limit` |
-| `binary_sensor.vigie_lockdown` | **On while the house must not respond:** an away or vacation alarm going off, not silent. A rehearsal counts (it rehearses your automations too). Off at night and in home mode (you're home), during the silent alarm and for an alarm [set off while disarmed](how-it-works.md#set-off-by-an-automation). Attribute `since` |
+| `binary_sensor.vigie_lockdown` | **On while the house must not respond:** an away or vacation alarm going off. A test alarm counts (it tests your automations too). Off at night and in home mode (you're home), and for an alarm [set off while disarmed](how-it-works.md#set-off-by-an-automation). Attribute `since` |
 | `binary_sensor.vigie_sirens` | The alarm's sirens should be on (also while muted) |
 | `binary_sensor.vigie_hazard_<key>` | A detector of this hazard (`fire`, `leak`, your own) is on. Attributes `name`, `labels`, `warning` (nobody has seen it yet) |
 | `button.vigie_hazard_seen` | "I've seen it": the voice and the sirens stop. For every user, without a code |
 | `binary_sensor.vigie_problem` | Something Vigie needs is failing now. Attribute `issues`: `camera_lost:<zone>`, `siren_lost:<key>`, `contact_lost:<entity>`, `detector_lost:<entity>`, `internet`, `whatsapp`, `frigate` (no live image from two of its cameras or more), `fallback:<zone>` (its usual image fails, seen another way), `blind:<zone>` (no live image at all) |
 | `sensor.vigie_burglary_likelihood` | The last summary's likelihood (%), while its incident goes on. Attributes `text`, `image`, `at`, `incident` |
 | `sensor.vigie_level` | 0 quiet, 1 countdown, 2 garden watch, 3 alarm |
-| `binary_sensor.vigie_silent_alarm` | The silent alarm or a visit is on. Attributes `until`, `visitor` |
-| `switch.vigie_sounds` | The sirens really sound. **Admins and automations only** |
-| `switch.vigie_silent_alarm` | The silent alarm, without an end (`vigie_alarm.silent` sets one). **Admins and automations only**. Never ends or replaces a visit |
+| `switch.vigie_test_mode` | [Test mode](modes.md#test-mode). Attribute `noise`: `none`, `voice` or `quiet`. **Admins and automations only** |
 | `switch.vigie_privacy` | House privacy: the cameras private while disarmed (on by default) |
 | `switch.vigie_<zone>_privacy` | A camera without a shutter, kept private by Vigie: on while private |
 | `event.vigie` | The events above |
 
-**Never expose `switch.vigie_sounds` or `switch.vigie_silent_alarm` to a voice assistant:** anyone near a speaker could silence the alarm. They are config entities, so Assist and Google leave them out unless you add them.
+**Never expose `switch.vigie_test_mode` to a voice assistant:** anyone near a speaker could silence the alarm. It is a config entity, so Assist and Google leave it out unless you add it.
 
-Arm and disarm with `alarm_control_panel.*` actions. Start or end a visit with `vigie_alarm.visit`, the silent alarm with `vigie_alarm.silent`, and set the alarm off with `vigie_alarm.trigger` ([services](panel.md#services)). `alarm_control_panel.alarm_trigger` only works while armed, and takes no reason.
+Arm and disarm with `alarm_control_panel.*` actions. Start or end a visit with `vigie_alarm.visit`, and set the alarm off with `vigie_alarm.trigger` ([services](panel.md#services)). `alarm_control_panel.alarm_trigger` only works while armed, and takes no reason.
 
-## Visits and the silent alarm
+## Visits
 
 - **A visit** keeps the alarm armed while someone expected is inside. The alarm entity shows it as `armed_custom_bypass` ("Visit"), with `arm_mode` the mode underneath. A visit is never `triggered`: one started during a countdown or an alarm stops it, and nothing sets the alarm off while it lasts.
-- **The silent alarm** lets the alarm go off without anything seen or heard in the house.
-- In the events, **`visit` and `silent` are two flags, never both true.** `binary_sensor.vigie_silent_alarm`, older, is on for both (`visitor: true` during a visit).
 - `alarm_control_panel.vigie_google` shows a visit as disarmed, on purpose ([Google Assistant](modes.md#google-assistant)).
 
 For the common case, gate on `binary_sensor.vigie_lockdown` and ignore all this.
@@ -244,8 +239,8 @@ actions:
       message: "Hello {{ trigger.event.data.source }}, the alarm stays on."
 ```
 
-**Turn the sirens on after a month without a false alarm:** switch `switch.vigie_sounds` from an automation, or by hand.
+**Leave test mode after a month without a false alarm:** turn `switch.vigie_test_mode` off from an automation, or by hand.
 
 **Arm night mode on your own schedule** (later at weekends): leave `night.at` and `night.wake_at` empty, and call `alarm_control_panel.alarm_arm_night`, then `alarm_disarm` with a code, from your automation.
 
-**Ignore rehearsals:** add the condition `{{ not trigger.event.data.rehearsal }}`.
+**Ignore test alarms:** add the condition `{{ not trigger.event.data.test_alarm }}`.

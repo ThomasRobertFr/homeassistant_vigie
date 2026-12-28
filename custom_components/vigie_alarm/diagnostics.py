@@ -41,7 +41,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         out.update({
             "running_for": round(time.time() - vigie.loaded_at),
             "engine": vigie.engine.snapshot(),
-            "flags": {"sounds_on": vigie.sounds_on, "house_privacy": vigie.house_privacy, "quiet": vigie.quiet.mode},
+            "flags": {"test_mode": vigie.test_mode.dump(), "house_privacy": vigie.house_privacy, "quiet": vigie.quiet.mode},
             "issues": view["issues"], "zones": view["zones"],
             "states": {e: {k: v for k, v in s.items() if k != "name"} for e, s in states.items()},
             "sensors": vigie.sensor_looks(), "siren_tests": vigie.siren_tests,

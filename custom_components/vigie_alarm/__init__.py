@@ -68,6 +68,17 @@ async def _serve_files(hass: HomeAssistant) -> None:
     add_extra_js_url(hass, f"{CARDS_URL}/{CARDS_FILE}?v={stamp}")
 
 
+def _forget_entities(hass: HomeAssistant) -> None:
+    """Out of the registry: the entities an earlier version had, which would stay there as unavailable."""
+    from homeassistant.helpers import entity_registry as er
+
+    registry = er.async_get(hass)
+    for domain, unique_id in (("switch", "vigie_sounds"), ("switch", "vigie_silent_alarm"), ("binary_sensor", "vigie_silent_alarm")):
+        entity_id = registry.async_get_entity_id(domain, DOMAIN, unique_id)
+        if entity_id is not None:
+            registry.async_remove(entity_id)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await _adopt_old_stores(hass)
     store = hass.data.setdefault(DATA_CONFIG, ConfigStore(hass))  # one per run, a reload keeps it: a save waiting for its lock
@@ -104,6 +115,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await vigie.load_journal()
     await vigie.setup_clients()
     vigie.start()
+    _forget_entities(hass)
 
     # the alarm (alarm_control_panel.vigie), and with a `google` in access: its Google mirror
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

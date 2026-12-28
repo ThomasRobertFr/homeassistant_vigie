@@ -89,16 +89,12 @@
   <section data-pane="settings" hidden>
   <h2>Modes</h2>
   <div class="card cfg">
-    <label class="tg-row"><span class="tg-ic"><span data-ic="volume-high"></span></span>
-      <span class="tg-t" data-tip="Off: the sirens are only logged and notified (&quot;would have played&quot;). Kept by Vigie across restarts."><b>Sounds</b><span class="muted small">Off: sirens are logged and notified, never played</span></span><input type="checkbox" class="switch" id="h-sounds"></label>
-    <label class="tg-row"><span class="tg-ic"><span data-ic="bullhorn"></span></span>
-      <span class="tg-t" data-tip="The alarm sound the camera speakers play when the alarm goes off (their own sirens play only ~1 s). Off: the quiet version, for tests. Applies from the next play."><b>Loud camera alarm sound</b><span class="muted small">Off: a quiet version on the camera speakers, for tests</span></span><input type="checkbox" class="switch" id="h-camera-loud"></label>
+    <div class="tg-row"><span class="tg-ic"><span data-ic="test-tube"></span></span>
+      <span class="tg-t" data-tip="For a new installation, or to try something. The alarm arms, detects, records and notifies you as usual, but the alert groups are never told (your test chat gets their messages) and it makes only the noise you choose, for a fire or a leak too. A test alarm and simulated events (Tests) are only possible in test mode. It never ends by itself. Off: everything sounds, always loud. Same as switch.vigie_test_mode."><b>Test mode</b><span class="muted small">The alarm works, the alert groups aren't told, with the noise you choose</span></span>
+      <span class="tg-for"><select id="h-noise" aria-label="Noise in test mode"><option value="none">No noise</option><option value="voice">Voice only</option><option value="quiet">Everything, cameras quiet</option></select></span>
+      <input type="checkbox" class="switch" id="h-test" aria-label="Test mode"></div>
     <label class="tg-row"><span class="tg-ic"><span data-ic="eye-off-outline"></span></span>
       <span class="tg-t" data-tip="On (the default): each camera watches only in the situations of its privacy's watch_during (by default armed and alarms; not at night where someone sleeps) and is private the rest of the time: Vigie takes and shows no image of it, Frigate doesn't record it. Off: every camera watches all the time, so they keep capturing while you're home. Visitor mode doesn't touch it. Same as switch.vigie_privacy."><b>House privacy</b><span class="muted small">Cameras private while you're home; off: they keep capturing</span></span><input type="checkbox" class="switch" id="h-privacy"></label>
-    <div class="tg-row"><span class="tg-ic"><span data-ic="volume-off"></span></span>
-      <span class="tg-t" data-tip="The alarm still goes off: Vigie records, checks, summarises and notifies you, but says nothing, sounds nothing and leaves lights, blinds and LEDs alone. Not the same as Sounds off (the sirens alone). A timed one never ends while the alarm is going off (+10 min each time)."><b>Silent alarm</b> <span id="h-silent-until" class="small"></span><span class="muted small">Goes off, records and notifies, without a sound</span></span>
-      <span class="tg-for"><button data-silent="60">1 h</button><button data-silent="120">2 h</button><button data-silent="180">3 h</button></span>
-      <input type="checkbox" class="switch" id="h-silent"></div>
     <div class="tg-row"><span class="tg-ic"><span data-ic="account"></span></span>
       <span class="tg-t" data-tip="Someone expected is in the house (the NFC card, Google Home, a visitor's code and the visitor chats' 'visite' start one; only while armed). The alarm stays armed, but doors and people are recorded, never a countdown; the cameras record into the visit's own Drive folder; no LLM check or alert. A session of its own. 'On' has no end; 1 / 2 / 3 h at least, then while someone moves."><b>Visitor mode</b> <span id="h-visitor-until" class="small"></span><span class="muted small">Someone expected: recorded, never a countdown</span></span>
       <span class="tg-for"><button data-visitor="60">1 h</button><button data-visitor="120">2 h</button><button data-visitor="180">3 h</button></span>
@@ -128,10 +124,10 @@
   <p class="muted small tests-intro">Check that you hear the alarm, that you are told, and that the cameras see. Each test asks before it runs.</p>
 
   <div class="card drill">
-    <h3><span data-ic="alarm-light"></span> Rehearse a break-in <span class="risk" id="t-drill-cost">~$0.25</span></h3>
-    <p class="small muted">3 minutes of a real away alarm while the alarm stays off: captures, AI checks and summaries, 🧪 notifications on your phone, and what the alert groups would get sent to your WhatsApp test chat. No siren, voice, blinds or lights. Arming, disarming or leaving home stops it.</p>
+    <h3><span data-ic="alarm-light"></span> See a whole alarm <span class="risk" id="t-drill-cost">~$0.25</span></h3>
+    <p class="small muted">3 minutes of a real away alarm while the alarm stays off: captures, AI checks and summaries, 🧪 notifications on your phone, and what the alert groups would get sent to your WhatsApp test chat. It makes the noise chosen for test mode; blinds and lights stay as they are. Arming, disarming or leaving home stops it.</p>
     <div class="trow-acts">
-      <button id="t-drill-go" class="primary"><span data-ic="play"></span> Start rehearsal</button>
+      <button id="t-drill-go" class="primary"><span data-ic="play"></span> Start a test alarm</button>
       <label class="tswitch"><input type="checkbox" class="switch" id="t-drill-cheap"> Cheaper models</label>
       <button id="t-drill-stop" class="danger" hidden><span data-ic="close"></span> Stop</button>
     </div>
@@ -140,7 +136,7 @@
 
   <div class="tpair">
   <div>
-  <h3 class="sub"><span data-ic="volume-high"></span> Can I hear it? <span class="muted small">one sound at a time, even with the sirens muted; the full alarm is loud</span></h3>
+  <h3 class="sub"><span data-ic="volume-high"></span> Can I hear it? <span class="muted small">one sound at a time, even in test mode; the full alarm is loud</span></h3>
   <div class="card trows" id="t-hear"></div>
   </div>
   <div>
@@ -165,7 +161,8 @@
     <summary><span data-ic="chevron-right"></span> Advanced <span class="muted small">simulations, any message, summaries, replays, privacy</span></summary>
     <div class="card trows">
       <div class="trow"><span class="tname">Simulate an event <span class="risk">acts for real</span>
-        <span class="muted small tsub">the engine reacts as to the real thing: depending on the alarm state, that can close the blinds, call the AI or trigger the alarm</span></span>
+        <span class="muted small tsub">Vigie reacts as to the real thing, its notifications marked 🧪: depending on the alarm state, that can close the blinds, call the AI or trigger the alarm</span>
+        <span class="muted small tsub" id="t-sim-off" hidden>Only in test mode: turn it on in Settings.</span></span>
         <span class="trow-acts"><select id="t-scn">
           <option value="garden_person">Person in the garden (first sighting)</option>
           <option value="garden_seen">Garden: still someone</option>

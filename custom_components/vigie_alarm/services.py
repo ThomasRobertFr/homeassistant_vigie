@@ -25,7 +25,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml import load_yaml
 
 from .const import DOMAIN, SERVICE_TEST_SOUNDS
-from .core import QUIET_OFF, QUIET_SILENT, CheckCameras
+from .core import QUIET_OFF, CheckCameras
 from .core.report import CAPTURE_FOLDER_RE
 from .core.service_options import describe, options
 
@@ -82,18 +82,6 @@ async def async_register_services(hass: HomeAssistant, vigie: Vigie) -> None:
         else:
             await vigie.set_quiet(QUIET_OFF, source=src, exit_delay=d["exit_delay"])
 
-    async def silent(d: dict) -> None:
-        # the silent alarm from an automation; a visit going on is never ended or replaced by it
-        src = d.get("source") or "Home Assistant"
-        if d["action"] == "on":
-            if vigie.quiet.visit:
-                await vigie._log(f"🤫 silent alarm asked by {src} during a visit: the visit goes on", detail=False)
-                return
-            await vigie.set_quiet(QUIET_SILENT, until=time.time() + d["minutes"] * 60 if d.get("minutes") else None,
-                                  source=src)
-        elif vigie.quiet.mode == QUIET_SILENT:
-            await vigie.set_quiet(QUIET_OFF, source=src)
-
     async def trigger(d: dict) -> None:
         # a real alarm from an automation (a panic button), whatever the alarm's state
         await vigie.alarm_request("trigger", by=d["reason"], reason=d["reason"], anytime=True)
@@ -142,19 +130,15 @@ async def async_register_services(hass: HomeAssistant, vigie: Vigie) -> None:
          lambda d: vigie.test_message(d["message"], d["speaker"], d["volume"])),
         ("test_notification", vol.Schema({vol.Required("kind"): vol.In(opts["test_notification"]["kind"])}),
          lambda d: vigie.test_notification(d["kind"])),
-        ("drill", vol.Schema({vol.Required("action"): vol.In(["start", "stop"]),
-                              vol.Optional("minutes", default=3): vol.All(int, vol.Range(2, 10)),
-                              vol.Optional("cheap", default=False): bool}),
+        ("test_alarm", vol.Schema({vol.Required("action"): vol.In(["start", "stop"]),
+                                   vol.Optional("minutes", default=3): vol.All(int, vol.Range(2, 10)),
+                                   vol.Optional("cheap", default=False): bool}),
          lambda d: vigie.drill_start(d["minutes"], d["cheap"]) if d["action"] == "start" else vigie.drill_stop("stopped by hand")),
         ("visit", vol.Schema({vol.Required("action"): vol.In(["start", "end"]),
                               vol.Required("source"): vol.All(cv.string, vol.Length(min=1, max=60)),
                               vol.Optional("minutes"): vol.All(vol.Coerce(int), vol.Range(1, 24 * 60)),
                               vol.Optional("exit_delay", default=True): cv.boolean}),
          visit),
-        ("silent", vol.Schema({vol.Required("action"): vol.In(["on", "off"]),
-                               vol.Optional("minutes"): vol.All(vol.Coerce(int), vol.Range(1, 24 * 60)),
-                               vol.Optional("source"): vol.All(cv.string, vol.Length(max=60))}),
-         silent),
         ("trigger", vol.Schema({vol.Required("reason"): vol.All(cv.string, vol.Strip, vol.Length(min=1, max=120))}),
          trigger),
         ("duress", vol.Schema({vol.Optional("action", default="start"): vol.In(["start", "stop", "test"]),

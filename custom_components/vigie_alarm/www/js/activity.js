@@ -40,7 +40,7 @@ const ACT = {
   hazard_seen: ["check-circle-outline", "alarm", "ok", (e) => `<b>${$t("Hazard seen")}</b>${actBy(e)} · ${$t("voice and sirens stopped")}`],
   hazard_shut_off: ["water", "alarm", "", (e) => e.done ? $t`<b>${esc(haName(e.entity))}</b> shut off` : `<b style="color:var(--bad)">${$t`${esc(haName(e.entity))} not shut off`}</b>`],
   hazard_over: ["check-circle-outline", "alarm", "ok", (e) => `<b>${$t("Hazard over")}</b>${actAfter(e)}`],
-  rehearsal: ["play", "system", "info", (e) => e.on === false ? `<b>${$t("Rehearsal over")}</b>` : `<b>${$t("Alarm rehearsal")}</b>`],
+  test_alarm: ["play", "system", "info", (e) => e.on === false ? `<b>${$t("Test alarm over")}</b>` : `<b>${$t("Test alarm")}</b>`],
   code_refused: ["lock", "alarm", "warn", () => $t("<b>Wrong code</b> entered")],
 };
 const ACT_FILTERS = [["", $t("All")], ["alarm", $t("Alarm")], ["seen", $t("Detections")], ["system", $t("Problems")], ["ai", $t("AI requests")], ["type", $t("By type")], ["types", $t("Event types")]];
@@ -74,14 +74,14 @@ function joinSame(rows, d) {  // a checked detection just like the one before it
   rows.splice(i, 1);
 }
 // ---- the events for whoever automates on them: their type, their own fields, the context every event carries
-const EV_CONTEXT = ["state", "arm_mode", "visit", "visit_source", "silent", "sounds_on", "lockdown", "rehearsal", "session_id", "incident"];
+const EV_CONTEXT = ["state", "arm_mode", "visit", "visit_source", "test_mode", "lockdown", "test_alarm", "session_id", "incident"];
 const ACT_ABOUT = [  // docs/automations.md, shortened: [subject, {type: when it is fired}]
   [$t("The alarm"), { arming: $t("The exit delay starts"), armed: $t("The alarm is armed"), disarmed: $t("The alarm is disarmed"), countdown: $t("Someone came in: the entry delay starts"), triggered: $t("The alarm goes off"),
     alarm_over: $t("The alarm has run its time and is armed again"), house_empty: $t("The last resident left"), resumed: $t("Home Assistant restarted during a countdown or an alarm"), lockdown: $t("The house must stop, or may start again, answering its buttons") }],
   [$t("Detections"), { detection: $t("A watched zone's sensor turns on"), check_result: $t("The AI's answer about a detection"), person_confirmed: $t("Someone really is in a zone"), llm_unavailable: $t("The AI didn't answer") }],
   [$t("While the alarm goes off"), { round_person: $t("A look at the cameras sees someone"), round_changes: $t("Something moved between two looks"), sign: $t("A sign that someone is still inside"), sirens: $t("The sirens start or stop"), summary: $t("A new summary of the incident") }],
   [$t("Fire and leaks"), { hazard: $t("A smoke, leak… detector goes off"), hazard_seen: $t("Someone has seen it"), hazard_shut_off: $t("What it shuts off answered, or didn't"), hazard_over: $t("Its recording is over") }],
-  [$t("The rest"), { garden_level: $t("The garden watch changes level"), tamper: $t("A camera, siren, contact or the internet is lost, or back"), visit_started: $t("A visit starts"), visit_ended: $t("A visit ends"), rehearsal: $t("A rehearsal starts or ends"), code_refused: $t("A wrong code") }],
+  [$t("The rest"), { garden_level: $t("The garden watch changes level"), tamper: $t("A camera, siren, contact or the internet is lost, or back"), visit_started: $t("A visit starts"), visit_ended: $t("A visit ends"), test_alarm: $t("A test alarm starts or ends"), code_refused: $t("A wrong code") }],
 ];
 const evOwn = (e) => Object.entries(e).filter(([k]) => k !== "t" && k !== "type" && !EV_CONTEXT.includes(k));
 const evVal = (v) => typeof v === "string" ? v : JSON.stringify(v);

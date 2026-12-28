@@ -270,7 +270,7 @@ class CloudMixin(VigieBase):
                           situation: str, ctx: Optional[dict] = None,
                           budget: float = CHECK_BUDGET, images: Optional[str] = None) -> Optional[RoomCheck]:
         """One camera's check (previous image + latest, or the latest alone) with the strong models (the fast ones in a cheap
-        rehearsal). `images`: how the images are described (core.alarm_images). `budget`: what the check has left for the model calls (all models)."""
+        test alarm). `images`: how the images are described (core.alarm_images). `budget`: what the check has left for the model calls (all models)."""
         prompt = room_check_prompt(room, gap, before_alarm, room == self.cfg.garden.zone, situation,
                                    self.cfg.cameras[room].note, hd=tuple(is_hd(p) for p in paths),
                                    template=self.cfg.prompts.camera_check, garden_note=self.cfg.prompts.garden_note,

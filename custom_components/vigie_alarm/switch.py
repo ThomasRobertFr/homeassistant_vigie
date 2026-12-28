@@ -5,12 +5,10 @@
   capturing while someone is home. Visitor mode doesn't touch it.
 - switch.vigie_<zone>_privacy: one per camera without a shutter, which Vigie keeps private itself (privacy.py):
   it stands for the shutter's switch (on: private: Vigie takes and shows no image, Frigate doesn't record it).
-- switch.vigie_sounds: the sirens really sound (off: only journalled and notified), as the panel's switch.
-- switch.vigie_silent_alarm: the silent alarm, with no end (`vigie_alarm.silent` sets one). Off during a visit, which
-  it never ends or replaces.
+- switch.vigie_test_mode: test mode (core/test_mode.py), as the panel's switch; attribute `noise`.
 
-The last two silence the alarm: like Vigie's services, only an admin user or an automation (no user) may switch
-them; a non-admin user's call (a wall tablet's dashboard) is refused.
+Test mode quiets the alarm: like Vigie's services, only an admin user or an automation (no user) may switch it; a
+non-admin user's call (a wall tablet's dashboard) is refused.
 """
 
 from __future__ import annotations
@@ -25,14 +23,13 @@ from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .core import QUIET_OFF, QUIET_SILENT
 from .util import VigieEntity
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     vigie = hass.data[DOMAIN]
     cams = [CameraPrivacySwitch(vigie, c.key, c.switch) for c in vigie.cfg.privacy if c.logical]
-    async_add_entities([HousePrivacySwitch(vigie), SoundsSwitch(vigie), SilentSwitch(vigie), *cams])
+    async_add_entities([HousePrivacySwitch(vigie), TestModeSwitch(vigie), *cams])
 
 
 class HousePrivacySwitch(VigieEntity, SwitchEntity):
@@ -77,11 +74,22 @@ class CameraPrivacySwitch(VigieEntity, SwitchEntity):
         self._vigie.set_logical_privacy(self._room, False)
 
 
-class _AdminSwitch(VigieEntity, SwitchEntity):
-    """A switch that weakens the alarm: refused to a non-admin user (automations have no user). A config entity, so
-    no voice assistant exposes it by default ("turn on the silent alarm" must not work from a speaker)."""
+class TestModeSwitch(VigieEntity, SwitchEntity):
+    """Weakens the alarm: refused to a non-admin user (automations have no user). A config entity, so no voice
+    assistant exposes it by default ("turn on test mode" must not work from a speaker)."""
 
+    _attr_unique_id = "vigie_test_mode"
     _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, vigie) -> None:
+        super().__init__(vigie)
+        self.entity_id = "switch.vigie_test_mode"
+        self._attr_name = vigie.cfg.t("entities.test_mode")
+
+    def _read(self) -> None:
+        self._attr_is_on = self._vigie.test_mode.on
+        self._attr_icon = "mdi:test-tube" if self._attr_is_on else "mdi:test-tube-off"
+        self._attr_extra_state_attributes = {"noise": self._vigie.test_mode.noise}
 
     async def _source(self) -> str:
         ctx = self._context
@@ -92,46 +100,8 @@ class _AdminSwitch(VigieEntity, SwitchEntity):
             raise Unauthorized(context=ctx)
         return user.name or "Home Assistant"
 
-
-class SoundsSwitch(_AdminSwitch):
-    _attr_unique_id = "vigie_sounds"
-
-    def __init__(self, vigie) -> None:
-        super().__init__(vigie)
-        self.entity_id = "switch.vigie_sounds"
-        self._attr_name = vigie.cfg.t("entities.sounds")
-
-    def _read(self) -> None:
-        self._attr_is_on = bool(self._vigie.sounds_on)
-        self._attr_icon = "mdi:volume-high" if self._attr_is_on else "mdi:volume-off"
-
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self._vigie.switch_sounds(True, await self._source())
+        await self._vigie.set_test_mode(True, source=await self._source())
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self._vigie.switch_sounds(False, await self._source())
-
-
-class SilentSwitch(_AdminSwitch):
-    _attr_unique_id = "vigie_silent_alarm"
-    _attr_icon = "mdi:incognito"
-
-    def __init__(self, vigie) -> None:
-        super().__init__(vigie)
-        self.entity_id = "switch.vigie_silent_alarm"
-        self._attr_name = vigie.cfg.t("entities.silent")
-
-    def _read(self) -> None:
-        self._attr_is_on = self._vigie.quiet.mode == QUIET_SILENT
-
-    async def async_turn_on(self, **kwargs: Any) -> None:
-        source = await self._source()
-        if self._vigie.quiet.visit:
-            await self._vigie._log(f"🤫 silent alarm asked by {source} during a visit: the visit goes on", detail=False)
-            return
-        await self._vigie.set_quiet(QUIET_SILENT, source=source)
-
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        source = await self._source()
-        if self._vigie.quiet.mode == QUIET_SILENT:
-            await self._vigie.set_quiet(QUIET_OFF, source=source)
+        await self._vigie.set_test_mode(False, source=await self._source())

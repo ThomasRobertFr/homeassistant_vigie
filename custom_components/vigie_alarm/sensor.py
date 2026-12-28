@@ -45,6 +45,7 @@ class LevelSensor(VigieEntity, SensorEntity):
             "internet_up": snap["internet_up"],
             "online": snap["online"],
             "sounds_on": self._vigie.sounds_on,
+            "test_mode": self._vigie.test_mode.on,
         }
 
 

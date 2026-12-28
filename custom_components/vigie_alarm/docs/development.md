@@ -9,7 +9,7 @@ The engine has no Home Assistant code: events in, commands out. The HA layer fee
 ```mermaid
 flowchart LR
   IN["<b>Events</b><br/>arm and disarm requests · contacts · presence sensors<br/>camera pings · siren availability · internet<br/>lights · residents · visitors' phones<br/>night times · sun · notification buttons"] --> E["<b>Engine</b><br/>core/engine.py"]
-  E --> F["<b>Filters</b><br/>rehearsal · silent alarm and visits<br/>alert groups' gate · sounds off"]
+  E --> F["<b>Filters</b><br/>test alarm · visits<br/>alert groups' gate · test mode's noise"]
   MODE["<b>Modes</b><br/>panel · card · Google · WhatsApp"] --> F
   F --> OUT["<b>Outputs</b><br/>speech · sirens · lights · blinds · LEDs · privacy<br/>capture, Drive during an incident<br/>vision model · notifications · WhatsApp"]
   OUT -. "vision model verdicts" .-> E
@@ -22,7 +22,7 @@ flowchart LR
 | `core/` | **Everything without Home Assistant**, unit-tested. No `homeassistant` import is allowed here. |
 | `core/config.py` | The configuration → `Config` (one sub-object per section), every startup check, and each key's help, unit and apply tier (`_opt`). |
 | `core/engine.py` | The state machine. **The decisions are here.** |
-| `core/commands.py`, `core/const.py` | The commands (`Say`, `SirensOn`, `CheckCameras`…), the mute and silent-alarm splits; alarm states, timers, tags. |
+| `core/commands.py`, `core/const.py` | The commands (`Say`, `SirensOn`, `CheckCameras`…), what test mode and a visit hold back; alarm states, timers, tags. |
 | `core/events.py` | The public events: their types, the context every one carries, lockdown. The engine records its own in `Engine.events`, beside its commands; `bus.py` fires them. |
 | `core/prompts.py`, `core/summary.py` | The vision model's prompts, schemas and answers; the incident summary. |
 | `core/capture_plan.py`, `core/capstore.py`, `core/camqueue.py`, `core/retention.py` | The capture's timing, its files and index, one camera's request queues, how long things are kept. |
@@ -61,7 +61,7 @@ flowchart LR
 ./tools/vigie_check.sh
 ```
 
-It runs the unit tests, ruff, pyright (against Home Assistant from PyPI, `pyrightconfig.json`) and the scripts' syntax. Beside them it runs, inside a real Home Assistant, `tests/vigie/test_config_store.py` (the configuration's Store and editor commands), `tests/vigie/test_ha_images.py` (a camera's images failing), `tests/vigie/test_ha_safety.py` (the sirens, notifications and arming when a device or service fails, a visit or the silent alarm over a restart), `tests/vigie/test_ha_drill.py` (the rehearsal, and what something real does meanwhile), `tests/vigie/test_ha_hazards.py` (a fire or a leak with an intrusion, a visit, a restart) `tests/vigie/test_ha_offline.py` (the detections without internet, and what is told once it is back), `tests/vigie/test_ha_upkeep.py` (the sirens' test, the sensors' health, Repairs, the diagnostics) and `tests/vigie/test_ha_duress.py` (a duress code leaves the same traces as a plain one). **All must pass with nothing reported**: pyright's 0 errors is the rule, not a goal. Then restart HA and check its log for `vigie` errors.
+It runs the unit tests, ruff, pyright (against Home Assistant from PyPI, `pyrightconfig.json`) and the scripts' syntax. Beside them it runs, inside a real Home Assistant, `tests/vigie/test_config_store.py` (the configuration's Store and editor commands), `tests/vigie/test_ha_images.py` (a camera's images failing), `tests/vigie/test_ha_safety.py` (the sirens, notifications and arming when a device or service fails, a visit over a restart), `tests/vigie/test_ha_drill.py` (the test alarm, and what something real does meanwhile), `tests/vigie/test_ha_hazards.py` (a fire or a leak with an intrusion, a visit, a restart) `tests/vigie/test_ha_offline.py` (the detections without internet, and what is told once it is back), `tests/vigie/test_ha_upkeep.py` (the sirens' test, the sensors' health, Repairs, the diagnostics) and `tests/vigie/test_ha_duress.py` (a duress code leaves the same traces as a plain one). **All must pass with nothing reported**: pyright's 0 errors is the rule, not a goal. Then restart HA and check its log for `vigie` errors.
 
 ## Working on the panel
 
@@ -97,7 +97,7 @@ doesn't answer: a new websocket command or Home Assistant call in `www/js` needs
 - **Schemas** use `probatio` (`import probatio as vol`): HA's own voluptuous, which it also installs under the `voluptuous` name at runtime.
 - **A new setting:** a field in its `core/config.py` section (unknown keys are refused) with its default, its `help` (the editor and the commented YAML show it) and `unit`, and a line in [configuration.md](configuration.md#other-settings). A key read by a parser by hand is declared in `core/schema.py`; `tests/vigie/test_settings.py` checks the layout against the parsers. A new top-level section gets its group and icon in `www/js/config.js`'s `CFG_GROUPS` (`tests/vigie/test_panel_js.py` checks it). A list setting gets its item (a field, or a record's fields) in `core/schema.py`'s `_ITEMS`, so the editor edits it item by item; a new key of a zone goes in `_ZONE` (`test_a_zone_has_every_key_its_parser_reads` checks it). A secret (a key, a code) gets `secret=True` on its reader, or in its `info` in `core/schema.py`: a save then takes a `!secret` reference only, and the journal never says it.
 - **A setting renamed, removed or checked more strictly:** a public release may have saved the old one, and an update never stops an alarm. It needs its conversion (`migrate` in `core/messages.py`, with its warning in `deprecated`) or its tolerance (`stricter` in `core/tolerance.py`), a line in [upgrading.md](upgrading.md) and a case in `tests/vigie/test_releases.py`.
-- **A new command type** is held back by the rehearsal by default (`core.DRILL_ALLOWED`).
+- **A new command type** is held back by the test alarm by default (`core.DRILL_ALLOWED`).
 - **The panel's texts** are written in English where they are used, through `$t` (`` $t`Lost at ${hour}` ``) or `$n` when they count (`$n(3, "# image", "# images")`), and `www/js/fr.js` gives the French of each, by its English. `tests/vigie/test_panel_i18n.py` fails on a text of `$t`, `$n` or `panel.html` without its French, and on a French nobody uses: a text written without `$t` is the one thing it can't see. The settings' help (`core/config.py`, `core/schema.py`) is in English only.
 - **A new language:** a dict per module in `core/lang/`, a word list in `core/lang/whatsapp.py`, its name in `prompts.LANGUAGES`. `tests/vigie/test_i18n.py` checks every key exists. Entity ids never depend on the language.
 

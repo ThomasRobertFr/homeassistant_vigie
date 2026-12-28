@@ -41,14 +41,13 @@ FR: dict[str, str] = {
     "whatsapp.state_pending": "compte à rebours en cours",
     "whatsapp.state_triggered": "DÉCLENCHÉE",
     # disarm
-    "whatsapp.drill_stopped": "🧪 Exercice arrêté.",
+    "whatsapp.drill_stopped": "🧪 Alarme de test arrêtée.",
     "whatsapp.nothing_to_disarm": "L'alarme n'est pas déclenchée : rien à désarmer.",
     "whatsapp.disarm_failed": "❌ Le désarmement a échoué. En cas de doute, appelez le 17.",
     "whatsapp.disarm_failed_title": "⚠️ Désarmement WhatsApp échoué",
     "whatsapp.disarm_failed_notify": "Demandé par {name}.",
-    # visitor mode (or the silent alarm)
+    # visitor mode
     "whatsapp.word_visitor": "mode visiteur",
-    "whatsapp.word_silent": "mode alarme silencieuse",
     "whatsapp.visitor_on": "👋 Visite jusqu'à {until} au moins, prolongée tant que vous bougez : ni sirène, ni "
                            "message, ni lumière, les portes ne déclenchent rien. Les caméras continuent d'enregistrer. "
                            "Répondez « fin » en partant.",
@@ -56,20 +55,10 @@ FR: dict[str, str] = {
     "whatsapp.visit_extended": "⏳ Visite prolongée jusqu'à {until} au moins : quelqu'un a bougé il y a peu. Répondez "
                                "« fin » en partant.",
     "whatsapp.mode_not_on": "Le {word} n'est pas actif.",
-    "whatsapp.mode_end_with_alarm": "L'alarme est encore déclenchée (sans bruit) depuis votre passage : le {word} "
-                                        "s'arrêtera tout seul quand elle sera terminée. Vous pouvez partir.",
-    "whatsapp.mode_end_with_alarm_notify": "{name} : fin du {word} demandée ; il s'arrêtera avec l'alarme en cours.",
     "whatsapp.mode_over": "🔔 {Word} terminé : l'alarme fonctionne de nouveau normalement.",
     "whatsapp.mode_over_notify": "{name} : {word} terminé.",
     "whatsapp.mode_reminder": "⏳ Le {word} se termine à {until}. Répondez « visite 60 » pour le prolonger, "
                                   "« fin » si vous êtes parti.",
-    "whatsapp.mode_postponed": "⚠️ L'alarme est en cours : {word} prolongé jusqu'à {until}. Répondez « fin » pour "
-                                   "l'arrêter.",
-    "whatsapp.mode_postponed_title": "🤫 {Word} prolongé",
-    "whatsapp.mode_postponed_notify": "L'alarme est en cours : +10 min.",
-    "whatsapp.mode_over_title": "🤫 {Word} terminé",
-    "whatsapp.mode_over_asked": "L'alarme est terminée : fin demandée sur WhatsApp.",
-    "whatsapp.mode_over_timeout": "Fin du délai demandé.",
     # health
     "whatsapp.health_unreachable": "WAHA injoignable ({error}) : l'add-on est-il démarré ?",
     "whatsapp.health_ok": "WhatsApp connecté",
@@ -83,7 +72,7 @@ FR: dict[str, str] = {
     "whatsapp.up": "Connecté : les messages partent et arrivent.",
     # the owner's tests (test chat)
     "whatsapp.held_prefix": "🧪 [aux groupes d'alerte, non envoyé : {label}]\n",
-    "whatsapp.held_sounds_off": "sons coupés",
+    "whatsapp.held_test_mode": "mode test",
     "whatsapp.held_no_group": "pas encore de groupe",
     "whatsapp.sim_unknown": "🧪 Simulation : session {id} inconnue.",
     "whatsapp.sim_nothing": "🧪 Simulation de la session {id} : rien n'aurait été envoyé aux groupes d'alerte ({why}).",
@@ -136,33 +125,23 @@ EN: dict[str, str] = {
     "whatsapp.state_pending": "countdown running",
     "whatsapp.state_triggered": "GOING OFF",
     # disarm
-    "whatsapp.drill_stopped": "🧪 Drill stopped.",
+    "whatsapp.drill_stopped": "🧪 Test alarm stopped.",
     "whatsapp.nothing_to_disarm": "The alarm isn't going off: nothing to disarm.",
     "whatsapp.disarm_failed": "❌ Disarming failed. If in doubt, call the police.",
     "whatsapp.disarm_failed_title": "⚠️ WhatsApp disarm failed",
     "whatsapp.disarm_failed_notify": "Asked by {name}.",
-    # visitor mode (or the silent alarm)
+    # visitor mode
     "whatsapp.word_visitor": "visitor mode",
-    "whatsapp.word_silent": "silent alarm mode",
     "whatsapp.visitor_on": "👋 Visit until {until} at least, longer while you move: no siren, no messages, no "
                            "lights, the doors set nothing off. The cameras keep recording. Reply “end” when you leave.",
     "whatsapp.visit_disarmed": "The alarm is off: no visit needed.",
     "whatsapp.visit_extended": "⏳ Visit extended until {until} at least: someone moved a moment ago. Reply “end” "
                                "when you leave.",
     "whatsapp.mode_not_on": "Not in {word}.",
-    "whatsapp.mode_end_with_alarm": "The alarm is still going off (silently) since you came in: {word} will end "
-                                        "by itself once it's over. You can leave.",
-    "whatsapp.mode_end_with_alarm_notify": "{name} asked to end {word}; it will end with the alarm in progress.",
     "whatsapp.mode_over": "🔔 {Word} over: the alarm works normally again.",
     "whatsapp.mode_over_notify": "{name}: {word} over.",
     "whatsapp.mode_reminder": "⏳ Reminder: {word} ends at {until}. Reply “visitor 60” to extend it, “end” if "
                                   "you've left.",
-    "whatsapp.mode_postponed": "⚠️ The alarm is going off: {word} extended until {until}. Reply “end” to stop it.",
-    "whatsapp.mode_postponed_title": "🤫 {Word} extended",
-    "whatsapp.mode_postponed_notify": "The alarm is going off: +10 min.",
-    "whatsapp.mode_over_title": "🤫 {Word} over",
-    "whatsapp.mode_over_asked": "The alarm is over: end asked on WhatsApp.",
-    "whatsapp.mode_over_timeout": "The time asked for is up.",
     # health
     "whatsapp.health_unreachable": "WAHA unreachable ({error}): is the add-on running?",
     "whatsapp.health_ok": "WhatsApp connected",
@@ -176,7 +155,7 @@ EN: dict[str, str] = {
     "whatsapp.up": "Connected: messages go out and come in.",
     # the owner's tests (test chat)
     "whatsapp.held_prefix": "🧪 [to the alert groups, not sent: {label}]\n",
-    "whatsapp.held_sounds_off": "sounds off",
+    "whatsapp.held_test_mode": "test mode",
     "whatsapp.held_no_group": "no group yet",
     "whatsapp.sim_unknown": "🧪 Simulation: unknown session {id}.",
     "whatsapp.sim_nothing": "🧪 Simulation of session {id}: nothing would have been sent to the alert groups ({why}).",

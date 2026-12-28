@@ -28,8 +28,8 @@ Vigie is a complete alarm panel (`alarm_control_panel.vigie`): it does not sit o
 3. **Replace the entity everywhere:** `alarm_control_panel.alarmo` (or your area's entity) → `alarm_control_panel.vigie`, in dashboards, automations, scripts and voice assistants. Replace `alarmo-card` with Vigie's [keypad card](panel.md#keypad).
    - Automations that called `alarmo.arm` with `force` or `skip_delay` use the standard `alarm_control_panel.alarm_arm_away` / `alarm_arm_home` / `alarm_arm_night` / `alarm_arm_vacation`.
    - Automations that read Alarmo's attributes: Vigie's entity has `arm_mode`, `delay`, `open_sensors`, `bypassed_sensors` and `changed_by` too; `binary_sensor.vigie_contacts_open` lists the open contacts before arming.
-4. **Test without noise.** The sirens start muted ("Sounds" off in **Vigie tools**). Arm, open the main door, disarm with your code; then try a wrong code and a window. The journal in the **Vigie** panel shows each step.
-5. **Remove Alarmo:** delete its integration entry, then the files (HACS) and the `alarmo-card` resource. Turn **Sounds** on in Vigie tools.
+4. **Test without noise.** Vigie starts in [test mode](modes.md#test-mode), the sirens muted. Arm, open the main door, disarm with your code; then try a wrong code and a window. The journal in the **Vigie** panel shows each step.
+5. **Remove Alarmo:** delete its integration entry, then the files (HACS) and the `alarmo-card` resource. Turn **Test mode** off in Vigie tools › Settings.
 
 ## Google Assistant
 

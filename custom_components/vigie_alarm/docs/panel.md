@@ -31,7 +31,7 @@ The live images and Frigate's frames they show are refused to other users too.
 
 | Part | Shows |
 |---|---|
-| **Top bar** | The alarm state (a click opens [the keypad](#the-alarm-at-hand)), who is home, the internet (with an internet ping configured; with a second link, whether it works by the other one). While they apply: a visit, the silent alarm, house privacy off, bypassed contacts, lost cameras, sirens not answering. What is going on now is in [a band below](#the-alarm-at-hand), which takes the place of the alarm state while it says it. **?** opens this documentation |
+| **Top bar** | The alarm state (a click opens [the keypad](#the-alarm-at-hand)), who is home, the internet (with an internet ping configured; with a second link, whether it works by the other one). While they apply: test mode, a visit, house privacy off, bypassed contacts, lost cameras, sirens not answering. What is going on now is in [a band below](#the-alarm-at-hand), which takes the place of the alarm state while it says it. **?** opens this documentation |
 | **Period bar** | The time shown: live by default (the last `panel.timeline_hours`). Its calendar button [goes to a date and a time](#going-to-a-date-and-a-time). The **Pin timeline** button of the top bar keeps it in sight while you scroll (not on a phone held sideways, too low for it) |
 | **Cameras** | One card per zone: its picture, [its sensors](#a-zones-sensors), and a timeline of its events. A zone without a camera has a barred camera in place of the picture; an event picked on its timeline is described there. A zone with [`hide_empty`](configuration.md#zones) shows only while it has something to show |
 | **Journal** | One entry per arm session (its mode, times and counts), each followed by its parts: a countdown, the alarm, the garden watch, a visit. A fire or a leak has an entry of its own: the detectors, whether someone has seen it, what didn't shut off |
@@ -205,9 +205,9 @@ On both pages, a band under the top bar shows what needs someone now, with its b
 | A fire or a leak, while a detector is on | **I've seen it**, while the house is being warned: the voice and the sirens stop, at the first click and without a code |
 | The exit delay, with the time left and what is still open (bypassed once armed) | **Skip delay**; **Cancel** (a code) |
 | The countdown, with the time left and what started it | **Disarm** (a code) |
-| The alarm: how long it has lasted, what set it off, the sirens and their time left (or why nothing sounds: the silent alarm, the mute), the cameras lost or tampering, the last summary's burglary likelihood. Its tooltip has the summary, the last camera check and the capture | **Disarm** (a code) |
+| The alarm: how long it has lasted, what set it off, the sirens and their time left (or why nothing sounds: test mode), the cameras lost or tampering, the last summary's burglary likelihood. Its tooltip has the summary, the last camera check and the capture | **Disarm** (a code) |
 | Someone in the garden (the garden watch): when they were last seen, and when the alarm goes off if they stay | **Disarm** (a code) |
-| A [rehearsal](modes.md#rehearsal), with the time left. The alarm state stays in the top bar: disarmed | **Stop** |
+| A [test alarm](modes.md#test-alarm), with the time left. The alarm state stays in the top bar: disarmed | **Stop** |
 
 **The keypad** opens from these buttons, or from the alarm's state in the top bar the rest of the time. It is the dashboards' [keypad card](#keypad), with the same rules and the four modes; the keyboard types the code too (Enter disarms). It closes once the alarm is armed or disarmed.
 
@@ -221,7 +221,7 @@ The configuration shown as the house it describes, to check it before relying on
 
 ![Vigie tools › Overview: the house, then a card per zone with what each part does in the mode picked](images/overview.png)
 
-- **Health:** what is wrong now (an entity missing or unavailable, a contact open, the sounds off, the silent alarm or a visit on, a hazard nobody is told of, a sensor with a [low battery, an open case or no sign of life](configuration.md#sensor-health)), and what the configuration leaves out (a camera without a ping, a zone without a siren, a siren whose full alarm was never tested, no main door, no residents…).
+- **Health:** what is wrong now (an entity missing or unavailable, a contact open, a visit on, a hazard nobody is told of, a sensor with a [low battery, an open case or no sign of life](configuration.md#sensor-health)), and what the configuration leaves out (a camera without a ping, a zone without a siren, a siren whose full alarm was never tested, no main door, no residents…).
 - **The house:** residents and whether they're home, the delays, the night times, the entry and garden zones, the vision model, notifications, WhatsApp, Drive, the codes (by name), the smoke and leak detectors with what they shut off, the presence simulation.
 - **A card per zone:** its camera, contacts, presence sensors, smoke and leak detectors, sirens and speakers, each with its live state. Pick a mode (away, a countdown, night, home): each part then says what it would do, a door starting the countdown, a window ringing at once, a sensor asking the vision model, a leak detector starting the voice after a minute. The answer comes from Vigie's own rules, so it can't be wrong about them.
 
@@ -229,7 +229,7 @@ Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name o
 
 #### Settings
 
-- **At the top, the switches:** sounds, the loud camera alarm sound, house privacy (on by default; while it is off, an open-eye pill in the header says the cameras keep capturing), the silent alarm, visitor mode. Hover a title for what it does. [Modes](modes.md)
+- **At the top, the switches:** [test mode](modes.md#test-mode) and its noise, house privacy (on by default; while it is off, an open-eye pill in the header says the cameras keep capturing), visitor mode. Hover a title for what it does. [Modes](modes.md)
 - **Below, the configuration editor**, as a form or as YAML. [Editing the configuration](configuration.md#editing-the-configuration)
   - **The form's sections** are grouped by subject: the house, people and access, arming and modes, the alarm going off, messages, the vision model, pictures and storage, general.
   - **YAML**, on a section, a zone or a hazard, edits that part alone as YAML. [Editing the configuration](configuration.md#editing-the-configuration)
@@ -247,7 +247,7 @@ Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name o
 
 From the answer to the details:
 
-- **Is everything working?** What is wrong now, armed or not (a fire or a leak, a camera, siren or contact that doesn't answer, the sounds off…), and the cameras to watch over the period shown. Under it, the key facts: cameras online, the alarm engine, the vision model's checks, Drive, WhatsApp, the disk (used and free). Click one for its details: the engine's stages, the models' calls and tokens, WhatsApp's chats, what Vigie keeps on the disk, by category, and for how long.
+- **Is everything working?** What is wrong now, armed or not (a fire or a leak, a camera, siren or contact that doesn't answer…), and the cameras to watch over the period shown. Under it, the key facts: cameras online, the alarm engine, the vision model's checks, Drive, WhatsApp, the disk (used and free). Click one for its details: the engine's stages, the models' calls and tokens, WhatsApp's chats, what Vigie keeps on the disk, by category, and for how long.
 - **Camera health:** [below](#camera-health).
 - **Activity:** what happened, in plain words, newest first, each row with the type of its [events](automations.md#events) (on a narrow screen, once the row is open). Open a row for its picture, what the vision model saw, and each event as automations get it: its fields, the context, and a trigger to copy.
   - **AI requests:** the last 60 calls to the vision model. Open one for its pictures, prompt and answer.
@@ -313,14 +313,14 @@ What to check before relying on the alarm, by question:
 
 | Question | Tests |
 |---|---|
-| Does it all work together? | The [rehearsal](modes.md#rehearsal): a whole alarm, without the noise |
+| Does it all work together? | The [test alarm](modes.md#test-alarm): a whole alarm, with the noise you choose. Only in [test mode](modes.md#test-mode) |
 | Can I hear it? | For each zone: the chime, the voice, the cameras' alarm sound, and each siren's full alarm |
 | Will I be told? | A sample phone notification, a WhatsApp test |
 | Do the cameras see? | For each camera: a vision-model check, a test capture. For all of them: the Drive upload |
 
 **Full alarm** sounds a siren for 3 s exactly as the alarm would, at **full volume**, and stops it. Vigie keeps the date of the last success: the siren said it was sounding. Only your ears can tell that it did. It is refused unless the alarm is disarmed, and an alarm that starts meanwhile takes the siren over.
 
-**Advanced**, folded: simulated events, any message on any speaker, an incident summary, WhatsApp replays, camera privacy. Tests for what isn't set up are left out, and each one asks before it runs.
+**Advanced**, folded: [simulated events](modes.md#simulated-events) (only in test mode), any message on any speaker, an incident summary, WhatsApp replays, camera privacy. Tests for what isn't set up are left out, and each one asks before it runs.
 
 ## Repairs and diagnostics
 
@@ -374,7 +374,7 @@ Any request that fails shows why, under the dots with a shake, or alone when the
 
 ### Sensors
 
-`custom:vigie-alarm-sensors-card`: a row per zone with an icon per contact, orange when open, dashed when bypassed, red when unavailable (a tap opens it), and in words what is open and what doesn't answer. A fire or a leak shows above. Then the health: cameras and sirens reachable, the internet, sounds off.
+`custom:vigie-alarm-sensors-card`: a row per zone with an icon per contact, orange when open, dashed when bypassed, red when unavailable (a tap opens it), and in words what is open and what doesn't answer. A fire or a leak shows above. Then the health: cameras and sirens reachable, the internet, the sirens muted by test mode.
 
 | Option | Default |
 |---|---|
@@ -387,7 +387,7 @@ Any request that fails shows why, under the dots with a shake, or alone when the
 |---|---|
 | `alarm_control_panel.vigie` | The alarm. `armed_custom_bypass` ("Visit") during a visit; attributes `arm_mode`, `trigger_reason` and `trigger_zone` (while it goes off), `visit`, `visit_until`, `visit_limit` |
 | `alarm_control_panel.vigie_google` | What Google Assistant sees ([Google Assistant](modes.md#google-assistant)) |
-| `sensor.vigie_level` | 0 quiet, 1 countdown, 2 garden watch, 3 alarm. Attributes: incident, sirens, sustain end, garden level, lost cameras, `internet_up` (the main link), `online` (any link), sounds |
+| `sensor.vigie_level` | 0 quiet, 1 countdown, 2 garden watch, 3 alarm. Attributes: incident, sirens, sustain end, garden level, lost cameras, `internet_up` (the main link), `online` (any link), `sounds_on`, `test_mode` |
 | `binary_sensor.vigie_sirens` | The alarm's sirens should be on (also while muted) |
 | `binary_sensor.vigie_hazard_<key>` | A detector of this hazard is on ([Fire and leaks](how-it-works.md#fire-and-leaks)). Attributes `name`, `labels`, `warning` |
 | `button.vigie_hazard_seen` | "I've seen it": a fire's or a leak's voice and sirens stop. For every user |
@@ -396,13 +396,12 @@ Any request that fails shows why, under the dots with a shake, or alone when the
 | `binary_sensor.vigie_siren_<key>_unreachable` | A watched siren is unavailable in HA |
 | `binary_sensor.vigie_presence_<zone>` | A 2 s pulse when a presence is confirmed (for the history) |
 | `binary_sensor.vigie_contacts_open` | A contact of the configuration is open. Attributes `open`, `labels`, `zones` (for the sensors card). Arming is never blocked: open contacts are bypassed |
-| `binary_sensor.vigie_silent_alarm` | The silent alarm is on, visits included. Attributes `until`, `visitor` |
-| `binary_sensor.vigie_lockdown` | The house must not respond: an away or vacation alarm going off, not silent (a rehearsal counts) |
+| `binary_sensor.vigie_lockdown` | The house must not respond: an away or vacation alarm going off (a test alarm counts) |
 | `binary_sensor.vigie_problem` | Something Vigie needs is failing now. Attribute `issues` |
 | `sensor.vigie_burglary_likelihood` | The last summary's likelihood (%), while its incident goes on |
 | `switch.vigie_privacy` | House privacy, on by default ([Camera privacy](how-it-works.md#camera-privacy)) |
 | `switch.vigie_<zone>_privacy` | A camera without a shutter, kept private by Vigie: on while private |
-| `switch.vigie_sounds`, `switch.vigie_silent_alarm` | The panel's sounds and silent alarm switches, for automations. Admins and automations only |
+| `switch.vigie_test_mode` | [Test mode](modes.md#test-mode). Attribute `noise`. Admins and automations only |
 | `event.vigie` | Vigie's events, for automations |
 
 Entity ids are the same in every language. What automations can use, and Vigie's events: [Automations](automations.md).
@@ -414,17 +413,16 @@ Entity ids are the same in every language. What automations can use, and Vigie's
 
 | Service | Does |
 |---|---|
-| `vigie_alarm.test_sounds` | Plays chimes, messages, the speakers' alarm sound and 3 s of a siren's full alarm (`siren_<siren>`, loud, only while disarmed) (`targets`) once, **ignoring the mute**. Run it before turning the sounds on |
+| `vigie_alarm.test_sounds` | Plays chimes, messages, the speakers' alarm sound and 3 s of a siren's full alarm (`siren_<siren>`, loud, only while disarmed) (`targets`) once, **even in test mode**. Run it before leaving test mode |
 | `vigie_alarm.test_message` | One spoken message (`message`: a kind, or `<kind>.<seconds>` for one `before` entry of a timed kind) on one `speaker`, at a low `volume`, even if turned off |
 | `vigie_alarm.test_notification` | A sample phone notification (`kind`), marked 🧪, with buttons that do nothing |
 | `vigie_alarm.person_check` | One person check of a `room`, without the alarm; the result goes to the journal |
 | `vigie_alarm.check_cameras` | One camera check (optional `rooms`), without the alarm |
 | `vigie_alarm.garden_check` | One garden check, fed to the garden watch if it runs |
 | `vigie_alarm.summary_test` | One incident summary of the last 15 min, notified |
-| `vigie_alarm.simulate` | Injects an event (`scenario`: `contact_open`, `person_detected`, `human_seen`, `garden_person`, `camera_lost`, `internet_lost`, `main_link_lost`, `light_on`…). **Vigie reacts as to the real thing**, alarm included |
-| `vigie_alarm.drill` | Starts (`minutes`, `cheap`) or stops the [rehearsal](modes.md#rehearsal) |
+| `vigie_alarm.simulate` | Only in [test mode](modes.md#simulated-events). Injects an event (`scenario`: `contact_open`, `person_detected`, `human_seen`, `garden_person`, `camera_lost`, `internet_lost`, `main_link_lost`, `light_on`…). **Vigie reacts as to the real thing**, alarm included |
+| `vigie_alarm.test_alarm` | Only in test mode. Starts (`minutes`, `cheap`) or stops the [test alarm](modes.md#test-alarm). |
 | `vigie_alarm.visit` | Starts (`action: start`, optional `minutes`) or ends (`action: end`, through the exit delay unless `exit_delay: false`) a [visit](modes.md#visits), named `source` in the journal and the notifications. For an automation: a wall button, say |
-| `vigie_alarm.silent` | The [silent alarm](modes.md#silent-alarm) on (`action: on`, optional `minutes`) or off, named `source`. Never ends or replaces a visit |
 | `vigie_alarm.trigger` | Sets off a **real alarm**, in any state, disarmed included, for a `reason` shown in the notification, the journal and the alert groups' message ([what it does](how-it-works.md#set-off-by-an-automation)). Ends a visit first |
 | `vigie_alarm.duress` | A **silent call for help** ([what follows](how-it-works.md#a-silent-call-for-help)): those of `duress.to` are told, with the `reason`. `action`: `start` (the default), `stop`, or `test` (a message marked 🧪, nothing else) |
 | `vigie_alarm.privacy` | Camera privacy on or off by hand, until the situation next changes (`on`; `rooms`, `all`, or neither: every camera Vigie drives) |

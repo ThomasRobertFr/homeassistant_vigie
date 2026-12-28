@@ -18,19 +18,18 @@ from typing import Any, Optional
 
 from .const import DISARMED, UNKNOWN_STATES
 
-__all__ = ["QUIET_OFF", "QUIET_SILENT", "QUIET_VISIT", "QUIET_MODES", "Quiet", "visit_can_start", "visit_ceiling",
+__all__ = ["QUIET_OFF", "QUIET_VISIT", "QUIET_MODES", "Quiet", "visit_can_start", "visit_ceiling",
            "visit_end", "visit_start_times"]
 
 QUIET_OFF = "off"
-QUIET_SILENT = "silent"  # the silent alarm: it still goes off, but nothing is seen or heard in the house
-QUIET_VISIT = "visit"  # a visit: silent too, and nothing sets the alarm off (core.Engine's visitor)
-QUIET_MODES = (QUIET_OFF, QUIET_SILENT, QUIET_VISIT)
+QUIET_VISIT = "visit"  # nothing sets the alarm off (core.Engine's visitor), nothing is seen or heard in the house
+QUIET_MODES = (QUIET_OFF, QUIET_VISIT)
 
 
 @dataclass
 class Quiet:
-    """How the house is kept quiet: off, the silent alarm or a visit, and until when (the HA layer's state,
-    in the Store). `asked` and `ceiling` are a visit's (see the module's docstring), None otherwise."""
+    """How the house is kept quiet: off or a visit, and until when (the HA layer's state, in the Store). `asked` and
+    `ceiling`: see the module's docstring."""
     mode: str = QUIET_OFF
     until: Optional[float] = None  # epoch s: it ends by itself then; None: no end
     chat: str = ""  # the WhatsApp chat that turned it on (its reminder and end go there)
@@ -39,29 +38,22 @@ class Quiet:
     source: str = ""  # who started it (a code's name, "Visitor card", a WhatsApp sender…): the events' visit_source
 
     @property
-    def silent(self) -> bool:
-        """Nothing seen or heard in the house: the silent alarm, and a visit."""
-        return self.mode != QUIET_OFF
-
-    @property
     def visit(self) -> bool:
         return self.mode == QUIET_VISIT
 
     def dump(self) -> Optional[dict]:
-        if not self.silent:
+        if not self.visit:
             return None
         return {"mode": self.mode, "until": self.until, "chat": self.chat, "asked": self.asked, "ceiling": self.ceiling,
                 "source": self.source}
 
     @classmethod
     def load(cls, data: Any) -> "Quiet":
-        """From the Store; anything unreadable is off."""
-        if not isinstance(data, dict) or data.get("mode") not in (QUIET_SILENT, QUIET_VISIT):
+        """From the Store; anything else than a visit is off."""
+        if not isinstance(data, dict) or data.get("mode") != QUIET_VISIT:
             return cls()
-        visit = data["mode"] == QUIET_VISIT
-        return cls(mode=data["mode"], until=_num(data.get("until")), chat=str(data.get("chat") or ""),
-                   asked=_num(data.get("asked")) if visit else None,
-                   ceiling=_num(data.get("ceiling")) if visit else None, source=str(data.get("source") or ""))
+        return cls(mode=QUIET_VISIT, until=_num(data.get("until")), chat=str(data.get("chat") or ""),
+                   asked=_num(data.get("asked")), ceiling=_num(data.get("ceiling")), source=str(data.get("source") or ""))
 
 
 def _num(v: Any) -> Optional[float]:

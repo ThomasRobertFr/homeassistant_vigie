@@ -12,8 +12,8 @@ persistence.
   watch, Vigie's own actions with `rooms`), resolved when recorded and rebuilt from the journal at
   startup.
 - The Store (`.storage/vigie_alarm.journal`) holds all of it, with the flags, the cloud stats and the incident
-  in progress. It is written at most 10 s after a change (1 s for the incident, the mute and the silent
-  alarm), however busy Vigie is: HA's own delayed save keeps postponing while changes keep coming, which
+  in progress. It is written at most 10 s after a change (1 s for the incident, test mode and a
+  visit), however busy Vigie is: HA's own delayed save keeps postponing while changes keep coming, which
   during an alarm would mean nothing on disk until it was over. HA's final write covers a clean stop.
 """
 
@@ -34,7 +34,6 @@ from .const import (
 )
 from .core import (
     is_recording,
-    QUIET_OFF,
     QUIET_MODES,
     QUIET_VISIT,
     Quiet,
@@ -44,9 +43,9 @@ from .core import (
     DETECTION_MATCH,
     DISARMED,
     PENDING,
-    CameraLeds,
     SirensOff,
     SirensOn,
+    TestMode,
     TRIGGERED,
     UNKNOWN_STATES,
     area_entry,
@@ -58,6 +57,8 @@ from .core import (
 )
 
 _LOGGER = logging.getLogger(__package__)
+
+NOISE_WORDS = {"none": "nothing sounds", "voice": "the sirens are muted", "quiet": "the cameras' alarm sound is the quiet one"}
 
 
 class JournalMixin(VigieBase):
@@ -96,11 +97,9 @@ class JournalMixin(VigieBase):
         for key in ("llm_stats", "uploads"):
             if isinstance(data.get(key), dict):
                 getattr(self, key).update(data[key])
-        for key in ("sounds_on", "house_privacy"):
-            if isinstance(data.get(key), bool):
-                setattr(self, key, data[key])
-        if isinstance(data.get("camera_loud"), bool):
-            self.sirens.loud = data["camera_loud"]
+        if isinstance(data.get("house_privacy"), bool):
+            self.house_privacy = data["house_privacy"]
+        self.use_test_mode(TestMode.load(data.get("test_mode"), data.get("sounds_on")))
         logical = {c.key for c in self.cfg.privacy if c.logical}
         if isinstance(data.get("private_rooms"), list):
             self.private_rooms = {r for r in data["private_rooms"] if r in logical}
@@ -250,8 +249,8 @@ class JournalMixin(VigieBase):
             "uploads": self.uploads,
             "llm_calls": calls,
             "prompts": dict(self.prompts),
-            "sounds_on": self.sounds_on,
-            "camera_loud": self.sirens.loud,
+            "test_mode": self.test_mode.dump(),
+            "sounds_on": self.sounds_on,  # what 2.4.0 and before read: put back, they don't mute the sirens
             "house_privacy": self.house_privacy,
             "private_rooms": sorted(self.private_rooms),
             "quiet": self.quiet.dump(),
@@ -273,135 +272,124 @@ class JournalMixin(VigieBase):
         }
 
     def _alarm_to_save(self) -> dict:
-        """The alarm's state for the next start. During a rehearsal the house is disarmed (the engine's state
-        is the rehearsal's)."""
+        """The alarm's state for the next start. During a test alarm the house is disarmed (the engine's state
+        is the test's)."""
         if self.drill is not None:
             return {"state": DISARMED, "changed_by": self.engine.changed_by}
         return self.engine.alarm_state()
 
-    def set_sounds(self, on: bool) -> None:
-        self.sounds_on = on
-        self._save(1)
+    def use_test_mode(self, test: TestMode) -> None:
+        self.test_mode = test
+        self.sirens.loud = not test.on  # off, always loud
 
-    async def switch_sounds(self, on: bool, source: str = "") -> None:
-        """Sounds on or off, journalled (the panel's switch, switch.vigie_sounds)."""
-        if self.sounds_on == on:
+    async def set_test_mode(self, on: bool, noise: Optional[str] = None, source: str = "") -> None:
+        """Test mode on or off, with its noise (None: as it was), from the panel or a switch: journalled, and what sounds
+        now follows at once. Turned off, it ends a test alarm first: only possible in test mode."""
+        new = TestMode(on, noise or self.test_mode.noise)
+        if new == self.test_mode:
             return
-        self.set_sounds(on)
-        await self._log(("🔊 sounds on: the sirens really sound" if on
-                         else "🔇 sounds off: the sirens are only logged and notified")
+        if not on and self.drill is not None:
+            await self.drill_stop("test mode turned off")
+        self.use_test_mode(new)
+        self._save(1)
+        await self._log((f"🧪 test mode on, {NOISE_WORDS[new.noise]}; the alert groups aren't told" if on
+                         else "🔊 test mode off: everything sounds, the alert groups are told")
                         + (f" ({source})" if source else ""), detail=False)
+        if not new.sirens:
+            if self.engine.sirens_on or self.hazards.sirens_on:
+                await self.handle([SirensOff()])
+        else:
+            if self.engine.sirens_on:
+                await self.handle([SirensOn(self.engine.siren_group())])
+            if self.hazards.sirens_on:
+                await self._hazard_sirens(True)
         self.refresh()
 
     async def set_quiet(self, mode: str, until: Optional[float] = None, chat: str = "", *,
                         source: str = "", by_wifi: bool = False, exit_delay: bool = False) -> bool:
-        """Off, the silent alarm or a visit (`mode`, core.visit.QUIET_*; a visit: core.Engine's visits).
+        """Off or a visit (`mode`, core.visit.QUIET_*; core.Engine's visits).
 
-        `until` (epoch s): the silent alarm ends by itself then (WhatsApp, the panel's 1/2/3 h); for a visit, the
-        end asked for: it ends later while there is activity, at most at its ceiling (core/visit.py; the time
-        it starts at: as long as there is activity). None: until turned off (a visit without an end: the Wi-Fi,
-        the panel's 'on'). A visit going on, asked again: it takes the new end (its ceiling still counts from its
-        start); one without an end (the panel's 'on') keeps none. `chat`: the WhatsApp chat that asked for it, which gets its reminder and end ("":
-        nobody). `source`: who turned it on, or ended a visit, for the owner's notification. `by_wifi`: the
+        `until` (epoch s): the end asked for; it ends later while there is activity, at most at its ceiling
+        (core/visit.py; the time it starts at: as long as there is activity). None: until turned off (the Wi-Fi, the
+        panel's 'on'). A visit going on, asked again: it takes the new end (its ceiling still counts from its start);
+        one without an end keeps none. `chat`: the WhatsApp chat that asked for it, which gets its reminder and end
+        ("": nobody). `source`: who started or ended it, for the owner's notification. `by_wifi`: the
         visitors' devices' rule itself (household.py). `exit_delay`: a visit ending because the visitor leaves
         (their code, Google, WhatsApp 'fin'): the exit delay runs again before the house is armed.
 
         A visit only starts while the alarm is on (arming, armed, counting down or going off: core.visit_can_start):
-        False when refused, else True. Asked for during a rehearsal, it ends it first: the house is disarmed."""
+        False when refused, else True. Asked for during a test alarm, it ends it first: the house is disarmed."""
         if mode not in QUIET_MODES:
             raise ValueError(f"unknown quiet mode {mode!r}")
-        on, visitor = mode != QUIET_OFF, mode == QUIET_VISIT
+        visit, was = mode == QUIET_VISIT, self.quiet.visit
         now = time.time()
-        if visitor and self.drill is not None:  # a visit to the rehearsal's alarm would leave the house armed after both
+        if visit and self.drill is not None:  # a visit to the test's alarm would leave the house armed after both
             self._drill_abort(f"visit requested{f' ({source})' if source else ''}")
-        if visitor and not self.quiet.visit and not visit_can_start(self.engine.state, self.engine.unarmed_alarm):
+        if visit and not was and not visit_can_start(self.engine.state, self.engine.unarmed_alarm):
             why = ("the alarm was set off while disarmed, only a resident stops it" if self.engine.unarmed_alarm
                    else f"the alarm is {self.engine.state or 'unknown'}, there is nothing to keep quiet")
             await self._log(f"🤫 visit refused{f' ({source})' if source else ''}: {why}", detail=False)
             return False
         asked = ceiling = None
-        if visitor:
-            if self.quiet.visit and self.quiet.asked is None and self.quiet.until is None and until is not None:
+        if visit:
+            if was and self.quiet.asked is None and self.quiet.until is None and until is not None:
                 until = None  # a visit without an end (the Wi-Fi, the panel) keeps none
-            if self.quiet.visit:
+            if was:
                 self.engine.visit_last = max(self.engine.visit_last, now)  # asked again: someone is there
             v = self.cfg.visits
-            asked, ceiling, until = visit_start_times(
-                now, until, self.engine.visit_started if self.quiet.visit else None, v.idle, v.max)
-        if (on == self.quiet.silent and visitor == self.quiet.visit and (not on or until == self.quiet.until)
-                and (not visitor or (asked, ceiling) == (self.quiet.asked, self.quiet.ceiling))):
+            asked, ceiling, until = visit_start_times(now, until, self.engine.visit_started if was else None, v.idle, v.max)
+        if visit == was and (not visit or (until, asked, ceiling) == (self.quiet.until, self.quiet.asked, self.quiet.ceiling)):
             return True
-        was, was_visitor = self.quiet.silent, self.quiet.visit
         started = self.engine.visit_started
         alarm_before = self.engine.state
-        keep = self.quiet.source if self.quiet.mode == mode else ""  # asked again: who started it stays
-        self.quiet = Quiet(mode=mode, until=until if on else None, chat=chat if on else "", asked=asked, ceiling=ceiling,
-                           source=(keep or source) if on else "")
-        cmds: list = self.engine.set_visitor(visitor, exit_delay=exit_delay)
+        if visit:  # asked again: who started it stays
+            self.quiet = Quiet(mode=mode, until=until, chat=chat, asked=asked, ceiling=ceiling,
+                               source=(self.quiet.source if was else "") or source)
+        else:
+            self.quiet = Quiet()
+        cmds: list = self.engine.set_visitor(visit, exit_delay=exit_delay)
         # A visit is a span of the arm session going on (core.incident_spans), with its record
-        self.sessions.set_visit(visitor, by=source, record=self.engine.visit_record)
+        self.sessions.set_visit(visit, by=source, record=self.engine.visit_record)
         self._save(1)
-        self._schedule_silent_end()
+        self._schedule_visit_end()
         self._visitors_mode_changed(by_wifi)
         try:  # the engine already changed: whatever happens to the words, its commands (the sirens off) run below
-            await self._quiet_told(on, visitor, was, was_visitor, exit_delay, started, now, source)
+            await self._visit_told(visit, was, exit_delay, started, now, source)
         except Exception:  # noqa: BLE001
-            _LOGGER.exception("vigie_alarm: %s not announced", mode)
-        if visitor and not was_visitor:
+            _LOGGER.exception("vigie_alarm: the visit's %s not announced", "start" if visit else "end")
+        if visit and not was:
             self._emit("visit_started", {"source": source or None, "until": until,
                                          "stopped_alarm": alarm_before in (PENDING, TRIGGERED)})
-        elif was_visitor and not visitor:
+        elif was and not visit:
             self._emit("visit_ended", {"reason": source or None, "exit_delay": exit_delay,
                                        "minutes": round((now - started) / 60) if started else None})
-        if on and not was and self.engine.sirens_on:  # silenced during the alarm: the sirens stop now
-            cmds.append(SirensOff())
-        if not on:
-            # What silent alarm held back while the engine says it should run (an alarm going on):
-            # now, rather than at the next siren refresh. The mute switch still applies.
-            e = self.engine
-            if e.sirens_on:
-                cmds.append(SirensOn(e.siren_group()))
-            if e.leds:
-                cmds.append(CameraLeds(True))
         self.refresh()
         if cmds:
             await self.handle(cmds)
         return True
 
-    async def _quiet_told(self, on: bool, visitor: bool, was: bool, was_visitor: bool, exit_delay: bool,
-                          started: Optional[float], now: float, source: str) -> None:
-        """A change of `set_quiet` in the journal, on the owner's phone and, for a visit, in the house."""
+    async def _visit_told(self, visit: bool, was: bool, exit_delay: bool, started: Optional[float], now: float, source: str) -> None:
+        """A change of `set_quiet` in the journal, on the owner's phone and in the house."""
         asked, until, ceiling = self.quiet.asked, self.quiet.until, self.quiet.ceiling
-        name = "visit" if visitor else "silent alarm"
         t = self.cfg.t
-        if on and was and visitor == was_visitor:
-            await self._log(f"🤫 {name} now ends {_until_txt(until)}"
+        if visit and was:
+            await self._log(f"🤫 visit now ends {_until_txt(until)}"
                             + (f" at the earliest, at the latest {_until_txt(ceiling)}" if ceiling else ""),
                             detail=False)
-        elif on:
-            await self._log(f"🤫 {name} on" + (f" ({_until_txt(until)})" if until else "") + (
-                f": the alarm stays armed and records it ({self.engine.visit_record or 'no capture'}), no countdown, "
-                "LLM check or alert; a person is notified at most once per room per minute" if visitor else
-                ": no message, siren, light, blind or LED; images, checks, summaries and notifications go on"),
-                detail=False)
+        elif visit:
+            await self._log("🤫 visit on" + (f" ({_until_txt(until)})" if until else "")
+                            + f": the alarm stays armed and records it ({self.engine.visit_record or 'no capture'}), no countdown, "
+                            "LLM check or alert; a person is notified at most once per room per minute", detail=False)
         else:
-            await self._log(f"🤫 {'visit' if was_visitor else 'silent alarm'} off"
-                            + (f" ({source})" if source else "") + (" — exit delay" if exit_delay else ""),
+            await self._log("🤫 visit off" + (f" ({source})" if source else "") + (" — exit delay" if exit_delay else ""),
                             detail=False)
-        if on:
-            if visitor:
-                end = self._visit_end_text(asked, until)
-                data: dict = {"tag": "vigie_silent", "actions": [{"action": ACTION_VISIT_ALARM,
-                                                                   "title": t("journal.visit_not_expected")}]}
-            else:
-                end = (t("journal.mode_until", time=time.strftime('%H:%M', time.localtime(until))) if until
-                       else t("journal.mode_until_stopped"))
-                data = {"tag": "vigie_silent"}
-            what = t("journal.mode_what_visitor" if visitor else "journal.mode_what_silent")
-            await self._notify(t("journal.mode_title_visitor" if visitor else "journal.mode_title_silent"),
-                               t("journal.mode_body", end=end, source=f" ({source})" if source else "", what=what),
-                               data, "visit_started" if visitor else "silent_started", {"end": end, "source": source or ""})
-        elif was_visitor:
+        if visit:
+            end = self._visit_end_text(asked, until)
+            await self._notify(t("journal.mode_title_visitor"),
+                               t("journal.mode_body", end=end, source=f" ({source})" if source else "", what=t("journal.mode_what_visitor")),
+                               {"tag": "vigie_visit", "actions": [{"action": ACTION_VISIT_ALARM, "title": t("journal.visit_not_expected")}]},
+                               "visit_started", {"end": end, "source": source or ""})
+        elif was:
             minutes = round((now - started) / 60) if started else None
             await self._notify(t("journal.visit_over_title"),
                                t("journal.visit_over", duration=_duration_txt(minutes),
@@ -409,12 +397,12 @@ class JournalMixin(VigieBase):
                                  armed=t("journal.visit_over_exit" if self.engine.state == ARMING
                                          else "journal.visit_over_armed" if self.engine.state in ARMED_STATES
                                          else "journal.visit_over_disarmed")),
-                               {"tag": "vigie_silent"}, "visit_over", {"duration": _duration_txt(minutes)})
+                               {"tag": "vigie_visit"}, "visit_over", {"duration": _duration_txt(minutes)})
         entry = [self.cfg.entry.zone]
-        if visitor and not was_visitor:
+        if visit and not was:
             self._visit_endings_done = set()  # a new visit: its end said again
             self._spawn(self._say_to_visitor(self.cfg.say("visit_start", entry, who=source or "")), "visit message")
-        elif was_visitor and not visitor and self.engine.state in (ARMING, *ARMED_STATES):
+        elif was and not visit and self.engine.state in (ARMING, *ARMED_STATES):
             self._spawn(self._say_to_visitor(self.cfg.say("visit_over", entry)), "visit message")
 
     def _visit_end_text(self, asked: Optional[float], until: Optional[float]) -> str:

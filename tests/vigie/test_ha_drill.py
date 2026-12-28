@@ -1,4 +1,4 @@
-"""The alarm rehearsal (drill.py) inside a real Home Assistant (skipped without pytest-homeassistant-custom-component,
+"""The test alarm (drill.py) and simulated events inside a real Home Assistant (skipped without pytest-homeassistant-custom-component,
 see docs/development.md): what it does and holds back, how it ends, and what something real does meanwhile."""
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ from vigie_core.whatsapp import Incoming  # noqa: E402
 from vigie_core.const import (T_CHECK, T_EXIT, T_GROUP_START, T_LEAVE, T_MESSAGE, T_SUMMARY,  # noqa: E402
                               T_TICK)
 from test_config_store import VIGIE_YAML, _custom, _start  # noqa: E402,F401
+
+from custom_components.vigie_alarm.core import TestMode  # noqa: E402
 
 HOUSE = ("alarm: {exit: {night: 30}}\n" + VIGIE_YAML).replace("type: resident", "type: resident, presence: person.a").replace("night: false", "night: full").replace(
     "night: {zone: living}", "night: {zone: living, at: '22:00', wake_at: '07:00'}").replace(
@@ -62,7 +64,7 @@ async def house(hass, hass_storage, monkeypatch):
               "media_player.volume_set", "media_player.media_stop", "notify.mobile_app_phone"):
         hass.services.async_register(*n.split("."), service)
     v = hass.data["vigie_alarm"]
-    v.sounds_on = True
+    v.use_test_mode(TestMode(True, "none"))
 
     class Waha:
         async def send_text(self, chat, text):
@@ -81,7 +83,7 @@ async def house(hass, hass_storage, monkeypatch):
 
 
 async def _drill(hass, v, **data):
-    await hass.services.async_call("vigie_alarm", "drill", {"action": "start", **data}, blocking=True)
+    await hass.services.async_call("vigie_alarm", "test_alarm", {"action": "start", **data}, blocking=True)
     await hass.async_block_till_done()
     assert v.drill is not None and v.engine.state == "triggered"
 
@@ -97,7 +99,7 @@ def _devices(calls):
 
 
 def _over(v):
-    """No trace of the rehearsal in the engine, its capture and its timers."""
+    """No trace of the test alarm in the engine, its capture and its timers."""
     e = v.engine
     assert v.drill is None and e.id_prefix == "incident_" and e.incident is None and e.capture is None
     assert v.incident_capture() is None
@@ -108,9 +110,10 @@ async def _nothing():
     """A person check that does nothing."""
 
 
-async def test_a_real_alarm_does_all_a_rehearsal_holds_back(hass, house):
+async def test_a_real_alarm_does_all_a_test_alarm_holds_back(hass, house):
     """The control of the next test: the same house, the same commands, carried out."""
     v, calls, posts, _ = house
+    v.use_test_mode(TestMode(False))
     await v.alarm_request("arm", "armed_away", by="Alice")
     await v.handle(v.engine.timer_fired(T_EXIT))
     await v.alarm_request("trigger", reason="test")
@@ -124,7 +127,7 @@ async def test_a_real_alarm_does_all_a_rehearsal_holds_back(hass, house):
     assert [c for c, _ in posts] == ["1@g.us"]
 
 
-async def test_a_rehearsal_checks_and_notifies_and_touches_nothing(hass, house, monkeypatch):
+async def test_a_test_alarm_checks_and_notifies_and_touches_nothing(hass, house, monkeypatch):
     from vigie_core.prompts import RoomCheck
 
     v, calls, posts, events = house
@@ -139,7 +142,7 @@ async def test_a_rehearsal_checks_and_notifies_and_touches_nothing(hass, house, 
     assert folder.startswith("drill_") and v.drill["incident"] == folder == v.incident_capture()["folder"]
     assert hass.states.get(SHUTTER).state == "off"  # open: the pictures aren't black
     alarm = hass.states.get(ALARM)
-    assert alarm.state == "disarmed" and alarm.attributes["rehearsal"]
+    assert alarm.state == "disarmed" and alarm.attributes["test_alarm"]
     saved = v._data_to_save()
     assert saved["alarm"]["state"] == "disarmed" and saved["incident"] is None and saved["drill"]["incident"] == folder
     await v.handle(v.engine.timer_fired(T_GROUP_START))
@@ -151,11 +154,11 @@ async def test_a_rehearsal_checks_and_notifies_and_touches_nothing(hass, house, 
     phone = [d for name, _, d in calls if name == "notify.mobile_app_phone"]
     assert any("a man" in d["message"] for d in phone)  # the check's result
     assert all(d["title"].startswith("🧪") and "actions" not in d["data"] for d in phone), phone
-    assert [(e["type"], e["rehearsal"]) for e in events[:4]] == [
-        ("rehearsal", True), ("arming", True), ("armed", True), ("triggered", True)]
+    assert [(e["type"], e["test_alarm"]) for e in events[:4]] == [
+        ("test_alarm", True), ("arming", True), ("armed", True), ("triggered", True)]
 
 
-async def test_a_rehearsal_is_refused_unless_disarmed(hass, house):
+async def test_a_test_alarm_is_refused_unless_disarmed(hass, house):
     v, *_ = house
     await v.alarm_request("arm", "armed_night", by="Alice")
     state = v.engine.state
@@ -163,8 +166,8 @@ async def test_a_rehearsal_is_refused_unless_disarmed(hass, house):
     assert v.drill is None and v.engine.state == state != "disarmed"
 
 
-async def test_a_rehearsal_waits_for_the_house_to_arm(hass, house):
-    """The last resident just left: a rehearsal would take the departure's timer, and the house would stay disarmed."""
+async def test_a_test_alarm_waits_for_the_house_to_arm(hass, house):
+    """The last resident just left: a test alarm would take the departure's timer, and the house would stay disarmed."""
     v, calls, _, events = house
     hass.states.async_set("person.a", "not_home")
     await hass.async_block_till_done()
@@ -179,7 +182,7 @@ async def test_a_rehearsal_waits_for_the_house_to_arm(hass, house):
     assert v.engine.state == "armed_away"
 
 
-async def test_a_rehearsal_starts_once_someone_is_back(hass, house):
+async def test_a_test_alarm_starts_once_someone_is_back(hass, house):
     v, *_ = house
     for state in ("not_home", "home"):
         hass.states.async_set("person.a", state)
@@ -188,7 +191,7 @@ async def test_a_rehearsal_starts_once_someone_is_back(hass, house):
 
 
 @pytest.mark.parametrize("how", ["service", "whatsapp", "card", "panel"])
-async def test_a_visit_ends_the_rehearsal(hass, house, how):
+async def test_a_visit_ends_the_test_alarm(hass, house, how):
     """The house is really disarmed: the visit has nothing to keep quiet, and nothing is left armed after it."""
     v, calls, *_ = house
     await _drill(hass, v)
@@ -207,39 +210,33 @@ async def test_a_visit_ends_the_rehearsal(hass, house, how):
     assert _devices(calls) - {("switch.turn_off", SIREN)} == set()
 
 
-async def test_the_silent_alarm_does_not_end_the_rehearsal(hass, house):
-    v, *_ = house
-    await _drill(hass, v)
-    await v.set_quiet("silent", source="panel")
-    assert v.drill is not None and v.engine.state == "triggered"
-
-
 @pytest.mark.parametrize("how", ["time", "stop", "whatsapp"])
-async def test_a_rehearsal_ends(hass, house, how):
+async def test_a_test_alarm_ends(hass, house, how):
     v, calls, _, events = house
     await _drill(hass, v, minutes=2)
     if how == "time":
         await _later(hass, 121)
     elif how == "stop":
-        await hass.services.async_call("vigie_alarm", "drill", {"action": "stop"}, blocking=True)
+        await hass.services.async_call("vigie_alarm", "test_alarm", {"action": "stop"}, blocking=True)
     else:
         await v._wa_message(Incoming("1", "2@g.us", "33600000000@c.us", "stop", "Alice"))
     await hass.async_block_till_done()
     _over(v)
     assert v.engine.state == "disarmed"
-    assert hass.states.get(SHUTTER).state == "on" and "rehearsal" not in hass.states.get(ALARM).attributes
+    assert hass.states.get(SHUTTER).state == "on" and "test_alarm" not in hass.states.get(ALARM).attributes
     assert _devices(calls) - {("switch.turn_off", SIREN)} == set()
-    over = [e for e in events if e["type"] == "rehearsal"][-1]
+    over = [e for e in events if e["type"] == "test_alarm"][-1]
     assert over["on"] is False and over["reason"].startswith({"time": "time over", "stop": "stopped", "whatsapp": "'stop'"}[how])
-    assert [e["rehearsal"] for e in events if e["type"] == "disarmed"] == [True]
+    assert [e["test_alarm"] for e in events if e["type"] == "disarmed"] == [True]
 
 
 async def _real_alarm(hass, v, calls, events, mode):
-    """After a rehearsal something real ended: the alarm arms at the end of its exit delay, and goes off for real."""
+    """After a test alarm something real ended: the alarm arms at the end of its exit delay, and goes off for real."""
     _over(v)
+    v.use_test_mode(TestMode(False))
     assert (v.engine.state, v.engine.arm_mode) == ("arming", mode) and T_EXIT in v._timers
     assert hass.states.get(ALARM).state == "arming"
-    assert [e["rehearsal"] for e in events if e["type"] == "arming"] == [True, False]
+    assert [e["test_alarm"] for e in events if e["type"] == "arming"] == [True, False]
     calls.clear()
     await _later(hass, v.cfg.alarm.exit[mode] + 1)
     assert v.engine.state == mode
@@ -248,16 +245,16 @@ async def _real_alarm(hass, v, calls, events, mode):
     assert v.engine.incident.startswith("incident_") and ("switch.turn_on", SIREN) in _devices(calls)
 
 
-async def test_an_arming_ends_the_rehearsal(hass, house):
+async def test_an_arming_ends_the_test_alarm(hass, house):
     v, calls, _, events = house
     await _drill(hass, v)
     await hass.services.async_call("alarm_control_panel", "alarm_arm_away", {"entity_id": ALARM}, blocking=True)
     await hass.async_block_till_done()
-    assert hass.states.get(SHUTTER).state == "off"  # the arming's request, after the rehearsal's end closed it
+    assert hass.states.get(SHUTTER).state == "off"  # the arming's request, after the test alarm's end closed it
     await _real_alarm(hass, v, calls, events, "armed_away")
 
 
-async def test_a_departure_ends_the_rehearsal_and_arms(hass, house):
+async def test_a_departure_ends_the_test_alarm_and_arms(hass, house):
     v, calls, _, events = house
     await _drill(hass, v)
     hass.states.async_set("person.a", "not_home")
@@ -268,7 +265,7 @@ async def test_a_departure_ends_the_rehearsal_and_arms(hass, house):
     await _real_alarm(hass, v, calls, events, "armed_away")
 
 
-async def test_the_night_ends_the_rehearsal_and_arms(hass, house):
+async def test_the_night_ends_the_test_alarm_and_arms(hass, house):
     v, calls, _, events = house
     await _drill(hass, v)
     v._time_cb(v.engine.night_time)(None)  # night.at
@@ -276,8 +273,8 @@ async def test_the_night_ends_the_rehearsal_and_arms(hass, house):
     await _real_alarm(hass, v, calls, events, "armed_night")
 
 
-async def test_a_trigger_request_ends_the_rehearsal_only(hass, house):
-    """The house is disarmed: asked for the alarm, it does what it does without a rehearsal, nothing."""
+async def test_a_trigger_request_ends_the_test_alarm_only(hass, house):
+    """The house is disarmed: asked for the alarm, it does what it does without a test alarm, nothing."""
     v, calls, *_ = house
     await _drill(hass, v)
     await hass.services.async_call("alarm_control_panel", "alarm_trigger", {"entity_id": ALARM}, blocking=True)
@@ -286,16 +283,16 @@ async def test_a_trigger_request_ends_the_rehearsal_only(hass, house):
     assert v.engine.state == "disarmed" and _devices(calls) - {("switch.turn_off", SIREN)} == set()
 
 
-async def test_a_door_and_a_person_are_part_of_the_rehearsal(hass, house):
-    """Someone home moves about: signs of the rehearsal's alarm, which goes on. The house stays disarmed."""
+async def test_a_door_and_a_person_are_part_of_the_test_alarm(hass, house):
+    """Someone home moves about: signs of the test alarm's alarm, which goes on. The house stays disarmed."""
     v, calls, _, events = house
     await _drill(hass, v)
     hass.states.async_set(DOOR, "on")
     hass.states.async_set(PERSON, "on")
     await hass.async_block_till_done()
     assert v.drill is not None and v.engine.state == "triggered"
-    assert [(e["zone"], e["then"], e["rehearsal"]) for e in events if e["type"] == "detection"] == [("living", "check", True)]
-    assert [(e["what"], e["rehearsal"]) for e in events if e["type"] == "sign"] == [("contact", True)]
+    assert [(e["zone"], e["then"], e["test_alarm"]) for e in events if e["type"] == "detection"] == [("living", "check", True)]
+    assert [(e["what"], e["test_alarm"]) for e in events if e["type"] == "sign"] == [("contact", True)]
     assert hass.states.get(ALARM).state == "disarmed" and _devices(calls) == set()
     await v.drill_stop()
     await v.alarm_request("arm", "armed_away", by="Alice")
@@ -303,7 +300,7 @@ async def test_a_door_and_a_person_are_part_of_the_rehearsal(hass, house):
     assert v.engine.bypassed == [DOOR]  # the real alarm knows the door is open
 
 
-async def test_a_restart_ends_the_rehearsal_and_closes_the_camera(hass, house):
+async def test_a_restart_ends_the_test_alarm_and_closes_the_camera(hass, house):
     v, calls, *_ = house
     await _drill(hass, v)
     assert hass.states.get(SHUTTER).state == "off"
@@ -318,10 +315,10 @@ async def test_a_restart_ends_the_rehearsal_and_closes_the_camera(hass, house):
     assert v._data_to_save()["drill"] is None and _devices(calls) - {("switch.turn_off", SIREN)} == set()
 
 
-@pytest.mark.parametrize("on", ["rehearsal", "triggered"])
+@pytest.mark.parametrize("on", ["test_alarm", "triggered"])
 @pytest.mark.parametrize("what", ["arming", "departure", "stop"])
-async def test_something_real_as_the_rehearsal_starts(hass, house, what, on):
-    """On the rehearsal's first event, or on its alarm's, before its commands are carried out: the rehearsal is over,
+async def test_something_real_as_the_test_alarm_starts(hass, house, what, on):
+    """On the test alarm's first event, or on its alarm's, before its commands are carried out: the test alarm is over,
     none of them are, and the real alarm goes on."""
     v, calls, _, events = house
 
@@ -348,20 +345,116 @@ async def test_something_real_as_the_rehearsal_starts(hass, house, what, on):
     assert not any("Intrusion" in d.get("message", "") for name, _, d in calls if name == "tts.speak")
     assert {T_EXIT, T_LEAVE} & set(v._timers) == {"arming": {T_EXIT}, "departure": {T_LEAVE}, "stop": set()}[what]
     if what == "arming":
+        v.use_test_mode(TestMode(False))
         await _later(hass, v.cfg.alarm.exit["armed_away"] + 1)
         await v.alarm_request("trigger", reason="test")
         await hass.async_block_till_done()
         assert v.engine.incident.startswith("incident_") and ("switch.turn_on", SIREN) in _devices(calls)
 
 
+# ---- the noise, and what is only possible in test mode
+
+@pytest.mark.parametrize("noise, siren, voice", [("none", False, False), ("voice", False, True), ("quiet", True, True)])
+async def test_a_test_alarm_makes_the_noise_of_test_mode(hass, house, noise, siren, voice):
+    v, calls, posts, _ = house
+    v.use_test_mode(TestMode(True, noise))
+    await _drill(hass, v)
+    done = _devices(calls)
+    assert (("switch.turn_on", SIREN) in done, any(n == "tts.speak" for n, *_ in done)) == (siren, voice)
+    said = [d["message"] for n, _, d in calls if n == "tts.speak"]
+    assert not any("arm" in x.lower() and "alarm" not in x.lower() for x in said), said  # neither armed nor arming
+    assert not {n for n, *_ in done} & {"cover.close_cover", "light.turn_off", "light.turn_on"}
+    calls.clear()
+    await v.drill_stop()
+    await hass.async_block_till_done()
+    _over(v)
+    assert (("switch.turn_off", SIREN) in _devices(calls)) is siren and not any(n == "tts.speak" for n, *_ in calls)
+
+
+async def test_a_test_alarm_needs_test_mode_and_ends_with_it(hass, house):
+    v, calls, *_ = house
+    v.use_test_mode(TestMode(False))
+    await hass.services.async_call("vigie_alarm", "test_alarm", {"action": "start"}, blocking=True)
+    await hass.async_block_till_done()
+    assert v.drill is None and v.engine.state == "disarmed"
+    assert any("test mode is off" in d["message"] for n, _, d in calls if n == "notify.mobile_app_phone")
+    v.use_test_mode(TestMode(True, "quiet"))
+    await hass.services.async_call("vigie_alarm", "test_alarm", {"action": "start"}, blocking=True)
+    assert v.drill is not None
+    calls.clear()
+    await v.set_test_mode(False)
+    await hass.async_block_till_done()
+    _over(v)
+    assert ("switch.turn_off", SIREN) in _devices(calls) and ("switch.turn_on", SIREN) not in _devices(calls)
+
+
+async def _arm_away(v):
+    await v.alarm_request("arm", "armed_away", by="Alice")
+    await v.handle(v.engine.timer_fired(T_EXIT))
+
+
+async def test_an_event_is_only_simulated_in_test_mode(hass, house, for_real):
+    from homeassistant.exceptions import ServiceValidationError
+
+    v, *_ = house
+    await _arm_away(v)
+    with pytest.raises(ServiceValidationError, match="only in test mode"):
+        await hass.services.async_call("vigie_alarm", "simulate", {"scenario": "contact_open"}, blocking=True)
+    assert v.engine.state == "armed_away"
+
+
+def _phone(calls):
+    return {d["data"].get("tag"): d for n, _, d in calls if n == "notify.mobile_app_phone" and d["title"]}
+
+
+async def test_what_follows_a_simulated_event_is_marked(hass, house):
+    """The countdown, then the alarm its timer sets off, with their buttons; not what is asked for afterwards."""
+    v, calls, posts, _ = house
+    await _arm_away(v)
+    await hass.async_block_till_done()
+    calls.clear()
+    await hass.services.async_call("vigie_alarm", "simulate", {"scenario": "contact_open"}, blocking=True)
+    await hass.async_block_till_done()
+    assert v.engine.state == "pending"
+    phone = _phone(calls)
+    assert all(d["title"].startswith("🧪") for d in phone.values()) and any(d["data"].get("actions") for d in phone.values()), phone
+    await _later(hass, v.cfg.alarm.entry + 1)
+    assert v.engine.state == "triggered"
+    n = _phone(calls)["vigie_triggered"]
+    assert n["title"].startswith("🧪") and n["message"].endswith("\nTest mode: nothing sounds.")
+    calls.clear()
+    await v.alarm_request("disarm", by="Alice")
+    await hass.async_block_till_done()
+    assert _phone(calls) and not any(d["title"].startswith("🧪") for d in _phone(calls).values())
+
+
+async def test_a_real_alarm_in_test_mode_is_not_marked_and_the_groups_not_told(hass, house):
+    v, calls, posts, _ = house
+    await _arm_away(v)
+    hass.states.async_set(DOOR, "on")
+    await hass.async_block_till_done()
+    await _later(hass, v.cfg.alarm.entry + 1)
+    n = _phone(calls)["vigie_triggered"]
+    assert not n["title"].startswith("🧪") and "Test mode: nothing sounds." in n["message"]
+    assert "VIGIE_ITS_ME" in [a["action"] for a in n["data"]["actions"]]
+    await v.handle(v.engine.timer_fired(T_GROUP_START))
+    await hass.async_block_till_done()
+    assert [c for c, _ in posts] == ["2@g.us"]
+
+
 # ---- vigie_alarm.trigger: a real alarm, from any state (the engine's part: test_trigger_service.py)
+
+@pytest.fixture
+def for_real(house):
+    house[0].use_test_mode(TestMode(False))
+
 
 async def _trigger(hass, reason="Panic button"):
     await hass.services.async_call("vigie_alarm", "trigger", {"reason": reason}, blocking=True)
     await hass.async_block_till_done()
 
 
-async def test_the_trigger_service_while_disarmed(hass, house):
+async def test_the_trigger_service_while_disarmed(hass, house, for_real):
     v, calls, posts, events = house
     await _trigger(hass)
     alarm = hass.states.get(ALARM)
@@ -387,10 +480,13 @@ async def test_the_trigger_service_while_disarmed(hass, house):
     assert [e["type"] for e in events if e["type"] in ("triggered", "alarm_over", "disarmed")] == ["triggered", "alarm_over"]
 
 
-async def test_the_trigger_service_ends_a_rehearsal_and_is_real(hass, house):
+async def test_the_trigger_service_ends_a_test_alarm_and_is_real(hass, house):
     v, calls, *_ = house
+    v.use_test_mode(TestMode(True, "quiet"))
     await _drill(hass, v)
     await _trigger(hass)
+    sirens = [name for name, ids, _ in calls if ids == [SIREN]]
+    assert sirens[-1] == "switch.turn_on"  # the end of the test doesn't stop the real alarm's sirens
     assert v.drill is None and hass.states.get(ALARM).state == "triggered"
     assert v.engine.unarmed_alarm and ("switch.turn_on", SIREN) in _devices(calls)
 
@@ -409,7 +505,7 @@ async def test_the_trigger_service_needs_a_reason_and_an_admin(hass, house, hass
     assert v.engine.state == "disarmed"
 
 
-async def test_the_trigger_service_during_a_visit(hass, house):
+async def test_the_trigger_service_during_a_visit(hass, house, for_real):
     """It ends the visit, and the alarm is that of the mode the house is armed in."""
     v, calls, *_ = house
     await v.alarm_request("arm", "armed_away", by="Alice")
@@ -422,7 +518,7 @@ async def test_the_trigger_service_during_a_visit(hass, house):
     assert ("switch.turn_on", SIREN) in _devices(calls) and hass.states.get("binary_sensor.vigie_lockdown").state == "on"
 
 
-async def test_the_trigger_service_during_a_night_alarm(hass, house):
+async def test_the_trigger_service_during_a_night_alarm(hass, house, for_real):
     v, calls, *_ = house
     await v.alarm_request("arm", "armed_night", by="Alice")
     await v.handle(v.engine.timer_fired(T_EXIT))

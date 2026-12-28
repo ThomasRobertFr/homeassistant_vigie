@@ -98,11 +98,11 @@ class HouseholdMixin(VigieBase):
 
     async def _visitors_decide(self) -> None:
         w, now = self.visitor_watch, time.time()
-        # the alarm not known yet (startup): nothing decided; a rehearsal's alarm isn't a real one
+        # the alarm not known yet (startup): nothing decided; a test alarm isn't a real one
         if self.drill is None and self.engine.state not in (None, *UNKNOWN_STATES):
             e = self.engine  # away: armed away / vacation, its exit delay, a countdown (arm_mode is kept then)
             away = e.state != DISARMED and e.arm_mode in AWAY_MODES
-            act = w.decide(away=away, silent=self.quiet.silent, visitor=self.quiet.visit, until=self.quiet.until, now=now)
+            act = w.decide(away=away, visitor=self.quiet.visit, until=self.quiet.until, now=now)
             if act is not None:
                 names = ", ".join(self.visitors_present())
                 if act == OFF:

@@ -192,7 +192,7 @@ def test_restart_in_home_mode(eng, clk):
     e = E.Engine(E.parse_config(RAW), clock=clk)
     e.saved_incident = eng.incident_state()
     run(e, e.restore_alarm(eng.alarm_state()))
-    assert e.state == E.TRIGGERED and e.incident_night and not e.unarmed_alarm
+    assert e.state == E.TRIGGERED and e.incident_home and not e.unarmed_alarm
     over(e, clk)
     assert e.state == E.ARMED_HOME
 

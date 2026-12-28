@@ -24,22 +24,21 @@ def types(events):
 
 # ---- pure helpers
 
-@pytest.mark.parametrize("state,mode,silent,expected", [
-    (E.TRIGGERED, E.ARMED_AWAY, False, True),
-    (E.TRIGGERED, E.ARMED_VACATION, False, True),
-    (E.TRIGGERED, E.ARMED_NIGHT, False, False),  # someone is home
-    (E.TRIGGERED, E.ARMED_AWAY, True, False),  # the silent alarm
-    (E.PENDING, E.ARMED_AWAY, False, False),
-    (E.ARMED_AWAY, E.ARMED_AWAY, False, False),
-    (E.DISARMED, None, False, False),
+@pytest.mark.parametrize("state,mode,expected", [
+    (E.TRIGGERED, E.ARMED_AWAY, True),
+    (E.TRIGGERED, E.ARMED_VACATION, True),
+    (E.TRIGGERED, E.ARMED_NIGHT, False),  # someone is home
+    (E.PENDING, E.ARMED_AWAY, False),
+    (E.ARMED_AWAY, E.ARMED_AWAY, False),
+    (E.DISARMED, None, False),
 ])
-def test_lockdown(state, mode, silent, expected):
-    assert E.is_lockdown(state, mode, silent) is expected
+def test_lockdown(state, mode, expected):
+    assert E.is_lockdown(state, mode) is expected
 
 
 def ctx(**kw):
-    base = dict(state=E.ARMED_AWAY, arm_mode=E.ARMED_AWAY, visit=False, visit_source="", silent=False,
-                sounds_on=True, rehearsal=False, session_id="s1", incident=None)
+    base = dict(state=E.ARMED_AWAY, arm_mode=E.ARMED_AWAY, visit=False, visit_source="",
+                test_mode=False, test_alarm=False, session_id="s1", incident=None)
     return E.event_context(**{**base, **kw})
 
 
@@ -47,15 +46,14 @@ def test_context_keys_are_the_documented_ones():
     assert tuple(ctx()) == E.CONTEXT_KEYS
 
 
-def test_context_visit_is_not_silent():
-    c = ctx(visit=True, visit_source="Cleaner code", silent=True, state=E.ARMED_AWAY)
-    assert c["visit"] is True and c["silent"] is False and c["visit_source"] == "Cleaner code"
-    assert ctx(silent=True)["silent"] is True and ctx(silent=True)["visit_source"] is None
+def test_context_says_who_started_the_visit():
+    c = ctx(visit=True, visit_source="Cleaner code")
+    assert c["visit"] is True and c["visit_source"] == "Cleaner code"
+    assert ctx(visit_source="Cleaner code")["visit_source"] is None
 
 
 def test_context_lockdown_and_disarmed_mode():
     assert ctx(state=E.TRIGGERED)["lockdown"] is True
-    assert ctx(state=E.TRIGGERED, silent=True)["lockdown"] is False
     assert ctx(state=E.DISARMED)["arm_mode"] is None
 
 

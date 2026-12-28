@@ -50,7 +50,7 @@ def _all_ok(cfg, **over):
 
 def view(**over):
     cfg = E.parse_config(RAW)
-    return E.setup_view(cfg, _all_ok(cfg, **over), {"sounds_on": True, "quiet": "off"})
+    return E.setup_view(cfg, _all_ok(cfg, **over), {"quiet": "off"})
 
 
 def zone(v, key):
@@ -138,9 +138,9 @@ def test_issues():
     cfg = E.parse_config(RAW)
     states = _all_ok(cfg)
     del states["switch.siren_1_alarm"]
-    v = E.setup_view(cfg, states, {"sounds_on": False, "quiet": "silent"})
+    v = E.setup_view(cfg, states, {"quiet": "visit"})
     assert [i["code"] for i in v["issues"][:1]] == ["missing"]  # errors first
-    assert {"sounds_off", "quiet_silent"} <= {i["code"] for i in v["issues"]}
+    assert "quiet_visit" in {i["code"] for i in v["issues"]}
 
 
 # ---- drift guards: what the view says, the engine does
@@ -220,5 +220,5 @@ def test_a_backup_image_that_does_not_exist_is_said_before_it_is_needed():
     cfg = E.parse_config(raw)
     states = _all_ok(cfg)
     del states["camera.garden_snapshot"]
-    issues = E.setup_view(cfg, states, {"sounds_on": True, "quiet": "off"})["issues"]
+    issues = E.setup_view(cfg, states, {"quiet": "off"})["issues"]
     assert [(i["code"], i["entity"], i["zone"]) for i in issues if i["level"] == "error"] == [("missing", "camera.garden_snapshot", "garden")]
