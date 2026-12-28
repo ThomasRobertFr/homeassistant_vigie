@@ -215,6 +215,9 @@ class _Builder:
                     f"🚪 Contacts unreachable{'' if what == 'contacts_lost' else ' at arming'}: {names}")
         if what == "sirens_unreachable_at_arming":
             return "📵 Sirens unreachable at arming: " + _e(", ".join(map(str, ev.get("sirens") or ())))
+        if what in ("contact_case_open", "contact_case_back"):
+            names = _e(", ".join(map(str, ev.get("contacts") or ())))
+            return f"🚪 Contact's case {'opened' if what == 'contact_case_open' else 'closed'}: {names}"
         if what == "light_on":
             zone = f"<b>{_e(self.zone(ev['room']))}</b> " if ev.get("room") else ""
             return f"💡 {zone}light switched on during the alarm: {_e(ev.get('entity') or '?')}"

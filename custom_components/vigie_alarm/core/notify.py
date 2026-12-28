@@ -61,7 +61,7 @@ _SESSION_KINDS = frozenset((  # what happens in an arm session: the panel shows 
     "garden", "garden_still", "garden_clear", "visit_started", "visit_person", "visit_ending", "visit_over"))
 _HAZARD_KINDS = frozenset(("hazard", "hazard_unseen", "hazard_over", "shut_off_failed"))
 _CAMERA_KINDS = frozenset(("camera_lost", "camera_back"))
-_TAB_KINDS = {**dict.fromkeys(("siren_lost", "siren_back", "sirens_down", "contacts_lost", "contacts_back", "detector_lost"), "overview"),
+_TAB_KINDS = {**dict.fromkeys(("siren_lost", "siren_back", "sirens_down", "contacts_lost", "contacts_back", "contact_tampered", "sensors_weak", "detector_lost"), "overview"),
               **dict.fromkeys(("cameras_down", "camera_blind", "camera_sees", "frigate_down", "frigate_back"), "monitor")}
 
 

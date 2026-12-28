@@ -32,5 +32,39 @@
     "not_armed": {
       "message": "The alarm is off: no visit needed"
     }
+  },
+  "issues": {
+    "config_refused": {
+      "title": "Vigie refuses its configuration: the alarm is off",
+      "description": "Vigie didn't start: {error}\n\nFix it in Vigie tools › Settings, then press **Start Vigie** there."
+    },
+    "entity_missing": {
+      "title": "{name} doesn't exist",
+      "description": "Vigie's configuration uses `{entity}`, which Home Assistant doesn't have. It was renamed or removed: change it in Vigie tools › Settings, or bring it back."
+    },
+    "entity_unavailable": {
+      "title": "{name} has been unavailable for more than a day",
+      "description": "Vigie uses `{entity}`, which has given no state for more than a day. Check its battery, its power or its integration."
+    },
+    "ping_failing": {
+      "title": "Vigie can't ping the cameras",
+      "description": "Vigie can't send pings, so it can't notice a camera going offline. Home Assistant's log says why."
+    },
+    "frigate_not_found": {
+      "title": "{zone}: its Frigate camera isn't found",
+      "description": "The camera of {zone} has `frigate` set, but Vigie doesn't find it in Frigate: its footage isn't shown, nor kept with an incident. Vigie tools › Overview says why."
+    },
+    "battery_low": {
+      "title": "{name}: low battery",
+      "description": "The battery of {name} (`{entity}`) is low. Once flat, the sensor keeps its last state, and Vigie can't tell."
+    },
+    "case_open": {
+      "title": "{name}: its case is open",
+      "description": "The tamper switch of {name} (`{entity}`) says its case is open: it may not report an opening any more. Close it, or fix it back in place."
+    },
+    "unheard": {
+      "title": "{name}: no sign of it for {days} days",
+      "description": "{name} (`{entity}`) hasn't been heard from for {days} days: a flat battery, or out of the network's reach. It keeps its last state meanwhile."
+    }
   }
 }

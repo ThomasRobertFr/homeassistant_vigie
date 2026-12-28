@@ -93,7 +93,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
     - engine (its snapshot), sounds_on, camera_loud, house_privacy, private_rooms (the cameras Vigie keeps private
       itself that are private now), quiet {mode, until}, drill, hazards, summary, alarm
       ({state, since, delay, bypassed_sensors, changed_by} or None), person (the household), last_check, capture,
-      llm_stats, uploads, storage, drive (bool), wa_stats (None: WhatsApp off);
+      llm_stats, uploads, storage, drive (bool), wa_stats (None: WhatsApp off), siren_tests (by siren entity);
     - per camera: images {room: its requests now}, presence (the rooms with a presence entity), captures
       {room: bands}, timelines {room: (camera events, door events, area events)}, frigate {room: {instance, camera}}
       (the cameras whose Frigate footage is found; absent: none), footage_failing {room: since when Frigate hasn't
@@ -190,6 +190,8 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
             "messages": cfg.sample_messages(),
             "speakers": message_speakers(cfg),
             "notifications": sample_kinds(cfg.language),
+            # each siren's full alarm: its last test {t, result, ok: its last success}
+            "sirens": {k: run.get("siren_tests", {}).get(s.entity) for k, s in cfg.sirens.items()},
         },
         "config": {
             "timeline_hours": cfg.panel.timeline_hours,

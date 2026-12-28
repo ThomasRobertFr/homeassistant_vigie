@@ -29,9 +29,10 @@ def message_speakers(cfg: Config) -> list[str]:
 
 def sound_targets(cfg: Config) -> list[str]:
     """test_sounds' targets, in the configuration's zone order: a chime per siren, a message per speaker target,
-    the alarm sound per zone with speaker sirens."""
+    the full alarm per siren (a short burst), the alarm sound per zone with speaker sirens."""
     return [*(f"chime_{k}" for k in cfg.sirens),
             *(f"say_{k}" for k in message_speakers(cfg)),
+            *(f"siren_{k}" for k in cfg.sirens),
             *(f"alarm_{k}" for k, z in cfg.zones.items() if z.sound_speakers)]
 
 

@@ -486,7 +486,7 @@ function cfgField(n) {
 // The form's groups, in order: each one's title and its sections, each with its icon (core.js MDI). A section in no
 // group would come last, under "Other" (test_panel_js.py checks that there is none).
 const CFG_GROUPS = [
-  { title: () => $t("The house"), icons: { zones: "floor-plan", garden: "tree", hazards: "fire", tamper: "shield-alert" } },
+  { title: () => $t("The house"), icons: { zones: "floor-plan", garden: "tree", hazards: "fire", tamper: "shield-alert", sensor_health: "alert-outline" } },
   { title: () => $t("Arming and daily life"), icons: { alarm: "shield-home", arming: "home-account", entry: "timer-sand",
     entrance_light: "outdoor-lamp", night: "weather-night", visitors: "account-key", vacation: "beach", google_assistant: "microphone-message" } },
   { title: () => $t("When the alarm goes off"), icons: { triggered: "alarm-light", sounds: "volume-high", lights: "lightbulb-on-outline", blinds: "blinds" } },

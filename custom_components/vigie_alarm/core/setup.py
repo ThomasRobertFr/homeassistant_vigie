@@ -30,6 +30,7 @@ from .const import ARMED_AWAY, ARMED_HOME, ARMED_NIGHT, FULL_NIGHT, PENDING, PRE
 from .config import BUILTIN_HAZARDS, HAZARD_SITUATIONS
 from .engine import Engine
 from .offline import sensor_rule
+from .sensor_health import CODES, health_entities, problems
 
 __all__ = ["setup_view", "entities", "ISSUE_LEVELS", "MODES", "EFFECTS", "ISSUES"]
 
@@ -39,7 +40,7 @@ EFFECTS = ("countdown", "alarm", "none", "check", "check_garden", "believed", "r
 ISSUES = ("missing", "unavailable", "unavailable_private", "unavailable_since_start", "open", "no_ping", "no_check",
           "zone_silent", "no_main_door", "no_sirens", "night_silent", "no_residents", "no_internet_ping",
           "sounds_off", "quiet_silent", "quiet_visit", "frigate_no_frigate", "frigate_not_frigate",
-          "frigate_which_frigate", "hazard_untold", "hazard_unused")
+          "frigate_which_frigate", "hazard_untold", "hazard_unused", "ping_failing", "siren_untested", *CODES)
 
 ISSUE_LEVELS = ("error", "warn", "info")
 _BAD = ("unavailable",)  # "unknown" is normal for some (a TTS entity, an event sensor after a restart)
@@ -222,6 +223,15 @@ def _issues(cfg: Any, zones: list[dict], house: dict, states: Mapping[str, Mappi
                     add("warn", "hazard_untold", label=h.name, situation=s)
         elif h.key not in BUILTIN_HAZARDS:
             add("info", "hazard_unused", label=h.name)
+    labels = health_entities(cfg)
+    for p in problems(cfg, runtime.get("sensors") or {}, runtime.get("now") or 0):
+        e = p["entity"]
+        add("info" if p["code"] == "still" else "warn", p["code"], entity=e, value=p["value"], label=labels.get(e, ""),
+            **({"zone": zone_of[e]} if e in zone_of else {}))
+    if (tests := runtime.get("siren_tests")) is not None:
+        for s in cfg.sirens.values():
+            if not (tests.get(s.entity) or {}).get("ok"):
+                add("info", "siren_untested", entity=s.entity, zone=s.zone)
     if not cfg.main_doors:
         add("warn", "no_main_door")
     if not any(z["sirens"] for z in zones):
@@ -239,10 +249,15 @@ def _issues(cfg: Any, zones: list[dict], house: dict, states: Mapping[str, Mappi
 def setup_view(cfg: Any, states: Mapping[str, Mapping[str, Any]], runtime: Optional[Mapping[str, Any]] = None) -> dict:
     """The Setup view. `states`: entity -> {state, name, since} for every entity of `entities(cfg)` that
     exists (absent: missing); `runtime`: {sounds_on, quiet (off, silent, visit), loaded_at (Vigie's start, a
-    timestamp), frigate ({zone: why} of the zones whose Frigate camera isn't found, core/frigate.py)}."""
+    timestamp), now, frigate ({zone: why} of the zones whose Frigate camera isn't found, core/frigate.py), sensors
+    ({entity: its health}, core/sensor_health.py), siren_tests ({entity: {t, result, ok}}, sirens.py)}."""
     runtime = runtime or {}
+    looks = runtime.get("sensors") or {}
     asked = _ask_engine(cfg)
     zones = [_zone(cfg, k, states, asked, (runtime or {}).get("pings") or {}) for k in cfg.zones]
+    for z in zones:
+        for x in [*z["contacts"], *z["sensors"], *z["detectors"], *z["sirens"]]:
+            x["health"] = looks.get(x.get("entity"))
     exit_ = {mode.removeprefix("armed_"): s for mode, s in cfg.alarm.exit.items()}
     house = {
         "residents": [{**(_st(states, e) or {}), "home": (states.get(e) or {}).get("state") in _HOME}

@@ -37,7 +37,8 @@ SERVICES = yaml.safe_load(open(E.__path__[0] + "/../services.yaml"))
 
 def test_choices_follow_the_house():
     cfg = E.parse_config(RAW)
-    assert sound_targets(cfg) == ["chime_lounge", "chime_attic", "say_lounge", "say_attic", "say_garden", "alarm_yard"]
+    assert sound_targets(cfg) == ["chime_lounge", "chime_attic", "say_lounge", "say_attic", "say_garden", "siren_lounge",
+                                  "siren_attic", "alarm_yard"]
     o = options(cfg)
     assert o["check_cameras"]["rooms"] == o["person_check"]["room"] == ["lounge", "yard"]
     assert o["simulate"]["room"] == ["lounge", "yard", "attic"]  # siren_lost / siren_back take the attic's siren

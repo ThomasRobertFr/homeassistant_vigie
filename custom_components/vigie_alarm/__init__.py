@@ -80,6 +80,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await _serve_files(hass)
         hass.data[DATA_PANELS] = True
     from homeassistant.components import persistent_notification
+    from .repairs import show_refused
     try:
         if not await store.async_load():
             raise ConfigError("no configuration yet")
@@ -90,8 +91,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         persistent_notification.async_create(
             hass, f"Configuration refused, the alarm is not running: {err}. Fix it in Vigie tools › Settings, "
             "then press Start Vigie there.", title="Vigie", notification_id=REFUSED_NOTE)
+        show_refused(hass, str(err))
         return True  # the panels stay, to fix it
     persistent_notification.async_dismiss(hass, REFUSED_NOTE)
+    show_refused(hass, None)
     store.started_doc = copy.deepcopy(store.doc)
     for warning in store.warnings:
         _LOGGER.warning("vigie_alarm: configuration: %s", warning)
@@ -121,3 +124,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data.pop(DOMAIN)
     return True
 
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    from .repairs import show_repairs
+    show_repairs(hass, {})

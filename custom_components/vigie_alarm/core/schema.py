@@ -327,6 +327,7 @@ _ITEMS: dict[str, Node] = {  # the lists edited item by item, by path
     "triggered.check_backoff": _item("triggered.check_backoff", "decimal", unit="s", info={"lo": 5, "hi": 600}),
     "lights.exclude": _item("lights.exclude", "text", "light.<id>, or *<suffix>"),
     "lights.ignore_automations": _item("lights.ignore_automations", "entity", info={"domain": "automation"}),
+    "tamper.camera_restarts": _item("tamper.camera_restarts", "text", "HH:MM-HH:MM"),
     "vacation.when": _item("vacation.when", "choice", info={"choices": list(ARMED_STATES)}),
     **{f"{p}.{k}": _item(f"{p}.{k}", "text", _MODEL) for p in ("gemini", "openai") for k in ("fast", "strong")},
     "whatsapp.alert_chats": _item("whatsapp.alert_chats", "text", "A group id (…@g.us)"),
@@ -457,6 +458,8 @@ SCHEMA: tuple[Node, ...] = _with_items((
                  _node("garden.warning_volume", "float", "The garden speakers' volume for the warning message.",
                        default=1.0, info={"lo": 0, "hi": 1}),), optional=True),
     _section("tamper", "Tampering alerts.", _fields(C.Tamper, "tamper")),
+    _section("sensor_health", "Contacts, detectors, presence sensors and sirens to look at: a low battery, an open case, nothing "
+             "heard for long (Overview, and at arming).", _fields(C.SensorHealth, "sensor_health")),
     _section("lights", "Lights during the alarm.", _fields(C.Lights, "lights")),
     _section("vacation", "Presence simulation while away (docs/modes.md).", (
         _node("vacation.when", "yaml", "The armed states it runs in (default: armed_vacation).", widget="list",

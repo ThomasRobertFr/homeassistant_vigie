@@ -129,6 +129,7 @@ from .core.cam_ping import PingWatch
 from .core.clients import Drive, VisionClient
 from .core.hazards import Hazards
 from .core.live_image import SourceWatch
+from .core.sensor_health import Companions, SensorLife
 from .core.messages import all_targets, apply_notify
 from .core.notify import armed_quiet, incident_over, open_panel, panel_link, platform_data
 from .core.summary import likelihood_label
@@ -148,6 +149,8 @@ from .sources import SourcesMixin
 from .testing import TestingMixin
 from .doors import DoorsMixin
 from .health import HealthMixin
+from .repairs import RepairsMixin
+from .sensor_health import SensorHealthMixin
 from .ping import PingMixin
 from .tts import TtsMixin
 from .util import _is_light_event, _read_json
@@ -165,7 +168,7 @@ SENDING_TASKS = frozenset({"past-hour upload", "hazard backfill", "test backfill
 
 class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, PingMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,
             CloudMixin, ResendMixin, IncidentMixin, PrivacyMixin, TtsMixin, TestingMixin, WhatsAppMixin, DrillMixin,
-            CardMixin, HouseholdMixin, VacationMixin, EventsMixin, FrigateMixin, FrigateHealthMixin, SourcesMixin, HazardsMixin, OutageMixin):
+            CardMixin, HouseholdMixin, VacationMixin, EventsMixin, FrigateMixin, FrigateHealthMixin, SourcesMixin, HazardsMixin, OutageMixin, SensorHealthMixin, RepairsMixin):
     """Runtime: feeds the engine and executes its commands."""
 
     def __init__(self, hass: HomeAssistant, cfg: Config) -> None:
@@ -234,6 +237,12 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self._measuring = False  # the storage measurement runs (purge.py)
         self.storage_stats: Optional[dict] = None  # disk use per retention category (purge.measure_storage), not persisted
         self.health = CamMetrics(time.time())  # the cameras' health, the minute in progress (health.py)
+        self.sensor_life = SensorLife()  # when each sensor last gave a sign of life (sensor_health.py); in the Store
+        self.companions: dict[str, Companions] = {}  # sensor -> its battery, tamper switch, last_seen
+        self._companions_unsub: Optional[Callable[[], None]] = None
+        self._health_owners: dict[str, list[str]] = {}  # entity -> the sensors it says something about
+        self.weak_told: Optional[dict] = None  # the sensors to look at, as last told at an arming; in the Store
+        self.siren_tests: dict[str, dict] = {}  # siren entity -> its full alarm's last test (testing.py); in the Store
         self._health_cache = HealthCache()  # finished days, by the hour
         self._health_failing = False  # the last write failed (logged once)
         self._footage_failing: dict[str, float] = {}  # room -> since when Frigate hasn't answered for it (frigate.py)
@@ -383,6 +392,8 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self._start_purge()
         self._start_health()
         self._start_sources()
+        self._start_sensor_health()
+        self._start_repairs()
         self._start_pings()
         self._start_frigate_health()
         self._start_whatsapp()
@@ -569,6 +580,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
             self._spawn(self.set_quiet(QUIET_OFF, source=self.cfg.t("journal.visit_why_disarmed",
                                                                  who=self.engine.changed_by or "?")), "visit end")
         self._alarm_notifications(cmd.old, cmd.new)
+        self.sensors_at_arming(cmd.old, cmd.new)
         self.visitors_sync()
         self.vacation_alarm_changed(cmd.old, cmd.new)
         self._save(1)  # the alarm's state and its deadline: on disk at once (restart)

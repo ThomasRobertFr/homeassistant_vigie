@@ -32,5 +32,39 @@
     "not_armed": {
       "message": "L'alarme est désactivée : pas besoin de visite"
     }
+  },
+  "issues": {
+    "config_refused": {
+      "title": "Vigie refuse sa configuration : l'alarme est arrêtée",
+      "description": "Vigie n'a pas démarré : {error}\n\nCorrigez-la dans Vigie tools › Réglages, puis appuyez sur **Démarrer Vigie**."
+    },
+    "entity_missing": {
+      "title": "{name} n'existe pas",
+      "description": "La configuration de Vigie utilise `{entity}`, que Home Assistant n'a pas. Elle a été renommée ou supprimée : changez-la dans Vigie tools › Réglages, ou rétablissez-la."
+    },
+    "entity_unavailable": {
+      "title": "{name} est indisponible depuis plus d'un jour",
+      "description": "Vigie utilise `{entity}`, qui ne donne plus d'état depuis plus d'un jour. Vérifiez sa pile, son alimentation ou son intégration."
+    },
+    "ping_failing": {
+      "title": "Vigie ne peut pas pinguer les caméras",
+      "description": "Vigie ne peut pas envoyer de pings : la perte d'une caméra passerait inaperçue. Le journal de Home Assistant dit pourquoi."
+    },
+    "frigate_not_found": {
+      "title": "{zone} : sa caméra Frigate est introuvable",
+      "description": "La caméra de {zone} a `frigate`, mais Vigie ne la trouve pas dans Frigate : ses vidéos ne sont ni affichées, ni gardées avec un incident. Vigie tools › Aperçu dit pourquoi."
+    },
+    "battery_low": {
+      "title": "{name} : pile faible",
+      "description": "La pile de {name} (`{entity}`) est faible. Une fois vide, le capteur garde son dernier état, et Vigie ne peut pas le savoir."
+    },
+    "case_open": {
+      "title": "{name} : son boîtier est ouvert",
+      "description": "Le contact d'autoprotection de {name} (`{entity}`) signale un boîtier ouvert : il peut ne plus signaler une ouverture. Refermez-le, ou remettez-le en place."
+    },
+    "unheard": {
+      "title": "{name} : aucun signe depuis {days} jours",
+      "description": "{name} (`{entity}`) n'a pas donné signe de vie depuis {days} jours : pile vide, ou hors de portée du réseau. Il garde son dernier état en attendant."
+    }
   }
 }

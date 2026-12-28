@@ -2,7 +2,7 @@
 
 - const: states, timer names, tags; commands: what the engine asks the HA layer to do;
 - config: the configuration -> Config; prompts: the vision model's prompts and answer parsing;
-- engine: the state machine; offline: which detections to believe without internet; outage: what is told once it is back; events: the public events (types, context, lockdown); codes: the alarm codes and the lockout; clients: the vision model's (Gemini or
+- engine: the state machine; sensor_health: batteries, tamper switches, last signs of life; repairs: what goes in Home Assistant's Repairs; offline: which detections to believe without internet; outage: what is told once it is back; events: the public events (types, context, lockdown); codes: the alarm codes and the lockout; clients: the vision model's (Gemini or
   OpenAI-compatible) and Drive's HTTP clients.
 """
 
@@ -30,7 +30,9 @@ from .events import *  # noqa: F401,F403
 from .presence import *  # noqa: F401,F403
 from .prompts import *  # noqa: F401,F403
 from .recordings import *  # noqa: F401,F403
+from .sensor_health import *  # noqa: F401,F403
 from .setup import *  # noqa: F401,F403
+from .repairs import *  # noqa: F401,F403
 from .sessions import *  # noqa: F401,F403
 from .summary import *  # noqa: F401,F403
 from .notify import *  # noqa: F401,F403

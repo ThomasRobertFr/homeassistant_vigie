@@ -22,6 +22,7 @@ from __future__ import annotations
 import math
 
 import time as _time
+from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Optional, cast
 
 from .commands import (
@@ -122,7 +123,9 @@ RESUME_WINDOW = 3600  # s: an incident saved before a restart is resumed if it s
 RESUME_MIN_COUNTDOWN = 30.0  # s: a countdown resumed after a restart gets at least this much
 RESUME_MIN_LEAVE = 30.0  # s: and the leave delay (arming.leave_after): the trackers have time to speak
 CHANGES_TEXT_MAX = 400  # characters of the burglary signs in one notification
-TAMPER_TAGS = {"camera": "vigie_cam_", "siren": "vigie_siren_"}  # notification tag + camera zone / siren key
+TAMPER_TAGS = {"camera": "vigie_cam_", "siren": "vigie_siren_"}  # notification tag + camera zone / siren key; grouped: + "lost"
+QUIET_UPDATE = {"level": "low", "alert_once": True}  # a notification updated without a sound (alert_once: Android)
+STILL_GONE = 300  # s: a loss told without a sound (it came and went before) is told aloud when it lasts this long
 ALERT_LOCK = 10  # s: during the countdown or the alarm, a zone's detections are checked at most this often
 OTHER_CAMERAS_DELAY = 30  # s: someone seen on one camera: the others are looked at within this (they miss people too)
 ROUND_JOIN = 2  # s: a camera whose check is due this soon joins the round starting now
@@ -139,6 +142,14 @@ def siren_reachable(state: Optional[str]) -> Optional[bool]:
     if state is None:
         return None
     return state != "unavailable"
+
+
+@dataclass
+class Loss:
+    """A camera or siren in the losses' notification: its last loss, and how many it had."""
+    since: float
+    until: Optional[float] = None  # None: still gone
+    times: int = 1
 
 
 class Engine:
@@ -180,6 +191,10 @@ class Engine:
         self.siren_up: dict[str, bool] = {}  # Zigbee siren key -> available in HA (Zigbee2MQTT availability)
         self.sirens_monitored: set[str] = set()  # sirens seen alive since arming
         self.sirens_lost: set[str] = set()
+        self.link_down: dict[tuple[str, str], float] = {}  # (camera / siren, key) -> since when it doesn't answer
+        self.losses: dict[str, dict[str, Loss]] = {"camera": {}, "siren": {}}  # the losses told in one notification (group_for)
+        self.restarting: set[str] = set()  # cameras gone during tamper.camera_restarts: told if still gone after it
+        self.case_open: dict[str, bool] = {}  # contact -> its tamper switch's last word
         self.main_ping: Optional[bool] = None  # tamper.internet_ping's last word; None: none yet
         self.other_ping: Optional[bool] = None  # offline.ping's
         self.internet_down_since: Optional[float] = None  # since when no link reaches the internet (`offline`)
@@ -336,7 +351,9 @@ class Engine:
             out.append(StartCapture(folder))
             if self.cfg.drive.folder and self.cfg.drive.backfill:
                 out.append(UploadRecent(folder, self.cfg.drive.backfill))
-        return out + self._leds_on()
+        # a camera gone in its restart window: now it counts (its timer finds the countdown or the alarm)
+        waiting, self.restarting = sorted(self.restarting), set()
+        return out + self._leds_on() + [StartTimer(LOST_PREFIX + r, 1) for r in waiting]
 
     def _alert_off(self) -> list[Command]:
         """The countdown or the alarm is over (disarmed, or back to armed)."""
@@ -1503,6 +1520,7 @@ class Engine:
         self.lost = set()
         self.sirens_monitored = {k for k in self.cfg.sirens if self.siren_up.get(k, True)}
         self.sirens_lost = set()
+        self.losses, self.restarting = {"camera": {}, "siren": {}}, set()
         out: list[Command] = []
         down = [r for r in self.cfg.cameras if r in self.watched and not self.cam_up.get(r, True)]
         if down:
@@ -1585,6 +1603,12 @@ class Engine:
         seen, monitored, lost, prefix = self._tamper(kind)
         prev = seen.get(key)
         seen[key] = up
+        if up:
+            self.link_down.pop((kind, key), None)
+            if kind == "camera":
+                self.restarting.discard(key)
+        elif prev != up:
+            self.link_down[kind, key] = self.clock()
         if prev == up or self.state not in (*ARMED_STATES, PENDING, TRIGGERED):
             return []
         if not up:
@@ -1594,27 +1618,102 @@ class Engine:
         if key in lost:
             lost.discard(key)
             out += [self._tamper_event(kind, key, "back"), *self._emit("tamper", {"what": kind, "key": key, "lost": False})]
-            t = self.cfg.t
-            out.append(Notify(t(f"engine.{kind}_back_title", name=key), t(f"engine.{kind}_back_body"),
-                              {"tag": TAMPER_TAGS[kind] + key}, f"{kind}_back", {"name": key}))
+            out.append(self._back_notify(kind, key))
+        return out
+
+    def _restart_left(self) -> float:
+        """How long the cameras' restart window (tamper.camera_restarts) still lasts, 0 outside one."""
+        lt = _time.localtime(self.clock())
+        now = lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec
+        left = [(b - now) % 86400 for a, b in self.cfg.tamper.camera_restarts if (now - a) % 86400 < (b - a) % 86400]
+        return max(left, default=0)
+
+    def _losses_text(self, kind: str) -> str:
+        """Each camera or siren of the group, with its times: those still gone first."""
+        t, at = self.cfg.t, lambda x: _time.strftime("%H:%M", _time.localtime(x))
+        out = []
+        for key, x in sorted(self.losses[kind].items(), key=lambda i: (i[1].until is not None, i[1].since)):
+            span = (t("engine.loss_since", name=key, start=at(x.since)) if x.until is None else
+                    t("engine.loss_span", name=key, start=at(x.since), end=at(x.until)))
+            out.append(t("engine.loss_times", span=span, count=x.times) if x.times > 1 else span)
+        return " · ".join(out)
+
+    def _lost_notify(self, kind: str, key: str) -> tuple[Notify, bool]:
+        """The alert of a loss, and whether it is a quiet one. The losses share a notification while they follow each other
+        within tamper.group_for: a camera's first loss is always an alert, one that comes and goes only updates it.
+        During the countdown or the alarm, every loss is an alert."""
+        now, s, t = self.clock(), self.cfg.tamper.lost_after, self.cfg.t
+        group, keep = self.losses[kind], self.cfg.tamper.group_for
+        if not keep or all(x.until is not None and now - x.until >= keep for x in group.values()):
+            group.clear()
+        old = group.get(key)
+        group[key] = Loss(self.link_down.get((kind, key), now), times=old.times + 1 if old else 1)
+        gone = [k for k, x in group.items() if x.until is None]
+        quiet = old is not None and self.state in ARMED_STATES
+        title, body = t(f"engine.{kind}_lost_title", name=key), t(f"engine.{kind}_lost_body", s=s)
+        if len(group) > 1 or old is not None:
+            title = title if len(gone) == 1 else t(f"engine.{kind}_lost_titles", names=", ".join(gone))
+            body = self._losses_text(kind) + (". " + t("engine.siren_lost_still") if kind == "siren" else "")
+        data = {"tag": TAMPER_TAGS[kind] + ("lost" if keep else key), **(QUIET_UPDATE if quiet else {"level": "important"})}
+        return Notify(title, body, data, f"{kind}_lost", {"name": key, "seconds": s}), quiet
+
+    def _back_notify(self, kind: str, key: str) -> Notify:
+        """Back: the notification of its loss, updated. The others still gone stay in its title."""
+        t, group, keep = self.cfg.t, self.losses[kind], self.cfg.tamper.group_for
+        if key in group:
+            group[key].until = self.clock()
+        title, body, data = t(f"engine.{kind}_back_title", name=key), t(f"engine.{kind}_back_body"), {"tag": TAMPER_TAGS[kind] + ("lost" if keep else key)}
+        if len(group) > 1 or any(x.times > 1 for x in group.values()):
+            gone = [k for k, x in group.items() if x.until is None]
+            names, what = gone or list(group), "lost" if gone else "back"
+            title = t(f"engine.{kind}_{what}_title", name=names[0]) if len(names) == 1 else t(
+                f"engine.{kind}_{what}_titles", names=", ".join(names))
+            body, data = self._losses_text(kind), {**data, **QUIET_UPDATE}
+        return Notify(title, body, data, f"{kind}_back", {"name": key})
+
+    def contact_case(self, entity: str, opened: bool) -> list[Command]:
+        """A contact's own tamper switch: its case opened, or torn off, while armed is an alert, and a strong sign once the alarm
+        goes off. It never sets the alarm off. Its first word (a start) only says how it is."""
+        was = self.case_open.get(entity)
+        self.case_open[entity] = opened
+        if was is None or was == opened or not self._guarded:
+            return []
+        t, label, zone = self.cfg.t, self.cfg.label(entity), zone_of(self.cfg, entity)
+        out: list[Command] = [self._contacts_event("contact_case_open" if opened else "contact_case_back", [entity]),
+                              *self._emit("tamper", {"what": "case", "key": entity, "lost": opened})]
+        if opened:
+            out += [Notify(t("engine.contact_tampered_title", label=label), t("engine.contact_tampered_body"),
+                           {"tag": f"vigie_case_{entity}", "level": "important"}, "contact_tampered", {"label": label}),
+                    *self.sign(t("engine.sign_contact_tampered", label=label), strong=True, kind="tamper", zone=zone, entity=entity)]
         return out
 
     def _gone(self, kind: str, key: str) -> list[Command]:
         """Its lost_after timer fired: still gone -> lost."""
-        seen, monitored, lost, _prefix = self._tamper(kind)
+        seen, monitored, lost, prefix = self._tamper(kind)
         if seen.get(key, True) or key not in monitored:
             return []
+        t = self.cfg.t
+        if key in lost:  # told without a sound, and still gone (STILL_GONE)
+            return [self._still_gone(kind, key)]
+        if kind == "camera" and self.state in ARMED_STATES and (left := self._restart_left()):
+            self.restarting.add(key)
+            return [StartTimer(prefix + key, left + self.cfg.tamper.lost_after)]  # a last restart gets its time too
+        self.restarting.discard(key)
         lost.add(key)
-        s, t = self.cfg.tamper.lost_after, self.cfg.t
-        alert = Notify(t(f"engine.{kind}_lost_title", name=key), t(f"engine.{kind}_lost_body", s=s),
-                       {"tag": TAMPER_TAGS[kind] + key, "level": "important"}, f"{kind}_lost", {"name": key, "seconds": s})
+        alert, quiet = self._lost_notify(kind, key)
         said: list[Command] = []
         if self.state == TRIGGERED and self.incident is not None and not self.home_alarm:  # told to whoever is inside
             said = self.cfg.say("tamper", [self.cfg.night.zone] if self.incident_night and not self._awake() else list(self.cfg.speakers),
                                 name=key)
         return [self._tamper_event(kind, key, "lost"), *self._emit("tamper", {"what": kind, "key": key, "lost": True}), alert,
+                *([StartTimer(prefix + key, STILL_GONE)] if quiet else []),
                 *said, *self.sign(t(f"engine.sign_{kind}_lost", name=key), strong=True, kind="tamper",
                            zone=key if kind == "camera" else None)]
+
+    def _still_gone(self, kind: str, key: str) -> Notify:
+        t, seconds = self.cfg.t, self.cfg.tamper.lost_after + STILL_GONE
+        return Notify(t(f"engine.{kind}_lost_title", name=key), self._losses_text(kind),
+                      {"tag": TAMPER_TAGS[kind] + "lost", "level": "important"}, f"{kind}_lost", {"name": key, "seconds": seconds})
 
     def _tamper_event(self, kind: str, key: str, what: str) -> RecordEvent:
         """For the session's journal and the zone's timeline: camera_lost / _back (`room`: the camera's zone),
@@ -1869,6 +1968,7 @@ class Engine:
             self.came_home = False
             self.monitored = set()
             self.lost = set()
+            self.restarting = set()
             self.sirens_monitored = set()
             self.sirens_lost = set()
             self.contacts_lost = set()

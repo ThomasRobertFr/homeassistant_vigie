@@ -4,7 +4,7 @@ test_sounds:
   description: Plays each sound once, whatever the mute and the silent alarm. Without targets, the entry and night zones' chimes and messages.
   fields:
     targets:
-      description: chime_<siren>, say_<zone with speakers> (say_garden, the garden warning, is heard outdoors), alarm_<zone> (10 s of the alarm sound on its speaker sirens).
+      description: chime_<siren>, say_<zone with speakers> (say_garden, the garden warning, is heard outdoors), alarm_<zone> (10 s of the alarm sound on its speaker sirens), siren_<siren> (3 s of its full alarm, LOUD; only while disarmed).
       required: false
       selector:
         text:

@@ -73,7 +73,7 @@ Its `type`, its own fields (below), then the **context**, the same on every even
 | `type` | When | Its fields |
 |---|---|---|
 | `garden_level` | The garden watch changes level | `level`: 0 over, 1 warning, 2 alarm sound (the full alarm is a `triggered` event) |
-| `tamper` | A watched camera, siren, contact or the internet is lost, or back | `what` (`camera`, `siren`, `contact`, `internet`), `key` (the zone, siren or contact entity), `lost` |
+| `tamper` | A watched camera, siren, contact or the internet is lost, or back; a contact's case opened, or closed | `what` (`camera`, `siren`, `contact`, `internet`, `case`), `key` (the zone, siren or contact entity), `lost` (`case`: opened) |
 | `visit_started` | A visit starts | `source`, `until` (epoch s, or null: no end), `stopped_alarm` (it stopped a countdown or an alarm) |
 | `visit_ended` | A visit ends | `reason`, `minutes`, `exit_delay` (the exit delay runs before the house is armed again) |
 | `hazard` | A smoke, leak… detector goes off | `hazard` (`fire`, `leak`, or your own key), `zone`, `entity`, `label`, `situation` (`home`, `night`, `away`) |

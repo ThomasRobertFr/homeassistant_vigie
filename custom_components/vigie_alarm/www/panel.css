@@ -817,6 +817,7 @@
   .tname { flex: 1 1 200px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .tname .tsub, .trow > .tsub { flex-basis: 100%; }
   .trow-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .trow > .trow-acts { margin-left: auto; justify-content: flex-end; }  /* at the right, on their own lines too */
   .trow-acts { max-width: 100%; } .trow-acts select { max-width: min(320px, 100%); }
   .tres { display: inline-flex; gap: 6px; align-items: center; }
   .tres:empty { display: none; }

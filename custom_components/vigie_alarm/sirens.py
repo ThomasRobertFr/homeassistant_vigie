@@ -29,6 +29,11 @@ HA's ffmpeg into the camera's talk session (PCMA 8 kHz, after 1 s of silence); `
 once, and the sound ends with HA too. Playing audio doesn't slow the camera's image requests, so it
 doesn't mark the camera `urgent`.
 
+A test of the full alarm (`burst`) is the alarm's own sound for BURST s: the duration is set on the siren, so it stops
+even if Home Assistant doesn't, then it is told to stop and gets the alarm's duration back. It doesn't hold the lock while it sounds: a real
+alarm takes the siren over at once. "ok" means the siren said it was sounding (its entity went on after the command,
+which Zigbee2MQTT only says once the siren acknowledged it), not that anybody heard it.
+
 `_sounding`: speaker -> the token of the alarm sound it plays now. Only these are stopped at "off"; a
 spoken message to one of them is skipped (`tts.py`) rather than cut it; the garden escalation's timer
 stops its own sound only (same token); a speaker that falls idle while it should sound (the Tapo app's
@@ -43,7 +48,7 @@ import time
 from typing import Any, Callable, Optional
 
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 
 from .core import Config, siren_rooms
 
@@ -51,6 +56,7 @@ _LOGGER = logging.getLogger(__package__)
 
 TARGET_CAP = 15  # s: one target (siren, speaker) of a sound, or of its stop
 SETTING_CAP = 3  # s: a Zigbee siren's setting before the alarm; past it, the alarm sounds with the old one
+BURST = 3  # s: a test of a siren's full alarm
 SOUND_RETRY = 10  # s: a speaker that stopped by itself plays again at most this often
 
 
@@ -77,6 +83,7 @@ class Sirens:
         self._lock = asyncio.Lock()  # on, off, chime never interleave (a disarm during a trigger)
         self._sounding: dict[str, object] = {}  # speaker -> its alarm sound's token
         self._timers: dict[str, Callable[[], None]] = {}  # speaker -> the end of a timed alarm sound
+        self._bursts: dict[str, object] = {}  # siren key -> the token of its test going on
         self._played: dict[str, float] = {}  # speaker -> monotonic of its last play (watchdog)
 
     @callback
@@ -98,6 +105,7 @@ class Sirens:
             if not wanted():
                 await self._log(f"🚨 sirens ({group}) not started: no longer wanted", detail=False)
                 return
+            self._bursts.clear()  # a test is over: the alarm has the sirens
             await self._log(f"🚨 sirens ({group})", detail=False, rooms=siren_rooms(self.cfg, group))
             keys, speakers = self.cfg.sirens_for(group)
             await self._each("siren on", {**{k: self._siren_sound(k, "alarm") for k in keys},
@@ -109,11 +117,13 @@ class Sirens:
         async with self._lock:
             if unless is not None and unless():
                 return
+            self._bursts.clear()
             await self._each("siren off", {**{k: self._siren_stop(k) for k in self.cfg.sirens},
                                            **{ent: self._sound_off(ent) for ent in list(self._sounding)}})
 
     async def chime(self, key: str) -> None:
         async with self._lock:
+            self._bursts.pop(key, None)
             await self._each("chime", {key: self._siren_sound(key, "chime")})
 
     async def sound(self, what: str, zone: Optional[str], seconds: int) -> None:
@@ -121,6 +131,58 @@ class Sirens:
         z = self.cfg.zones.get(zone or "")
         async with self._lock:
             await self._each(what, {ent: self._sound_on(ent, seconds) for ent in (z.sound_speakers if z else ())})
+
+    async def burst(self, key: str, free: Callable[[], bool]) -> str:
+        """BURST s of a siren's full alarm. "ok", "unconfirmed" (sent, the siren never said it sounded), "failed",
+        "unreachable"; "busy" (not `free`, asked once its turn comes) and "interrupted" (the alarm took it over): no result."""
+        entity, token, said = self.cfg.sirens[key].entity, object(), asyncio.Event()
+
+        @callback
+        def heard(event: Event[EventStateChangedData]) -> None:
+            new = event.data.get("new_state")
+            if new is not None and new.state == "on":
+                said.set()
+
+        async def start() -> None:
+            st = self.hass.states.get(entity)
+            if st is not None and st.state == "on":  # left on by a siren that stopped by itself: its next "on" would not be seen
+                await self._siren_stop(key)
+            await self._siren_sound(key, "alarm", burst=True)
+
+        async with self._lock:
+            if not free():
+                return "busy"
+            st = self.hass.states.get(entity)
+            if st is None or st.state == "unavailable":
+                return "unreachable"
+            self._bursts[key] = token
+            unsub = async_track_state_change_event(self.hass, [entity], heard)
+            failed = not await self._try("siren test", key, start())
+        try:
+            if not failed:
+                await asyncio.sleep(BURST)
+        finally:
+            async with self._lock:
+                unsub()
+                mine = self._bursts.get(key) is token
+                if mine:
+                    del self._bursts[key]
+                    stopped = await self._try("siren test's end", key, self._siren_stop(key))
+                    failed = failed or not stopped
+                    if (sound := self.cfg.sounds.alarm.zigbee) and self.cfg.sirens[key].kind == "zigbee":
+                        await self._try("siren test's end", key, self._siren_set(key, "duration", sound["duration"]))
+        return "interrupted" if not mine else "failed" if failed else "ok" if said.is_set() else "unconfirmed"
+
+    async def _try(self, what: str, key: str, coro: Any) -> bool:
+        """One target's job, capped as in `run_each`; False: it failed (journalled)."""
+        done = []
+
+        async def job() -> None:
+            await coro
+            done.append(True)
+
+        await self._each(what, {key: job()})
+        return bool(done)
 
     async def _each(self, what: str, jobs: dict[str, Any]) -> None:
         await run_each(self._log, what, jobs)
@@ -142,17 +204,20 @@ class Sirens:
                             rooms=[siren.zone])
         await self.hass.services.async_call(domain, service, data, target={"entity_id": ent}, blocking=True)
 
-    async def _siren_sound(self, key: str, purpose: str) -> None:
-        """One siren makes a sound of `sounds` ("alarm", "chime"), its kind's way; nothing if its kind has none."""
+    async def _siren_sound(self, key: str, purpose: str, burst: bool = False) -> None:
+        """One siren makes a sound of `sounds` ("alarm", "chime"), its kind's way; nothing if its kind has none. `burst`: for
+        BURST s only, and not at all if that can't be set."""
         siren = self.cfg.sirens[key]
         sound = getattr(getattr(self.cfg.sounds, purpose), siren.kind)
         if sound is None:
             return
+        if burst and "duration" in sound:  # a siren.* without one is only stopped by hand
+            sound = {**sound, "duration": BURST}
         if siren.kind == "siren":
             await self.hass.services.async_call("siren", "turn_on", dict(sound), target={"entity_id": siren.entity},
                                                 blocking=True)
             return
-        await self._zigbee_on(key, **sound, anyway=purpose == "alarm")
+        await self._zigbee_on(key, **sound, anyway=purpose == "alarm" and not burst)
 
     async def _siren_stop(self, key: str) -> None:
         if self.cfg.sirens[key].kind == "siren":

@@ -125,6 +125,16 @@ def registries(cfg: Any, ents: dict, week: sim.Week) -> dict:
 
 
 # ---------------------------------------------------------------------- Vigie's running parts
+def sensor_looks(cfg: Any, now: float) -> dict:
+    """The contacts' batteries (core/sensor_health.py), one of them low; made up."""
+    return {e: {"battery": 12 if i == 1 else 94 - 7 * i, "low": None, "case_open": False, "last_seen": now - 600 * (i + 1), "moved": now - 3600}
+            for i, e in enumerate(cfg.contact_rooms)}
+
+
+def siren_tests(cfg: Any, now: float) -> dict:
+    return {s.entity: {"t": now - 9 * 86400, "result": "ok", "ok": now - 9 * 86400} for s in cfg.sirens.values()}
+
+
 def running(cfg: Any, week: sim.Week, lookup: dict, story: Any, pool: dict) -> dict:
     """What core/panel_state.py takes from the running Vigie: the week's, and plausible counters."""
     now, rooms = week.end, list(cfg.cameras)
@@ -182,6 +192,7 @@ def running(cfg: Any, week: sim.Week, lookup: dict, story: Any, pool: dict) -> d
         "wa_stats": {"day": day, "sent": 1, "failed": 0, "last_ok": now - 4000, "last_error": None, "last_in": now - 90000,
                      "ok": True, "status": "WORKING", "status_text": "WhatsApp connected", "checked": now - 120,
                      "chats": WA_CHATS},
+        "siren_tests": siren_tests(cfg, now),
         "images": {r: images(r) for r in rooms},
         "presence": {r for r in rooms if f"binary_sensor.vigie_presence_{r}" in lookup},
         "captures": {r: bands(r) for r in rooms},
@@ -244,7 +255,8 @@ def make(doc: dict, cfg: Any, ents: dict, week: sim.Week, pool: dict, label: str
     state = panel_state(cfg, state_of, lambda e: cfg.contact_rooms.get(e), mgr, run,
                         {"since": 0, "history": 0}, now)
     setup_states = {e: {k: v for k, v in lookup[e].items() if k != "entity"} for e in setup_entities(cfg) if e in lookup}
-    setup = setup_view(cfg, setup_states, {"sounds_on": True, "quiet": "off", "loaded_at": now - 3 * 3600,
+    setup = setup_view(cfg, setup_states, {"sounds_on": True, "quiet": "off", "loaded_at": now - 3 * 3600, "now": now,
+                                           "sensors": sensor_looks(cfg, now), "siren_tests": siren_tests(cfg, now),
                                            "wa_chats": WA_CHATS})
     sessions = {s["id"]: session_detail(mgr, s["id"]) for s in story.sessions}
     sessions["system"] = session_detail(mgr, "system")

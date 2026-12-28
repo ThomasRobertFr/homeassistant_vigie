@@ -220,7 +220,7 @@ The configuration shown as the house it describes, to check it before relying on
 
 ![Vigie tools › Overview: the house, then a card per zone with what each part does in the mode picked](images/overview.png)
 
-- **Health:** what is wrong now (an entity missing or unavailable, a contact open, the sounds off, the silent alarm or a visit on, a hazard nobody is told of), and what the configuration leaves out (a camera without a ping, a zone without a siren, no main door, no residents…).
+- **Health:** what is wrong now (an entity missing or unavailable, a contact open, the sounds off, the silent alarm or a visit on, a hazard nobody is told of, a sensor with a [low battery, an open case or no sign of life](configuration.md#sensor-health)), and what the configuration leaves out (a camera without a ping, a zone without a siren, a siren whose full alarm was never tested, no main door, no residents…).
 - **The house:** residents and whether they're home, the delays, the night times, the entry and garden zones, the vision model, notifications, WhatsApp, Drive, the codes (by name), the smoke and leak detectors with what they shut off, the presence simulation.
 - **A card per zone:** its camera, contacts, presence sensors, smoke and leak detectors, sirens and speakers, each with its live state. Pick a mode (away, a countdown, night, home): each part then says what it would do, a door starting the countdown, a window ringing at once, a sensor asking the vision model, a leak detector starting the voice after a minute. The answer comes from Vigie's own rules, so it can't be wrong about them.
 
@@ -313,11 +313,19 @@ What to check before relying on the alarm, by question:
 | Question | Tests |
 |---|---|
 | Does it all work together? | The [rehearsal](modes.md#rehearsal): a whole alarm, without the noise |
-| Can I hear it? | For each zone: the chime, the voice, the alarm sound, at a low volume |
+| Can I hear it? | For each zone: the chime, the voice, the cameras' alarm sound, and each siren's full alarm |
 | Will I be told? | A sample phone notification, a WhatsApp test |
 | Do the cameras see? | For each camera: a vision-model check, a test capture. For all of them: the Drive upload |
 
+**Full alarm** sounds a siren for 3 s exactly as the alarm would, at **full volume**, and stops it. Vigie keeps the date of the last success: the siren said it was sounding. Only your ears can tell that it did. It is refused unless the alarm is disarmed, and an alarm that starts meanwhile takes the siren over.
+
 **Advanced**, folded: simulated events, any message on any speaker, an incident summary, WhatsApp replays, camera privacy. Tests for what isn't set up are left out, and each one asks before it runs.
+
+## Repairs and diagnostics
+
+**Repairs** (Home Assistant's **Settings › System › Repairs**) lists what stays wrong until someone acts: a configuration Vigie refuses (the alarm is off), an entity that doesn't exist or has been unavailable for more than a day, pings that can't be sent, a Frigate camera not found, a low battery, an open case, a sensor not heard from. Vigie looks every 10 minutes, for the first time 10 minutes after Home Assistant starts, and removes what is solved.
+
+**Diagnostics** (**Settings › Devices & services › Vigie › ⋮ › Download diagnostics**) is a file to attach to a bug report: the configuration, the Overview's problems, the engine's state, the entities' states, the last losses. Codes, keys, phones, chats, residents, addresses and what you wrote to the vision model are left out. Your entities' and zones' names stay: read it before you post it.
 
 ## Dashboard cards
 
@@ -405,7 +413,7 @@ Entity ids are the same in every language. What automations can use, and Vigie's
 
 | Service | Does |
 |---|---|
-| `vigie_alarm.test_sounds` | Plays chimes, messages and the speakers' alarm sound (`targets`) once, **ignoring the mute**. Run it before turning the sounds on |
+| `vigie_alarm.test_sounds` | Plays chimes, messages, the speakers' alarm sound and 3 s of a siren's full alarm (`siren_<siren>`, loud, only while disarmed) (`targets`) once, **ignoring the mute**. Run it before turning the sounds on |
 | `vigie_alarm.test_message` | One spoken message (`message`: a kind, or `<kind>.<seconds>` for one `before` entry of a timed kind) on one `speaker`, at a low `volume`, even if turned off |
 | `vigie_alarm.test_notification` | A sample phone notification (`kind`), marked 🧪, with buttons that do nothing |
 | `vigie_alarm.person_check` | One person check of a `room`, without the alarm; the result goes to the journal |

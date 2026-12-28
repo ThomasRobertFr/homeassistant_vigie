@@ -4,7 +4,7 @@ Every zone has a timeline (its camera's when it has one, a zone-only card's othe
 there is on it (`door_events`), and so is everything below, resolved from the event recorded in the
 journal (`SessionManager.record_event`, hook `on_record`):
 - tampering: a camera unreachable or back (its zone), cameras unreachable at arming (each one's zone),
-  a siren unreachable or back, or unreachable at arming (its zone), a light switched on during the
+  a siren unreachable or back, or unreachable at arming (its zone), a contact's case opened, a light switched on during the
   alarm (the zone of the light's HA area);
 - the garden watch (the garden zone);
 - a fire's, a leak's… detector (its zone);

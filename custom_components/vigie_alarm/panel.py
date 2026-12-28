@@ -245,6 +245,7 @@ def ws_state(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
         "storage": vigie.storage_stats,
         "drive": vigie.drive is not None,
         "wa_stats": vigie.wa_stats,
+        "siren_tests": vigie.siren_tests,
         "images": {room: vigie.camera_summary(room) for room in cfg.cameras},
         "presence": set(vigie.presence),
         "captures": {room: vigie.captures_of(room) for room in cfg.cameras},
@@ -453,6 +454,21 @@ async def ws_set_quiet(hass: HomeAssistant, connection, msg: dict[str, Any]) -> 
     connection.send_result(msg["id"], _settings_result(vigie))
 
 
+def overview(hass: HomeAssistant, cfg: Any, vigie: Any) -> tuple[dict, dict]:
+    """The Setup view of `cfg` (core/setup.py) and the entity states it was made from. `vigie`: the one running, or None."""
+    states = {}
+    for e in setup_entities(cfg):
+        st = _state(hass, e)
+        if st and st["state"] != "missing":
+            states[e] = {k: v for k, v in st.items() if k != "entity"}
+    runtime = {} if vigie is None else {"sounds_on": vigie.sounds_on, "quiet": vigie.quiet.mode,
+                                        "loaded_at": vigie.loaded_at, "now": time.time(),
+                                        "sensors": vigie.sensor_looks(), "siren_tests": vigie.siren_tests,
+                                        "pings": vigie.camera_pings(), "ping_failing": vigie.ping_failing, "wa_chats": vigie.wa_stats.get("chats"),
+                                        "frigate": vigie.frigate_issues(cfg)}
+    return setup_view(cfg, states, runtime), states
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command({vol.Required("type"): "vigie_alarm/setup"})
 @websocket_api.async_response
@@ -470,13 +486,5 @@ async def ws_setup(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None
         connection.send_error(msg["id"], "not_running", "Vigie isn't running: the alarm is off. It refuses its saved "
                                                         "configuration: fix it in Settings")
         return
-    states = {}
-    for e in setup_entities(cfg):
-        st = _state(hass, e)
-        if st and st["state"] != "missing":
-            states[e] = {k: v for k, v in st.items() if k != "entity"}
-    runtime = {} if vigie is None else {"sounds_on": vigie.sounds_on, "quiet": vigie.quiet.mode,
-                                        "loaded_at": vigie.loaded_at,
-                                        "pings": vigie.camera_pings(), "ping_failing": vigie.ping_failing, "wa_chats": vigie.wa_stats.get("chats"),
-                                        "frigate": vigie.frigate_issues(cfg)}
-    connection.send_result(msg["id"], {**setup_view(cfg, states, runtime), "saved": saved})
+    view, _states = overview(hass, cfg, vigie)
+    connection.send_result(msg["id"], {**view, "saved": saved})

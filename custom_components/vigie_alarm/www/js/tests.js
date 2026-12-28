@@ -11,6 +11,7 @@ function showFeatures(c) {
 function renderDrill() {  // at each poll
   renderTestResults();
   renderCapResult();
+  renderSirenTests();
   $("t-drill-stop").hidden = !S.drill;
   $("t-drill-go").disabled = !!S.drill || S.alarm?.state !== "disarmed";
   $("t-drill-cost").hidden = $("t-drill-cheap").checked || !S.config?.llm;
@@ -31,17 +32,33 @@ function hearRows() {
   const gardenSpk = (S.tests?.speakers || []).includes("garden"), gz = zs.find((z) => z.outdoors);
   const snd = (target, icon, text, label, ask) => svcBtn("test_sounds", { targets: [target] }, icon, text, { ask, label });
   const rows = zs.map((z) => {
-    const out = z.outdoors ? OUT : "", acts = [];
+    const out = z.outdoors ? OUT : "", acts = [], last = [];
     z.chimes.forEach((k, i) => { const n = $t`Chime${z.chimes.length > 1 ? ` ${i + 1}` : ""}`;
       acts.push(snd(`chime_${k}`, "bell-ring", n, `${z.name} · ${n}`, $t`Play the chime (1 s, low) in ${z.name}?` + out)); });
     if (z.say) acts.push(snd(`say_${z.key}`, "account-voice", $t("Voice"), `${z.name} · ${$t("Voice")}`, $t`Play a test message on the ${z.name} speaker?` + out));
     if (z.outdoors && gardenSpk) acts.push(snd("say_garden", "tree", $t("Garden warning"), $t("Garden warning"), $t`Play the garden warning on the ${z.name} camera?` + OUT));
+    z.chimes.forEach((k, i) => { const n = $t`Full alarm${z.chimes.length > 1 ? ` ${i + 1}` : ""}`;
+      last.push(` <span class="tres" id="tsir-${k}"></span>`); acts.push(snd(`siren_${k}`, "alarm-light", n, `${z.name} · ${n}`,
+        $t`Sound the ${z.name} siren for 3 s, at the alarm's FULL VOLUME? Cover your ears.` + out)); });
     if (z.alarm) acts.push(snd(`alarm_${z.key}`, "alarm-light", $t("Alarm sound"), `${z.name} · ${$t("Alarm sound")}`,
       $t`Play 10 s of the camera alarm sound (loud or quiet, as set in Settings) on the ${z.name} camera?` + out));
-    return acts.length ? trow(esc(z.name), acts, z.outdoors ? risk($t("outdoors")) : "") : "";
+    return acts.length ? trow(esc(z.name), acts, (z.outdoors ? risk($t("outdoors")) : "") + last.join("")) : "";
   });
   if (gardenSpk && !gz) rows.push(trow($t("Garden"), [snd("say_garden", "tree", $t("Garden warning"), $t("Garden warning"), $t("Play the garden warning?") + OUT)], risk($t("outdoors"))));
   return rows.join("") || `<div class="trow muted small">${$t("No siren or speaker in the configuration.")}</div>`;
+}
+
+// The sirens' full alarm: when each last answered a test, or what went wrong since.
+const SIREN_RESULT = { unconfirmed: $t("sent, no answer"), failed: $t("failed"), unreachable: $t("unreachable") };
+function renderSirenTests() {
+  for (const [k, r] of Object.entries(S.tests?.sirens || {})) {
+    const el = $(`tsir-${k}`);
+    if (!el) continue;
+    const day = (t) => new Date(t * 1000).toLocaleDateString(LOC, { day: "numeric", month: "short", year: "numeric" });
+    const html = (r && r.result !== "ok" ? `<span class="pill fx bad" data-tip="${esc(new Date(r.t * 1000).toLocaleString(LOC))}">${esc(SIREN_RESULT[r.result] || r.result)}</span> ` : "")
+      + `<span class="muted small">${r?.ok ? $t`last success: ${day(r.ok)}` : $t("never tested")}</span>`;
+    if (el.dataset.k !== html) { el.innerHTML = html; el.dataset.k = html; }
+  }
 }
 
 // Do the cameras see: a row per camera (the cards' order) with its AI check and its capture, then all of them.

@@ -41,6 +41,7 @@ When a change alters behaviour, update the page that describes it in the same ch
 | A service, an entity, a card, the panel | [docs/panel.md](custom_components/vigie_alarm/docs/panel.md); [docs/automations.md](custom_components/vigie_alarm/docs/automations.md) if automations use it |
 | A public event or a field of one | `core/events.py` (`EVENT_TYPES`), [docs/automations.md](custom_components/vigie_alarm/docs/automations.md) |
 | A new effect or issue code in `core/setup.py` (the Overview tab) | its words in `www/js/setup.js` (`EFFECT`, `ISSUE`); `test_setup` fails otherwise |
+| A new secret or private setting (a person, a phone, an address) | `PRIVATE` in `core/diagnostics.py`, so the diagnostics leave it out |
 | How a module works inside | its docstring |
 | A headline feature | the root `README.md` |
 

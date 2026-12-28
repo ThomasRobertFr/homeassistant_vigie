@@ -93,6 +93,10 @@ class ConfigStore:
         except HomeAssistantError:
             raise KeyError(key) from None
 
+    def resolved(self, doc: dict) -> dict:
+        """Executor: the document with its secrets' values."""
+        return document.resolve(doc, self._lookup)
+
     def _parse_sync(self, doc: dict, tolerated: Optional[list[str]]) -> Config:
         return parse_config(document.resolve(doc, self._lookup), tolerated)
 

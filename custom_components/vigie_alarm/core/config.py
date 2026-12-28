@@ -196,6 +196,20 @@ def _hhmm_fn(v: Any, where: str) -> Optional[str]:
 _hhmm = _Read(_hhmm_fn, "time")
 
 
+def _day_spans(v: Any, where: str) -> tuple:
+    """[HH:MM-HH:MM, …] -> ((from, to), …) in seconds of the day; a span may go past midnight."""
+    out = []
+    for i, x in enumerate(v if isinstance(v, (list, tuple)) else [v]):
+        ends = [p.strip() for p in str(x).split("-")]
+        if len(ends) != 2 or not all(re.fullmatch(r"\d{1,2}:\d{2}", p) for p in ends):
+            raise ConfigError(f"{where}[{i}]: expected HH:MM-HH:MM, got {x!r}")
+        a, b = (sum(int(n) * k for n, k in zip(str(_hhmm_fn(p, f"{where}[{i}]")).split(":"), (3600, 60))) for p in ends)
+        if a == b:
+            raise ConfigError(f"{where}[{i}]: it starts and ends at the same time")
+        out.append((a, b))
+    return tuple(out)
+
+
 def _choice(*options: str) -> _Read:
     def read(v: Any, where: str) -> str:
         if str(v) not in options:
@@ -975,6 +989,29 @@ class Tamper:
                                              "sent through it), and offline.ping for any link.")
     internet_lost_after: int = _opt(60, _n(lo=1), unit="s",
                                     help="The internet ping down this long while armed: an alert.")
+    group_for: int = _opt(1800, _n(lo=0, hi=86400), unit="s",
+                          help="The cameras' losses are told in one notification, updated without a sound when the same camera "
+                               "comes and goes, until none was lost for this long. The sirens' too. 0: one per camera and siren.")
+    camera_restarts: tuple = _opt((), _day_spans,
+                                  help="When the cameras restart by themselves each day (a list of HH:MM-HH:MM): one lost then "
+                                       "is only told if it is still gone after it, or at once if a countdown or the alarm "
+                                       "starts.")
+
+
+@dataclass(frozen=True)
+class SensorHealth:
+    """What makes a door contact, a detector, a presence sensor or a siren worth a look (core/sensor_health.py)."""
+    battery: int = _opt(15, _n(lo=0, hi=100), unit="%",
+                        help="A battery at this level or under it is low (0: only a sensor that says so itself).")
+    unheard_after: int = _opt(2, _n(lo=0, hi=365), unit="days",
+                              help="A sensor whose last_seen (Zigbee2MQTT's, when turned on) is older than this is a warning. "
+                                   "0: never.")
+    still_after: int = _opt(30, _n(lo=0, hi=365), unit="days",
+                            help="A battery sensor none of whose values has changed for this long is noted in the Overview: "
+                                 "it may be dead. 0: never.")
+    at_arming: bool = _opt(True, _flag,
+                           help="Arming sends the sensors to look at (notifications.sensors_weak): when there is a new one, "
+                                "else once a week.")
 
 
 @dataclass(frozen=True)
@@ -1427,6 +1464,7 @@ class Config:
     drive: Drive = field(default_factory=Drive)
     garden: Garden = field(default_factory=Garden)
     tamper: Tamper = field(default_factory=Tamper)
+    sensor_health: SensorHealth = field(default_factory=SensorHealth)
     lights: Lights = field(default_factory=Lights)
     contact_rooms: dict[str, str] = field(default_factory=dict)  # contact entity -> its zone
     person_check: PersonCheck = field(default_factory=PersonCheck)
@@ -1630,7 +1668,7 @@ class Config:
 _TOP_KEYS = ("alarm", "zones", "sounds", "entry", "night", "tts", "notify", "blinds", "triggered", "garden", "tamper",
              "lights", "person_check", "capture", "arming", "gemini", "openai", "drive", "messages", "notifications", "panel",
              "entrance_light", "retention", "summary", "whatsapp", "visitors", "prompts", "language", "storage",
-             "google_assistant", "vacation", "hazards", "offline")
+             "google_assistant", "vacation", "hazards", "offline", "sensor_health")
 
 
 def _on(raw: Any, where: str = "", needs: str = "") -> bool:
@@ -2110,6 +2148,7 @@ def _parse(raw: Any) -> Config:
         storage=_section(Storage, raw.get("storage"), "storage"),
         garden=garden,
         tamper=_section(Tamper, raw.get("tamper"), "tamper"),
+        sensor_health=_section(SensorHealth, raw.get("sensor_health"), "sensor_health"),
         lights=_section(Lights, raw.get("lights"), "lights"),
         person_check=_section(PersonCheck, raw.get("person_check"), "person_check"),
         offline=_offline(raw.get("offline")),

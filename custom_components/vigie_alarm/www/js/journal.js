@@ -112,6 +112,8 @@ function nonCamEventHtml(ev) {
     if (e === "sirens_unreachable_at_arming") return `${ic("bell-off-outline")} <b style="color:var(--warn)">${$t("Sirens unreachable at arming:")}</b> ${esc((ev.sirens || []).join(", "))}`;
     if (e === "contacts_lost" || e === "contacts_unreachable_at_arming") return `${ic("alert-outline")} <b style="color:var(--bad)">${e === "contacts_lost" ? $t("Contacts unreachable:") : $t("Contacts unreachable at arming:")}</b> ${esc((ev.contacts || []).join(", "))}`;
     if (e === "contacts_back") return `${ic("door-open")} ${$t("Contacts reachable again:")} ${esc((ev.contacts || []).join(", "))}`;
+    if (e === "contact_case_open") return `${ic("alert-outline")} <b style="color:var(--bad)">${$t("Contact's case opened:")}</b> ${esc((ev.contacts || []).join(", "))}`;
+    if (e === "contact_case_back") return `${ic("door")} ${$t("Contact's case closed:")} ${esc((ev.contacts || []).join(", "))}`;
     if (e === "internet_lost") return `${ic("web-off")} <b style="color:var(--bad)">${$t("Internet connection lost")}</b>`;
     if (e === "internet_back") return `${ic("web")} ${$t("Internet connection restored")}`;
     if (e === "light_on") return `${ic("lightbulb-on-outline")} ${$t`Light switched on during alarm: ${esc(ev.entity)}`}`;

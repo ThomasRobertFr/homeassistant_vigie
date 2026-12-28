@@ -12,6 +12,7 @@ What to do after an update, and what changes in your configuration.
 - [After 2.1.0](#after-210)
 - [After 2.2.0](#after-220)
 - [After 2.3.0](#after-230)
+- [After 2.4.0](#after-240)
 - [How long old forms are accepted](#how-long-old-forms-are-accepted)
 
 ## In short
@@ -167,6 +168,15 @@ Nothing to change in your settings, unless someone who isn't a Home Assistant ad
 - **The panel follows your Home Assistant user's language,** French or English.
 - **The panel can arm and disarm,** with the same codes as the keypad card.
 - **Settings are applied without restarting Home Assistant:** save, then press **Apply now** while the alarm is disarmed ([how](configuration.md#editing-the-configuration)). The delays and the few other settings that applied as soon as they were saved now wait for it too.
+
+## After 2.4.0
+
+Nothing to change in your settings. What behaves differently:
+
+- **The cameras' losses share a notification,** and so do the sirens'. A camera that comes and goes sounds once, then only updates it ([Tampering](how-it-works.md#tampering)). `tamper.group_for: 0` gives each its own again.
+- **New notifications,** on by default: `contact_tampered` (a contact's own tamper switch, while armed) and `sensors_weak` (at arming, the sensors with a low battery, an open case or no sign of life: [Sensor health](configuration.md#sensor-health)).
+- **The `tamper` event has a new `what`:** `case`, a contact's case opened (`lost: true`) or closed.
+- **Vigie has entries in Home Assistant's Repairs,** and a [diagnostics download](panel.md#repairs-and-diagnostics).
 
 ## How long old forms are accepted
 

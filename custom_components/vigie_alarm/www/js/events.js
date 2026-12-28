@@ -49,6 +49,8 @@ function areaMeta(ev) {
     if (e === "sirens_unreachable_at_arming") return { label: $t("Siren unreachable at arming"), icon: ic("bell-off-outline"), cls: "warn" };
     if (e === "contacts_lost" || e === "contacts_unreachable_at_arming") return { label: $t`Contact unreachable: ${(ev.contacts || []).join(", ")}`, icon: ic("alert-outline"), cls: "bad" };
     if (e === "contacts_back") return { label: $t`Contact reachable again: ${(ev.contacts || []).join(", ")}`, icon: ic("door-open"), cls: "" };
+    if (e === "contact_case_open") return { label: $t`Contact's case opened: ${(ev.contacts || []).join(", ")}`, icon: ic("alert-outline"), cls: "bad" };
+    if (e === "contact_case_back") return { label: $t`Contact's case closed: ${(ev.contacts || []).join(", ")}`, icon: ic("door"), cls: "" };
     if (e === "light_on") return { label: $t`Light switched on: ${ent}`, icon: ic("lightbulb-on-outline"), cls: "bad" };
     return { label: $t`Tampering: ${e || ""}`, icon: ic("alert-outline"), cls: "bad" };
   }

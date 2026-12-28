@@ -13,6 +13,8 @@ Vigie is configured in **Vigie tools › Settings**. The [Quick start](../../../
 - [Fire and leaks](#fire-and-leaks)
 - [Internet](#internet)
   - [A second internet link](#a-second-internet-link)
+- [Sensor health](#sensor-health)
+- [Cameras that restart every day](#cameras-that-restart-every-day)
 - [Notifications](#notifications)
 - [Night mode](#night-mode)
 - [Disk use](#disk-use)
@@ -394,6 +396,36 @@ template:
 - **`offline.ping` unavailable:** `tamper.internet_ping` decides alone. Vigie refuses the same sensor in both.
 - **To try Vigie's side:** `vigie_alarm.simulate` with `main_link_lost` cuts the main link only, `internet_lost` both. `internet_back` ends either one: don't forget it, the sensors say nothing until they change.
 
+## Sensor health
+
+A contact with a flat battery stays "closed" for ever, and a window it watches no longer sets anything off. Vigie looks at what your contacts, detectors, presence sensors and sirens say of themselves. There is nothing to configure: it finds their battery, their tamper switch and their `last_seen` on their device in Home Assistant, as long as those entities are enabled.
+
+```yaml
+sensor_health:
+  battery: 15          # %: low from here down
+  unheard_after: 2     # days without a sign of it, for a sensor with a last_seen
+  still_after: 30      # days without any of its values changing, for the others
+  at_arming: true
+```
+
+- **Turn on `last_seen` in Zigbee2MQTT** (Settings › Advanced, ISO 8601), then enable each sensor's *Last seen* entity in Home Assistant if it isn't. It is the only sure sign of life.
+- **Without it,** Vigie notes when a battery sensor's values last changed. A window nobody opens may also change nothing for a month, so it is only a note in the Overview. The count starts when Vigie first sees the sensor.
+- **Where it shows:** Vigie tools › Overview, Home Assistant's [Repairs](panel.md#repairs-and-diagnostics), and a notification at arming (`sensors_weak`). That one comes when there is something new to say, else once a week.
+
+A contact's tamper switch opened while armed is an alert at once: [Tampering](how-it-works.md#tampering).
+
+## Cameras that restart every day
+
+Many cameras restart by themselves each night, and each is then lost for a minute. Give Vigie the time it happens:
+
+```yaml
+tamper:
+  camera_restarts: ["05:30-06:05"]
+  group_for: 1800      # s: the losses that follow each other share one notification
+```
+
+A camera lost in that window is only told if it is still gone after it, or at once if a countdown or the alarm starts. The sirens and the contacts are watched as usual. Keep the window short: a camera really cut then is told later.
+
 ## Notifications
 
 ```yaml
@@ -522,6 +554,8 @@ The level shown is the one Vigie gives. Six kinds vary, their highest is shown: 
 | `sirens_down` | Sirens unreachable at arming. | info | `{sirens}` | on |
 | `contacts_lost` | Door or window contacts unreachable, while armed or at arming. | important | `{labels}` | on |
 | `contacts_back` | Every lost contact is reachable again. | info |  | on |
+| `contact_tampered` | While armed: a contact's own tamper switch says its case was opened. | important | `{label}` | on |
+| `sensors_weak` | At arming: sensors with a low battery, an open case or not heard from ([Sensor health](#sensor-health)). | info | `{labels}` | on |
 | `changes_seen` | A camera check sees signs of a burglary. | alarm | `{zones}`, `{changes}` | on |
 | `summary` | The incident summary, with its likelihood. | alarm | `{label}`, `{likelihood}`, `{text}` | on |
 | `sirens_stopped` | The sirens stop: no sign of anyone for a while. | info | `{minutes}` | on |
@@ -618,5 +652,6 @@ Each one has its help and default in the editor. Unknown keys are refused, and s
 | `vacation` | The presence simulation | [Presence simulation](modes.md#presence-simulation) |
 | `offline` | How many person detections start the countdown while the internet is down | [Without internet](#without-internet) |
 | `tamper` | When a lost camera or internet counts as tampering | [Internet](#internet), [Tampering](how-it-works.md#tampering) |
+| `sensor_health` | When a sensor's battery is low, and after how long without a sign of it Vigie says so | [Sensor health](#sensor-health) |
 | `capture`, `retention`, `storage` | How often cameras are captured, how long pictures are kept, where | [Disk use](#disk-use) |
 | `panel` | The timelines' default length, an action called after each save | |

@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Optional
 
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from .util import media_url
 from .base import VigieBase
-from .core import ARMED_NIGHT, Command
+from .core import ARMED_NIGHT, DISARMED, Command
 from .core.const import GARDEN_SPEAKER
 from .core.samples import WITH_PICTURE, notification_sample
 from .core.service_options import ROOM_SCENARIOS, SIREN_SCENARIOS
+
+from .sirens import BURST
 
 _LOGGER = logging.getLogger(__package__)
 
@@ -99,7 +102,8 @@ class TestingMixin(VigieBase):
     async def test_sounds(self, targets: list[str]) -> None:
         """Play each requested sound once (ignores the mute switch). `chime_<siren key>`, `say_<zone>` (or
         say_garden), `alarm_<zone>`: 10 s of the alarm sound (loud or quiet, as set) on that zone's speaker
-        sirens, then stopped, the way an alarm plays and stops it. No target: the entry and night zones'
+        sirens, then stopped, the way an alarm plays and stops it. `siren_<siren key>`: a short burst of that siren's full
+        alarm (`_test_siren`), only while disarmed. No target: the entry and night zones'
         chimes and messages ("say_garden", heard outdoors, only when asked for)."""
         if not targets:
             zones = dict.fromkeys((self.cfg.entry.zone, self.cfg.night.zone))  # once each, in that order
@@ -115,9 +119,33 @@ class TestingMixin(VigieBase):
                 await self._log(f"🧪 test alarm sound {key}: 10 s of {self.sirens.sound_url()}")
                 await self.sirens.sound("alarm sound", key, 10)
                 await asyncio.sleep(12)
+            elif kind == "siren" and key in self.cfg.sirens:
+                await self._test_siren(key)
             elif kind == "say" and self.cfg.speakers_of(spk := self.cfg.speaker_key(key)):
                 await self._log(f"🧪 test message {key}")
                 await self._say(spk, self.cfg.message("garden_warning" if spk == GARDEN_SPEAKER else "test"))
                 await asyncio.sleep(4)
             else:  # the schema accepts only service_options.sound_targets
                 _LOGGER.warning("vigie_alarm: unknown test target %s", target)
+
+    def _sirens_free(self) -> bool:
+        """Nothing real needs the sirens, or may in a moment."""
+        return self.engine.state == DISARMED and self.drill is None and self.hazards.record is None
+
+    async def _test_siren(self, key: str) -> None:
+        """A burst of a siren's full alarm (Sirens.burst). `siren_tests` keeps its result, and when one last went well."""
+        siren = self.cfg.sirens[key]
+        await self._log(f"🧪 test siren {key}: {BURST} s of its full alarm", rooms=[siren.zone])
+        result = await self.sirens.burst(key, self._sirens_free)
+        if result in ("busy", "interrupted"):
+            await self._log(f"🧪 test siren {key}: {result}, the alarm comes first", rooms=[siren.zone])
+            raise ServiceValidationError(f"siren {key}: only tested while the alarm is disarmed, with no rehearsal, fire or leak going on")
+        now = time.time()
+        self.siren_tests[siren.entity] = {"t": now, "result": result,
+                                          "ok": now if result == "ok" else self.siren_tests.get(siren.entity, {}).get("ok")}
+        self._save(1)
+        await self._log(f"🧪 test siren {key}: " + {"ok": "it answered", "unconfirmed": "sent, but it never said it was sounding"}.get(
+            result, "failed" if result == "failed" else "unreachable"), rooms=[siren.zone])
+        self.refresh()
+        if result in ("failed", "unreachable"):
+            raise HomeAssistantError(f"siren {key}: {result} (see the journal)")

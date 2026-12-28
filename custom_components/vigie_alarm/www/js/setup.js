@@ -75,6 +75,13 @@ const effectPill = (code, extra = "") => {
   return `<span class="pill sm fx ${c}">${esc(w)}${extra}</span>`;
 };
 const STATE_WORDS = { on: $t("on"), off: $t("off"), home: $t("home"), not_home: $t("away"), unavailable: $t("unavailable"), missing: $t("not found"), unknown: $t("unknown") };
+// A sensor's health (core/sensor_health.py) in its row: its battery, an open case; its last sign of life in the tooltip.
+function healthTag(h) {
+  if (!h) return "";
+  const tip = h.last_seen ? $t`Last seen ${agoStable(h.last_seen)}` : h.moved ? $t`Last change of one of its values: ${agoStable(h.moved)}` : "";
+  const text = [h.battery != null ? `${Math.round(h.battery)} %` : h.low ? $t("low battery") : "", h.case_open ? $t("case open") : ""].filter(Boolean).join(" · ");
+  return text || h.last_seen ? `<span class="tag"${tip ? ` data-tip="${esc(tip)}"` : ""}>${text || $t("seen")}</span>` : "";
+}
 function stateDot(x, kind = "") {
   const st = x?.state;
   const cls = st === "missing" ? "bad" : st === "unavailable" ? "warn" : kind === "contact" && st === "on" ? "warn"
@@ -85,7 +92,7 @@ function stateDot(x, kind = "") {
 function entityName(x, label) {
   if (!x) return "";
   const name = label || x.name || haName(x.entity);
-  const st = STATE_WORDS[x.state] || x.state;
+  const st = STATE_WORDS[x.state] || x.state || "";
   return `<a class="ent" data-entity="${esc(x.entity)}" data-tip-html="${esc(`<b>${esc(name)}</b><div class='muted'>${esc(x.entity)}</div><div>${esc(st)}${x.since ? " · " + agoStable(+x.since) : ""}</div>`)}">${esc(name)}</a>`;
 }
 document.addEventListener("click", (ev) => {
@@ -119,6 +126,12 @@ const ISSUE = {  // core/setup.py's issue codes -> words; {e}: the entity, {z}: 
   frigate_not_frigate: $t("{z}: camera.frigate is set without a camera name, and the image entity isn't Frigate's: set frigate.camera"),
   hazard_untold: $t("{l}: nobody is notified {s} (hazards › notify)"),
   hazard_unused: $t("{l}: no detector uses this hazard (a zone's detectors)"),
+  battery: $t("{e}: battery at {v} %"),
+  battery_low: $t("{e}: low battery"),
+  case_open: $t("{e}: its case is open (its tamper switch says so)"),
+  unheard: $t("{e}: no sign of it for {v} days (its battery, its network?)"),
+  still: $t("{e}: nothing it reports has changed for {v} days. Try it: it may be dead"),
+  siren_untested: $t("{e}: its full alarm was never tested (Tests › Can I hear it?)"),
   frigate_which_frigate: $t("{z}: camera.frigate names a camera, but there are several Frigates and the image entity isn't one of theirs"),
 };
 const ISSUE_IC = { error: "alert-outline", warn: "alert-outline", info: "help-circle-outline" };
@@ -126,7 +139,8 @@ function renderHealth(issues) {
   const n = (lvl) => issues.filter((i) => i.level === lvl).length;
   const zoneName = (k) => SETUP.zones.find((z) => z.key === k)?.name || k;
   const text = (i) => (i.entity && i.zone ? `<a class="zlink" data-zone="${esc(i.zone)}">${esc(zoneName(i.zone))}</a> · ` : "") + esc(ISSUE[i.code] || i.code)
-    .replace("{e}", i.entity ? entityName({ entity: i.entity, state: i.code === "missing" ? "missing" : "unavailable" }, haName(i.entity)) : "")
+    .replace("{e}", i.entity ? entityName({ entity: i.entity, state: i.code === "missing" ? "missing" : i.code.startsWith("unavailable") ? "unavailable" : "" }, i.label || haName(i.entity)) : "")
+    .replace("{v}", esc(i.value ?? ""))
     .replace("{z}", `<a class="zlink" data-zone="${esc(i.zone || "")}">${esc(zoneName(i.zone))}</a>`)
     .replace("{l}", esc(i.label || ""))
     .replace("{s}", { home: $t("when someone is home"), night: $t("at night"), away: $t("when nobody is home") }[i.situation] || "");
@@ -209,10 +223,10 @@ function zoneCard(z, mode) {
       ${z.roles.map((r) => `<span class="pill sm info">${ic(ROLE_WORDS[r][0])} ${ROLE_WORDS[r][1]}</span>`).join("")}${edit}</h3>
     <div class="muted small znight">${esc(NIGHT_WORDS[z.night] || z.night)}${z.area !== z.key ? ` · ${$t`area ${esc(z.area)}`}` : ""}</div>
     ${rows($t("Camera"), "cctv", camRows)}
-    ${rows($t("Doors & windows"), "door", z.contacts.map((c) => row(c, entityName(c, c.label), [...(c.main ? [$t("main door")] : []), "contact"], contactFx(c))))}
-    ${rows($t("Presence sensors"), "walk", z.sensors.map((s) => row(s, entityName(s), [$t(s.kind), SENSOR_CHECK[s.check], mode === "away" && offlineWords(s.offline)].filter(Boolean), effectPill(s.effects[mode]))))}
-    ${rows($t("Smoke & leaks"), "smoke-detector-variant", z.detectors.map((d) => row(d, entityName(d, d.label), [esc(d.hazard)], hazardFx(d.warn[mode]))))}
-    ${rows($t("Sirens"), "alarm-light", z.sirens.map((s) => row(s, entityName(s), [SIREN_KIND[s.kind] || s.kind], effectPill(s.effects[mode]))))}
+    ${rows($t("Doors & windows"), "door", z.contacts.map((c) => row(c, entityName(c, c.label), [...(c.main ? [$t("main door")] : []), "contact"], healthTag(c.health) + contactFx(c))))}
+    ${rows($t("Presence sensors"), "walk", z.sensors.map((s) => row(s, entityName(s), [$t(s.kind), SENSOR_CHECK[s.check], mode === "away" && offlineWords(s.offline)].filter(Boolean), healthTag(s.health) + effectPill(s.effects[mode]))))}
+    ${rows($t("Smoke & leaks"), "smoke-detector-variant", z.detectors.map((d) => row(d, entityName(d, d.label), [esc(d.hazard)], healthTag(d.health) + hazardFx(d.warn[mode]))))}
+    ${rows($t("Sirens"), "alarm-light", z.sirens.map((s) => row(s, entityName(s), [SIREN_KIND[s.kind] || s.kind], healthTag(s.health) + effectPill(s.effects[mode]))))}
     ${rows($t("Speakers"), "account-voice", z.speakers.map((s) => row(s, entityName(s), [`${Math.round(s.volume * 100)} %`], "")))}
     ${!cam && !z.contacts.length && !z.sensors.length && !z.detectors.length && !z.sirens.length && !z.speakers.length ? `<div class="muted small">${$t("Nothing in this zone.")}</div>` : ""}
   </div>`;

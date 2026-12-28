@@ -124,6 +124,10 @@ class JournalMixin(VigieBase):
         if isinstance(hazards, dict):  # closed again at the end of the one the restart cut (hazards.resume_hazards)
             self._hazard_opened = {str(r) for r in hazards.get("opened") or () if r in self.cfg.cameras}
         self._load_outage(data.get("outage"))
+        self.sensor_life.load(data.get("sensor_life"))
+        self.weak_told = data["weak_told"] if isinstance(data.get("weak_told"), dict) else None
+        if isinstance(data.get("siren_tests"), dict):
+            self.siren_tests = {e: r for e, r in data["siren_tests"].items() if isinstance(r, dict)}
         self._drill_leftover = data.get("drill") if isinstance(data.get("drill"), dict) else None
         self._saved_alarm = data["alarm"] if isinstance(data.get("alarm"), dict) else None  # start() restores it
         saved = data.get("incident")
@@ -254,6 +258,9 @@ class JournalMixin(VigieBase):
             "drill": self.drill_state(),
             "hazards": {**self.hazards.dump(), "opened": sorted(self._hazard_opened)},  # fire, leaks (hazards.py)
             "alarm": self._alarm_to_save(),
+            "sensor_life": self.sensor_life.dump(),  # the sensors' last signs of life (sensor_health.py)
+            "weak_told": self.weak_told,
+            "siren_tests": self.siren_tests,
             "outage": self._outage,  # the internet's, until it is told (outage.py)
             "saved_at": time.time(),  # a daily time passed since, while stopped, is caught up (core.missed)
         }

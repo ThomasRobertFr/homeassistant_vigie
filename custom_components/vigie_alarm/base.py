@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from .core.clients import ApiError, Drive, VisionClient
     from .core.frigate import FrigateRef
     from .core.hazards import Hazards
+    from .core.sensor_health import Companions, SensorLife
     from .core.whatsapp import Waha
     from .sirens import Sirens
 
@@ -65,6 +66,12 @@ class VigieBase:
     sources: SourceWatch
     _judged_from: dict[str, float]
     _health_cache: HealthCache
+    sensor_life: SensorLife
+    companions: dict[str, Companions]
+    _companions_unsub: Optional[Callable[[], None]]
+    _health_owners: dict[str, list[str]]
+    weak_told: Optional[dict]
+    siren_tests: dict[str, dict]
     _health_failing: bool
     health_late: list[dict]
     _footage_failing: dict[str, float]
