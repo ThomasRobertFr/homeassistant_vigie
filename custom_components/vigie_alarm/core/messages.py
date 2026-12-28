@@ -520,7 +520,8 @@ def migrate(raw: Any) -> tuple[Any, bool]:
     - person_check.stuck_reset_after and the zone sensors' stuck_reload: dropped (_drop_stuck);
     - alarm.codes, arming.residents, visitors.devices and google_assistant -> access, one entry per person: those
       with exactly the same name are one; a resident is named after their entity (_migrate_access);
-    - visitors' other settings -> visits."""
+    - visitors' other settings -> visits;
+    - entrance_light: dropped (Vigie turns no light on for people coming in)."""
     if not isinstance(raw, dict):
         return raw, False
     out = copy.deepcopy(raw)
@@ -558,9 +559,11 @@ def migrate(raw: Any) -> tuple[Any, bool]:
     changed = _migrate_privacy(out) or changed
     changed = _drop_stuck(out) or changed
     changed = _migrate_access(out) or changed
+    changed = out.pop("entrance_light", _ABSENT) is not _ABSENT or changed
     return out, changed
 
 
+_ABSENT = object()
 _OLD_SOUNDS, _SOUNDS = "/vigie_static/sounds/", "/vigie_alarm_static/sounds/"  # config.py's SOUNDS_URL
 
 
@@ -672,6 +675,8 @@ def deprecated(raw: Any) -> list[str]:
     for k in ("loud", "quiet"):
         if str(_sub(files, k)).startswith(_OLD_SOUNDS):
             old(f"sounds.alarm.speaker.{k}", f"{_SOUNDS}…")
+    if isinstance(raw, dict) and "entrance_light" in raw:
+        out.append("entrance_light: does nothing any more, an automation does it (docs/automations.md, Recipes). The next save in Settings removes it")
     if "stuck_reset_after" in (_sub(raw, "person_check") or {}):
         out.append("person_check.stuck_reset_after: does nothing any more. The next save in Settings removes it")
     zones = _sub(raw, "zones")

@@ -136,8 +136,6 @@ retention:
   full: 172800
   thin_every: 300
   thin_until: 604800
-entrance_light:
-  light: light.living_room_lamps
 garden:
   zone: garden
   light: light.garden_floodlight

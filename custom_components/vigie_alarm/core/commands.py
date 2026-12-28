@@ -59,12 +59,6 @@ class AllLightsOff:
 
 
 @dataclass(frozen=True)
-class WelcomeLight:
-    """A main door opened after dark with the alarm on (or just off): the room light, if it is off."""
-    entity: str
-
-
-@dataclass(frozen=True)
 class CameraLeds:
     """The cameras' indicator LEDs on (alert: pending or triggered) or off (it is over)."""
     on: bool
@@ -244,7 +238,7 @@ class CancelTimer:
 Command = Union[Say, Chime, SirensOff, SirensOn, CloseBlinds, CheckCameras, TriggerAlarm,
                 Notify, StartTimer, CancelTimer, GardenSiren, LightOn, LightOff, AllLightsOff, CheckGarden,
                 ClearNotification, Disarm, ArmAway, PersonCheck, Presence, ArmNight, StartCapture, StopCapture,
-                Privacy, WelcomeLight, CameraLeds, Summarize, UploadRecent, RecordEvent, GroupPost, AlarmChanged,
+                Privacy, CameraLeds, Summarize, UploadRecent, RecordEvent, GroupPost, AlarmChanged,
                 HazardSirens, HazardRecord, Operate, ChatPost]
 
 

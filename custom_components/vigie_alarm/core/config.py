@@ -1355,32 +1355,6 @@ class Visits:
                     help="A visit lasts at most this long from its start, unless asked for longer. At least idle.")
 
 
-@dataclass(frozen=True)
-class EntranceLight:
-    """entrance_light: a main door opens after dark while the alarm is on (or was just disarmed)."""
-    light: Optional[str] = _opt(None, _ent("light"),
-                                help="Turned on when a main door opens after dark while armed (or just disarmed). "
-                                     "None: off.")
-    after_disarm: int = _opt(600, _n(lo=1), unit="s",
-                             help="After a disarm, a door still counts for this long.")
-    sun: str = _opt("sun.sun", _ent("sun"),
-                    help="The sun entity whose elevation tells when it is dark.")
-    # sun elevation (°) under which it counts as dark (5: about 30 min before sunset in winter)
-    dark_below: float = _opt(5.0, _n(float, lo=-18, hi=30), unit="°",
-                             help="It is dark under this sun elevation (5: about 30 min before sunset in winter).")
-
-    def is_dark(self, state: Optional[str], elevation: Any) -> Optional[bool]:
-        """Dark from the sun entity: its elevation under `dark_below`, else (no elevation) below the
-        horizon. None: the sun entity has no usable state (keep the last answer)."""
-        try:
-            return float(elevation) < self.dark_below
-        except (TypeError, ValueError):
-            pass
-        if state in ("above_horizon", "below_horizon"):
-            return state == "below_horizon"
-        return None
-
-
 def _targets(v: Any, where: str) -> tuple:
     targets = v if isinstance(v, list) else [v]
     for t in targets:
@@ -1538,7 +1512,6 @@ class Config:
     arming: Arming = field(default_factory=Arming)
     visits: Visits = field(default_factory=Visits)
     panel: Panel = field(default_factory=Panel)
-    entrance_light: EntranceLight = field(default_factory=EntranceLight)
     retention: Retention = field(default_factory=Retention)
     summary: SummaryCfg = field(default_factory=SummaryCfg)
     whatsapp: WhatsApp = field(default_factory=WhatsApp)
@@ -1754,7 +1727,7 @@ class Config:
 # The configuration's sections (the parsers read each; any other key is a typo, an error)
 _TOP_KEYS = ("alarm", "zones", "sounds", "entry", "night", "tts", "notify", "blinds", "triggered", "garden", "tamper",
              "lights", "person_check", "capture", "arming", "gemini", "openai", "drive", "messages", "notifications", "panel",
-             "entrance_light", "retention", "summary", "whatsapp", "visits", "prompts", "language", "storage",
+             "retention", "summary", "whatsapp", "visits", "prompts", "language", "storage",
              "vacation", "hazards", "offline", "sensor_health", "duress", "access")
 
 
@@ -2221,7 +2194,6 @@ def _parse(raw: Any) -> Config:
         capture=capture,
         arming=_section(Arming, raw.get("arming"), "arming"), visits=_visits(raw.get("visits")),
         panel=panel,
-        entrance_light=_section(EntranceLight, raw.get("entrance_light"), "entrance_light"),
         retention=_retention(raw.get("retention")),
         summary=_section(SummaryCfg, raw.get("summary"), "summary"),
         whatsapp=_whatsapp(raw.get("whatsapp")), sounds=sounds, prompts=_prompts(raw.get("prompts")),

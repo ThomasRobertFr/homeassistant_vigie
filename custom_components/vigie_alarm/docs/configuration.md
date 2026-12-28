@@ -693,7 +693,6 @@ Each one has its help and default in the editor. Unknown keys are refused, and s
 | `visits` | How long a visit lasts, the visitor card | [Visits](modes.md#visits) |
 | `garden` | The garden watch: its zone, floodlight and delays. No section, no garden watch | [The garden](how-it-works.md#the-garden) |
 | `lights` | `exclude`: lights never turned off during an alarm (floodlights, decorations), as entities or `"*<suffix>"`. `ignore_automations`: automations that may switch lights | |
-| `entrance_light` | A light turned on when someone comes in after dark | |
 | `prompts` | What the vision model is told: `household` (who may come in, pets) and each zone's `note` | |
 | `gemini` or `openai` | The vision model | [Setup](setup.md#gemini-vision-model) |
 | `person_check`, `summary` | How sure the vision model must be, and how often the incident summaries come | [The person check](how-it-works.md#the-person-check) |

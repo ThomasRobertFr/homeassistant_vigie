@@ -78,7 +78,7 @@ class DrillMixin(VigieBase):
                    if (c.key in self.private_rooms if c.logical
                        else (s := self.hass.states.get(c.switch)) is not None and s.state == "on")]
         d = self.drill = {"started": time.time(), "until": time.time() + minutes * 60, "minutes": minutes,
-                          "disarmed_at": e.disarmed_at, "incident": None, "cheap": cheap, "private": private}
+                          "incident": None, "cheap": cheap, "private": private}
         e.id_prefix = "drill_"
         self._emit("rehearsal", {"on": True, "minutes": minutes, "reason": None})
         await self._log(f"🧪 drill: a {minutes}-min away alarm rehearsal, the real alarm disarmed (sirens, speech, blinds, "
@@ -153,7 +153,6 @@ class DrillMixin(VigieBase):
         d = self.drill or {}
         self.drill = None
         self.engine.id_prefix = "incident_"
-        self.engine.disarmed_at = d.get("disarmed_at")  # a drill isn't a disarm (the entrance light's 10 min)
         self._cancel(T_DRILL)
         self._save(1)
         self.refresh()

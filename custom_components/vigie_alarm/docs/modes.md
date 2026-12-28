@@ -18,7 +18,7 @@ Besides the alarm states, a few modes change what Vigie lets through: muting the
 |---|---|---|---|---|---|
 | Sirens, alarm sounds | ✓ | logged, low-priority 🔇 notification | skipped | skipped (nothing sets the alarm off) | held back |
 | Speech, chimes | ✓ | ✓ | skipped | skipped, except the visit's own messages | held back |
-| Lights, blinds, camera LEDs | ✓ | ✓ | skipped (the entrance light still comes on) | skipped | held back |
+| Lights, blinds, camera LEDs | ✓ | ✓ | skipped | skipped | held back |
 | Capture, Drive, notifications | ✓ | ✓ | ✓ | ✓ for the whole visit, its own folder (fewer notifications) | ✓, marked 🧪 |
 | Vision checks, summaries, garden watch | ✓ | ✓ | ✓ | none: a detection is part of the visit | ✓ |
 | A presence, the alarm going off | ✓ | ✓ | ✓ | presence only: activity, never a countdown | held back |
@@ -41,7 +41,7 @@ The filters apply in this order: the rehearsal, the silent alarm (visits include
 
 **The alarm still goes off**, but nothing is seen or heard in the house. Vigie records, checks, uploads, summarises and notifies you as usual. For someone who can't disarm, or to watch without scaring.
 
-- Skipped: spoken messages, chimes, sirens, lights (the entrance light still comes on), blinds, camera LEDs. One journal line per batch.
+- Skipped: spoken messages, chimes, sirens, lights, blinds, camera LEDs. One journal line per batch.
 - Turned off during an alarm, what it held back comes at once: the sirens (if sounds are on), the camera LEDs.
 - The WhatsApp alert groups are held.
 - **A fire or a leak is not silenced:** its voice, sirens and messages go on.
@@ -80,7 +80,7 @@ You get "👋 Visit over", with how long it lasted and why it ended.
 | | During a visit |
 |---|---|
 | Doors, windows, indoor detections | recorded, count as activity, never a countdown |
-| Sounds, lights, blinds, LEDs | nothing (the entrance light still comes on) |
+| Sounds, lights, blinds, LEDs | nothing |
 | Capture and Drive | the whole visit, in its own `visit_<date>_<time>` folder, with the 30 min before. Kept `retention.visit` (15 days) |
 | Vision checks, summaries, garden watch | none |
 | A detection | "👋 Visit — person: <zone>" with the picture, at most once per zone per minute |

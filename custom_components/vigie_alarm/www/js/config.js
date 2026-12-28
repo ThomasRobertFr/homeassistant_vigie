@@ -494,7 +494,7 @@ const CFG_GROUPS = [
   { title: () => $t("The house"), icons: { zones: "floor-plan", garden: "tree", hazards: "fire", tamper: "shield-alert", sensor_health: "alert-outline" } },
   { title: () => $t("People and access"), icons: { access: "account-key", visits: "door-open", duress: "account-alert" } },
   { title: () => $t("Arming and modes"), icons: { alarm: "shield-home", arming: "home-account", entry: "timer-sand",
-    entrance_light: "outdoor-lamp", night: "weather-night", vacation: "beach" } },
+    night: "weather-night", vacation: "beach" } },
   { title: () => $t("When the alarm goes off"), icons: { triggered: "alarm-light", sounds: "volume-high", lights: "lightbulb-on-outline", blinds: "blinds" } },
   { title: () => $t("Messages and notifications"), icons: { messages: "message-text-outline", tts: "account-voice",
     notifications: "bell-ring-outline", notify: "cellphone-message", whatsapp: "whatsapp" } },

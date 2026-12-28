@@ -119,7 +119,6 @@ from .core import (
     Summarize,
     TriggerAlarm,
     UploadRecent,
-    WelcomeLight,
     light_watched,
     missed,
     split_silent,
@@ -383,11 +382,6 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
                                bypass_labels=[self.cfg.label(e) for e in self.engine.bypassed])
         contacts = list(cfg.main_doors) + list(cfg.other_contacts)
         self._unsubs.append(async_track_state_change_event(hass, contacts, self._on_contact))
-        # entrance light: after dark = the sun's elevation under entrance_light.dark_below
-        if cfg.entrance_light.light:
-            sun = hass.states.get(cfg.entrance_light.sun)
-            self.engine.dark = bool(sun and cfg.entrance_light.is_dark(sun.state, sun.attributes.get("elevation")))
-            self._unsubs.append(async_track_state_change_event(hass, [cfg.entrance_light.sun], self._on_sun))
         self._start_hazards()
         self._start_recordings()
         self._start_frigate_events()
@@ -678,8 +672,6 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
             self._spawn(self.check_cameras(cmd), "camera check")
         elif isinstance(cmd, CheckGarden):
             self._spawn(self._check_garden(), "garden check")
-        elif isinstance(cmd, WelcomeLight):
-            self._spawn(self._welcome_light(cmd.entity), "entrance light")
         elif isinstance(cmd, CameraLeds):
             if cmd.on == self.engine.leds:  # else a later batch already changed it
                 self.request_leds(cmd.on)
@@ -761,15 +753,6 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         else:  # a command type the HA layer doesn't know: never dropped silently
             _LOGGER.error("vigie_alarm: no handler for %s", cmd)
             await self._log(f"⚠️ no handler for {type(cmd).__name__}", detail=False)
-
-    async def _welcome_light(self, entity: str) -> None:
-        """A main door opened after dark: the room light, unless something is already on there."""
-        st = self.hass.states.get(entity)
-        if st is not None and st.state == "on":
-            return
-        await self._log(f"💡 entrance door opened after dark: turning on {entity}", detail=False,
-                        rooms=[self._contact_room(entity)])
-        await self.hass.services.async_call("light", "turn_on", target={"entity_id": entity}, blocking=True)
 
     async def mark_closed(self, entity: str) -> None:
         """A contact shown open whose "closed" Zigbee packet was lost: closed in HA's state only.

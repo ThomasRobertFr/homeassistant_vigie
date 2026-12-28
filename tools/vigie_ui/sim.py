@@ -32,7 +32,7 @@ from core.commands import (AlarmChanged, AllLightsOff, ArmAway, ArmNight, Camera
                            CheckCameras, CheckGarden, Chime, ClearNotification, CloseBlinds, Disarm, GardenSiren,
                            GroupPost, LightOff, LightOn, Notify, PersonCheck, Presence, Privacy, RecordEvent, Say,
                            SirensOff, SirensOn, StartCapture, StartTimer, StopCapture, Summarize, TriggerAlarm,
-                           UploadRecent, WelcomeLight)
+                           UploadRecent)
 from core.const import ARMED_STATES  # noqa: E402
 from core.doors import door_joins  # noqa: E402
 from core.engine import Engine  # noqa: E402
@@ -48,7 +48,7 @@ import texts  # noqa: E402
 LIVING, KITCHEN = "living_room", "kitchen"  # the demo house's zones the scenes happen in (the garden: cfg.garden.zone)
 FORCED = "Kitchen window 1"  # the window the intruder forces (its label)
 TRUSTED_HISTORY_EVERY = 15  # s (cameras.py): a trusted detection's timeline entry at most this often per camera
-SUNRISE, SUNSET = 8.5, 17.0  # December, local hours: dark outside them (the entrance light)
+SUNRISE, SUNSET = 8.5, 17.0  # December, local hours: dark outside them
 
 
 def stamp(t: float, fmt: str = "%Y%m%d_%H%M%S") -> str:
@@ -145,7 +145,7 @@ class Sim:
     def _dark(self) -> None:
         d = datetime.fromtimestamp(self.t)
         h = d.hour + d.minute / 60
-        self.engine.dark = h < SUNRISE or h >= SUNSET
+        self.dark = h < SUNRISE or h >= SUNSET
 
     def later(self, lo: float, hi: float) -> float:
         return self.t + self.rng.uniform(lo, hi)
@@ -204,7 +204,7 @@ class Sim:
         """A recorded description of that camera and status, said in the light of the moment (night or day)."""
         night = ("night", "infrared", "dark")
         pool = [x for x in texts.RECORDED.get((room, status), ())
-                if any(w in x.lower() for w in night) == self.engine.dark] or fallback
+                if any(w in x.lower() for w in night) == self.dark] or fallback
         return self.rng.choice(pool)
 
     # ------------------------------------------------------------------ the engine's commands
@@ -251,9 +251,6 @@ class Sim:
             self.at(self.later(5, 9), lambda c=cmd: self.check_round(c))
         elif isinstance(cmd, CheckGarden):
             self.at(self.later(4, 7), self.garden_check)
-        elif isinstance(cmd, WelcomeLight):
-            self.log(f"💡 entrance door opened after dark: turning on {cmd.entity}", detail=False,
-                     rooms=[self.light_zone(cmd.entity)])
         elif isinstance(cmd, GardenSiren):
             self.log(f"🌳 garden alarm sound ({cmd.seconds} s)", detail=False, rooms=[cfg.garden.zone])
         elif isinstance(cmd, LightOn):
@@ -383,7 +380,7 @@ class Sim:
             desc = texts.GARDEN_PERSON if room == cfg.garden.zone else texts.INTRUDER[(room, 0)][0]
         elif pet:
             desc = self.text(room, "pet", texts.PET.get(room, texts.PET["living_room"]))
-        elif room == cfg.garden.zone and self.engine.dark:
+        elif room == cfg.garden.zone and self.dark:
             desc = self.rng.choice(texts.GARDEN_NIGHT)
         else:
             desc = self.text(room, "false_positive", texts.EMPTY[room])

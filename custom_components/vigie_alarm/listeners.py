@@ -50,13 +50,6 @@ class ListenersMixin(VigieBase):
         if old_s in ("on", "off") and new_s in ("on", "off") and old_s != new_s:
             self._door_event(ent, new_s)  # after the engine: a countdown it starts makes the burst borrow
 
-    @callback
-    def _on_sun(self, event: Event[EventStateChangedData]) -> None:
-        new = event.data.get("new_state")  # also on each elevation update (every few minutes near dusk)
-        dark = None if new is None else self.cfg.entrance_light.is_dark(new.state, new.attributes.get("elevation"))
-        if dark is not None:
-            self.engine.dark = dark
-
     def _time_cb(self, fn: Callable[[], list]) -> Callable[[Any], None]:
         @callback
         def _at(_now: Any) -> None:

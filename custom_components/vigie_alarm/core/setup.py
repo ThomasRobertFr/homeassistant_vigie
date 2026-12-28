@@ -59,7 +59,7 @@ def entities(cfg: Any) -> list[str]:
         out += list(z.contacts) + [s.entity for s in z.sensors] + [d.entity for d in z.detectors] + [cfg.sirens[k].entity for k in z.sirens]
         out += list(z.sound_speakers) + [s.entity for s in z.speakers]
     out += list(cfg.resident_entities) + list(cfg.visitor_devices)
-    out += [e for e in (cfg.tts.entity, cfg.blinds, cfg.entrance_light.light, *cfg.online_pings,
+    out += [e for e in (cfg.tts.entity, cfg.blinds, *cfg.online_pings,
                         cfg.garden.light, cfg.garden.spots) if e]
     out += [x.entity for h in cfg.hazards.values() for x in h.shut_off]
     return list(dict.fromkeys(out))
@@ -280,7 +280,6 @@ def setup_view(cfg: Any, states: Mapping[str, Mapping[str, Any]], runtime: Optio
         "notify": len(cfg.notify.targets),
         "tts": _st(states, cfg.tts.entity),
         "blinds": _st(states, cfg.blinds),
-        "entrance_light": _st(states, cfg.entrance_light.light),
         "internet": _st(states, cfg.tamper.internet_ping),
         "vision": None if not cfg.llm else {"provider": cfg.vision.provider, "fast": list(cfg.vision.fast),
                                             "strong": list(cfg.vision.strong)},

@@ -2220,7 +2220,7 @@ def test_silent_alarm_skips_what_can_be_seen_or_heard():
             E.AllLightsOff(), E.LightOff("light.a"), E.LightOff("light.spots", tamper=False),
             E.CloseBlinds(), E.LightOn("light.garden"), E.CameraLeds(True), E.CameraLeds(False),
             E.StartCapture("f"), E.Notify("t", "m"), E.CheckCameras(("living",), "f"), E.Summarize("f"),
-            E.UploadRecent("f", 3600), E.SirensOff(), E.TriggerAlarm("x"), E.WelcomeLight("light.living")]
+            E.UploadRecent("f", 3600), E.SirensOff(), E.TriggerAlarm("x")]
     run, skipped = E.split_silent(cmds, silent=True)
     assert [type(c).__name__ for c in skipped] == ["Say", "Chime", "SirensOn", "GardenSiren",
                                                    "AllLightsOff", "LightOff", "CloseBlinds", "LightOn", "CameraLeds"]

@@ -251,6 +251,16 @@ def test_who_can_come_in_in_its_old_form():
     assert [w.split(":")[0] for w in deprecated(raw)] == ["alarm.codes", "arming.residents", "visitors.devices", "google_assistant", "visitors"]
 
 
+def test_the_entrance_light_is_ignored_with_a_warning():
+    raw = raw_with(entrance_light={"light": "light.hall", "after_disarm": 600})
+    doc = D.current(raw)
+    assert "entrance_light" not in doc and D.current(doc) == doc
+    E.parse_config(doc)
+    [w] = deprecated(raw)
+    assert w.startswith("entrance_light: does nothing any more") and "light.hall" not in w
+    assert deprecated(raw_with(entrance_light=None)) == [w]  # an empty section too
+
+
 def test_two_people_never_become_one():
     """Only the same name and type are one entry; a name someone else has gives way to the entity."""
     doc = D.current(old(alarm={"codes": [{"name": "Thomas", "code": "1234"}, {"name": "Bob", "code": "5678", "visitor": True}]},

@@ -461,8 +461,6 @@ SCHEMA: tuple[Node, ...] = _with_items((
     _section("retention", "How long pictures and journal entries are kept (the purge runs every hour).",
              _fields(C.Retention, "retention")),
     _section("storage", "Where Vigie keeps its pictures.", _fields(C.Storage, "storage")),
-    _section("entrance_light", "A light turned on when a main door opens after dark.",
-             _fields(C.EntranceLight, "entrance_light")),
     _section("garden", "The garden watch: someone in the garden while armed. Absent: no garden watch.",
              _fields(C.Garden, "garden") + (
                  _node("garden.warning_volume", "float", "The garden speakers' volume for the warning message.",

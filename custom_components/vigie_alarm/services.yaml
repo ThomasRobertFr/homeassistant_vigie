@@ -37,7 +37,7 @@ simulate:
       selector:
         text:
     entity:
-      description: For light_on and contact_open (default - the entrance light, the first main door).
+      description: For light_on (default - a light that doesn't exist) and contact_open (default - the first main door).
       required: false
       selector:
         entity:

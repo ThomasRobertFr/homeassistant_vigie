@@ -161,6 +161,36 @@ actions:
 
 Nothing sounds or shows in the house, so don't add anything to it that does. A duress code or this action fires `{type: duress}` on the bus (`on`, `by`: whose code, `reason`), for something of your own such as a call. It is never on `event.vigie` nor in Vigie's list of events, which people in the house could see.
 
+**A light comes on when you open the door after dark**, while the alarm is on or was disarmed less than 10 min ago. Not as you leave, nor while the alarm goes off:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.front_door
+    from: "off"
+    to: "on"
+conditions:
+  - condition: numeric_state
+    entity_id: sun.sun
+    attribute: elevation
+    below: 5  # about 30 min before sunset in winter
+  - condition: state
+    entity_id: light.hallway
+    state: "off"
+  - condition: or
+    conditions:
+      - condition: state
+        entity_id: alarm_control_panel.vigie
+        state: [armed_away, armed_home, armed_night, armed_vacation, armed_custom_bypass, pending]
+      - condition: template
+        value_template: >-
+          {{ is_state('alarm_control_panel.vigie', 'disarmed')
+             and now() - states.alarm_control_panel.vigie.last_changed < timedelta(minutes=10) }}
+actions:
+  - action: light.turn_on
+    target: {entity_id: light.hallway}
+```
+
 **A smoke or leak detector** needs no automation: put it in its zone ([Fire and leaks](configuration.md#fire-and-leaks)). To add something of your own, such as every light on so that people can get out:
 
 ```yaml

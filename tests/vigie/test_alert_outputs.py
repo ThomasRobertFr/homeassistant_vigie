@@ -1,4 +1,4 @@
-"""Engine tests: the entrance light, the camera LEDs, and their config.
+"""Engine tests: the camera LEDs, and the config beside them.
 
 Run from the repo root:
     uv run --no-project --with pytest --with pyyaml pytest -p no:cacheprovider tests/vigie -q
@@ -12,9 +12,6 @@ import yaml
 import vigie_core as E  # noqa: E402 - loaded by conftest.py
 
 from test_engine import MAIN, WINDOW, arm, disarm, entry_over, pending, restart, trigger, trigger_over
-
-ROOM_LIGHT = "light.lampes_living"
-LAMP = "light.lampe_living"
 
 RAW = yaml.safe_load(f"""
 access: [{{name: Alice, type: resident, code: "1234"}}]
@@ -39,7 +36,6 @@ zones:
   garden:
     camera: {{image: camera.garden_direct, privacy: {{switch: switch.garden_privacy, auto: false}}, capture: false}}
 gemini: {{api_key: KEY, strong: [gemini-4-carbon]}}
-entrance_light: {{light: {ROOM_LIGHT}, after_disarm: 600}}
 night: {{zone: bedroom}}
 """)
 
@@ -61,7 +57,6 @@ def clk():
 def eng(clk):
     e = E.Engine(E.parse_config(RAW), clock=clk)
     e.restore_alarm(None)
-    e.dark = True
     return e
 
 
@@ -77,7 +72,6 @@ def kinds(cmds):
 
 def test_config_new_sections():
     cfg = E.parse_config(RAW)
-    assert cfg.entrance_light == E.EntranceLight(ROOM_LIGHT, 600, "sun.sun", 5.0)
     assert cfg.retention == E.Retention()  # the defaults
     assert cfg.drive.backfill == 1800 and cfg.drive.cleanup is False
     assert cfg.cameras["garden"].privacy_switch == "switch.garden_privacy"
@@ -97,13 +91,6 @@ def test_privacy_drives_the_shutter_or_only_reads_it():
         E.parse_config(raw)
 
 
-def test_features_off_by_default():
-    raw = copy.deepcopy(RAW)
-    del raw["entrance_light"]
-    cfg = E.parse_config(raw)
-    assert cfg.entrance_light.light is None
-
-
 def test_zone_name_and_icon():
     raw = copy.deepcopy(RAW)
     assert (E.parse_config(raw).zones["living"].name, E.parse_config(raw).zones["living"].icon) == ("Living", "")  # defaults
@@ -114,10 +101,6 @@ def test_zone_name_and_icon():
 
 @pytest.mark.parametrize("mutate,match", [
     (lambda r: r.update({"flash": {"light": "light.x"}}), "unknown key"),  # not a valid key
-    (lambda r: r["entrance_light"].update({"after_disarm": 0}), "after_disarm"),
-    (lambda r: r["entrance_light"].update({"light": "switch.x"}), "not a light"),
-    (lambda r: r["entrance_light"].update({"dark_below": "dusk"}), "dark_below"),
-    (lambda r: r["entrance_light"].update({"dark_below": 45}), "dark_below"),
     (lambda r: r.update({"traces": {"every": 60}}), "unknown key"),  # not a valid key: the capture runs all the time
     (lambda r: r.update({"capture": {"armed": True}}), "unknown key"),
     (lambda r: r.update({"retention": {"full": 0}}), "retention.full"),
@@ -135,26 +118,6 @@ def test_config_errors(mutate, match):
         E.parse_config(raw)
 
 
-@pytest.mark.parametrize("state,elevation,dark", [
-    ("above_horizon", 4.9, True),   # dusk: before sunset, already dark indoors
-    ("above_horizon", 5.0, False),
-    ("above_horizon", 20, False),
-    ("below_horizon", -4, True),
-    ("above_horizon", None, False),  # no elevation: the horizon decides
-    ("below_horizon", "bad", True),
-    ("unavailable", None, None),     # unusable: keep the last answer
-])
-def test_entrance_light_dark(state, elevation, dark):
-    assert E.parse_config(RAW).entrance_light.is_dark(state, elevation) is dark
-
-
-def test_entrance_light_dark_below_setting():
-    raw = copy.deepcopy(RAW)
-    raw["entrance_light"]["dark_below"] = -2
-    el = E.parse_config(raw).entrance_light
-    assert el.dark_below == -2 and el.is_dark("above_horizon", -1) is False
-
-
 def test_retention_and_drive_settings():
     raw = copy.deepcopy(RAW)
     raw["retention"] = {"full": 43200, "keep": 30 * 86400}
@@ -162,82 +125,6 @@ def test_retention_and_drive_settings():
     cfg = E.parse_config(raw)
     assert (cfg.retention.full, cfg.retention.thin_until, cfg.retention.keep) == (43200, 86400, 30 * 86400)
     assert cfg.drive.cleanup is True and cfg.drive.backfill == 600
-
-
-# ----------------------------------------------------------------------- entrance light
-
-def welcome(cmds):
-    return [c for c in cmds if isinstance(c, E.WelcomeLight)]
-
-
-@pytest.mark.parametrize("mode", [E.ARMED_AWAY, E.ARMED_NIGHT])
-def test_door_after_dark_armed_turns_the_light_on(eng, mode):
-    arm(eng, mode)
-    assert welcome(opened(eng)) == [E.WelcomeLight(ROOM_LIGHT)]  # with the countdown it starts
-
-
-def test_door_after_dark_during_the_countdown(eng):
-    arm(eng)
-    pending(eng, MAIN)
-    assert welcome(opened(eng)) == [E.WelcomeLight(ROOM_LIGHT)]
-
-
-def test_door_in_daylight_nothing(eng):
-    eng.dark = False
-    arm(eng)
-    assert welcome(opened(eng)) == []
-
-
-def test_disarmed_recently_turns_the_light_on(eng, clk):
-    arm(eng)
-    pending(eng, MAIN)
-    disarm(eng)
-    clk.t += 300
-    assert opened(eng) == [E.WelcomeLight(ROOM_LIGHT)]
-    clk.t += 301  # 10 min 1 s after the disarm
-    assert opened(eng) == []
-
-
-def test_disarmed_for_long_or_unknown_nothing(eng, clk):
-    assert opened(eng) == []  # disarmed since before Vigie started
-    arm(eng)
-    disarm(eng)
-    clk.t += 3600
-    assert opened(eng) == []
-
-
-def test_exit_delay_nothing(eng):
-    eng.arm(E.ARMED_AWAY)  # leaving: the room stays dark
-    assert opened(eng) == []
-
-
-def test_triggered_nothing(eng):
-    trigger(eng)
-    assert welcome(opened(eng)) == []
-
-
-def test_other_contacts_and_other_lights_nothing(eng):
-    arm(eng)
-    assert welcome(opened(eng, WINDOW)) == []
-    assert eng.contact_changed(MAIN, "on", "off") == []
-
-
-def test_no_light_configured_nothing(clk):
-    raw = copy.deepcopy(RAW)
-    del raw["entrance_light"]
-    e = E.Engine(E.parse_config(raw), clock=clk)
-    e.restore_alarm(None)
-    e.dark = True
-    arm(e)
-    assert welcome(opened(e)) == []
-
-
-def test_welcome_light_comes_with_the_bypassed_door_logic(eng):
-    """A bypassed main door that re-opens still starts a countdown."""
-    arm(eng, bypassed=[MAIN])
-    out = opened(eng)
-    assert out[0] == E.WelcomeLight(ROOM_LIGHT)
-    assert eng.state == E.PENDING and E.StartTimer(E.T_ENTRY, 120) in out
 
 
 # ----------------------------------------------------------------------- camera LEDs

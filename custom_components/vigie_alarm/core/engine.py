@@ -56,7 +56,6 @@ from .commands import (
     Summarize,
     TriggerAlarm,
     UploadRecent,
-    WelcomeLight,
 )
 from .config import Config, light_watched
 from .events import DETECTION_THEN, zone_of
@@ -222,9 +221,6 @@ class Engine:
         self.id_prefix = "incident_"  # "drill_" during an alarm rehearsal (its folders and journal stand apart)
         self.group_incident: Optional[str] = None  # incident id
         self.group_started = False  # its start message was posted (start_after s after the trigger)
-        # entrance light, alert outputs
-        self.dark = False  # sun elevation under entrance_light.dark_below (the HA layer follows sun.sun)
-        self.disarmed_at: Optional[float] = None  # the alarm was last disarmed then
         self.leds = False  # camera LEDs on
         # A visit (visitor mode, set by the HA layer, only while armed): someone expected is in the house. The
         # alarm stays armed but nothing sets it off: doors and indoor person detections are recorded and count
@@ -799,7 +795,6 @@ class Engine:
             "home_alarm": self.home_alarm,
             "capture": self.capture,
             "leds": self.leds,
-            "dark": self.dark,
             "sirens_on": self.sirens_on,
             "last_sign": self.last_sign or None,
             "strong_until": self.strong_until or None,
@@ -1963,7 +1958,6 @@ class Engine:
             self.bypassed = []
             self.incident = None
             self.sirens_on, self.sirens_reason = False, "alarm_over" if over else "disarmed"
-            self.disarmed_at = self.clock()
             self.pc_missed = {}
             self.came_home = False
             self.monitored = set()
@@ -2002,25 +1996,13 @@ class Engine:
         data = {"tag": COUNTDOWN_TAG, "timeout": 60, "level": "important"} if was_alert else {"tag": "vigie_disarmed", "level": "info"}
         return Notify(cfg.t("engine.disarmed_title"), body, data, "disarmed", {"who": who, "how": how})
 
-    def _welcome_light_wanted(self) -> bool:
-        """After dark, and the alarm is on (any mode, countdown included) or was disarmed a moment ago.
-        Not during the exit delay (leaving: the room stays dark), not while the alarm goes off."""
-        el = self.cfg.entrance_light
-        if not el.light or not self.dark:
-            return False
-        if self.state in ARMED_STATES or self.state == PENDING:
-            return True
-        return (self.state == DISARMED and self.disarmed_at is not None
-                and self.clock() - self.disarmed_at <= el.after_disarm)
-
     def contact_was(self, entity: str, old: Optional[str]) -> Optional[str]:
         """A contact's state before a change: `old`, or its last known one when it was unavailable or unknown."""
         return old if old in ("on", "off") else self.contact_known.get(entity, old)
 
     def contact_changed(self, entity: str, old: Optional[str], new: Optional[str]) -> list[Command]:
         """A contact changed: kept for auto-bypass; closed, no longer bypassed (watched as any other from
-        then on); opened, the room light for a main door after dark, a human sign while the alarm goes off,
-        and an alarm sensor (`_tripped`). One back from unavailable is compared with its last known state: closed
+        then on); opened, a human sign while the alarm goes off, and an alarm sensor (`_tripped`). One back from unavailable is compared with its last known state: closed
         then, open now, it was opened meanwhile; open before too (a Zigbee restart), nothing new."""
         old = self.contact_was(entity, old)
         link = self._contact_link(entity, new)
@@ -2037,9 +2019,6 @@ class Engine:
         if not (old == "off" and new == "on"):
             return link
         out: list[Command] = link
-        light = self.cfg.entrance_light.light
-        if light and entity in self.cfg.main_doors and self._welcome_light_wanted():
-            out.append(WelcomeLight(light))
         self.offline_alarm = False  # someone opened something: the detections are believed again
         if self.state == TRIGGERED:
             out += self.sign(self.cfg.t("engine.sign_open", label=self.cfg.label(entity)), kind="contact",

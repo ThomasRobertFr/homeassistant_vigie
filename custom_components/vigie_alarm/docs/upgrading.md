@@ -93,7 +93,7 @@ privacy: {watch_during: [disarmed, night, away, vacation, visit, triggered]}
 
 **Vigie's own alarm sounds, named by their address:** `/vigie_static/sounds/…` is now `/vigie_alarm_static/sounds/…` (`sounds.alarm.speaker`).
 
-**Settings that do nothing any more:** `person_check.stuck_reset_after`, and a sensor's `stuck_reload`. Vigie ignores them and a save removes them.
+**Settings that do nothing any more:** `person_check.stuck_reset_after`, a sensor's `stuck_reload` and `entrance_light` (after 2.4.0). Vigie ignores them and a save removes them.
 
 ### Stricter checks
 
@@ -190,6 +190,8 @@ visits: {card: true}
 ```
 
 A resident is named after their entity (`person.anna_lee`: Anna Lee). Only exactly the same name makes one entry: someone whose code has another name gets two, one with the code and one with the presence. Both work; put them together when you like.
+
+**The entrance light is now an automation.** Vigie no longer turns a light on when a main door opens after dark: `entrance_light` does nothing. If you used it, copy [the recipe](automations.md#recipes) and put your door and your light in it, before you update.
 
 What behaves differently:
 

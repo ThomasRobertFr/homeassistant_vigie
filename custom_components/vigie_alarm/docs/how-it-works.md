@@ -75,7 +75,7 @@ A **sign** means someone is inside: while the alarm goes off away, it keeps the 
 
 | Event | Disarmed, exit delay | Away, vacation | Night | Countdown | Alarm going off |
 |---|---|---|---|---|---|
-| A main door opens | entrance light ¹, if disarmed less than 10 min ago | the entry countdown: notification, welcome message and chime, reminders 1 min and 30 s before the end · entrance light ¹ | the entry countdown: notification with "I'm leaving", message in the bedroom · entrance light ¹ | entrance light ¹ | sign |
+| A main door opens | – | the entry countdown: notification, welcome message and chime, reminders 1 min and 30 s before the end | the entry countdown: notification with "I'm leaving", message in the bedroom | – | sign |
 | Another contact opens (window, back door) | – | alarm at once | countdown, message in the bedroom | away: alarm at once | sign |
 | A contact bypassed at arming opens again | – | main door: the countdown · other: alarm at once | the countdown | – | sign |
 | A zone's presence sensor | – | per its `check:` ([The person check](#the-person-check)) | the garden only | checked by the model, or trusted without one: first alert per zone | the same; a person is a sign |
@@ -84,7 +84,7 @@ A **sign** means someone is inside: while the alarm goes off away, it keeps the 
 | A camera or siren offline for 60 s | – | alert | alert | alert | alert, strong sign |
 | Internet lost for 60 s | – | alert | alert | alert | alert, strong sign |
 
-¹ Only after dark, and only if the entrance light is off. Tampering never sets the alarm off on its own. During a [visit](modes.md#visits) nothing does.
+Tampering never sets the alarm off on its own. During a [visit](modes.md#visits) nothing does.
 
 ## Doors and windows
 
@@ -97,7 +97,6 @@ Contacts are listed per zone; `main: true` marks a door you come in through.
 - **A contact open at arming** is bypassed. When it closes, it is watched again, like any other. One that closed while Vigie was stopped (an HA restart) is watched again at the restart.
 - **A contact back from `unavailable`** is compared with its last known state: closed before and open now, it was opened meanwhile, and counts as any opening. Open before too (a Zigbee2MQTT restart): nothing. This memory doesn't survive an HA restart.
 - **The countdown notification** ("🚨 Alarm – countdown", alarm level) names what opened and the time left. Its buttons: **Disarm**, and at night **I'm leaving (away)**, which disarms and arms away. **Alarm now** sets the alarm off without waiting for the end. It turns into "Alarm disarmed." at the disarm and is cleared when the alarm goes off. Not sent when a contact sets the alarm off at once.
-- **The entrance light** (`entrance_light`): a main door opening after dark, while the alarm is on or was disarmed less than `after_disarm` (10 min) ago, turns it on. Not during the exit delay (you're leaving), not while the alarm goes off.
 - **The cameras' indicator LEDs** (`camera.led`) come on with the countdown and go off when it's over. The capture goes on meanwhile; a switch the camera refuses is tried again, up to three tries, with the capture leaving that camera alone until it is done, and a last failure is journalled.
 - Every opening is a marker on its zone's timeline, with a burst of pictures from the zone's camera.
 

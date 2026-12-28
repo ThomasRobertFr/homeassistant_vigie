@@ -36,7 +36,7 @@ def test_the_layout_has_every_section_the_parser_reads():
     ("alarm", C.AlarmCore, set()), ("notify", C.NotifyTargets, set()), ("tts", C.Tts, set()),
     ("entry", C.Entry, set()), ("night", C.Night, set()), ("arming", C.Arming, set()),
     ("visits", C.Visits, set()), ("triggered", C.Triggered, set()), ("capture", C.Capture, set()),
-    ("storage", C.Storage, set()), ("entrance_light", C.EntranceLight, set()),
+    ("storage", C.Storage, set()),
     ("garden", C.Garden, {"warning_volume"}), ("tamper", C.Tamper, set()), ("lights", C.Lights, set()),
     ("person_check", C.PersonCheck, set()), ("prompts", C.Prompts, set()), ("drive", C.Drive, set()),
     ("summary", C.SummaryCfg, set()), ("whatsapp", C.WhatsApp, set()), ("panel", C.Panel, set()),

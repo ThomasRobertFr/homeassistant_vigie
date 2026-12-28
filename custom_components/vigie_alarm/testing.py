@@ -53,7 +53,7 @@ class TestingMixin(VigieBase):
             "internet_lost": lambda: self._internet_simulated(main=False, other=False),
             "internet_back": lambda: self._internet_simulated(main=True, other=True),
             "main_link_lost": lambda: self._internet_simulated(main=False, other=True),
-            "light_on": lambda: e.light_switched_on(entity or cfg.entrance_light.light or "light.simulated"),
+            "light_on": lambda: e.light_switched_on(entity or "light.simulated"),
             "person_detected": lambda: e.person_detected(str(room), "person", cfg.check_mode(str(room)) or "llm"),
             "human_seen": lambda: e.human_seen([str(room)], "simulation"),
             "contact_open": lambda: e.contact_changed(str(door), "off", "on"),

@@ -217,7 +217,6 @@ async def test_the_silent_alarm_does_not_end_the_rehearsal(hass, house):
 @pytest.mark.parametrize("how", ["time", "stop", "whatsapp"])
 async def test_a_rehearsal_ends(hass, house, how):
     v, calls, _, events = house
-    v.engine.disarmed_at = 5.0
     await _drill(hass, v, minutes=2)
     if how == "time":
         await _later(hass, 121)
@@ -227,7 +226,7 @@ async def test_a_rehearsal_ends(hass, house, how):
         await v._wa_message(Incoming("1", "2@g.us", "33600000000@c.us", "stop", "Alice"))
     await hass.async_block_till_done()
     _over(v)
-    assert v.engine.state == "disarmed" and v.engine.disarmed_at == 5.0  # the entrance light: not a real disarm
+    assert v.engine.state == "disarmed"
     assert hass.states.get(SHUTTER).state == "on" and "rehearsal" not in hass.states.get(ALARM).attributes
     assert _devices(calls) - {("switch.turn_off", SIREN)} == set()
     over = [e for e in events if e["type"] == "rehearsal"][-1]
