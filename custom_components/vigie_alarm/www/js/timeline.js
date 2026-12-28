@@ -131,7 +131,7 @@ function timelineHtml(c, hist, selT, win = null, capAt = undefined) {
   const zb = zoneBands(t0, t1, pct);
   const skips = win ? "" : filmSkips(c.room), box = `<div class="tlb">${skips}`;
   if (film) {
-    return `<div class="tlb film">${skips}<div class="tl"${tlData}>${filmHtml(zb + motion + marks + filmEdges(pct), t0, c.room)}</div><div class="tlaxis">${filmAxis(t0, t1, pct)}</div></div>`;
+    return `<div class="tlb film">${skips}<div class="tl"${tlData}>${filmHtml(zb + motion + marks + filmFuture(pct), t0, c.room)}</div><div class="tlaxis">${filmAxis(t0, t1, pct)}</div></div>`;
   }
   if (sess) {
     return `${box}<div class="tl"${tlData}>${zb}${bands}${motion}${marks}</div><div class="tlaxis">${niceAxis(t0, t1, pct)}</div></div>`;

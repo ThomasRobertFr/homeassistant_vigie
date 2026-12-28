@@ -85,7 +85,8 @@ function setSync(on) {
 // holds the one shown; the next ±15 min window is fetched 5 min before the end of the current one, at high speeds 3 s
 // of real time before). In a gap in a camera's footage (VID_MAX× or less): its latest capture image, greyed, "no
 // footage" (no capture image at all: its last frame, greyed). A stretch where no camera playing has anything is
-// skipped, unless nothing comes after it in the period (the clock goes on then). Pause holds the pictures; ■ (or the end of the period, or now) stops: the cards back on the capture's still
+// skipped, unless nothing comes after it (the clock goes on then). The period is no limit: the clock leaving it moves it along
+// (playHold). Pause holds the pictures; ■ (or now) stops: the cards back on the capture's still
 // of that moment. A moment picked on a timeline while playing: playing goes on from there.
 // A camera's own clips: between two of them, the capture's images (no "no footage": such a camera records only what it
 // notices); the next one is loaded a little before the clock reaches it. An event with a clip plays from the clip's start.
@@ -113,9 +114,9 @@ function playStart(room = lastRoom) {
   lastRoom = room;
   if ($("zoom").open && Z.room === room) zoomPlayPrep();  // the viewer on that camera: its moment, the viewer follows
   const rooms = SYNC ? recRooms() : [room];
-  const [t0, t1] = tlRange();
+  const [t0] = tlRange();
   let at = (viewOf(room).t ? clipStart(room, viewOf(room).t) : cursorOf(room)) || t0;
-  if (at < t0 || at >= Math.min(t1, nowS()) - 10) at = t0;  // live or outside the period: from its start
+  if (at >= nowS() - 10) at = t0;  // live: from the period's start
   clearInterval(PLAY.timer);
   Object.assign(PLAY, { on: true, paused: false, at, rooms, last: performance.now(), hold: false, grab: false, mode: {}, gap: {} });
   rooms.forEach((r) => capShow(r, at));
@@ -228,10 +229,22 @@ function playSpans() {  // the stretches where a camera playing has something to
     return recorded(c) && (PLAY.speed <= VID_MAX || !c.capture) ? [...caps, ...footSpans(r)] : caps;
   });
 }
-function skipTo(at, spans = playSpans()) {  // in a stretch where no camera playing has anything: where the next one with something starts, if it is in the period (null: there is none, the clock goes on through it)
+function footUnread(a, b) {  // the first moment of [a, b] whose footage isn't read yet, for a camera playing it (null: all known, or Frigate doesn't answer)
+  const L = PLAY.rooms.map(cardOf).filter((c) => c?.frigate && (PLAY.speed <= VID_MAX || !c.capture) && !(Date.now() - FOOT.by[c.room]?.failed < FOOT_RETRY))
+    .flatMap((c) => spanMissing(FOOT.by[c.room]?.seen || [], a, b).slice(0, 1).map(([x]) => x));
+  return L.length ? Math.min(...L) : null;
+}
+function skipTo(at, spans = playSpans()) {  // in a stretch where no camera playing has anything: where the next one with something starts, or what isn't read yet (null: there is none, the clock goes on through it)
   if (!spans.length || spans.some(([a, b]) => at >= a && at <= b)) return null;
   const next = Math.min(...spans.map(([a]) => a).filter((a) => a > at));
-  return next < Math.min(tlRange()[1], nowS()) ? next : null;
+  if (!(next < nowS())) return null;
+  const unread = footUnread(at, next);
+  return unread == null ? next : unread > at ? unread : null;
+}
+const HOLD_SLACK = 60;  // s: the live period's start slides, as fast as the clock at 1×: played from there, it stays live
+function playHold() {  // the clock out of the period: the period moves along (long enough not to move again at once, at high speeds)
+  if (PERIOD.last && PLAY.at >= tlRange()[0] - HOLD_SLACK) return;
+  periodHold(PLAY.at, { playing: true, min: filmWide() });
 }
 // Back / forward by SKIP_REAL s of playing at the speed chosen (5 s at 1×, 10 s at 2×…), playing or paused.
 const SKIP_REAL = 5;
@@ -247,20 +260,32 @@ function playSkip(room, d) {  // d: -1 back, +1 forward
     const prev = spans.filter(([, b]) => b < at).sort((x, y) => y[1] - x[1])[0];
     at = prev ? Math.max(prev[0], prev[1] - (from - at)) : from;
   }
-  capGoto(room, Math.max(tlRange()[0], at));
+  capGoto(room, at);
   playTick();
+}
+// ← → while a camera plays or is paused: its skips, on the page (clicks.js) and in the viewer. Held down: one every KEY_EVERY ms.
+const KEY_EVERY = 150;
+let keySkipAt = 0;
+function playArrow(ev, room) {  // true: the key was for the playing
+  if (!canSkip(room) || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return false;
+  ev.preventDefault();
+  if (ev.repeat && Date.now() - keySkipAt < KEY_EVERY) return true;
+  keySkipAt = Date.now();
+  playSkip(room, ev.key === "ArrowLeft" ? -1 : 1);
+  return true;
 }
 function playTick() {
   if (!PLAY.on) return;
   const nowMs = performance.now(), dt = (nowMs - PLAY.last) / 1000;
   PLAY.last = nowMs;
-  const end = Math.min(tlRange()[1], nowS());
+  const end = nowS();
   PLAY.rooms = PLAY.rooms.filter((r) => view[r]?.cap);  // a card sent live or to an event leaves
   if (!PLAY.rooms.length) return playStop();
   for (const r of Object.keys(FV)) if (!PLAY.rooms.includes(r)) vidDrop(r);
   if (!playHeld() && !PLAY.hold) PLAY.at += dt * PLAY.speed;
   PLAY.at = skipTo(PLAY.at) ?? PLAY.at;
   if (PLAY.at >= end) { PLAY.at = end; playStop(); return; }
+  if (!PLAY.grab) playHold();  // a drag: once released
   for (const r of PLAY.rooms) {
     const vid = wantsVid(r);
     if (vid && PLAY.mode[r] !== "vid" && FV[r]) FV[r].since = Date.now();  // a clip loaded ahead: its wait starts now

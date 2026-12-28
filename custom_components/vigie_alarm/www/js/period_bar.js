@@ -41,7 +41,7 @@ const dayBoth = (t, trailing = " ") => {  // both forms, CSS shows one (.dl wide
 };
 function setPeriod(s, e, o = {}) {
   // o.sid: the journal session it comes from; o.live: the end follows now (default: when e is now);
-  // o.refit (default true): re-fit the bar's zoom; o.render (default true): redraw and fetch
+  // o.playing: playing goes on; o.refit (default true): re-fit the bar's zoom; o.render (default true): redraw and fetch
   const now = nowS();
   e = Math.min(e, now);
   const live = o.live ?? e >= now - 30;
@@ -52,9 +52,15 @@ function setPeriod(s, e, o = {}) {
     if (x && x.started === s && (x.ended == null ? live : !live && x.ended === e)) sid = x.id;
   }
   PERIOD = { s, e, live, sid, last: !!o.last };
-  playStop();
+  if (!o.playing) playStop();
   if (o.refit !== false) fitBar();
   if (o.render !== false) { renderCams(); load(); }
+}
+function periodHold(t, o = {}) {  // the period moves to a moment outside it, keeping its length (o.min: at least that long)
+  const [a, b] = tlRange(), len = Math.max(b - a, o.min || 0);
+  if (!t || (t >= a && t <= b)) return;
+  const e = Math.min(nowS(), t + len / 2);
+  setPeriod(e - len, e, o);
 }
 function lastHours(o = {}) {  // back to the live preset
   const now = nowS();
@@ -182,8 +188,8 @@ function drawBar() {
     const t = FB.full ? $t("Zoom in: around the moment played") : film ? $t("Zoom out: the whole period") : inn ? $t("Zoom in: the period only") : $t("Zoom out: 24 h around");
     if (w.dataset.tip !== t) { w.dataset.tip = t; w.setAttribute("aria-label", t); w.innerHTML = ic(inn ? "magnify-plus-outline" : "magnify-minus-outline"); }
   }
-  if (!fit || film) h += `<div class="dim" style="left:0;width:${f(Math.max(0, cl(a)))}%"></div><div class="dim" style="left:${f(Math.min(100, cl(b)))}%;right:0"></div>`;
-  if (!fit) h += `<div class="win" data-pdrag="m" style="left:${f(cl(a))}%;width:${f(cl(b) - cl(a))}%"></div>`
+  if (!fit && !film) h += `<div class="dim" style="left:0;width:${f(Math.max(0, cl(a)))}%"></div><div class="dim" style="left:${f(Math.min(100, cl(b)))}%;right:0"></div>`;
+  if (!fit && !film) h += `<div class="win" data-pdrag="m" style="left:${f(cl(a))}%;width:${f(cl(b) - cl(a))}%"></div>`
     + `<div class="h${pSnap.s ? " snap" : ""}${a < 0 ? " off" : ""}" data-pdrag="s" tabindex="0" role="slider" aria-label="${$t("start of the period")}" aria-valuetext="${hm(s)}" style="left:${f(Math.max(0, Math.min(100, a)))}%"></div>`
     + `<div class="h${pSnap.e ? " snap" : ""}${b > 100 ? " off" : ""}" data-pdrag="e" tabindex="0" role="slider" aria-label="${$t("end of the period")}" aria-valuetext="${PERIOD.live ? $t("now") : hm(e)}" style="left:${f(Math.max(0, Math.min(100, b)))}%"></div>`;
   h += marks;  // the viewer's markers on top of everything: a click opens the event, a drag moves what is under it (pointerdown)

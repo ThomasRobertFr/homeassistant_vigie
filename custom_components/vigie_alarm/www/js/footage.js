@@ -1,13 +1,13 @@
 // ---- Frigate's footage (zones.<key>.camera.frigate; the camera's `frigate`: {instance, camera} in vigie_alarm/state).
 // Where Frigate has footage (timeline.js recGaps draws it with the capture: hatched where neither, amber where it
 // is missing although captured), read by the page from Frigate's integration (frigate/recordings/get) for the
-// timelines' window, on demand: Vigie keeps nothing. Each camera's 10-s segments are merged into spans; what was read is kept (`got`), except the
+// timelines' window and FOOT_PAD s around it (playing goes past its ends), on demand: Vigie keeps nothing. Each camera's 10-s segments are merged into spans; what was read is kept (`got`), except the
 // newest FOOT_RECENT s, read again every minute (Frigate files its segments late). At most FOOT_MAX s of a window are read (the latest), by requests of FOOT_CHUNK s, one camera at a time.
 // A read that fails leaves that part unread, and is made again FOOT_RETRY ms later (ensureFootage runs at each draw).
 // Stills: a moment picked on a timeline shows Vigie's capture image of it (within capture.every / 2) or, when there
 // is none, Frigate's frame at that second (vigie_alarm/frigate_still: a signed URL, fetched from Frigate by Vigie).
 // One request in flight per camera; a newer moment replaces the one waiting, never a burst (Frigate decodes each).
-const FOOT_MAX = 48 * 3600, FOOT_CHUNK = 6 * 3600, FOOT_LIVE = 60e3, FOOT_RECENT = 600, FOOT_JOIN = 3, FOOT_RETRY = 60e3;
+const FOOT_PAD = 1800, FOOT_MAX = 48 * 3600, FOOT_CHUNK = 6 * 3600, FOOT_LIVE = 60e3, FOOT_RECENT = 600, FOOT_JOIN = 3, FOOT_RETRY = 60e3;
 const FOOT = { busy: false, by: {} };  // by: room -> {key, spans: [[a, b]], got: [[a, b]] read for good, seen: read at least once, at: ms of the last recent read, edge: where it began (s),
                                      // failed: ms of the last read that failed: this camera isn't asked for FOOT_RETRY ms}
 const frigateCams = () => (S?.cameras || []).filter((c) => c.frigate);
@@ -48,7 +48,7 @@ async function footRead(c, a, b) {  // Frigate's segments of [a, b] -> spans
 function ensureFootage() {
   const cams = frigateCams();
   if (!cams.length || FOOT.busy) return;
-  const [w0, w1] = tlRange(), now = nowS(), t1 = Math.min(w1, now), t0 = Math.max(w0, t1 - FOOT_MAX);
+  const [w0, w1] = tlRange(), now = nowS(), t1 = Math.min(w1 + FOOT_PAD, now), t0 = Math.max(w0 - FOOT_PAD, t1 - FOOT_MAX);
   // The newest FOOT_RECENT s are never kept as read: Frigate files its segments late, so they are read again once a
   // minute (`at`), and only then: between two reads, what must be read stops where that part began (`edge`), or the few
   // seconds the clock moved would be missing at every poll.
@@ -133,12 +133,12 @@ function stillFetch(room, st) {
 
 // ---- The footage's videos, played by playback.js (its clock): one <video> per camera. A camera's own clip: its file, as it
 // is (`clip`: its path; its one piece is its span). Frigate's footage: fed by hls.js (www/vendor/,
-// loaded on the first play, served beside the page) from Frigate's HLS playlist of [a moment, the end of the timelines'
-// window] (at most VOD_MAX s; vigie_alarm/frigate_vod), its requests carrying the token of the connection the page
+// loaded on the first play, served beside the page) from Frigate's HLS playlist of [a moment, the end of what was read
+// of its footage] (at most VOD_MAX s; vigie_alarm/frigate_vod), its requests carrying the token of the connection the page
 // borrows. The playlist skips the gaps in the footage, so the video's time isn't the clock's: the footage's spans map
 // one to the other (vodClock, vodTime). The video sits in its card over the still (footAttach), or in the viewer while
 // the viewer follows that camera (viewer.js zoomHost: `hosted`). Nothing is fetched before ▶.
-const VOD_MAX = 6 * 3600, VID_WAIT = 8000;
+const VOD_MAX = 2 * 3600, VID_WAIT = 8000;  // VOD_MAX: Frigate fails (a 502) on a playlist of more than 1080 of its segments, 3 h of 10 s ones; the next one is loaded where this one ends
 const FV = {};  // room -> {video, hls, clip: the path of the clip loaded, fed: its file is in the video (not the previous clip's any more), s, e, pieces, ready, waiting, since: ms it started waiting, jump: the clock was moved (playVid seeks, however near), bad: [a, b] that failed, silent: what was loaded has no sound, poster, hosted, tok}
 let hlsP = null;
 function loadHls() {
@@ -197,7 +197,8 @@ async function clipLoad(room, clip) {  // one of its own clips, from the clock (
   }, { once: true });
 }
 async function vidLoad(room, at, lead = 0) {  // its footage from `at` (a new playlist, from `lead` s before)
-  const F = vidOf(room), s = Math.floor(at - lead), e = Math.max(s + 60 + lead, Math.min(s + VOD_MAX, tlRange()[1], nowS() - 15)), tok = ++F.tok;
+  const F = vidOf(room), s = Math.floor(at - lead), read = (FOOT.by[room]?.seen || []).find(([a, b]) => at >= a && at <= b)?.[1] ?? at;  // beyond, its gaps aren't known: vodPieces would be wrong
+  const e = Math.max(s + 60 + lead, Math.min(s + VOD_MAX, read, nowS() - 15)), tok = ++F.tok;
   try { F.hls?.destroy(); } catch (_) {}
   Object.assign(F, { hls: null, s, e, pieces: vodPieces(room, s, e), ready: false, waiting: true, jump: false, since: Date.now() });
   if (!F.poster) F.poster = document.querySelector(`.cam[data-room="${room}"] .view > img`)?.getAttribute("src") || "";

@@ -410,6 +410,34 @@ ctx.document.createElement = video; ctx.document.querySelector = () => null;
     assert out == [0, 1]
 
 
+def test_a_long_footage_is_asked_in_playlists_frigate_can_make():
+    """Frigate fails on a playlist of more than 1080 segments (3 h): from a moment 5 h ago, the first ends well before, and the next goes on from there."""
+    out = page("""
+ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
+for (const id of ["tl-step", "hd-only", "tl-period"]) Object.assign(ctx.document.getElementById(id), { before() {}, after() {} });
+ctx.zoomBarRoom = () => null; ctx.filmWide = () => 60;
+js("core", "timeline", "footage", "playback");
+class Hls { constructor() { this.config = {}; } on() {} loadSource() {} attachMedia() {} destroy() {} static isSupported() { return true; } }
+Hls.Events = { ERROR: "e" };
+const asked = [], T = now / 1000, video = () => ({ addEventListener() {}, remove() {}, pause() {}, play: async () => {}, paused: true, currentTime: 0, classList: { toggle() {}, remove() {} } });
+Object.assign(ctx, { S: { cameras: [{ room: "a", frigate: { instance: "f", camera: "a" } }] }, tlRange: () => [T - 18000, T], nowS: () => T,
+  loadHls: async () => Hls, haAuth: async () => null, ws: async (m) => { asked.push([m.start - T, m.end - T]); return { url: "/x" }; }, view: { a: { cap: {} } } });
+ctx.document.createElement = video; ctx.document.querySelector = () => null;
+V("FOOT").by.a = { spans: [[T - 18000, T]], seen: [[T - 18000, T]] };
+const PLAY = V("PLAY"), FV = V("FV");
+(async () => {
+  Object.assign(PLAY, { on: true, rooms: ["a"], at: T - 18000, speed: 1 });
+  V("playVid")("a"); await settle(); await settle();
+  FV.a.ready = true; FV.a.waiting = false;
+  PLAY.at = T - 18000 + 3600; V("playVid")("a"); await settle();  // halfway: nothing new
+  PLAY.at = FV.a.e - 2; V("playVid")("a"); await settle(); await settle();
+  V("vidDrop")("a");
+  console.log(JSON.stringify(asked));
+})();
+""")
+    assert out == [[-18000, -10800], [-10802, -3602]]
+
+
 def test_the_latest_footage_is_read_once_a_minute():
     out = page("""
 js("core", "timeline", "footage");
@@ -486,6 +514,73 @@ ctx.ws = async () => ({ path: "/signed" });
 })();
 """)
     assert out == [True, "/signed", 20, False, True, False]
+
+
+# The page's clock and period around the player: T is now; a period of an hour ending 2 h before it.
+PLAYING = CLIPS + """
+const T = Math.floor(now / 30000) * 30, moved = [];
+let period = [T - 10800, T - 7200];
+const PLAY = V("PLAY"), PERIOD = { last: false };
+Object.assign(yard, { clips: false, captures: [{ t0: T - 86400, t1: null }] });
+Object.assign(ctx, { PERIOD, nowS: () => Math.floor(now / 30000) * 30, tlRange: () => period, performance: { now: () => now }, view: { yard: { cap: { at: 0, i: -1 } } }, renderCams() {}, filmWide: () => 90 * PLAY.speed,
+  periodHold(t, o) { const [a, b] = period, len = Math.max(b - a, o.min); if (t >= a && t <= b) return; const e = Math.min(T, t + len / 2); period = [e - len, e]; moved.push(o.playing); } });
+V("playImg = () => false; capGoto = (room, at) => { PLAY.at = at; }");
+const at = (t, speed = 1) => { Object.assign(PLAY, { on: true, paused: false, at: t, rooms: ["yard"], speed, last: now, hold: false, grab: false }); };
+const tick = (s) => { now += s * 1000; ctx.playTick(); now -= s * 1000; };
+"""
+
+
+def test_playing_goes_past_the_period():
+    """A session's period or one chosen: the clock leaves it on either side, and it follows, its length kept."""
+    out = page(PLAYING + """
+const out = {}, look = () => [PLAY.on, PLAY.at - T, ...period.map((x) => x - T)];
+at(T - 7201); tick(2); out.after = look();
+period = [T - 10800, T - 7200]; at(T - 10799); ctx.playSkip("yard", -1); out.before = look();
+period = [T - 10800, T - 7200]; at(T - 7201); PLAY.grab = true; PLAY.at = T - 7000; tick(0); out.dragged = look(); PLAY.grab = false; tick(0); out.released = look();
+period = [T - 7500, T - 7200]; at(T - 7201, 240); tick(1); out.fast = look();
+out.moved = moved.every(Boolean);
+period = [T - 3600, T]; at(T - 1); tick(2); out.now = look();
+PERIOD.last = true; at(T - 3630); moved.length = 0; tick(0); out.live = [moved.length]; at(T - 3700); tick(0); out.live.push(moved.length);
+console.log(JSON.stringify(out));
+""")
+    assert out["after"] == [True, -7199, -8999, -5399]
+    assert out["before"] == [True, -10804, -12604, -9004]
+    assert out["dragged"] == [True, -7000, -10800, -7200] and out["released"] == [True, -7000, -8800, -5200]
+    assert out["fast"] == [True, -6961, -21600, 0]  # long enough not to move again at once
+    assert out["moved"] and out["now"][:2] == [False, 0]  # it stops now, nowhere else
+    assert out["live"] == [0, 1]  # its start slides with now: a little behind it, still live
+
+
+def test_the_arrow_keys_skip_while_playing():
+    """Playing or paused; one skip every 150 ms while held; not playing, or with a modifier: the page's own steps."""
+    out = page(PLAYING + """
+const out = [], key = (k, o = {}) => { let stopped = false; const r = ctx.playArrow({ key: k, preventDefault() { stopped = true; }, ...o }, o.room || "yard"); out.push([r, stopped, PLAY.at - T]); };
+at(T - 9000, 2); PLAY.paused = true;
+key("ArrowLeft"); key("ArrowRight"); key("ArrowRight", { repeat: true });
+now += 150; PLAY.last = now; key("ArrowRight", { repeat: true });
+key("ArrowRight", { altKey: true }); key("ArrowRight", { room: "plain" });
+PLAY.on = false; key("ArrowRight");
+console.log(JSON.stringify(out));
+""")
+    assert out == [[True, True, -9010], [True, True, -9000], [True, True, -9000], [True, True, -8990]] + [[False, False, -8990]] * 3
+
+
+def test_an_empty_stretch_is_skipped_past_the_period_too():
+    """To the next recording, wherever it is; never over footage that isn't read yet."""
+    out = page(PLAYING + """
+const FOOT = V("FOOT"), skip = V("skipTo"), out = [];
+yard.captures = [{ t0: T - 9000, t1: T - 8000 }, { t0: T - 3000, t1: null }];
+at(T - 7900);
+out.push(skip(T - 7900) - T);
+yard.frigate = { instance: "f", camera: "yard" };
+FOOT.by.yard = { spans: [], seen: [[T - 9000, T - 5000]], failed: 0 };
+out.push(skip(T - 7900) - T, skip(T - 5000), skip(T - 4000));
+FOOT.by.yard.failed = now; out.push(skip(T - 4000) - T);
+FOOT.by.yard = { spans: [], seen: [[T - 9000, T]], failed: 0 }; out.push(skip(T - 4000) - T);
+yard.captures.pop(); out.push(skip(T - 4000));
+console.log(JSON.stringify(out));
+""")
+    assert out == [-3000, -5000, None, None, -3000, -3000, None]
 
 
 def test_a_tooltip_shows_its_text_as_written():

@@ -29,12 +29,6 @@ function zoomTakeBar(on) {
   }
   fitBar(false); drawBar();  // at once: the period alone in the viewer, with its margin on the page
 }
-function zoomHold(t) {  // the period moves to an event or a capture image outside it, keeping its length
-  const [a, b] = tlRange(), sp = b - a;
-  if (!t || (t >= a && t <= b)) return;
-  const e = Math.min(nowS(), t + sp / 2);
-  setPeriod(e - sp, e);
-}
 const zoomMoment = () => Z.capt?.at || Z.foot || Z.evT;  // the moment the viewer shows (0: live)
 function zoomTransport() {  // the viewer on a camera's moment (not a clip): its controls play the camera (playback.js)
   const it = Z.items[Z.idx];
@@ -57,7 +51,7 @@ function openViewer(items, idx = 0, { room = null, live = false, cap = [], pills
   if (!live) lvHost(null);  // a live video shown there goes back to its card
   $("zoom-note").innerHTML = note; $("zoom-note").classList.remove("open");
   if (room && recRooms().includes(room)) lastRoom = room;  // ▶ and Space play this camera
-  if (room && !live) zoomHold(evT || capt?.at);
+  if (room && !live) periodHold(evT || capt?.at);  // an event or a capture image outside the period
   zoomTl();
   if (!$("zoom").contains(tip)) $("zoom").append(tip);  // the dialog is in the top layer: the tooltip must be inside it
   $("zoom-thumbs").innerHTML = items.length < 2 ? "" : items.map((it, i) => it.kind === "video"
@@ -198,6 +192,7 @@ function showZoom() {
   const pos = [it.cap, Z.items.length > 1 ? `${Z.idx + 1}/${Z.items.length}` : ""].filter(Boolean).join(" · ");
   $("zoom-cap").innerHTML = (Z.live ? [roomName(Z.room), tag] : Z.cap).filter(Boolean).map(pill).join("") + Z.pills + (pos ? pill(pos) : "") + Z.tail;
   const ev = Z.room && !Z.live;  // a camera event: the arrows go on to the next events
+  if (filmable()) { $("zoom-prev").hidden = $("zoom-next").hidden = true; return; }  // playing: ↺ ↻ instead (film_bar.js)
   if (Z.foot) { $("zoom-prev").hidden = $("zoom-next").hidden = false; return; }  // a Frigate frame: FOOT_STEP s older / newer
   if (Z.capt || (stepAll() && !Z.live)) { $("zoom-prev").hidden = $("zoom-next").hidden = false; return; }  // a capture image, or every image: older / newer ones
   if (stepAll()) { $("zoom-prev").hidden = false; $("zoom-next").hidden = true; return; }  // live, every image: the capture's latest
@@ -409,7 +404,7 @@ $("zoom").addEventListener("close", () => {
   document.body.append(tip); tip.hidden = true; tipEl = null;
 });
 // Swipes (a phone): on a card's picture they step as its ◀ ▶ do; in the viewer they step like ← → (not while the picture
-// is zoomed: a drag pans it, pinchzoom.js). Left = newer / next.
+// is zoomed: a drag pans it, pinchzoom.js). Neither while the camera plays: no ◀ ▶ then. Left = newer / next.
 let swipe = null, swallowClick = 0;
 document.addEventListener("touchstart", (ev) => {
   const z = ev.target.closest?.("#zoom .zmedia"), v = !z && ev.target.closest?.(".cam .view");
@@ -425,7 +420,7 @@ document.addEventListener("touchend", (ev) => {
   if (Math.abs(dx) < 40 || Math.abs(dx) < 1.5 * Math.abs(dy)) return;
   swallowClick = Date.now();
   const d = dx < 0 ? 1 : -1;  // finger to the left: the next (newer) one
-  if (s.zoom) { if ($("zoom").open) stepZoom(d); return; }
+  if (s.zoom) { if ($("zoom").open && !filmable()) stepZoom(d); return; }
   // the card may have been redrawn during the swipe: its buttons, found again
   const b = document.querySelector(`.cam[data-room="${s.room}"] .view .step.${d > 0 ? "next" : "prev"}`);
   if (b && !b.disabled) stepCard(s.room, -d);
@@ -436,6 +431,8 @@ document.addEventListener("click", (ev) => {  // a swipe isn't a tap: no viewer 
 document.addEventListener("keydown", (ev) => {
   // on the video the arrows seek; on the period bar's handles they move them (default prevented); a picker keeps its own
   if (!$("zoom").open || ev.defaultPrevented || ev.target.tagName === "VIDEO" || ev.target.closest?.("select, input")) return;
-  if (ev.key === "ArrowLeft") stepZoom(-1); else if (ev.key === "ArrowRight") stepZoom(1);
+  if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+  if (filmable() && playArrow(ev, Z.room)) return;  // the camera playing here: back / forward
+  if (ev.key === "ArrowLeft") stepZoom(-1); else stepZoom(1);
 });
 

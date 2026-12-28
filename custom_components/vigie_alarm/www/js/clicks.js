@@ -139,7 +139,7 @@ async function cardShown(room) {  // its picture signed, then loaded (or missing
 }
 
 // ← → on the page (no dialog open, not in a field or on the period bar's handles): the card last clicked steps, as
-// its ◀ ▶ do (so they follow the arrows button); a zone without a camera steps through its events.
+// its ◀ ▶ do (so they follow the arrows button), or skips back / forward while it plays (playback.js); a zone without a camera steps through its events.
 let keyRoom = null;
 document.addEventListener("pointerdown", (ev) => { const c = ev.target.closest?.(".cam[data-room]"); if (c) keyRoom = c.dataset.room; }, true);
 document.addEventListener("keydown", (ev) => {
@@ -147,7 +147,7 @@ document.addEventListener("keydown", (ev) => {
   if (ev.defaultPrevented || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || document.querySelector("dialog[open]")
     || ev.target.closest?.("input, select, textarea, [contenteditable], #ptrack")) return;
   const room = keyRoom || lastRoom, left = ev.key === "ArrowLeft";
-  if (!room) return;
+  if (!room || playArrow(ev, room)) return;
   const b = document.querySelector(`.cam[data-room="${room}"] .step.${left ? "prev" : "next"}`);
   if (b) { ev.preventDefault(); if (!b.disabled) stepCard(room, left ? 1 : -1); return; }
   const z = cardOf(room);

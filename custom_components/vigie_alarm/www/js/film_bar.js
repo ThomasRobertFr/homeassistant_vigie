@@ -86,10 +86,9 @@ function filmHtml(h, cut, of = "bar") {  // the strip, the line in the middle, a
   return `<div class="fstrip" data-cut="${cut}" data-wide="${filmWide()}">${h}</div>` + (L ? `<div class="${of === "bar" ? "sb" : "ss"} fname" style="--c:${L.c}"><span class="nm">${L.icon} ${esc(L.name)}</span></div>` : "")
     + `<span class="capcur" style="left:50%"></span><span class="bubble film-t" data-of="${of}" style="left:50%" hidden></span>`;
 }
-function filmEdges(pct) {  // a card's strip: outside the period dimmed (playing stays in it), what hasn't happened yet hatched
-  const [s, e] = tlRange(), a = pct(s), b = pct(e), n = pct(nowS());
-  return (a > 0 ? `<div class="dim" style="left:0;width:${a.toFixed(2)}%"></div>` : "") + (b < 100 ? `<div class="dim" style="left:${b.toFixed(2)}%;right:0"></div>` : "")
-    + (n < 100 ? `<div class="future" style="left:${n.toFixed(2)}%"></div>` : "");
+function filmFuture(pct) {  // a card's strip: what hasn't happened yet hatched
+  const n = pct(nowS());
+  return (n < 100 ? `<div class="future" style="left:${n.toFixed(2)}%"></div>` : "");
 }
 function filmSkips(room) {  // the skips over the ends of a card's timeline while it plays, and the zoom button
   return !canSkip(room) ? "" : [-1, 1].map((d) => `<button class="tlbtn ${d < 0 ? "l" : "r"}" data-pskip="${room}" data-dir="${d}" data-tipid="skip${d}-${esc(room)}" data-tip="${skipTip(d)}" aria-label="${skipTip(d)}">${icSkip(d, skipBy())}</button>`).join("") + filmButton(room);
@@ -98,7 +97,7 @@ function filmButton(room) {
   const t = FB.full ? $t("Zoom in: around the moment played") : $t("Zoom out: the whole period");
   return `<button class="tlbtn z" data-pfilm="${room}" data-tipid="film-${esc(room)}" data-tip="${t}" aria-label="${t}">${ic(FB.full ? "magnify-plus-outline" : "magnify-minus-outline")}</button>`;
 }
-const filmIn = (t) => { const [s, e] = tlRange(); return Math.max(s, Math.min(t, Math.min(e, nowS()) - 1)); };  // where playing can go
+const filmIn = (t) => Math.min(t, nowS() - 1);  // where playing can go: anywhere up to now, the period follows (playback.js playHold)
 // A drag along a strip `w` px wide (`of`: the viewer's "bar", or the card's room), started at x
 function filmDragStart(room, of, x, w) {
   FB.drag = { room, of, x0: x, at0: FB.pos, at: FB.pos, w: w || 1, moved: false, timer: 0, sent: 0 };
