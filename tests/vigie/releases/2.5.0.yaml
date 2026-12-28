@@ -1,0 +1,28 @@
+# The settings 2.5.0 brought, each with a value of its own.
+access:
+  - {name: Me, type: resident, code: !secret alarm_code, presence: person.me, notify: notify.mobile_app_me, duress_code: "9753"}
+  - {name: Cleaner, type: visitor, code: !secret alarm_code_cleaner, presence: [device_tracker.cleaner_phone], stay: 2 h}
+  - {name: Google, type: google, code: !secret google_alarm_pin}
+alarm: {entry: 90 s, entry_home_and_night: 45 s}
+arming: {leave_after: 2 min}
+visits: {card: true, idle: 10 min, max: 3 h}
+language: en
+notify: {targets: [notify.mobile_app_phone]}
+notifications: {armed_problems: {enabled: false}, contact_tampered: {enabled: false}}
+messages: {home_and_night_intrusion: "Someone is in."}
+tts: {entity: tts.test}
+home_and_night: {sirens_for: 2 min}
+internet: {ping: 8.8.8.8, main_link: binary_sensor.main_link, lost_after: 90 s}
+tamper: {group_for: 10 min, camera_restarts: ["05:30-06:05"]}
+sensor_health: {battery: 20, unheard_after: 3 d, still_after: 20 d, at_arming: false}
+duress: {to: [residents, notify.mobile_app_neighbour], record_for: 20 min, again: [2 min, 5 min], open_cameras: true}
+gemini: {api_key: !secret gemini_api_key, fast: [f], strong: [s]}
+zones:
+  living_room:
+    night: silent
+    contacts: [{entity: binary_sensor.front_door, name: Front door, main: true}]
+    speakers: [{entity: media_player.living_room, volume: 0.5}]
+    camera: {image: camera.living_room, privacy: {watch_during: [away, home_and_night]}}
+    sensors: [{entity: binary_sensor.living_room_person, kind: person, check: ai}]
+  street:
+    camera: {image: camera.street, alarm: false}

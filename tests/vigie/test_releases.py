@@ -150,6 +150,25 @@ def test_what_2_4_0_brought_means_the_same():
     assert (corner.recordings_reindex, corner.recordings_events) == (False, "")
 
 
+def test_what_2_5_0_brought_is_accepted_as_it_is():
+    doc, warnings, cfg = release("2.5.0")
+    assert warnings == [] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
+    me, cleaner, google = cfg.access
+    assert (me.type, me.code, me.presence, me.notify, me.duress_code) == ("resident", "1234", ("person.me",), "notify.mobile_app_me", "9753")
+    assert (cleaner.visitor, cleaner.presence, google.google, google.code) == (7200, ("device_tracker.cleaner_phone",), True, "5349")
+    assert (cfg.alarm.entry, cfg.alarm.entry_home_and_night, cfg.arming.leave_after, cfg.home_and_night.sirens_for) == (90, 45, 120, 120)
+    assert (cfg.visits.card, cfg.visits.idle, cfg.visits.max) == (True, 600, 10800)
+    assert not cfg.notifying("armed_problems") and not cfg.notifying("contact_tampered")
+    assert cfg.message("home_and_night_intrusion") == "Someone is in."
+    assert (cfg.internet.ping, cfg.internet.main_link, cfg.internet.lost_after) == ("8.8.8.8", "binary_sensor.main_link", 90)
+    assert cfg.tamper.group_for == 600 and len(cfg.tamper.camera_restarts) == 1
+    health, duress = cfg.sensor_health, cfg.duress
+    assert (health.battery, health.unheard_after, health.still_after, health.at_arming) == (20, 3, 20, False)
+    assert (duress.to, duress.record_for, tuple(duress.again), duress.open_cameras) == (("residents", "notify.mobile_app_neighbour"), 1200, (120, 300), True)
+    assert cfg.entry.zone == "living_room" and cfg.zones["living_room"].night == "silent" and cfg.check_mode("living_room") == "ai"
+    assert "home_and_night" in cfg.privacy[0].watch_during and not cfg.cameras["street"].alarm and cfg.cameras["living_room"].alarm
+
+
 # --------------------------------------------------------------------------- checks stricter than 2.0.0's
 
 SIREN_2 = lambda r: r["zones"].update({"hall": {"sirens": ["siren.a", "siren.b"]}, "hall_2": {"sirens": ["siren.c"]}})  # noqa: E731
