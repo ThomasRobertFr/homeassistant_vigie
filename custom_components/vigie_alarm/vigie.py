@@ -554,10 +554,9 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         elif action == "arm" and mode:
             cmds = e.arm(mode, by)
         elif action == "trigger":
-            visited = self.quiet.visit
             if self.quiet.visit:  # nothing sets the alarm off during a visit: asking for it ends the visit first
                 await self.set_quiet(QUIET_OFF, source=by or reason or "Home Assistant")
-            cmds = e.trigger(reason, anytime=anytime, visited=visited)
+            cmds = e.trigger(reason, anytime=anytime)
         else:
             return
         if not cmds:
@@ -573,7 +572,6 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
             attrs["open_labels"] = self._labels(attrs.get("open_sensors"))
         if cmd.new == TRIGGERED and cmd.reason:
             self._last_trigger_reason = cmd.reason
-            attrs["home"] = self.engine.home_alarm
         if cmd.new == DISARMED and cmd.reason == "over":  # by nobody: the trigger time of an alarm set off while disarmed
             attrs["over"] = True
         self._on_session_alarm(cmd.old, cmd.new, attrs, bypass_labels=[self.cfg.label(e) for e in self.engine.bypassed])

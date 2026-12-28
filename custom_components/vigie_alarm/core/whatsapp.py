@@ -231,11 +231,12 @@ def parse_webhook(data: Any, session: str) -> Optional[Incoming]:
 
 # --------------------------------------------------------------------------- what the alert groups get
 
-def group_start_text(cfg: Config, home_alarm: bool = False, reason: str = "") -> str:
-    """`home_alarm`: set off by vigie_alarm.trigger with people home (Engine.home_alarm), for `reason`."""
+def group_start_text(cfg: Config, people_home: bool = False, reason: str = "", seconds: Optional[int] = None) -> str:
+    """`people_home`: the alarm at night, in home mode or set off while disarmed (Engine.incident_night), for `reason`.
+    `seconds`: since it went off (the button may come long after); None: whatsapp.start_after."""
     every = cfg.summary.every // 60 if cfg.summary.every and cfg.llm else 0
-    kw = {"home": home_name(cfg), "seconds": cfg.whatsapp.start_after}
-    if home_alarm:
+    kw = {"home": home_name(cfg), "seconds": cfg.whatsapp.start_after if seconds is None else seconds}
+    if people_home:
         key = "whatsapp.group_home_summaries" if every else "whatsapp.group_home"
         return cfg.t(key, reason=reason, **({"every": every} if every else {}), **kw)
     return cfg.t("whatsapp.group_start_summaries", every=every, **kw) if every else cfg.t("whatsapp.group_start", **kw)
@@ -311,14 +312,11 @@ def replay_session(session: dict, cfg: Config) -> tuple[list[ReplayPost], str]:
     events = [e for e in (session.get("events") or []) if isinstance(e, dict)]
     trigs = [e for e in events if e.get("kind") == "alarm" and e.get("milestone") == "triggered"]
     trig = next(iter(trigs), None)
-    if trig is not None and (trig.get("mode") or session.get("mode")) not in AWAY_MODES:
-        trig = next((e for e in trigs if e.get("home")), trig)  # at night, only vigie_alarm.trigger tells them
     if trig is None:
         return [], "the alarm never went off in this session"
     mode = trig.get("mode") or session.get("mode")
-    home = bool(trig.get("home"))
-    if mode not in AWAY_MODES and not home:
-        return [], f"{mode}: the alert groups are only told while away or on vacation"
+    if mode not in AWAY_MODES:
+        return [], f"{mode or 'disarmed'}: the alert groups are only told by themselves while away or on vacation"
     wa, t0 = cfg.whatsapp, float(trig["t"])
     start = t0 + wa.start_after
     end = next((e for e in events if e.get("kind") == "alarm" and e.get("milestone") in ("disarmed", "rearmed")
@@ -327,7 +325,7 @@ def replay_session(session: dict, cfg: Config) -> tuple[list[ReplayPost], str]:
     if end is not None and t_end is not None and t_end < start:
         return [], (f"{end['milestone']} {t_end - t0:.0f} s after the alarm went off: the alert groups would have "
                     "heard nothing")
-    posts = [ReplayPost(start, group_start_text(cfg, home, str(trig.get("reason") or "")))]
+    posts = [ReplayPost(start, group_start_text(cfg))]
     summaries = [e for e in events if e.get("kind") == "summary" and t0 <= float(e.get("t") or 0)
                  and (t_end is None or float(e["t"]) <= t_end)]
     before = [e for e in summaries if float(e["t"]) <= start]

@@ -92,7 +92,7 @@ What your automations can read or switch. Entity ids are the same in every langu
 | Entity | For an automation |
 |---|---|
 | `alarm_control_panel.vigie` | The alarm. Attributes: `arm_mode`, `open_sensors`, `bypassed_sensors`, `changed_by`, `trigger_reason` and `trigger_zone` (while it goes off), `visit`, `visit_until`, `visit_limit` |
-| `binary_sensor.vigie_lockdown` | **On while the house must not respond:** an away or vacation alarm going off, not silent. A rehearsal counts (it rehearses your automations too). Off at night (you're home), during the silent alarm and for an alarm [set off with people home](how-it-works.md#set-off-by-an-automation). Attribute `since` |
+| `binary_sensor.vigie_lockdown` | **On while the house must not respond:** an away or vacation alarm going off, not silent. A rehearsal counts (it rehearses your automations too). Off at night and in home mode (you're home), during the silent alarm and for an alarm [set off while disarmed](how-it-works.md#set-off-by-an-automation). Attribute `since` |
 | `binary_sensor.vigie_sirens` | The alarm's sirens should be on (also while muted) |
 | `binary_sensor.vigie_hazard_<key>` | A detector of this hazard (`fire`, `leak`, your own) is on. Attributes `name`, `labels`, `warning` (nobody has seen it yet) |
 | `button.vigie_hazard_seen` | "I've seen it": the voice and the sirens stop. For every user, without a code |

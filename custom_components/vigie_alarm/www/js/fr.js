@@ -37,7 +37,6 @@ const FR = {
   "alarm": "alarme",
   "Hazard": "Danger",
   "Armed": "Activée",
-  "Manual": "Manuelle",
   "no camera": "aucune caméra",
   "human": "humain",
   "nobody": "aucun humain",

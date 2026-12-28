@@ -879,7 +879,7 @@ class Night:
                           "None: no message at night, only the phone notifications (the sirens: the zones with "
                           "night: full).")
     sirens_for: int = _opt(180, _n(lo=1), unit="s",
-                           help="At night the sirens sound this long, with no refresh.")
+                           help="With people home (at night, in home mode, or set off while disarmed) the sirens sound once, this long.")
 
 
 @dataclass(frozen=True)

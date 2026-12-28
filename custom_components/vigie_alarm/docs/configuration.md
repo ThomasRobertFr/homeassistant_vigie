@@ -569,7 +569,7 @@ notifications:
 | `visit_ending` | Before the end of a visit that has an end. Timed: `before` [300, 120] s by default. | the entry zone | `{seconds_left}`, `{minutes_left}` | on |
 | `visit_over` | A visit ends while the alarm is on. | the entry zone | – | on |
 | `person_seen` | The alarm going off while away: someone seen in a zone for the first time (instead of the next intrusion message). | every zone's speakers | `{zone}` | on |
-| `tamper` | The alarm going off: a watched camera or siren goes offline. | every zone's speakers, the night zone at night | `{name}` | on |
+| `tamper` | The alarm going off: a watched camera or siren goes offline. | every zone's speakers; at night the night zone, in home mode the entry zone | `{name}` | on |
 | `fire` | A detector of the fire hazard goes off: said again and again (hazards.fire.warn_….voice). | every zone's speakers | `{label}` | on |
 | `leak` | A detector of the leak hazard goes off (hazards.leak.warn_….voice). | every zone's speakers | `{label}` | on |
 | `hazard` | A detector of a hazard of your own goes off. | every zone's speakers | `{hazard}`, `{label}` | on |
@@ -653,7 +653,7 @@ At night every contact starts the countdown, since you may be the one opening a 
 
 - **`night.zone`** is where the night messages are said ("Kitchen window open, night alarm"), on its speakers. Without one, nobody hears a warning at night: the phones still get the countdown notification.
 - **A zone's `night`** decides whether its sirens ring at night: `"off"` where someone sleeps.
-- **Home mode** (`armed_home`) uses `alarm.entry_night` and `night.sirens_for`, but not the times, the zone nor the zones' `night: "off"` for the sirens. See [how it works](how-it-works.md#alarm-states).
+- **Home mode** (`armed_home`) uses `alarm.entry_night` and `night.sirens_for`, but not the times, the zone nor the zones' `night: "off"`. See [how it works](how-it-works.md#alarm-states).
 
 ## Disk use
 
@@ -688,7 +688,7 @@ Each one has its help and default in the editor. Unknown keys are refused, and s
 | `triggered` | The alarm going off: how long the sirens last after the last sign, the voice message's rhythm | [The alarm going off](how-it-works.md#the-alarm-going-off) |
 | `hazards` | Smoke, leaks and dangers of your own: how people are warned, who is told, what is shut off | [Fire and leaks](#fire-and-leaks) |
 | `duress` | A silent call for help: who is told, how often, how long the cameras are recorded | [A silent call for help](#a-silent-call-for-help) |
-| `blinds` | A cover closed when the alarm goes off | |
+| `blinds` | A cover closed when the alarm goes off while away | |
 | `access` | Who can come in: residents, visitors and Google, their codes, what says they are here | [Who can come in](#who-can-come-in) |
 | `arming` | How long after the last resident left the house is armed | [Arming](how-it-works.md#arming-and-disarming) |
 | `visits` | How long a visit lasts, the visitor card | [Visits](modes.md#visits) |

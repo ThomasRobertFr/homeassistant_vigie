@@ -447,7 +447,7 @@ SCHEMA: tuple[Node, ...] = _with_items((
           + "\n".join(f"- {c.key}: " + (f"{shape}. " if (shape := _shape(c)) else "") + c.help for c in _HAZARD.children),
           widget="keyed", item=_HAZARD),
     _section("tts", "Spoken messages.", _fields(C.Tts, "tts"), required=True),
-    _node("blinds", "entity", "A cover closed when the alarm goes off.", info={"domain": "cover"}),
+    _node("blinds", "entity", "A cover closed when the alarm goes off while away.", info={"domain": "cover"}),
     _section("sounds", "How each kind of siren makes the alarm and the entry chime.", _SOUNDS),
     _section("entry", "The entry countdown (main doors while away); its messages are in messages: welcome, entry_warning.", _fields(C.Entry, "entry"),
              required=True),

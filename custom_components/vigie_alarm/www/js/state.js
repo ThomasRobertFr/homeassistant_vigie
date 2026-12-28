@@ -32,7 +32,7 @@ const SESSION_MODES = {
 // A session's name: its mode, "Visit (Away)" for a visit's own session; its icon likewise
 // (no mode: the alarm set off while disarmed, vigie_alarm.trigger)
 const sessionName = (s) => s?.kind === "hazard" ? s.name || $t("Hazard") : SESSION_MODES[s?.mode] || (s?.triggered ? $t("Disarmed") : $t("Armed"));
-const incidentName = (e) => (e.home_alarm ? $t("Manual") : e.incident_night ? (e.arm_mode === "armed_home" ? $t("Home") : $t("Night")) : $t("Away"));
+const incidentName = (e) => (!e.incident_night ? $t("Away") : e.arm_mode === "armed_night" ? $t("Night") : $t("Home"));
 const hazardIcon = (keys) => ic(keys?.includes("fire") ? "fire" : keys?.includes("leak") ? "water" : "alert-outline");
 const sessionIcon = (s) => s?.kind === "hazard" ? hazardIcon(s.hazards) : modeIcon(s?.mode);
 const camRank = (r) => { const zs = S && S.zone_info || [], i = zs.findIndex((z) => z.key === r); return i < 0 ? zs.length : i; };
@@ -79,7 +79,7 @@ function cameraTrigger(c) {
     if (visitor) parts.push("detection recorded (visitor mode)" + (sign ? ", a human sign" : ""));
     else parts.push("detection → person notified" + (sign ? ", a human sign" : ""));  // the garden too: it's closed
   }
-  if (inc === "triggered" && c.check && !S.engine.visitor && !(S.engine.incident_night && c.night === "off")) parts.push("LLM check every round");
+  if (inc === "triggered" && c.check && !S.engine.visitor && !(S.engine.arm_mode === "armed_night" && c.night === "off")) parts.push("LLM check every round");
   return parts.length ? parts.join(", ") : null;
 }
 

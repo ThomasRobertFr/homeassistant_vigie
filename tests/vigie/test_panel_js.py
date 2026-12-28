@@ -69,11 +69,10 @@ console.log(JSON.stringify([
 def test_an_incident_is_named_by_its_mode():
     out = page("""
 js("core", "state");
-const name = (arm_mode, incident_night, home_alarm = false) => V("incidentName")({ arm_mode, incident_night, home_alarm });
-console.log(JSON.stringify([name("armed_away", false), name("armed_night", true), name("armed_home", true),
-  name(null, false, true), name("armed_home", false, true)]));
+const name = (arm_mode, incident_night) => V("incidentName")({ arm_mode, incident_night });
+console.log(JSON.stringify([name("armed_away", false), name("armed_night", true), name("armed_home", true), name(null, true)]));
 """)
-    assert out == ["Away", "Night", "Home", "Manual", "Manual"]
+    assert out == ["Away", "Night", "Home", "Home"]  # the last: set off while disarmed
 
 
 def test_an_unknown_name_in_the_journal_is_shown_as_it_is():

@@ -739,7 +739,16 @@ def test_night_trigger(eng2, clk):
     assert "bedroom" not in check.rooms
     assert E.StartTimer(E.T_NIGHT_STOP, 180) in out
     assert not any(isinstance(c, E.StartTimer) and c.name == E.T_MESSAGE for c in out)
-    assert E.AllLightsOff() not in out  # someone is home: lights untouched
+    assert E.AllLightsOff() not in out and E.CloseBlinds() not in out  # someone is home: lights and blinds untouched
+
+
+def test_home_mode_spares_no_zone(eng2):
+    """People are up: every siren, and every camera checked."""
+    out = trigger(eng2, E.ARMED_HOME)
+    assert E.SirensOn(E.FULL_AWAY) in out and E.StartTimer(E.T_NIGHT_STOP, 180) in out
+    assert [c for c in out if isinstance(c, E.Say)] == [E.Say("living", "Intrusion: alarm triggered.")]
+    assert "bedroom" in next(c for c in out if isinstance(c, E.CheckCameras)).rooms
+    assert E.AllLightsOff() not in out and E.CloseBlinds() not in out
 
 
 def test_night_no_sustain_fixed_stop(eng2, clk):
@@ -2197,7 +2206,6 @@ def test_resume_not_sustained_keeps_watching_without_sirens(eng2, clk):
 def test_resume_night_only_for_the_time_left(eng2, clk):
     trigger(eng2, E.ARMED_NIGHT)
     saved = eng2.incident_state()
-    assert saved["night"]
     clk.t += 100  # night_sirens_for = 180
     new = _restarted(clk)
     out = restart(new, E.TRIGGERED, saved, mode=E.ARMED_NIGHT)

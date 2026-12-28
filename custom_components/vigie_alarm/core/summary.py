@@ -119,7 +119,7 @@ def _hm(t: float) -> str:
 
 def alarm_for(seconds: float, home_reason: Optional[str] = None) -> str:
     """The situation while the alarm goes off: for how long (the longer without a disarm, the less likely someone who
-    may be there). `home_reason`: set off on purpose by someone or something at home (Engine.home_alarm), why."""
+    may be there). `home_reason`: set off on purpose while disarmed (Engine.unarmed_alarm), why."""
     s = max(0, int(seconds))
     length = f"{s} s" if s < 90 else f"{round(s / 60)} min"
     if home_reason is not None:

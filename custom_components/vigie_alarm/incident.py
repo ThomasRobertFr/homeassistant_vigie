@@ -352,7 +352,7 @@ class IncidentMixin(VigieBase):
             return
         state = self.engine.state
         e = self.engine
-        situation = (alarm_for(e.clock() - e.incident_started, e.trigger_reason if e.home_alarm else None) if state == TRIGGERED else
+        situation = (alarm_for(e.clock() - e.incident_started, e.trigger_reason if e.unarmed_alarm else None) if state == TRIGGERED else
                      "an entry countdown is running (the alarm goes off unless disarmed)" if state == PENDING
                      else f"the alarm is {state}") + (f" — {'night mode, ' if self.engine.arm_mode == ARMED_NIGHT else ''}the owner is inside" if self.engine.incident_night
                                                       or self.engine.arm_mode in NIGHT_MODES else "")

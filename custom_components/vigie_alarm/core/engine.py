@@ -169,11 +169,9 @@ class Engine:
         self.bypassed: list[str] = []
         # alarm going off
         self.incident: Optional[str] = None  # set while triggered
+        # People are home (armed at night or in home mode, or set off while disarmed: then arm_mode is None): the sirens
+        # once, one message, no blind or light touched, the alert groups told by a button only.
         self.incident_night = False
-        # The alarm set off by `vigie_alarm.trigger` with people home (disarmed, the exit delay, the night, a visit): every
-        # siren, the capture and the alert groups, but no speech, no blinds, no light touched. arm_mode None: the
-        # house was disarmed (or arming), and is again once the trigger time is over.
-        self.home_alarm = False
         self.incident_started = 0.0
         self.capture: Optional[str] = None  # folder of the snapshots, from the countdown on (= the incident id)
         self.saved_incident: Optional[dict] = None  # from the Store at startup; used by the first resume
@@ -269,17 +267,22 @@ class Engine:
         return self.arm_mode in NIGHT_MODES
 
     def _awake(self) -> bool:
-        """Home mode: the night's rules for people who are up. Every siren rings, what is said is said in the entry
-        zone, the garden isn't watched (it may be them), and night.at / wake_at leave it alone."""
+        """Home mode: the night's rules for people who are up. The garden isn't watched (it may be them), and night.at /
+        wake_at leave it alone."""
         return self.arm_mode == ARMED_HOME
 
     def _home_zone(self) -> str:
-        """Where the people at home are told: the entry zone, the night zone at night."""
-        return self.cfg.entry.zone if self._awake() else self.cfg.night.zone
+        """Where the people at home are told: the night zone at night, the entry zone otherwise."""
+        return self.cfg.night.zone if self.arm_mode == ARMED_NIGHT else self.cfg.entry.zone
 
     def siren_group(self) -> str:
         """The full alarm's sirens: every zone's, or at night those with `night: full`."""
-        return FULL_NIGHT if self.incident_night and not self._awake() else FULL_AWAY
+        return FULL_NIGHT if self.arm_mode == ARMED_NIGHT else FULL_AWAY
+
+    @property
+    def unarmed_alarm(self) -> bool:
+        """The alarm goes off though the house was disarmed (vigie_alarm.trigger): it is disarmed again once over."""
+        return self.state == TRIGGERED and self.arm_mode is None
 
     def _counting(self) -> bool:
         """The entry countdown runs."""
@@ -302,8 +305,8 @@ class Engine:
                 CancelTimer(T_GROUP_START)]
 
     def _check_rooms(self) -> tuple:
-        rooms = [k for k, c in self.cfg.cameras.items() if c.check and not (self.incident_night and c.night == "off")]
-        return tuple(rooms)
+        """The cameras the check rounds look at: at night, not where someone sleeps."""
+        return tuple(k for k, c in self.cfg.cameras.items() if c.check and not (self.arm_mode == ARMED_NIGHT and c.night == "off"))
 
     def _sirens_on(self, now: float, reason: Optional[str] = None) -> list[Command]:
         """The sirens on, or sent again (no `reason`: a refresh keeps the last one)."""
@@ -322,12 +325,13 @@ class Engine:
     def _summaries(self) -> bool:
         return bool(self.cfg.summary.every and self.cfg.llm)
 
-    # ---- the WhatsApp alert groups (away, or asked for by vigie_alarm.trigger: else at night the occupants are home)
+    # ---- the WhatsApp alert groups (by themselves while away; with people home, by the notifications' button only)
     def _group_started(self) -> list[Command]:
         if not self.group_incident or self.group_started or self.state != TRIGGERED:
             return []
         self.group_started = True
-        return [GroupPost(group_start_text(self.cfg, self.home_alarm, self.trigger_reason), kind="start",
+        return [GroupPost(group_start_text(self.cfg, self.incident_night, self.trigger_reason,
+                                           round(self.clock() - self.incident_started)), kind="start",
                           incident=self.group_incident)]
 
     def _group_disarmed(self) -> list[Command]:
@@ -340,13 +344,13 @@ class Engine:
 
     def _group_timer(self, saved: Optional[dict] = None) -> list[Command]:
         """The alarm went off: the alert groups are told `whatsapp.start_after` s later (T_GROUP_START), if it
-        is still going off, so a legitimate person who set it off can disarm it before they hear of it. After a
-        restart (`saved`): the groups already told stay told; otherwise the message comes when it was due."""
+        is still going off, so a legitimate person who set it off can disarm it before they hear of it. With people
+        home, only by the button of the alarm's notifications. After a restart (`saved`): the groups already told stay told; otherwise the message comes when it was due."""
         wa = self.cfg.whatsapp
-        self.group_incident = self.incident if wa.enabled and not self.incident_night else None
+        self.group_incident = self.incident if wa.enabled else None
         self.group_started = bool(self.group_incident and isinstance(saved, dict) and saved.get("group_started")
                                   and str(saved.get("id")) == self.incident)
-        if not self.group_incident or self.group_started:
+        if not self.group_incident or self.group_started or self.incident_night:
             return []
         return [StartTimer(T_GROUP_START, max(1.0, wa.start_after - (self.clock() - self.incident_started)))]
 
@@ -413,16 +417,16 @@ class Engine:
     def _begin_incident(self, resumed: bool = False, saved: Optional[dict] = None) -> list[Command]:
         """The alarm goes off, or (`resumed`) is still going off when Vigie starts. `saved`: the incident in
         progress before the restart (same id, so the Drive folder continues); nothing usable (or older than
-        1 h): a new one, as if just triggered. The sirens sound at night for what is left of night.sirens_for,
+        1 h): a new one, as if just triggered. With people home the sirens sound for what is left of night.sirens_for,
         away while sustained (always, at the trigger)."""
         cfg, now = self.cfg, self.clock()
         if resumed:
             self.capture = None  # a capture of before the restart is gone with it
         if not (resumed and self._load_incident(saved, now)):
             self.incident = self.capture or self._new_id(now)  # the countdown's folder, if there was one
-            self.incident_night = self._night() and not self.home_alarm
             self.incident_started = self.last_sign = now
             self.strong_until = 0.0
+        self.incident_night = not self._away()
         self.last_changes_notify = 0.0
         self.changes_told = {}
         self.came_home = False
@@ -435,18 +439,14 @@ class Engine:
         if night_left > 0 if self.incident_night else self._sustained(now):
             out += self._sirens_on(now, "resumed" if resumed else "triggered")
         out += [*self._summary_timer(), *self._group_timer(saved)]
-        if self.home_alarm:  # people are home, maybe on their way out: nothing said, no blind or light touched
-            return out + self._rounds_start()
-        if cfg.blinds:
-            out.append(CloseBlinds())
-        if self.incident_night:
+        if self.incident_night:  # no blind or light touched: people may need to get out
             if not resumed:
                 out += cfg.say("night_intrusion", [self._home_zone()])
             if night_left > 0:
                 out.append(StartTimer(T_NIGHT_STOP, night_left))
         else:
-            out += [*self._intrusion_messages(), StartTimer(T_MESSAGE, cfg.triggered.message_every),
-                    AllLightsOff()]  # no light to work by (at night the occupants are home: untouched)
+            out += [*([CloseBlinds()] if cfg.blinds else []), *self._intrusion_messages(),
+                    StartTimer(T_MESSAGE, cfg.triggered.message_every), AllLightsOff()]  # no light to work by
         return out + self._rounds_start()
 
     def _load_incident(self, saved: Optional[dict], now: float) -> bool:
@@ -457,7 +457,6 @@ class Engine:
             if now - float(saved["started"]) > RESUME_WINDOW:
                 return False
             self.incident = str(saved["id"])
-            self.incident_night = bool(saved.get("night"))
             self.incident_started = float(saved.get("started") or now)
             self.last_sign = float(saved.get("last_sign") or now)
             self.strong_until = float(saved.get("strong_until") or 0)
@@ -864,7 +863,6 @@ class Engine:
             "contacts_watched": self.contacts_watched(),
             "incident": self.incident,
             "incident_night": self.incident_night,
-            "home_alarm": self.home_alarm,
             "capture": self.capture,
             "leds": self.leds,
             "sirens_on": self.sirens_on,
@@ -905,8 +903,7 @@ class Engine:
         `disarmed` while one runs."""
         return {"state": self.state, "arm_mode": self.arm_mode, "bypassed": list(self.bypassed),
                 "changed_by": self.changed_by, "deadline": self.deadline, "open_sensors": dict(self.open_sensors),
-                "trigger_reason": self.trigger_reason, "trigger_zone": self.trigger_zone, "leave_at": self.leave_at,
-                "home_alarm": self.home_alarm}
+                "trigger_reason": self.trigger_reason, "trigger_zone": self.trigger_zone, "leave_at": self.leave_at}
 
     def request(self, cmd: Command, by: Optional[str] = None) -> list[Command]:
         """One of the engine's own alarm commands, carried out by the engine itself when it is the alarm."""
@@ -976,20 +973,15 @@ class Engine:
         self.open_sensors = {}
         return out + self._go(DISARMED)
 
-    def trigger(self, reason: str, zone: Optional[str] = None, anytime: bool = False,
-                visited: bool = False) -> list[Command]:
+    def trigger(self, reason: str, zone: Optional[str] = None, anytime: bool = False) -> list[Command]:
         """The alarm goes off (armed or counting down), for the trigger time, notified with its cause. Never
         during a visit: whoever asks for the alarm then ends the visit first (the HA layer's set_quiet).
         `zone`: what set it off, when no alarm sensor did (the garden watch); else the last sensor tripped.
-        `anytime` (vigie_alarm.trigger: a panic button): also while disarmed or during the exit delay, back to
-        disarmed after; then, at night, in home mode and just after a visit (`visited`: it was ended for this), people are home
-        (`home_alarm`). A night alarm going off already becomes one (`_night_to_home`)."""
-        if anytime and self.state == TRIGGERED and self.incident_night:
-            return self._night_to_home(reason)
+        `anytime` (vigie_alarm.trigger: a panic button): also while disarmed or during the exit delay, as in home mode,
+        back to disarmed after."""
         unarmed = anytime and self.state in (DISARMED, ARMING)
         if self.visitor or not (unarmed or self.state in (*ARMED_STATES, PENDING)):
             return []
-        self.home_alarm = unarmed or (anytime and (self._night() or visited))
         leaving: list[Command] = []
         if unarmed:
             if self.state == ARMING and self.person_state not in (None, "home", "unknown", "unavailable"):
@@ -1011,22 +1003,6 @@ class Engine:
         return Notify(self.cfg.t("engine.triggered_title"), reason,
                       {"tag": "vigie_triggered", "level": "alarm", "actions": self.alarm_buttons()},
                       "triggered", {"reason": reason})
-
-    def _night_to_home(self, reason: str) -> list[Command]:
-        """vigie_alarm.trigger while a night alarm goes off: the same incident, now with every siren for a new
-        trigger time, and the alert groups told start_after s from now (time to call off a mistake)."""
-        self.home_alarm, self.incident_night = True, False
-        self.trigger_reason, self.trigger_zone = reason, None
-        now = self.last_sign = self.clock()
-        out = self._stop_delays()
-        timer = self._start_delay(T_TRIGGER_END, self.cfg.alarm.trigger_time)
-        out += [AlarmChanged(TRIGGERED, TRIGGERED, self.alarm_attributes(), reason), CancelTimer(T_NIGHT_STOP),
-                *self._sirens_on(now, "triggered")]
-        if self.cfg.whatsapp.enabled:
-            self.group_incident, self.group_started = self.incident, False
-            out.append(StartTimer(T_GROUP_START, self.cfg.whatsapp.start_after))
-        self._emit("triggered", {"reason": reason, "zone": None})
-        return [*out, self._triggered_notify(), timer]
 
     def _tripped(self, entity: str) -> list[Command]:
         """An alarm sensor went active while armed (a presence only when away). Away, a contact that isn't a
@@ -1069,7 +1045,7 @@ class Engine:
         if name == T_TRIGGER_END and self.state == TRIGGERED:
             self._stop_delays()
             self.open_sensors = {}
-            if self.home_alarm and self.arm_mode is None:  # it went off while disarmed: disarmed again, by nobody
+            if self.arm_mode is None:  # it went off while disarmed: disarmed again, by nobody
                 self.changed_by, self.disarm_how = None, "over"
                 out = self._go(DISARMED, "over")
                 self.disarm_how = ""
@@ -1087,11 +1063,10 @@ class Engine:
         now = self.clock()
         saved = saved if isinstance(saved, dict) else {}
         state, mode = saved.get("state"), saved.get("arm_mode")
-        self.home_alarm = state == TRIGGERED and saved.get("home_alarm") is True
-        unarmed = self.home_alarm and mode is None
+        unarmed = state == TRIGGERED and mode is None  # it went off while disarmed
         if state not in (DISARMED, ARMING, PENDING, TRIGGERED, *ARM_MODES) or (
                 state != DISARMED and mode not in ARM_MODES and not unarmed):
-            state, self.home_alarm = DISARMED, False
+            state = DISARMED
         self.changed_by = saved.get("changed_by") or None
         self.trigger_reason = str(saved.get("trigger_reason") or "") if state == TRIGGERED else ""
         self.trigger_zone = (str(saved["trigger_zone"]) if saved.get("trigger_zone") else None) if state == TRIGGERED else None
@@ -1126,7 +1101,6 @@ class Engine:
             return [*self._resume(TRIGGERED), timer]
         self.open_sensors = {}
         self.saved_incident = None  # the trigger time ran out during the stop: no incident to resume
-        self.home_alarm = False
         if unarmed:
             self.bypassed = []
             return self._resume(DISARMED)
@@ -1177,9 +1151,7 @@ class Engine:
 
     def _will_arm(self) -> bool:
         """The house left empty now would be armed away at the end of leave_after (`_left`). Not while an alarm
-        set off with people home goes on: arming would stop it."""
-        if self.home_alarm:
-            return False
+        set off while disarmed goes on: arming would stop it."""
         return self.state in (DISARMED, *NIGHT_MODES) or (self.state in (PENDING, TRIGGERED)
                                                           and self.arm_mode in NIGHT_MODES)
 
@@ -1187,7 +1159,7 @@ class Engine:
         self.leave_at = None
         if self.person_state in (None, "home", "unknown", "unavailable"):
             return []
-        if self.home_alarm:  # everyone fled: armed once the alarm is over
+        if self.unarmed_alarm:  # everyone fled: armed once the alarm is over
             self.leave_at = self.clock() + self.cfg.arming.leave_after
             return [StartTimer(T_LEAVE, self.cfg.arming.leave_after)]
         return [ArmAway(notify=False)] if self._will_arm() else []
@@ -1782,8 +1754,8 @@ class Engine:
         lost.add(key)
         alert, quiet = self._lost_notify(kind, key)
         said: list[Command] = []
-        if self.state == TRIGGERED and self.incident is not None and not self.home_alarm:  # told to whoever is inside
-            said = self.cfg.say("tamper", [self.cfg.night.zone] if self.incident_night and not self._awake() else list(self.cfg.speakers),
+        if self.state == TRIGGERED and self.incident is not None:  # told to whoever is inside
+            said = self.cfg.say("tamper", [self._home_zone()] if self.incident_night else list(self.cfg.speakers),
                                 name=key)
         return [self._tamper_event(kind, key, "lost"), *self._emit("tamper", {"what": kind, "key": key, "lost": True}), alert,
                 *([StartTimer(prefix + key, STILL_GONE)] if quiet else []),
@@ -1868,7 +1840,7 @@ class Engine:
     def light_switched_on(self, entity: str, parent_automation: Optional[str] = None) -> list[Command]:
         """A light went off -> on. Only matters while the alarm goes off with nobody home (away)."""
         cfg = self.cfg
-        if self.state != TRIGGERED or self.incident is None or self.incident_night or self.home_alarm:
+        if self.state != TRIGGERED or self.incident is None or self.incident_night:
             return []
         if not light_watched(cfg, entity) or (parent_automation and parent_automation in cfg.lights.ignore_parents):
             return []
@@ -1884,8 +1856,7 @@ class Engine:
         """What survives a restart of the incident in progress (saved by the HA layer)."""
         if self.incident is None:
             return None
-        return {"id": self.incident, "night": self.incident_night,
-                "started": self.incident_started,
+        return {"id": self.incident, "started": self.incident_started,
                 "last_sign": self.last_sign, "strong_until": self.strong_until,
                 "group_started": self.group_started}
 
@@ -1975,7 +1946,7 @@ class Engine:
             self.arm_mode = new
         out = self._arming_messages(old, new)
         if new != TRIGGERED:
-            self.trigger_reason, self.trigger_zone, self.home_alarm = "", None, False
+            self.trigger_reason, self.trigger_zone = "", None
         if new in ARMED_STATES:
             if old in (DISARMED, ARMING):
                 out += self._camera_baseline()
@@ -2036,7 +2007,7 @@ class Engine:
         if new == DISARMED:
             was_alert = old in (PENDING, TRIGGERED)
             mode_away = self._away()
-            over = self.disarm_how == "over"  # nobody disarmed: a home_alarm's trigger time is over (_delay_over)
+            over = self.disarm_how == "over"  # nobody disarmed: the trigger time of an alarm set off while disarmed is over (_delay_over)
             if over:
                 self._incident_ended()
                 self.group_incident, self.group_started = None, False  # nothing told: nobody turned it off
@@ -2195,7 +2166,7 @@ class Engine:
         speaker, instead of the next intrusion message."""
         cfg = self.cfg
         new = [r for r in rooms if r not in self.zones_spoken]
-        if not new or self.state != TRIGGERED or self.incident_night or self.home_alarm:
+        if not new or self.state != TRIGGERED or self.incident_night:
             return []
         self.zones_spoken.update(new)
         said = cfg.say("person_seen", list(cfg.speakers),

@@ -289,11 +289,21 @@ def test_trigger_time_over_tells_nothing(eng, clk):
     assert not eng.group_incident
 
 
-def test_night_alarm_never_posts(eng, clk):
-    out = trigger(eng, E.ARMED_NIGHT)
-    assert not posts(out) and E.StartTimer(E.T_GROUP_START, 30) not in out
-    clk.t += 30
-    assert not posts(eng.timer_fired(E.T_GROUP_START))
+@pytest.mark.parametrize("mode", [E.ARMED_NIGHT, E.ARMED_HOME])
+def test_with_people_home_only_the_button_posts(eng, clk, mode):
+    out = trigger(eng, mode)
+    assert not posts(out) and not [c for c in out if isinstance(c, E.StartTimer) and c.name == E.T_GROUP_START]
+    told = next(c for c in out if isinstance(c, E.Notify) and c.kind == "triggered")
+    assert E.ACTION_TELL_GROUPS in [a["action"] for a in told.data["actions"]]
+    clk.t += 200
+    (post,) = posts(eng.notification_action(E.ACTION_TELL_GROUPS))
+    assert "200 seconds ago" in post.text and "Someone may be home" in post.text
+    assert E.ACTION_TELL_GROUPS not in [a["action"] for a in eng.alarm_buttons()]
+    assert [p.kind for p in posts(disarm(eng))] == ["disarmed"]
+
+
+def test_a_night_alarm_disarmed_untold_posts_nothing(eng):
+    trigger(eng, E.ARMED_NIGHT)
     assert not posts(disarm(eng))
 
 

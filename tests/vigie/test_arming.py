@@ -151,7 +151,7 @@ def test_home_mode_the_nights_rules_for_people_awake(eng, clk):
     out = fire(eng, E.T_ENTRY)
     assert eng.state == E.TRIGGERED and eng.incident_night
     assert E.SirensOn(E.FULL_AWAY) in out and not any(isinstance(c, E.AllLightsOff) for c in out)
-    assert eng.group_incident is None  # the WhatsApp alert groups: away only
+    assert E.StartTimer(E.T_NIGHT_STOP, eng.cfg.night.sirens_for) in out and not any(isinstance(c, E.CloseBlinds) for c in out)
     clk.t += 1800
     fire(eng, E.T_TRIGGER_END)
     assert eng.state == E.ARMED_HOME
@@ -429,7 +429,7 @@ def test_restore_from_the_store(clk, state, left, open_sensors):
              "leave_at": None}
     out = e.restore_alarm(saved)
     assert not any(isinstance(c, E.AlarmChanged) for c in out)
-    assert e.alarm_state() == {**saved, "home_alarm": False}  # a key 2.2.0 didn't write: absent, no home alarm
+    assert e.alarm_state() == saved
     assert e.alarm_attributes() == {
         "arm_mode": E.ARMED_AWAY, "delay": left, "expires_at": saved["deadline"], "open_sensors": open_sensors or None,
         "bypassed_sensors": saved["bypassed"] or None, "changed_by": "Alice",

@@ -100,7 +100,7 @@ SPOKEN: dict[str, SpokenKind] = {k.key: k for k in (
     SpokenKind("visit_over", "the entry zone", "A visit ends while the alarm is on."),
     SpokenKind("person_seen", "every zone's speakers", "The alarm going off while away: someone seen in a zone "
                "for the first time (instead of the next intrusion message).", "all", placeholders=("zone",)),
-    SpokenKind("tamper", "every zone's speakers, the night zone at night",
+    SpokenKind("tamper", "every zone's speakers; at night the night zone, in home mode the entry zone",
                "The alarm going off: a watched camera or siren goes offline.", "all_night", placeholders=("name",)),
     SpokenKind("fire", "every zone's speakers", "A detector of the fire hazard goes off: said again and again "
                "(hazards.fire.warn_….voice).", "all", placeholders=("label",)),

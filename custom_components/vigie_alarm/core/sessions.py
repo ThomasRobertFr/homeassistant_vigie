@@ -457,13 +457,7 @@ class SessionManager:
                 ev["delay"] = float(attrs["delay"])
             if trigger_reason:
                 ev["reason"] = trigger_reason
-            if attrs.get("home"):
-                ev["home"] = True  # vigie_alarm.trigger with people home: the alert groups are told whatever the mode
             self._append_session_event(s, ev)
-        elif old == new == TRIGGERED and attrs.get("home"):  # a night alarm, then vigie_alarm.trigger
-            self._append_session_event(s, {"id": self._new_event_id(), "t": t, "kind": "alarm", "milestone": "triggered",
-                                           "state": TRIGGERED, "mode": s["mode"], "reason": trigger_reason or None,
-                                           "home": True})
         elif old != new and not (resumed and last_alarm and last_alarm.get("state") == new):
             if new == PENDING:
                 self._append_session_event(s, {
@@ -485,7 +479,6 @@ class SessionManager:
                     "state": TRIGGERED,
                     "mode": s["mode"],
                     "reason": trigger_reason or None,
-                    **({"home": True} if attrs.get("home") else {}),
                 })
             elif new in ARMED_STATES:
                 milestone = "rearmed" if old in (PENDING, TRIGGERED) else "armed"

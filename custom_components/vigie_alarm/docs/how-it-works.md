@@ -24,8 +24,8 @@ Vigie is the alarm: `alarm_control_panel.vigie`. "Armed" means away, vacation, n
 
 - **No schedule:** `night.at` and `night.wake_at` leave it alone. You arm it and disarm it yourself; changing between home and night takes a code.
 - **The garden isn't watched:** the person there may be you.
-- **Every zone's sirens ring,** `night: "off"` ones too: nobody is asleep. As at night, once, for `night.sirens_for`.
-- **The messages** are said in the entry zone, not the night zone: `home_door` instead of `night_door`, `armed` instead of `night_armed`, `night_intrusion`. `tamper` is said on every zone's speakers.
+- **No zone is spared:** every zone's sirens ring and every camera is checked, `night: "off"` ones too, as nobody is asleep.
+- **The messages** are said in the entry zone, not the night zone: `home_door` instead of `night_door`, `armed` instead of `night_armed`, `night_intrusion`, `tamper`.
 
 Every contact counts, in every mode: there is no list of contacts per mode.
 
@@ -60,7 +60,7 @@ stateDiagram-v2
 | arming → armed | `armed` said in the entry zone, `night_armed` in the night zone (both off by default); the `armed` notification (off by default). |
 | armed → pending | The incident starts: the capture goes to Drive with the 30 min before, camera LEDs on. The countdown notification and the welcome message (`no_door` instead, on every speaker, when nobody came in by a main door). |
 | pending or armed → triggered | The alarm goes off ([below](#the-alarm-going-off)). A garden watch ends. |
-| disarmed or arming → triggered | Only by the `vigie_alarm.trigger` service: [the alarm with people home](#set-off-by-an-automation). An exit delay is given up. |
+| disarmed or arming → triggered | Only by the `vigie_alarm.trigger` service: [home mode's alarm](#set-off-by-an-automation). An exit delay is given up. |
 | triggered → armed | The incident ends: sirens, checks and uploads stop. "✅ Alarm over": how long, who was seen, the last summary's likelihood, a button to the Drive folder. Cameras recorded by Frigate (`camera.frigate`): the last files of their footage follow within a minute. An alarm that went off while disarmed ends the same way, back to disarmed. |
 | any → disarmed | The same, plus every timer cancelled, the cameras private again after their `watch_during` while house privacy is on (the default), and "Alarm disarmed." said after a countdown or an alarm while away. From away or vacation, the `disarmed` notification says who and how (a code, coming home, WhatsApp, the notification's button). |
 | Home Assistant restarts | The saved state comes back, its delay going on (a countdown gets at least 30 s). An alarm still going off resumes as the same incident (same Drive folder), with the sirens only if someone was seen recently. The delay before arming an empty house goes on too (at least 30 s). A `night.at` or `night.wake_at` that passed less than an hour ago while Home Assistant was stopped is caught up. |
@@ -199,30 +199,28 @@ stateDiagram-v2
 
 ## The alarm going off
 
-| | Away, vacation | Night |
+| | Away, vacation | Night and home mode |
 |---|---|---|
-| Sirens | every zone's | only zones with `night: full` |
+| Sirens | every zone's | every zone's; at night only zones with `night: full` |
 | Sirens stop | `triggered.sustain` (5 min) after the last sign; `strong_sustain` (10 min) after a strong one | after `night.sirens_for` (3 min) |
-| Blinds (`blinds`) | closed | closed |
-| Lights | every light off, and turned off again if switched on | untouched: someone is home |
-| Voice | `intrusion` on every zone's speakers, every `triggered.message_every` (45 s); `person_seen` the first time a camera check sees someone in a zone, instead of the next `intrusion` | `night_intrusion` in the bedroom, once |
-| Tampering | `tamper` on every zone's speakers | `tamper` in the night zone |
+| Blinds (`blinds`) | closed | untouched: people may need to get out |
+| Lights | every light off, and turned off again if switched on | untouched |
+| Voice | `intrusion` on every zone's speakers, every `triggered.message_every` (45 s); `person_seen` the first time a camera check sees someone in a zone, instead of the next `intrusion` | `night_intrusion` once, in the bedroom (home mode: in the entry zone) |
+| Tampering | `tamper` on every zone's speakers | `tamper` in the bedroom (home mode: in the entry zone) |
+| WhatsApp alert groups | told after `whatsapp.start_after` | told by the notifications' button only |
 | Buttons on its notifications | **Disarm (false alarm)** (only while the alarm counts down or goes off: an old notification's button does nothing), **Silence the house** (the silent alarm until this alarm is over: the sirens stop, capture and your notifications go on, the alert groups are held), **Tell the alert groups now** (until they are told) | the same |
-| Camera checks (below) | every camera | every camera except zones with `night: "off"` |
+| Camera checks (below) | every camera | every camera; at night, except zones with `night: "off"` |
 
 **The camera checks** go to the strong model: every camera at once, then after 10, 15, 30 s and so on (`triggered.check_backoff`), sooner again once someone is seen. A detection by a zone's `check: true` sensor brings its camera's next check forward, on a picture taken after it, at most one every 10 s per camera. A zone left out of the checks (`check: false`, or `night: "off"` at night) stays out: its sensor's detections are ignored there, unless they are trusted. Someone seen is notified ("🚨 Person seen — <zone>") and is a sign.
 
 ### Set off by an automation
 
-`vigie_alarm.trigger` with a `reason` sets off a real alarm in any state, disarmed included: a panic button ([recipe](automations.md#recipes)). While away or on vacation, it is the alarm of the "Away, vacation" column. **When people are home** (disarmed, during the exit delay, in night or home mode, during a visit, which ends), it reacts in its own way:
+`vigie_alarm.trigger` with a `reason` sets off a real alarm in any state, disarmed included: a panic button ([recipe](automations.md#recipes)).
 
-- **Sirens:** every zone's, stopping and starting again with the signs, as away. A light switched on is not a sign.
-- **Cameras:** they leave privacy; capture, checks, summaries and notifications as for any alarm.
-- **Nothing else in the house:** nothing is said, the blinds and the lights are left alone, so that people can get out.
-- **The WhatsApp alert groups** are told after `whatsapp.start_after`, with the reason, in night and home mode too.
-- **It stops** with a disarm, or at the end of the trigger time. The house is then as before: disarmed, in night or home mode, or armed (after a visit). Everyone leaving doesn't stop it: the empty house is armed once it is over. No visit can start meanwhile, so a visitor's code doesn't stop it either.
-
-**A night or home mode alarm going off already** becomes this one: every siren again, for a new trigger time, and the alert groups told `start_after` later. During any other alarm, the service does nothing.
+- **Armed,** it is the alarm of that mode, as in the table above. A visit going on ends first.
+- **Disarmed, or during the exit delay,** it is home mode's: every zone's sirens for `night.sirens_for`, one message in the entry zone, every camera, and no blind or light touched, so that people can get out. The house is disarmed again at the end of the trigger time. If everyone leaves meanwhile, the empty house is armed once it is over. No visit can start, so only a resident's code or the notification's button stops it.
+- **The WhatsApp alert groups** are told by **Tell the alert groups now**, with the reason, unless the house is armed away: they then hear of it by themselves.
+- **While the alarm already goes off,** the service does nothing.
 
 The sounds switch and the silent alarm apply as usual: **with the sounds off, a panic button makes no noise**, and the alert groups are not told.
 
@@ -230,7 +228,7 @@ The sounds switch and the silent alarm apply as usual: **with the sounds off, a 
 
 1. **Quietly first:** turn the [sounds off](modes.md#sounds-off) (`switch.vigie_sounds`), disarmed and with someone home, then press the button. The phones get "Alarm triggered" with your reason and "Would have played" for the sirens; the alert groups get nothing.
 2. **Disarm** with a code or the notification's **Disarm (false alarm)**, and turn the sounds back on.
-3. **Then for real,** if you want to hear it: warn the neighbours and the alert groups. Disarm before `whatsapp.start_after` (30 s) and the groups hear nothing.
+3. **Then for real,** if you want to hear it: warn the neighbours and the alert groups. Disarmed or with someone home, the groups hear nothing unless you press **Tell the alert groups now**; armed away, disarm before `whatsapp.start_after` (30 s).
 
 The test leaves a session in the journal: `vigie_alarm.delete_session` removes it, with its pictures and Drive folder if `pictures: true`.
 
@@ -241,7 +239,7 @@ stateDiagram-v2
   direction LR
   [*] --> ringing: the alarm goes off
   ringing --> quiet: away, no sign for triggered.sustain
-  ringing --> quiet: night, after night.sirens_for
+  ringing --> quiet: night or home mode, after night.sirens_for
   quiet --> ringing: a sign (away)
   ringing --> [*]: disarm, or trigger time over
   quiet --> [*]: disarm, or trigger time over
