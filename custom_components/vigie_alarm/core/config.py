@@ -9,6 +9,8 @@ A check that refuses what a public release accepted goes through core/tolerance.
 Fields without a reader are built by the parsers (views of the zones, computed values). Checks across keys
 or sections are in the parsers and in _validate().
 
+A key whose `unit` is a time (core/durations.py's PLAIN) takes a duration with its unit too: 20 min, 45 d.
+
 The same declarations describe each key to the settings editor (core/schema.py): `help` its text, `unit`,
 and the reader's `kind` (a _Read: number, text, entity…; any other reader
 is edited as YAML)."""
@@ -20,6 +22,7 @@ import re
 from dataclasses import dataclass, field, fields, replace
 from typing import Any, Callable, Iterable, Literal, Optional, TypeVar, Union, cast
 
+from . import durations
 from .clients import OPENAI_URL
 from .const import ARMED_AWAY, ARMED_HOME, ARMED_NIGHT, ARMED_VACATION, FULL_NIGHT, GARDEN_SPEAKER, NIGHT_MODES
 
@@ -40,6 +43,8 @@ from .tolerance import stricter, tolerating
 from .vacation import Vacation, VacationError, parse_vacation
 
 
+SIREN_UNKNOWN = 300  # s: a siren.* whose duration isn't written may stop by itself after it
+SIREN_REFRESH_MIN = 5  # s
 MAX_TIMELINE_HOURS = 48  # the camera history (HISTORY_SIZE events) rarely reaches further back
 
 
@@ -101,12 +106,34 @@ def _n(kind: Any = int, *, lo: Optional[float] = None, hi: Optional[float] = Non
                  "int" if kind is int else "float" if kind is float else "decimal", lo=lo, hi=hi, gt=gt)
 
 
+def _timed(read: _Reader, unit: str) -> _Reader:
+    """`read`, given a duration ("20 min") as a number in the key's own `unit` when that is a time."""
+    if unit not in durations.PLAIN:
+        return read
+
+    def fn(v: Any, where: str) -> Any:
+        if isinstance(v, str) and v.strip() and not durations.written(v):
+            try:
+                float(v)
+            except ValueError:
+                raise ConfigError(f"{where}: a duration, like 30 s, 20 min, 2 h or 45 d, got {v!r}") from None
+        n, info = durations.plain(v, unit), read.info if isinstance(read, _Read) else {}
+        if durations.written(v):  # out of bounds: said as it was written
+            lo, hi = (info.get(k) for k in ("lo", "hi"))
+            if (lo is not None and n < lo) or (hi is not None and n > hi):
+                a, b = (None if x is None else durations.text(x, unit) for x in (lo, hi))
+                raise ConfigError(f"{where}: must be " + (f"between {a} and {b}" if a and b else f"at least {a}" if a else f"at most {b}")
+                                  + f", got {v}")
+        return read(n, where)
+    return _Read(fn, read.kind, **read.info) if isinstance(read, _Read) else fn
+
+
 def _m(read: _Reader, *, yaml: str = "", part: str = "", required: bool | str = False, help: str = "",
        unit: str = "", kind: str = "") -> dict:
     """A field's configuration metadata: its reader; `yaml` its key when not the field's name; `part` the
     sub-mapping it is in ("": the section itself); `required` a falsy or absent value is an error (a str:
     the error's text). For the editor: `help`, `unit`, `kind` (instead of the reader's)."""
-    return {"read": read, "yaml": yaml, "part": part, "required": required, "help": help, "unit": unit,
+    return {"read": _timed(read, unit), "yaml": yaml, "part": part, "required": required, "help": help, "unit": unit,
             "kind": kind}
 
 
@@ -279,8 +306,8 @@ def _section(cls: type[_T], raw: Any, where: str, *, extra: tuple = (), defaults
 # --------------------------------------------------------------------------- config
 
 
-WATCH_SITUATIONS = ("disarmed", "night", "away", "vacation", "visit", "triggered")  # privacy.watch_during's values
-WATCH_DEFAULT = ("night", "away", "vacation", "visit", "triggered")  # without night in a `night: off` zone
+WATCH_SITUATIONS = ("disarmed", "home_and_night", "away", "vacation", "visit")  # privacy.watch_during's values
+WATCH_DEFAULT = ("home_and_night", "away", "vacation", "visit")  # without home_and_night in a `night: off` zone
 
 
 def _watch_fn(v: Any, where: str) -> Optional[tuple]:
@@ -296,7 +323,7 @@ def _watch_fn(v: Any, where: str) -> Optional[tuple]:
 @dataclass(frozen=True)
 class PrivacyCam:
     """A camera's privacy (`camera.privacy`). It watches in the situations of `watch_during` (core/privacy.py's
-    `watch_situation`) and is private in the others, while house privacy is on; house privacy off, it always
+    `watch_situation`) and during every alarm, and is private the rest of the time, while house privacy is on; house privacy off, it always
     watches. `auto` false: Vigie never makes it private or opens it on its own (the panel's button and its switch
     still do). With a shutter (`switch`), Vigie closes and opens it; without one (`logical`), Vigie keeps the
     camera private itself with its own switch (`switch.vigie_<zone>_privacy`, `logical_switch`): Vigie takes and
@@ -307,17 +334,17 @@ class PrivacyCam:
                                       "keeps the camera private itself (Vigie takes and shows no image, Frigate doesn't "
                                       "record it).")
     watch_during: tuple = _opt(WATCH_DEFAULT, _watch_fn,
-                               help="When the camera watches, among disarmed, night, away, vacation, visit (a visit "
-                                    "while armed) and triggered (the alarm going off, whatever the mode); it is private "
-                                    "the rest of the time. During the exit delay it follows the mode being armed, during "
-                                    "the entry countdown the armed mode. Default: night, away, vacation, visit, "
-                                    "triggered; without night when the zone is night: off (someone sleeps there). "
-                                    "With disarmed in it, it is never private. Without triggered or away, it gives an alarm no "
-                                    "images, checks or evidence.")
+                               help="When the camera watches, among disarmed, home_and_night (home mode and night "
+                                    "mode), away, vacation and visit (a visit while armed); it is private the rest of "
+                                    "the time. It always watches while an alarm, a fire or a leak goes on. During the "
+                                    "exit delay it follows the mode being armed, during the entry countdown the armed "
+                                    "mode. Default: home_and_night, away, vacation, visit; without home_and_night when "
+                                    "the zone is night: off (someone sleeps there). With disarmed in it, it is never "
+                                    "private.")
     auto: bool = _opt(True, _flag,
                       help="Vigie makes the camera private or not after `watch_during`. false: never on its own; the "
-                           "panel's button, its switch or your automations do it (left private, it stays dark during an "
-                           "alarm).")
+                           "panel's button, its switch or your automations do it. Left private, it stays so even during "
+                           "an alarm.")
     preset_select: Optional[str] = _opt(None, _ent("select"),
                                         help="A select of the camera's position presets: it moves to `private_preset`"
                                              " before going private, to `normal_preset` when it starts watching.")
@@ -363,12 +390,12 @@ class FrigateCam:
 
 @dataclass(frozen=True)
 class Camera:
-    """A zone's camera (`zones.<key>.camera`). Its key is the zone's; `night`, `check`, `summary` and `note`
-    are the zone's settings, copied here for the code that works per camera."""
+    """A zone's camera (`zones.<key>.camera`). Its key is the zone's; `night` and `note` are the
+    zone's settings, copied here for the code that works per camera."""
     key: str  # the zone's key in the configuration (living_room, garden…)
     image: str = field(metadata=_m(_ent("camera"), required=True,
                                    help="The camera entity used for still images (the fast one)."))
-    night: str = "full"  # the zone's: at night full (alarm sound + checks), check (checks only), off (neither)
+    night: str = "full"  # the zone's: at night full (alarm sound + checks), silent (checks only), off (neither)
     host: Optional[str] = _opt(None, _text,
                                help="The camera's address (IP or name): Vigie pings it, for the tampering alerts and "
                                     "the camera's health. Empty: the address its integration uses, when it has one "
@@ -398,18 +425,23 @@ class Camera:
     hd_every: Optional[float] = _opt(None, _n(_DEC, gt=0), unit="s",
                                      help="This camera's HD frame interval, instead of `capture.hd_every`. Empty: "
                                           "the global one.")
-    separate_queues: bool = _opt(False, _flag,
-                                 help="The still images don't come from the camera itself (e.g. a video recorder's "
-                                      "latest frame): still images and HD frames each wait in their own queue, so "
-                                      "an HD frame being taken never delays a still image.")
-    live: str = _opt("captures", _choice("captures", "image", "hd"),
-                     help="What the panel's live view of this camera shows: captures (Vigie's images), image (the "
-                          "live video of the `image` entity) or hd (that of the `hd` entity: one more stream opened "
-                          "on the camera while it is watched, which may slow its HD frames). Without that entity, "
-                          "or while its video is down: the captures.")
+    alarm: bool = _opt(True, _flag,
+                       help="false: this camera isn't part of the alarm, e.g. one that sees the street. While the alarm goes off, "
+                            "the vision model doesn't look at it, its pictures aren't in the incident's summaries, and someone "
+                            "it sees doesn't make a visit last longer. It still records, its pictures are still evidence, "
+                            "and Vigie still tells when it is lost.")
+    separate_queues: Optional[bool] = _opt(None, _flag,
+                                           help="The still images don't come from the camera itself (e.g. a video recorder's "
+                                                "latest frame): still images and HD frames each wait in their own queue, so "
+                                                "an HD frame being taken never delays a still image. Empty: only when `image` "
+                                                "is Frigate's.")
+    live: Optional[str] = _opt(None, _choice("captures", "image", "hd"),
+                               help="What the panel's live view of this camera shows: captures (Vigie's images), image (the "
+                                    "live video of the `image` entity) or hd (that of the `hd` entity: one more stream opened "
+                                    "on the camera while it is watched, which may slow its HD frames). Without that entity, "
+                                    "or while its video is down: the captures. Empty: image when `image` is Frigate's, "
+                                    "else captures.")
     note: str = ""  # told to Gemini in the camera checks (what the camera sees, who is normal there)
-    check: bool = True  # Gemini check while the alarm goes off (false: e.g. a camera that sees the street)
-    summary: bool = True  # its pictures go to the incident summaries (false: e.g. a camera that sees the street)
     led: Optional[str] = _opt(None, _ent("switch"),
                               help="A switch of the camera's indicator LED: on while the alarm is pending or "
                                    "triggered.")
@@ -510,13 +542,13 @@ class Sounds:
 
 
 SENSOR_KINDS = ("person", "motion")
-SENSOR_CHECKS = ("", "llm", "trust", "record")  # a zone sensor's `check` (Sensor)
+SENSOR_CHECKS = ("", "ai", "trust", "record")  # a zone sensor's `check` (Sensor)
 
 
 def _sensor_check(v: Any, where: str) -> str:
-    chk = "llm" if v is True else "" if v in (False, None) else str(v)
+    chk = "" if v in (False, None, "off") else str(v)  # YAML reads off as false
     if chk not in SENSOR_CHECKS:
-        raise ConfigError(f"{where}: true (llm), trust, record or false, got {v!r}")
+        raise ConfigError(f"{where}: ai, trust, record or off, got {v!r}")
     return chk
 
 
@@ -551,22 +583,52 @@ class OfflineJoint:
 
 @dataclass(frozen=True)
 class Offline:
-    """offline: what a person detection does while no link reaches the internet (Config.online_pings) and the vision model
-    can't look."""
+    """offline: what a person detection does while the internet is down (`internet`) and the vision model can't look."""
     enabled: bool = _opt(True, _flag,
                          help="While the internet is down and the vision model can't look, enough person detections start "
                               "the countdown. false: a detection the model can't check never does.")
-    ping: Optional[str] = _opt(None, _ent("binary_sensor"),
-                               help="With a backup link (a 4G router, for example), when tamper.internet_ping "
-                                    "follows the main one only: a binary_sensor pinging the internet through whichever works. "
-                                    "While either answers, the vision model is still asked. Empty: tamper.internet_ping alone "
-                                    "decides.")
-    after: Optional[int] = _opt(None, _n(lo=1), unit="s",
-                                help="No internet for this long: the detections are no longer sent to the vision model (empty: "
-                                     "tamper.internet_lost_after). With a second link, longer than the switch and one ping "
-                                     "together: Home Assistant's ping sensors look every 30 s.")
     rule: OfflineRule = field(default_factory=OfflineRule)
     joint: OfflineJoint = field(default_factory=OfflineJoint)
+
+
+def _ping(v: Any, where: str) -> Optional[str]:
+    if v in (None, ""):
+        return None
+    if str(v).startswith("binary_sensor."):
+        return _entity(v, "binary_sensor", where)
+    if not isinstance(v, str) or not HOST_RE.fullmatch(v) or "_" in v:  # sensor.my_ping: no host has a _
+        raise ConfigError(f"{where}: an address (8.8.8.8, a host name) or a binary_sensor, got {v!r}")
+    return v
+
+
+@dataclass(frozen=True)
+class Internet:
+    """internet: how Vigie knows that the internet works. An address is pinged by Vigie (ping.py); a binary_sensor is read."""
+    ping: Optional[str] = _opt(None, _ping, kind="text",
+                               help="What answers while the internet works: an address Vigie pings every 5 s (8.8.8.8), or a "
+                                    "binary_sensor. With a second link, one reached by whichever link works. Empty: Vigie "
+                                    "can't notice that the line is cut.")
+    main_link: Optional[str] = _opt(None, _ping, kind="text",
+                                    help="Only with a second link (a 4G router, for example): what answers while the main link "
+                                         "works, an address your router sends through that link alone, or a binary_sensor.")
+    lost_after: int = _opt(60, _n(lo=1), unit="s",
+                           help="Down this long: an alert while armed, and the detections are no longer sent to the vision "
+                                "model (offline). With a second link, longer than the switch to it.")
+
+    @property
+    def main(self) -> Optional[str]:
+        """What says whether the main link works: the only one, without a second."""
+        return self.main_link or self.ping
+
+    @property
+    def other(self) -> Optional[str]:
+        """With a second link, what says whether the internet works by any link."""
+        return self.ping if self.main_link else None
+
+    @property
+    def pings(self) -> tuple[str, ...]:
+        """Vigie reaches the internet while one of them answers."""
+        return tuple(p for p in (self.main, self.other) if p)
 
 
 @dataclass(frozen=True)
@@ -592,7 +654,7 @@ class Sensor:
     Every one is a trace on the zone's timeline (a key point when it turns on). With `check`, turning on
     also starts the person check of the zone's camera while armed away (the garden: at night too); while the
     countdown or the alarm runs, a person sensor without a model check is trusted (presence, human sign).
-    `check` (SENSOR_CHECKS): "" none; "llm" its pictures go to the vision model, a confirmed person alarms;
+    `check` (SENSOR_CHECKS): "" none; "ai" its pictures go to the vision model, a confirmed person alarms;
     "trust" the detection itself alarms (no LLM); "record" pictures and a notification, never an alarm."""
     entity: str = field(metadata=_m(_ent("binary_sensor"), required=True,
                                     help="The presence sensor (binary_sensor): a camera's person or motion detection,"
@@ -601,15 +663,15 @@ class Sensor:
     kind: str = _opt("motion", _choice(*SENSOR_KINDS),
                      help="person (a person detection) or motion.")
     check: str = _opt("", _sensor_check,
-                      help="What turning on does while armed: false (a trace only), true or llm (the vision model "
-                           "checks the camera's pictures), trust (the detection alarms by itself), record (pictures "
-                           "and a notification, no alarm).")
+                      help="What turning on does while armed: off (a trace only), ai (the vision model checks the camera's "
+                           "pictures), trust (the detection alarms by itself), record (pictures and a notification, "
+                           "no alarm).")
     event_only: bool = _opt(False, _flag,
                             help="It only reports detections (some cameras' ONVIF sensors): it is unavailable "
                                  "until its first detection and drops back to it at random, which means "
                                  "nothing. Unavailable counts as off: never a warning, and an on after it is a "
                                  "detection like any off to on.")
-    offline: Optional[SensorOffline] = None  # with check: true, what it does while the internet is down (core/offline.py)
+    offline: Optional[SensorOffline] = None  # with check: ai, what it does while the internet is down (core/offline.py)
 
 
 HAZARD_SITUATIONS = ("home", "night", "away")  # core/hazards.py's hazard_situation
@@ -765,7 +827,7 @@ class Detector:
 
 def _zone_night(v: Any, where: str) -> str:
     night = {False: "off", True: "full"}.get(v, v) if isinstance(v, bool) else v  # YAML: off = false
-    return _choice("full", "check", "off")(night, where)
+    return _choice("full", "silent", "off")(night, where)
 
 
 def _zone_name(v: Any, where: str) -> str:
@@ -801,13 +863,8 @@ class Zone:
     detectors: tuple = ()  # Detector: smoke, leak… (Config.hazards), in every alarm state
     sensors: tuple = ()  # Sensor: presence sensors (traces; with check: the camera's person check)
     night: str = _opt("full", _zone_night,
-                      help="At night: full (alarm sound and checks), check (checks only), off (neither: someone "
+                      help="At night: full (alarm sound and checks), silent (checks only), off (neither: someone "
                            "sleeps here).")
-    check: bool = _opt(True, _flag,
-                       help="Its camera is checked by the vision model while the alarm goes off (false: e.g. a camera"
-                            " that sees the street).")
-    summary: bool = _opt(True, _flag,
-                         help="Its camera's pictures go into the incident summaries.")
     hide_empty: bool = _opt(False, _flag,
                             help="Leave its card out of the panel while there is nothing to show: no event and no "
                                  "picture in the period shown, no door open and no detector on now.")
@@ -818,8 +875,10 @@ class Zone:
 @dataclass(frozen=True)
 class Entry:
     """entry: the countdown courtesy (main doors)."""
-    zone: str = _opt("", _text, required=True,
-                     help="The entry zone: its speakers say the countdown messages, its sirens chime (sounds.chime).")
+    zone: str = _opt("", _text,
+                     help="The entry zone: its speakers say the countdown messages, its sirens chime (sounds.chime). Empty: "
+                          "the zone of the main doors. To write when they are in several zones, or when that zone has "
+                          "no speaker.")
 
 
 @dataclass(frozen=True)
@@ -837,8 +896,9 @@ def _backoff(v: Any, where: str) -> Optional[tuple]:
     if v is None:
         return None
     if not isinstance(v, (list, tuple)) or not v:
-        raise ConfigError(f"{where}: a list of seconds, e.g. [10, 15, 30, 60, 90, 120]")
-    out = tuple(_num(x, f"{where}[{i}]", kind=_DEC, lo=5, hi=600) for i, x in enumerate(v))  # a check takes ~10-20 s
+        raise ConfigError(f"{where}: a list of durations, e.g. [10, 15, 30, 60, 90, 120] or [10 s, 1 min]")
+    read = _timed(_n(_DEC, lo=5, hi=600), "s")  # a check takes ~10-20 s
+    out = tuple(read(x, f"{where}[{i}]") for i, x in enumerate(v))
     if any(b < a for a, b in zip(out, out[1:])):
         raise ConfigError(f"{where}: never shorter than the one before, got {list(out)}")
     return out
@@ -849,9 +909,7 @@ class Triggered:
     """triggered: the alarm going off (its sounds: `sounds.alarm`)."""
     sustain: int = _opt(300, _n(lo=1), unit="s",
                         help="Away: the sirens go on while a person was seen, a door opened or a light was switched "
-                             "on in this window. Re-sent at the next sign.")
-    strong_sustain: int = _opt(600, _n(lo=1), unit="s",
-                               help="The same window after a strong sign (tampering).")
+                             "on in this window. Twice as long after a sign of tampering (a camera lost, the line cut).")
     # Gemini check of every camera: the n-th round after the last person seen waits check_backoff[n] s (the
     # last value from then on); a person seen starts it again from the first.
     check_backoff: tuple = _opt((10, 15, 30, 60, 90, 120), _backoff, unit="s",
@@ -859,12 +917,11 @@ class Triggered:
                                      " the last one repeats.")
     message_every: int = _opt(45, _n(lo=1), unit="s",
                               help="Away: the spoken intrusion message, repeated this often on every speaker.")
-    # re-send "on" before the device duration ends; its default (the parser's) is the alarm's
-    # sounds.alarm.zigbee.duration - 60, at least 30
-    siren_refresh: int = _opt(240, _n(lo=1), unit="s",
-                              help="The Zigbee sirens are switched on again this often (before their own duration "
-                                   "ends). Default: sounds.alarm.zigbee.duration - 60.")
 
+    @property
+    def strong_sustain(self) -> int:
+        """The same window after a strong sign (tampering)."""
+        return 2 * self.sustain
 
 @dataclass(frozen=True)
 class Night:
@@ -878,8 +935,14 @@ class Night:
                      help="Where someone sleeps: its speakers say the night messages (a door opening, the alarm). "
                           "None: no message at night, only the phone notifications (the sirens: the zones with "
                           "night: full).")
+
+
+@dataclass(frozen=True)
+class HomeAndNight:
+    """home_and_night: the alarm going off with people home (in home or night mode, or set off while disarmed)."""
     sirens_for: int = _opt(180, _n(lo=1), unit="s",
-                           help="With people home (at night, in home mode, or set off while disarmed) the sirens sound once, this long.")
+                           help="With people home, the sirens sound this long, once. At night, in home mode, and for an alarm "
+                                "set off while disarmed (a panic button).")
 
 
 @dataclass(frozen=True)
@@ -948,9 +1011,6 @@ class Storage:
 class Garden:
     zone: str = _opt("", _text, required=True,
                      help="The garden zone (its camera and speakers). No garden section: no garden watch.")
-    trigger: Optional[str] = _opt(None, _raw, kind="text",
-                                  help="Optional binary_sensor on when a person is confirmed in the garden (normally "
-                                       "the person check starts the watch).")
     light: Optional[str] = _opt(None, _ent("light"),
                                 help="The floodlight turned on while someone is there.")
     check_every: int = _opt(30, _n(lo=1), unit="s",
@@ -962,10 +1022,6 @@ class Garden:
                             help="Still seen this long after the first sighting: the full alarm.")
     end_after: int = _opt(120, _n(lo=1), unit="s",
                           help="The watch ends when nobody was seen for this long.")
-    # s of alarm sound on the garden speaker at first sight; None (or 0, false): none then
-    siren_short: Optional[int] = _opt(None, lambda v, where: _num(v, where, lo=1) if v else None, unit="s", kind="int",
-                                      help="Seconds of alarm sound on the garden speaker at first sight (none: no "
-                                           "sound then).")
     siren_long: int = _opt(120, _n(lo=1), unit="s",
                            help="Seconds of alarm sound when still there after level2_after.")
     speakers: tuple = ()  # Speaker: the garden zone's speaker sirens, at garden.warning_volume: the warning message
@@ -983,12 +1039,6 @@ class Tamper:
     lost_after: int = _opt(60, _n(lo=1), unit="s",
                            help="A camera or siren unreachable this long while armed: an alert (and a strong sign "
                                 "once the alarm goes off).")
-    internet_ping: Optional[str] = _opt(None, _ent("binary_sensor"),
-                                        help="A binary_sensor that is on while the internet works, usually a ping. With a second "
-                                             "link, one that follows the main link only (the router's state of it, a ping "
-                                             "sent through it), and offline.ping for any link.")
-    internet_lost_after: int = _opt(60, _n(lo=1), unit="s",
-                                    help="The internet ping down this long while armed: an alert.")
     group_for: int = _opt(1800, _n(lo=0, hi=86400), unit="s",
                           help="The cameras' losses are told in one notification, updated without a sound when the same camera "
                                "comes and goes, until none was lost for this long. The sirens' too. 0: one per camera and siren.")
@@ -1010,7 +1060,7 @@ class SensorHealth:
                             help="A battery sensor none of whose values has changed for this long is noted in the Overview: "
                                  "it may be dead. 0: never.")
     at_arming: bool = _opt(True, _flag,
-                           help="Arming sends the sensors to look at (notifications.sensors_weak): when there is a new one, "
+                           help="Arming sends the sensors to look at (notifications.armed_problems): when there is a new one, "
                                 "else once a week.")
 
 
@@ -1031,9 +1081,6 @@ class PersonCheck:
     lock: int = _opt(45, _n(lo=1), unit="s",
                      help="One check per zone at a time: a detection sooner after the zone's last check only adds its"
                           " pictures, and the last one is checked when this time is over.")
-    trusted_notify_every: int = _opt(120, _n(lo=0), unit="s",
-                                     help="A trusted detection (check: trust) notifies again after this long (0: "
-                                          "every time).")
     confirm: float = _opt(0.5, _n(float, lo=0, hi=1), yaml="confirm_threshold",
                           help="The model's confidence from which a person is believed (0 to 1). Higher: fewer false "
                                "alarms, and fewer real ones.")
@@ -1143,7 +1190,7 @@ _CODE_RE = re.compile(r"\d{4,8}")
 
 def _exit(v: Any, where: str) -> dict:
     """alarm.exit: {away, home, night, vacation} -> seconds, by armed state; each defaults to AlarmCore's."""
-    ex = _mapping(v, where, EXIT_KEYS)
+    ex = durations.plain(_mapping(v, where, EXIT_KEYS))
     d = AlarmCore().exit
     return {state: _num(ex[key], f"{where}.{key}", lo=0, hi=600) if key in ex else d[state]
             for key, state in EXIT_KEYS.items()}
@@ -1158,10 +1205,9 @@ class AlarmCore:
     entry: int = _opt(120, _n(lo=0, hi=600), unit="s",
                       help="A main door while away, any contact at night: the time to disarm before the alarm goes "
                            "off.")
-    entry_night: Optional[int] = _opt(None, lambda v, where: None if v is None or v == "" else _num(v, where, lo=0, hi=600),
-                                      unit="s", kind="int",
-                                      help="The entry delay at night, when you may be the one opening a window (none: "
-                                           "the same as `entry`).")
+    entry_home_and_night: Optional[int] = _opt(
+        None, _Read(lambda v, where: None if v is None or v == "" else _num(v, where, lo=0, hi=600), "int", lo=0, hi=600), unit="s",
+        help="The entry delay at night and in home mode, when you may be the one opening a window (empty: the same as `entry`).")
     entry_no_door: int = _opt(20, _n(lo=0, hi=600), unit="s",
                               help="A person confirmed indoors while away though no main door opened (a broken window):"
                                    " the time to disarm, at most `entry`. The full `entry` applies when no main door "
@@ -1171,7 +1217,7 @@ class AlarmCore:
 
     def entry_for(self, mode: Optional[str]) -> int:
         """The entry delay in this armed mode."""
-        return self.entry_night if mode in NIGHT_MODES and self.entry_night is not None else self.entry
+        return self.entry_home_and_night if mode in NIGHT_MODES and self.entry_home_and_night is not None else self.entry
 
 
 def _duress_to(v: Any, where: str) -> tuple:
@@ -1188,7 +1234,7 @@ def _duress_to(v: Any, where: str) -> tuple:
 
 def _duress_again(v: Any, where: str) -> tuple:
     if not isinstance(v, (list, tuple)):
-        raise ConfigError(f"{where}: a list of seconds after the call, e.g. [60, 180, 600]")
+        raise ConfigError(f"{where}: a list of durations after the call, e.g. [1 min, 3 min, 10 min]")
     out = tuple(_num(x, f"{where}[{i}]", lo=30, hi=86400) for i, x in enumerate(v))
     if any(b <= a for a, b in zip(out, out[1:])):
         raise ConfigError(f"{where}: each longer than the one before, got {list(out)}")
@@ -1260,7 +1306,7 @@ class Access:
     code: str = _opt("", _Read(_code, "text", secret=True),
                      help="4 to 8 digits, or !secret <key> for one kept in secrets.yaml (in quotes there). For google: the PIN, the same as google_assistant's secure_devices_pin.")
     stay: int = _opt(0, _n(lo=0, hi=86400), unit="s",
-                     help="A visit by their code lasts at least this long (at least 60). 0: while there is activity.")
+                     help="A visit by their code lasts at least this long (at least 60, at most visits.max). 0: while there is activity.")
     notify: str = _opt("", _own_notify, kind="text",
                        help="Their own phone: notify.mobile_app_<phone>, or a script.*. Only used where `residents` are told "
                             "(duress.to). For Vigie's notifications, see notify.targets.")
@@ -1344,14 +1390,13 @@ class Arming:
 @dataclass(frozen=True)
 class Visits:
     """visits: when a visit ends, and the visitor card. Who visits: `access`."""
-    off_after: int = _opt(900, _n(lo=0), unit="s",
-                          help="None of them present for this long: the visitor mode they started ends.")
     card: bool = _opt(False, _flag,
                       help="The visitor card's event (vigie_nfc_visitor) starts a visit.")
     idle: int = _opt(1200, _n(lo=300, hi=7200), unit="s",
-                     help="No door and no indoor person for this long: the visit ends, the house is armed again.")
+                     help="No door, no indoor person and no visitor's device on the Wi-Fi for this long: the visit ends, the "
+                          "house is armed again.")
     max: int = _opt(14400, _n(lo=1800, hi=86400), unit="s",
-                    help="A visit lasts at most this long from its start, unless asked for longer. At least idle.")
+                    help="A visit lasts at most this long from its start, however it started. At least idle.")
 
 
 def _targets(v: Any, where: str) -> tuple:
@@ -1460,10 +1505,6 @@ class WhatsApp:
     summary_collages: int = _opt(2, _n(lo=0, hi=5),
                                  help="Mosaics of 4 pictures sent with each summary after the key picture (0: the key"
                                       " picture alone).")
-    visit_minutes: int = _opt(180, _n(lo=5), unit="min",
-                              help="A \"visite\" command without a duration lasts this long.")
-    visit_max_minutes: int = _opt(1440, _n(lo=5), unit="min",
-                                  help="The longest visit a command may ask for. At least visit_minutes.")
 
     @property
     def enabled(self) -> bool:
@@ -1498,6 +1539,8 @@ class Config:
     tts: Tts = field(default_factory=Tts)
     triggered: Triggered = field(default_factory=Triggered)
     night: Night = field(default_factory=Night)
+    home_and_night: HomeAndNight = field(default_factory=HomeAndNight)
+    internet: Internet = field(default_factory=Internet)
     vision: Vision = field(default_factory=Vision)
     drive: Drive = field(default_factory=Drive)
     garden: Garden = field(default_factory=Garden)
@@ -1608,17 +1651,20 @@ class Config:
         return bool(self.vision.provider)
 
     @property
-    def online_pings(self) -> tuple[str, ...]:
-        """The pings that say whether Vigie reaches the internet by any link: it does while one of them answers."""
-        return tuple(p for p in (self.tamper.internet_ping, self.offline.ping) if p)
-
-    @property
-    def offline_after(self) -> int:
-        """Without internet for this long (s): the vision model isn't asked any more."""
-        return self.offline.after if self.offline.after is not None else self.tamper.internet_lost_after
+    def siren_refresh(self) -> float:
+        """How often (s) a siren that must go on is switched on again: before the shortest of those in use stops by itself,
+        with a third of its duration to spare, 60 s at most."""
+        kinds, snd = {s.kind for s in self.sirens.values()}, self.sounds.alarm
+        plays = [(snd.zigbee or {}).get("duration")] if "zigbee" in kinds else []
+        if "siren" in kinds:
+            plays.append((snd.siren or {}).get("duration") or SIREN_UNKNOWN)
+        if self.sound_speakers():
+            plays.append((snd.speaker or {}).get("length"))
+        shortest = min((p for p in plays if p), default=SIREN_UNKNOWN)
+        return max(shortest * 2 / 3, shortest - 60, SIREN_REFRESH_MIN)
 
     def check_mode(self, zone: str) -> str:
-        """The `check` of the zone's first sensor that has one ("llm", "trust", "record"; "" none)."""
+        """The `check` of the zone's first sensor that has one ("ai", "trust", "record"; "" none)."""
         return next((s.check for s in self.zones[zone].sensors if s.check), "") if zone in self.zones else ""
 
     def checked(self, zone: str) -> bool:
@@ -1727,7 +1773,7 @@ class Config:
 _TOP_KEYS = ("alarm", "zones", "sounds", "entry", "night", "tts", "notify", "blinds", "triggered", "garden", "tamper",
              "lights", "person_check", "capture", "arming", "gemini", "openai", "drive", "messages", "notifications", "panel",
              "retention", "summary", "whatsapp", "visits", "prompts", "language", "storage",
-             "vacation", "hazards", "offline", "sensor_health", "duress", "access")
+             "vacation", "hazards", "offline", "sensor_health", "duress", "access", "internet", "home_and_night")
 
 
 def _on(raw: Any, where: str = "", needs: str = "") -> bool:
@@ -1835,10 +1881,10 @@ _sound_url = _Read(_sound_url_fn, "text")
 
 
 # The sounds' settings, a dict each (Sound): key -> reader.
-_ZIGBEE_SOUND = {"melody": _n(), "volume": _choice("low", "medium", "high"), "duration": _n()}  # a Zigbee siren's
-_ZIGBEE_ALARM = {**_ZIGBEE_SOUND, "duration": _n(lo=30, hi=600)}  # the siren stops by itself after it
-_SPEAKER_SOUND = {"loud": _sound_url, "quiet": _sound_url, "length": _n()}  # the files' URLs, their seconds
-_SIREN_SOUND = {"tone": _raw, "volume_level": _maybe(_n(float, lo=0, hi=1)), "duration": _maybe(_n())}  # siren.turn_on's
+_ZIGBEE_SOUND = {"melody": _n(), "volume": _choice("low", "medium", "high"), "duration": _timed(_n(), "s")}  # a Zigbee siren's
+_ZIGBEE_ALARM = {**_ZIGBEE_SOUND, "duration": _timed(_n(lo=30, hi=600), "s")}  # the siren stops by itself after it
+_SPEAKER_SOUND = {"loud": _sound_url, "quiet": _sound_url, "length": _timed(_n(), "s")}  # the files' URLs, their seconds
+_SIREN_SOUND = {"tone": _raw, "volume_level": _maybe(_n(float, lo=0, hi=1)), "duration": _maybe(_timed(_n(), "s"))}  # siren.turn_on's
 
 
 def _sounds(raw: Any) -> Sounds:
@@ -1937,7 +1983,7 @@ def _camera(zone: Zone, c: Any, where: str) -> tuple[Camera, Optional[PrivacyCam
         raise ConfigError(f"{where}.privacy: a mapping (never private: {{watch_during: [{', '.join(WATCH_SITUATIONS)}]}})")
     if raw_priv is True:
         raw_priv = {}  # or absent: the defaults (no shutter: Vigie keeps the camera private itself)
-    defaults = {"watch_during": tuple(s for s in WATCH_DEFAULT if not (s == "night" and zone.night == "off"))}
+    defaults = {"watch_during": tuple(s for s in WATCH_DEFAULT if not (s == "home_and_night" and zone.night == "off"))}
     priv = _section(PrivacyCam, raw_priv, f"{where}.privacy", key=zone.key, defaults=defaults)
     if priv.switch is None:
         priv = replace(priv, switch=logical_switch(zone.key), logical=True)
@@ -1947,8 +1993,7 @@ def _camera(zone: Zone, c: Any, where: str) -> tuple[Camera, Optional[PrivacyCam
     vals.update(_read(Camera, c.get("timeouts"), f"{where}.timeouts", part="timeouts"))
     vals["frigate"] = _frigate(c.get("frigate"), f"{where}.frigate", zone.key)
     return Camera(key=zone.key, **vals, recordings=rec_path, recordings_folders=rec_folders,
-                  recordings_time=rec_time, recordings_reindex=rec_reindex, recordings_events=rec_events, night=zone.night, check=zone.check, summary=zone.summary,
-                  note=zone.note), priv
+                  recordings_time=rec_time, recordings_reindex=rec_reindex, recordings_events=rec_events, night=zone.night, note=zone.note), priv
 
 
 _ZONE_KEY = re.compile(r"(?=.*[a-z_])[a-z0-9_]+")  # the panel's CFG_KEY (www/js/config.js)
@@ -2039,6 +2084,11 @@ def _zones(raw: Any) -> tuple[dict, dict, list, dict]:
         if z.get("camera") is not None:
             camera, pc = _camera(zone, z["camera"], f"{where}.camera")
             zone = replace(zone, camera=camera)
+            if not camera.alarm and (blind := next((i for i, x in enumerate(sens) if x.check == "ai"), None)) is not None:
+                at = f"{where}.sensors[{blind}].check"
+                stricter(ConfigError(f"{at}: not ai while the zone's camera has alarm: false (the vision model isn't to look at it)"),
+                         f"{at}: ai, though the zone's camera has alarm: false. The vision model still looks at it when this sensor "
+                         "detects someone: set check to trust, record or off, or alarm to true")
             if pc is not None:
                 priv.append(pc)
         zones[key] = zone
@@ -2121,7 +2171,7 @@ def _sensor_offline(raw: Any, where: str) -> Optional[SensorOffline]:
 
 
 def _offline(raw: Any) -> Offline:
-    raw = _mapping(raw, "offline", ("enabled", "ping", "after", "rule", "joint"))
+    raw = _mapping(raw, "offline", ("enabled", "rule", "joint"))
     return _section(Offline, raw, "offline", extra=("rule", "joint"),
                     rule=_section(OfflineRule, raw.get("rule"), "offline.rule"),
                     joint=_section(OfflineJoint, raw.get("joint"), "offline.joint"))
@@ -2156,13 +2206,13 @@ def _parse(raw: Any) -> Config:
     speakers = {k: z.speakers for k, z in zones.items() if z.speakers}
 
     entry = _section(Entry, raw.get("entry"), "entry")
+    if not entry.zone:
+        entry = Entry(zone=_entry_zone([rooms[e] for e in main], speakers))
     language = _language(raw.get("language"))
     night = _section(Night, raw.get("night"), "night")
     tts = _section(Tts, raw.get("tts"), "tts")
     sounds = _sounds(raw.get("sounds"))
-    siren = sounds.alarm.zigbee or {}
-    triggered = _section(Triggered, raw.get("triggered"), "triggered",
-                         defaults={"siren_refresh": max(30, siren["duration"] - 60)})
+    triggered = _section(Triggered, raw.get("triggered"), "triggered")
     garden = _garden(raw.get("garden"), zones)
     try:
         messages = parse_messages(raw.get("messages"), language,
@@ -2186,6 +2236,8 @@ def _parse(raw: Any) -> Config:
         storage=_section(Storage, raw.get("storage"), "storage"),
         garden=garden,
         tamper=_section(Tamper, raw.get("tamper"), "tamper"),
+        internet=_section(Internet, raw.get("internet"), "internet"),
+        home_and_night=_section(HomeAndNight, raw.get("home_and_night"), "home_and_night"),
         sensor_health=_section(SensorHealth, raw.get("sensor_health"), "sensor_health"),
         lights=_section(Lights, raw.get("lights"), "lights"),
         person_check=_section(PersonCheck, raw.get("person_check"), "person_check"),
@@ -2200,6 +2252,26 @@ def _parse(raw: Any) -> Config:
         vacation=_vacation(raw.get("vacation")),
         hazards=_hazards(raw.get("hazards"), language), duress=_section(DuressCfg, raw.get("duress"), "duress"),
     )
+
+
+def _entry_zone(main: list[str], speakers: dict) -> str:
+    """The entry zone when it isn't written: the main doors'."""
+    zones = list(dict.fromkeys(main))
+    if len(zones) > 1:
+        raise ConfigError(f"entry.zone: to write, as the main doors are in several zones ({', '.join(zones)})")
+    if zones[0] not in speakers:
+        raise ConfigError(f"entry.zone: to write, as the zone of the main doors ({zones[0]}) has no speaker for its messages")
+    return zones[0]
+
+
+def guessed_entry_zone(zones: Any) -> Optional[str]:
+    """The entry zone a configuration document leaves to Vigie, from its `zones` as written; None: it can't tell."""
+    zones = {k: z for k, z in zones.items() if isinstance(z, dict)} if isinstance(zones, dict) else {}
+    main = [k for k, z in zones.items() for c in z.get("contacts") or () if isinstance(c, dict) and c.get("main") is True]
+    try:
+        return _entry_zone(main, {k: 1 for k, z in zones.items() if z.get("speakers")}) if main else None
+    except ConfigError:
+        return None
 
 
 def _vacation(raw: Any) -> Vacation:
@@ -2246,8 +2318,6 @@ def _whatsapp(raw: Any) -> WhatsApp:
         raise ConfigError("whatsapp: alert_chats, visitor_chats and test_chat must all be different chats")
     if wa.keepalive and not wa.test_chat:
         raise ConfigError("whatsapp.keepalive: needs whatsapp.test_chat")
-    if wa.visit_minutes > wa.visit_max_minutes:
-        raise ConfigError("whatsapp.visit_max_minutes: at least whatsapp.visit_minutes")
     return wa
 
 
@@ -2260,29 +2330,12 @@ def _validate(cfg: Config) -> Config:
             raise ConfigError(f"{what}: unknown zone '{key}'")
         if not cfg.speakers.get(key):
             raise ConfigError(f"{what}: zone '{key}' has no speakers (its messages)")
-    tr, snd = cfg.triggered, cfg.sounds.alarm
-    siren, speaker = snd.zigbee or {}, snd.speaker or {}
-    # How long each kind of siren in use plays the alarm by itself: the configuration's name -> (seconds, refresh margin).
-    # Each must outlast a refresh (a speaker's file is played again then, plus the session's setup) and, at
-    # night (no refresh), the night's sirens_for.
-    kinds = {s.kind for s in cfg.sirens.values()}
-    plays: dict[str, tuple[float, float]] = {}
-    if "zigbee" in kinds:
-        plays["sounds.alarm.zigbee.duration"] = (siren["duration"], 0)
-    if "siren" in kinds and (snd.siren or {}).get("duration") is not None:
-        plays["sounds.alarm.siren.duration"] = ((snd.siren or {})["duration"], 0)
-    if cfg.sound_speakers():
-        plays["sounds.alarm.speaker.length"] = (speaker["length"], 10)
-    for where, (length, margin) in plays.items():
-        if tr.siren_refresh + margin >= length:
-            raise ConfigError(f"{where} must be > triggered.siren_refresh + {margin} s" if margin
-                              else f"triggered.siren_refresh must be shorter than {where}")
     vs = cfg.vision.provider
     if vs and not cfg.vision.strong:
         raise ConfigError(f"{vs}.strong: at least one model")
-    llm_sensors = [e for e, s in cfg.check_sensors().items() if s.check == "llm"]
+    llm_sensors = [e for e, s in cfg.check_sensors().items() if s.check == "ai"]
     if llm_sensors and not vs:
-        raise ConfigError(f"{llm_sensors[0]}: check: true needs a vision model (gemini.api_key or openai); "
+        raise ConfigError(f"{llm_sensors[0]}: check: ai needs a vision model (gemini.api_key or openai); "
                           "without one, use check: trust (the detection alarms) or check: record (pictures only)")
     if bool(cfg.drive.credentials) != bool(cfg.drive.folder):
         raise ConfigError("drive: credentials and folder go together")
@@ -2293,9 +2346,15 @@ def _validate(cfg: Config) -> Config:
     for where, rule in rules:
         if rule.detections > 1 and max(rule.apart, 1) * (rule.detections - 1) > rule.within:
             raise ConfigError(f"{where}: {rule.detections} detections {rule.apart} s apart never fit within {rule.within} s")
-    if cfg.offline.ping and cfg.offline.ping == cfg.tamper.internet_ping:
-        raise ConfigError("offline.ping: not tamper.internet_ping, but a ping that also answers through the second link "
-                          "(with one link, leave it out)")
+    if cfg.internet.main_link and not cfg.internet.ping:
+        raise ConfigError("internet.main_link: only with a second link, beside internet.ping (with one link, internet.ping alone)")
+    if cfg.internet.main_link and cfg.internet.main_link == cfg.internet.ping:
+        raise ConfigError("internet.main_link: not the same as internet.ping, which answers through the second link too")
+    for i, a in enumerate(cfg.access):
+        if a.stay > cfg.visits.max:
+            most = durations.text(cfg.visits.max)
+            stricter(ConfigError(f"access[{i}].stay: at most visits.max ({most})"),
+                     f"access[{i}].stay: longer than visits.max, so their visit ends after {most}: lower it, or raise visits.max")
     if cfg.offline.joint.zones > cfg.offline.joint.detections:
         raise ConfigError("offline.joint.zones: at most offline.joint.detections")
     if not cfg.garden.level2_after < cfg.garden.alarm_after:
@@ -2307,13 +2366,6 @@ def _validate(cfg: Config) -> Config:
         if hd_every < every:
             raise ConfigError(f"zones.{room}.camera.hd_every: at least its `every` ({every:g} s; every image is then "
                               "HD): set both when only `every` is raised above the global `capture.hd_every`")
-    for where, (length, _margin) in plays.items():
-        if cfg.night.sirens_for > length:
-            # At night the sirens are never refreshed: the device would stop before Vigie does.
-            err = ConfigError(f"night.sirens_for must be <= {where} (no refresh at night)")
-            if cfg.cameras:
-                raise err
-            stricter(err, f"night.sirens_for: longer than {where}, so at night the sirens stop sooner: lower it, or raise {where}")
     for d in cfg.detectors().values():
         if d.hazard not in cfg.hazards:
             raise ConfigError(f"zones.{d.zone}.detectors: {d.entity}: unknown hazard '{d.hazard}' (known: {', '.join(cfg.hazards)})")

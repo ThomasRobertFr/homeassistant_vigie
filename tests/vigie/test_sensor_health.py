@@ -82,24 +82,24 @@ def test_problems():
 def test_told_at_arming_once_then_weekly():
     cfg, name = E.parse_config(RAW), {DOOR: "Front door", WINDOW: "Window"}.get
     weak = E.problems(cfg, {DOOR: look(battery=5)}, NOW)
-    note, told = E.arming_note(cfg, weak, name, None, NOW)
-    assert note.kind == "sensors_weak" and "Front door" in note.message and "5" in note.message and note.fields == {"labels": "Front door"}
-    assert E.arming_note(cfg, E.problems(cfg, {DOOR: look(battery=4)}, NOW), name, told, NOW + DAY)[0] is None  # the same one
+    [line], told = E.arming_note(cfg, weak, name, None, NOW)
+    assert "Front door" in line and "5" in line
+    assert E.arming_note(cfg, E.problems(cfg, {DOOR: look(battery=4)}, NOW), name, told, NOW + DAY)[0] == []  # the same one
     more = E.problems(cfg, {DOOR: look(battery=4), WINDOW: look(case_open=True)}, NOW)
-    assert E.arming_note(cfg, more, name, told, NOW + DAY)[0] is not None
-    assert E.arming_note(cfg, weak, name, told, NOW + 7 * DAY)[0] is not None
-    assert E.arming_note(cfg, [], name, told, NOW + DAY) == (None, None)  # solved: told at once if it comes back
+    assert E.arming_note(cfg, more, name, told, NOW + DAY)[0]
+    assert E.arming_note(cfg, weak, name, told, NOW + 7 * DAY)[0]
+    assert E.arming_note(cfg, [], name, told, NOW + DAY) == ([], None)  # solved: told at once if it comes back
     still = E.problems(cfg, {DOOR: look(battery=90, moved=NOW - 60 * DAY)}, NOW)
-    assert still and E.arming_note(cfg, still, name, None, NOW)[0] is None
-    assert E.arming_note(cfg_with(at_arming=False), weak, name, None, NOW)[0] is None
+    assert still and E.arming_note(cfg, still, name, None, NOW)[0] == []
+    assert E.arming_note(cfg_with(at_arming=False), weak, name, None, NOW)[0] == []
 
 
 @pytest.mark.parametrize("lang", ["en", "fr"])
 def test_every_problem_has_its_words_at_arming(lang):
     cfg = E.parse_config({**RAW, "language": lang})
     found = [{"entity": DOOR, "code": c, "value": 3} for c in ("battery", "battery_low", "case_open", "unheard")]
-    note, _ = E.arming_note(cfg, found, lambda e: "Door", None, NOW)
-    assert note.message.count("Door") == 4 and "{" not in note.message
+    [line], _ = E.arming_note(cfg, found, lambda e: "Door", None, NOW)
+    assert line.count("Door") == 4 and "{" not in line
 
 
 def view(sensors=None, tests=None, **over):

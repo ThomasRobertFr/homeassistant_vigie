@@ -88,7 +88,7 @@ zones:
   living: {contacts: [{entity: binary_sensor.porte, name: Porte, main: true}], sirens: [switch.siren_1_alarm],
           speakers: [{entity: media_player.living, volume: 0.5}]}
   bedroom: {sirens: [switch.siren_2_alarm], speakers: [{entity: media_player.bedroom, volume: 0.5}]}
-  street: {check: false, camera: {image: camera.doorbell, recordings: /media/cameras/frontdoor/}}
+  street: {camera: {alarm: false, image: camera.doorbell, recordings: /media/cameras/frontdoor/}}
 gemini: {api_key: KEY, strong: [gemini-4-carbon]}
 night: {zone: bedroom}
 """)
@@ -148,11 +148,11 @@ def test_sub_folders_and_paths():
     assert E.recording_path("/media/x", "2026/12/01", "a.jpg") == "/media/x/2026/12/01/a.jpg"
 
 
-def test_config_camera_summary_flag():
-    assert E.parse_config(RAW).cameras["street"].summary is True  # default
+def test_a_camera_out_of_the_alarm():
+    assert E.parse_config(RAW).cameras["street"].alarm is False
     raw = yaml.safe_load(yaml.safe_dump(RAW))
-    raw["zones"]["street"]["summary"] = False
-    assert E.parse_config(raw).cameras["street"].summary is False
+    del raw["zones"]["street"]["camera"]["alarm"]
+    assert E.parse_config(raw).cameras["street"].alarm is True  # default
 
 
 @pytest.mark.parametrize("value", ["/config/x", "media/x", "/media/../etc"])

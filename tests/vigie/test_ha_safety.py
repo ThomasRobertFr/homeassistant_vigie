@@ -1129,9 +1129,11 @@ async def test_an_interrupted_visit_goes_on(hass, restarted):
     {"mode": "visit", "until": None},  # without an end
     {"mode": "visit", "until": None, "chat": "", "asked": None, "ceiling": None, "source": ""}])
 async def test_a_visit_from_a_store_without_its_record_starts_one(hass, restarted, quiet):
+    """Saved without an end: it gets one, as every visit has."""
     v, _, folders = await restarted(quiet)
     e = v.engine
-    assert v.quiet.visit and e.visitor and v.quiet.until is None and "visit_end" not in v._timers
+    assert v.quiet.visit and e.visitor and "visit_end" in v._timers
+    assert 0 < v.quiet.until - time.time() <= v.cfg.visits.idle < v.quiet.ceiling - time.time() <= 4 * HOUR
     assert folders == [e.visit_record] and folders[0].startswith("visit_")
     assert time.time() - e.visit_started < 60 and not v.visitor_watch.owned
     await _door_opens(hass)

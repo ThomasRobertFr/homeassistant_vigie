@@ -6,11 +6,12 @@ one (that is an automation on Vigie's events). Every kind can be turned off.
 
 `messages:` {kind: text, or {enabled, text, speakers, volume, before}}: `speakers` are zone keys (or "garden")
 whose speakers say it instead of the default ones; `before` (timed kinds only: something with an end) is when
-to say it, a list of seconds before the end, or of {before, text} for a text of its own.
+to say it, a list of durations before the end, or of {before, text} for a text of its own.
 
 `notifications:` {kind: {enabled, title, message, targets, level, before}}: `title`/`message` replace the
 default texts (str.format templates, with the kind's placeholders); `targets` replaces notify.targets for this
-kind; `level` replaces the level Vigie gives it.
+kind; `level` replaces the level Vigie gives it. A return (a camera answers again…) has no settings of its own: it
+follows those of its loss (convert.py's RETURNS).
 
 A text's placeholders are the kind's, checked at parsing (an unknown one is refused). `migrate` turns an older
 document into this shape (a plain string stays the text; entry.warnings becomes messages.entry_warning): parse_config
@@ -24,6 +25,8 @@ import string
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from . import durations
+from .convert import RETURNS, convert
 from .lang import DEFAULT_MESSAGES
 from .tolerance import stricter
 
@@ -82,8 +85,8 @@ SPOKEN: dict[str, SpokenKind] = {k.key: k for k in (
     SpokenKind("home_door", "the entry zone", "A contact opens in home mode (the countdown).", placeholders=("label",)),
     SpokenKind("intrusion", "every zone's speakers", "The alarm going off while away, again every "
                "triggered.message_every.", "all"),
-    SpokenKind("night_intrusion", "the night zone, or the entry zone in home mode",
-               "The alarm going off at night or in home mode, once.", "night"),
+    SpokenKind("home_and_night_intrusion", "the night zone, or the entry zone in home mode",
+               "The alarm going off at night, in home mode, or set off while disarmed (a panic button): once.", "night"),
     SpokenKind("lights_off", "every zone's speakers", "A light switched on during an away alarm (turned off again).",
                "all"),
     SpokenKind("garden_warning", "the garden's speakers", "The garden watch's first level.", "garden"),
@@ -127,31 +130,22 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
     NotifyKind("llm_unavailable", "A detection the vision model couldn't check.", "alarm",
                placeholders=("zone", "state")),
     # tampering
-    NotifyKind("camera_lost", "A watched camera stops answering.", "important",
+    NotifyKind("camera_lost", "A watched camera stops answering. Its return is told to the same phones.", "important",
                placeholders=("name", "seconds")),
-    NotifyKind("siren_lost", "A watched siren becomes unreachable.", "important",
+    NotifyKind("siren_lost", "A watched siren becomes unreachable. Its return is told to the same phones.", "important",
                placeholders=("name", "seconds")),
     NotifyKind("internet_lost", "The internet is down while armed.", "important",
                placeholders=("seconds",)),
     NotifyKind("internet_recap", "The internet is back: what was detected meanwhile, and whether the alarm went off. Nothing "
                "happened: not sent.", "alarm", placeholders=("minutes", "detections", "zones", "reason")),
-    NotifyKind("camera_back", "A lost camera answers again.", placeholders=("name",)),
-    NotifyKind("siren_back", "A lost siren is reachable again.", placeholders=("name",)),
-    NotifyKind("cameras_down", "Cameras unreachable at arming.", placeholders=("zones",)),
-    NotifyKind("camera_blind", "While armed: cameras that answer but give no live image, from any source.", "important",
+    NotifyKind("camera_blind", "While armed: cameras that answer but give no live image, from any source. Their return is told too.", "important",
                placeholders=("zones",)),
-    NotifyKind("camera_sees", "Those cameras give live images again.", placeholders=("zones",)),
     NotifyKind("frigate_down", "While armed: Frigate gives no live image of two cameras or more. It says whether "
-               "the cameras' own are used.", "important", placeholders=("zones",)),
-    NotifyKind("frigate_back", "Frigate's images are live again.", placeholders=("zones",)),
-    NotifyKind("sirens_down", "Sirens unreachable at arming.", placeholders=("sirens",)),
-    NotifyKind("contacts_lost", "Door or window contacts unreachable, while armed or at arming.", "important",
+               "the cameras' own are used. Its return is told too.", "important", placeholders=("zones",)),
+    NotifyKind("contacts_lost", "Door or window contacts unreachable while armed. Their return is told too.", "important",
                placeholders=("labels",)),
-    NotifyKind("contacts_back", "Every lost contact is reachable again."),
     NotifyKind("contact_tampered", "While armed: a contact's own tamper switch says its case was opened.", "important",
                placeholders=("label",)),
-    NotifyKind("sensors_weak", "At arming: sensors with a low battery, an open case or not heard from (sensor_health).",
-               placeholders=("labels",)),
     # the alarm going off
     NotifyKind("changes_seen", "A camera check sees signs of a burglary.", "alarm",
                placeholders=("zones", "changes")),
@@ -163,10 +157,11 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
                "seen and the Drive link.",
                "important", placeholders=("minutes", "zones", "label", "likelihood", "folder")),
     # arming and disarming
-    NotifyKind("armed", "Armed: the mode, and what was bypassed.", "low", enabled=False,
+    NotifyKind("armed", "Armed, and nothing is wrong (else: armed_problems, when it is on).", "low", enabled=False,
                placeholders=("mode", "labels")),
-    NotifyKind("bypassed", "Armed with contacts open: ignored until disarmed.", "important",
-               placeholders=("labels",)),
+    NotifyKind("armed_problems", "Armed, but something is wrong, a line each: contacts open (ignored until disarmed), cameras, "
+               "sirens or contacts that don't answer, sensors to look at (sensor_health.at_arming).", "important",
+               placeholders=("mode", "problems")),
     NotifyKind("leaving", "The countdown's I'm leaving button: armed away.", placeholders=("seconds",)),
     NotifyKind("disarmed", "Disarmed from away or vacation: who and how.", "important",
                placeholders=("who", "how")),
@@ -197,10 +192,8 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
     NotifyKind("detector_lost", "A smoke, leak… detector is unavailable for a while, in any alarm state.", "important",
                placeholders=("labels",)),
     # services
-    NotifyKind("drive_failed", "Drive is out of reach, or refuses pictures.", "important", placeholders=("error",)),
-    NotifyKind("drive_back", "Drive answers again: what an outage held back is sent.", "info", placeholders=("files",)),
-    NotifyKind("whatsapp_down", "Vigie's WhatsApp is down.", "important", placeholders=("text",)),
-    NotifyKind("whatsapp_up", "Vigie's WhatsApp is back."),
+    NotifyKind("drive_failed", "Drive is out of reach, or refuses pictures. Its return is told too.", "important", placeholders=("error",)),
+    NotifyKind("whatsapp_down", "Vigie's WhatsApp is down. Its return is told too.", "important", placeholders=("text",)),
     NotifyKind("whatsapp_keepalive", "The weekly reminder to open WhatsApp Business."),
     NotifyKind("whatsapp_disarm_failed", "A disarm asked from WhatsApp failed.", "important", placeholders=("name",)),
     NotifyKind("whatsapp_visit", "A visit ended from WhatsApp.", "important",
@@ -208,12 +201,12 @@ NOTIFY: dict[str, NotifyKind] = {k.key: k for k in (
 )}
 
 # The kinds whose level depends on the case: their notifications say it each time.
-VARYING = ("internet_recap", "hazard", "hazard_unseen", "person_detected", "summary", "disarmed", "whatsapp_visit")
+VARYING = ("internet_recap", "armed_problems", "hazard", "hazard_unseen", "person_detected", "summary", "disarmed", "whatsapp_visit")
 
 # The kinds by subject, in the order the panel lists them (each kind in one group).
 SPOKEN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Arming and the countdown", ("arming", "open_at_arming", "armed", "welcome", "no_door", "entry_warning", "disarmed")),
-    ("Night and home", ("night_armed", "night_door", "home_door", "night_intrusion")),
+    ("Night and home", ("night_armed", "night_door", "home_door", "home_and_night_intrusion")),
     ("The alarm going off", ("intrusion", "person_seen", "lights_off", "tamper")),
     ("Visits", ("visit_start", "visit_ending", "visit_over")),
     ("Garden", ("garden_warning", "garden_night")),
@@ -223,14 +216,14 @@ SPOKEN_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 NOTIFY_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("The alarm itself", ("countdown", "triggered", "home_during_alarm", "resume", "person_detected", "person_seen", "no_image",
                           "llm_unavailable")),
-    ("Tampering", ("camera_lost", "siren_lost", "internet_lost", "internet_recap", "camera_back", "siren_back", "cameras_down",
-                   "sirens_down", "contacts_lost", "contacts_back", "contact_tampered", "sensors_weak", "camera_blind", "camera_sees", "frigate_down", "frigate_back")),
+    ("Tampering", ("camera_lost", "siren_lost", "internet_lost", "internet_recap", "contacts_lost", "contact_tampered", "camera_blind",
+                   "frigate_down")),
     ("The alarm going off", ("changes_seen", "summary", "sirens_stopped", "sirens_restarted", "incident_over")),
-    ("Arming and disarming", ("armed", "bypassed", "leaving", "disarmed", "code_refused", "muted")),
+    ("Arming and disarming", ("armed", "armed_problems", "leaving", "disarmed", "code_refused", "muted")),
     ("Visits", ("visit_started", "visit_person", "visit_ending", "visit_over")),
     ("Garden", ("garden", "garden_still", "garden_clear")),
     ("Fire and leaks", ("hazard", "hazard_unseen", "hazard_over", "shut_off_failed", "detector_lost")),
-    ("Services", ("drive_failed", "drive_back", "whatsapp_down", "whatsapp_up", "whatsapp_keepalive", "whatsapp_disarm_failed",
+    ("Services", ("drive_failed", "whatsapp_down", "whatsapp_keepalive", "whatsapp_disarm_failed",
                   "whatsapp_visit")),
 )
 
@@ -240,7 +233,7 @@ SAMPLE: dict[str, Any] = {
     "label": "Door", "labels": "Door, Window", "zone": "Living room", "zones": "Living room", "who": "Alex",
     "how": "code", "name": "Camera", "seconds": 60, "detections": 3, "seconds_left": 30, "minutes_left": 2, "minutes": 5,
     "reason": "Door opened", "description": "a person", "state": "armed_away",
-    "sirens": "Siren", "changes": "a drawer is open", "likelihood": 0.5, "text": "Summary",
+    "problems": "Open, ignored: Door", "changes": "a drawer is open", "likelihood": 0.5, "text": "Summary",
     "what": "Door", "persons": 1, "folder": "https://drive.google.com", "mode": "away", "end": "18:30",
     "source": "keypad", "duration": "2 h", "error": "timeout", "until": "18:30", "hazard": "Smoke",
 }
@@ -342,7 +335,7 @@ def _timings(v: Any, where: str, allowed: tuple) -> tuple:
     if v is None:
         return ()
     if not isinstance(v, list):
-        raise MessageError(f"{where}: a list of seconds, or of {{before: seconds, text: …}} ([] for none)")
+        raise MessageError(f"{where}: a list of durations, or of {{before: 2 min, text: …}} ([] for none)")
     out = []
     for i, x in enumerate(v):
         w = f"{where}[{i}]"
@@ -354,8 +347,9 @@ def _timings(v: Any, where: str, allowed: tuple) -> tuple:
                 _check_text(text, allowed, f"{w}.text")
             x = x.get("before")
             w += ".before"
+        x = durations.plain(x)
         if isinstance(x, bool) or not isinstance(x, (int, float)) or int(x) != x or not 1 <= x <= 86400:
-            raise MessageError(f"{w}: a whole number of seconds, 1 to 86400")
+            raise MessageError(f"{w}: a duration, 1 s to 24 h (30 s, 2 min)")
         out.append(Timing(int(x), text))
     if len({t.before for t in out}) != len(out):
         raise MessageError(f"{where}: the same time twice")
@@ -477,11 +471,13 @@ def apply_notify(settings: dict[str, NotifySetting], default_targets: tuple, kin
                  message: str, data: dict, fields: dict) -> Optional[NotifyOut]:
     """A notification after its kind's settings; None: turned off. A kind Vigie doesn't list ("": a test, a
     test alarm's own) is sent as it is."""
-    s = settings.get(kind)
+    s = settings.get(RETURNS.get(kind, kind))
     if s is None:
         return NotifyOut(title, message, dict(data), default_targets)
     if not s.enabled:
         return None
+    if kind in RETURNS:  # its own words, and its own level
+        return NotifyOut(title, message, {"level": "info", **data}, s.targets or default_targets)
     out_data = {"level": NOTIFY[kind].level, **data}
     if s.level:
         out_data["level"] = s.level
@@ -511,7 +507,7 @@ def migrate(raw: Any) -> tuple[Any, bool]:
     - messages.last60 / last30 (the default warnings' texts) -> messages.entry_warning.before;
       with a text of its own there, they give their times only;
     - sounds.alarm.speaker's files at the address of the first releases -> the current one (_migrate_sounds);
-    - a camera's privacy: `drive: false` -> `auto: false`; `normal_when: away` -> `watch_during` without night;
+    - a camera's privacy: `drive: false` -> `auto: false`; `normal_when: away` -> `watch_during` without home_and_night;
       `normal_when` otherwise dropped (in a `night: off` zone, night written in, as it watched then); `privacy:
       null` (never private) -> `watch_during` with every situation (_migrate_privacy);
     - person_check.stuck_reset_after and the zone sensors' stuck_reload: dropped (_drop_stuck);
@@ -519,7 +515,8 @@ def migrate(raw: Any) -> tuple[Any, bool]:
       with exactly the same name are one; a resident is named after their entity (_migrate_access);
     - visitors' other settings -> visits;
     - entrance_light: dropped (Vigie turns no light on for people coming in);
-    - notifications.armed_quiet and silent_started: dropped (no such notifications any more)."""
+    - notifications.armed_quiet and silent_started: dropped (no such notifications any more);
+    - the settings renamed, merged or removed since: core/convert.py."""
     if not isinstance(raw, dict):
         return raw, False
     out = copy.deepcopy(raw)
@@ -561,7 +558,7 @@ def migrate(raw: Any) -> tuple[Any, bool]:
     if isinstance(out.get("notifications"), dict):
         for kind in _OLD_NOTIFICATIONS:
             changed = out["notifications"].pop(kind, _ABSENT) is not _ABSENT or changed
-    return out, changed
+    return out, bool(convert(out)) or changed
 
 
 _ABSENT = object()
@@ -699,7 +696,7 @@ def deprecated(raw: Any) -> list[str]:
             for k, new in (("drive", "auto"), ("normal_when", "watch_during")):
                 if k in cam["privacy"]:
                     old(f"{where}.{k}", f"{where}.{new}")
-    return out
+    return out + (convert(copy.deepcopy(raw)) if isinstance(raw, dict) else [])
 
 
 def _old_access(raw: Any) -> list[str]:
@@ -769,8 +766,8 @@ def _drop_stuck(raw: dict) -> bool:
     return changed
 
 
-_WATCH_ALL = ["disarmed", "night", "away", "vacation", "visit", "triggered"]
-_WATCH_ARMED = ["night", "away", "vacation", "visit", "triggered"]
+_WATCH_ALL = ["disarmed", "home_and_night", "away", "vacation", "visit"]
+_WATCH_ARMED = ["home_and_night", "away", "vacation", "visit"]
 
 
 def _migrate_privacy(raw: dict) -> bool:
@@ -794,7 +791,7 @@ def _migrate_privacy(raw: dict) -> bool:
         when = priv.pop("normal_when", "armed")
         if priv.get("watch_during") is None:
             if when == "away":
-                priv["watch_during"] = [s for s in _WATCH_ARMED if s != "night"]
+                priv["watch_during"] = [s for s in _WATCH_ARMED if s != "home_and_night"]
             elif z.get("night") in ("off", False):  # it watched at night: kept so (the default leaves night out there)
                 priv["watch_during"] = list(_WATCH_ARMED)
     return changed

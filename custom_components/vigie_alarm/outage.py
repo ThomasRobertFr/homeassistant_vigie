@@ -2,7 +2,7 @@
 
 - An outage is no link reaching the internet (engine.online): the main link cut while another works is none. It is noted
   when the last ping is lost, and kept in the Store until it has been told: a restart in the middle changes nothing.
-  One shorter than Config.offline_after is forgotten. Lost again before it was told: the same outage goes on.
+  One shorter than internet.lost_after is forgotten. Lost again before it was told: the same outage goes on.
 - Back: the detections the model couldn't check are checked on the pictures kept, the latest first, CHECKS at a time.
   The model may take a moment to answer again: tried a few times (RETRY).
 - One notification sums it up. When the alarm went off, or goes off now, a first one doesn't wait for the checks, and
@@ -31,8 +31,8 @@ class OutageMixin(VigieBase):
     """The internet's outages, told afterwards. Mixed into Vigie (vigie.py)."""
 
     def internet_changed(self, ping: Optional[bool], other: bool = False) -> list[Command]:
-        """A ping's state (its every report: only a change does something). `other`: offline.ping's (None: unavailable),
-        else tamper.internet_ping's."""
+        """A ping's state (its every report: only a change does something). `other`: any link's, with a second one (None:
+        unavailable), else the main link's."""
         cmds = self.engine.internet(ping, other)
         if self.engine.main_ping is None and self.engine.other_ping is None:
             return cmds  # neither has said anything yet: an outage from before the restart isn't over
@@ -51,7 +51,7 @@ class OutageMixin(VigieBase):
                 return cmds
             self._save(1)
         elif o is not None and o["until"] is None:
-            if now - o["since"] < self.cfg.offline_after:
+            if now - o["since"] < self.cfg.internet.lost_after:
                 self._outage = None
             else:
                 o["until"] = now

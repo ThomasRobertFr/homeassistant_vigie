@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any, Callable, Optional
 
 from . import document
+from .config import guessed_entry_zone
 from .doors import contact_kind
 from .live import live_stream
 from .samples import sample_kinds
@@ -97,7 +98,8 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
     - per camera: images {room: its requests now}, presence (the rooms with a presence entity), captures
       {room: bands}, timelines {room: (camera events, door events, area events)}, frigate {room: {instance, camera}}
       (the cameras whose Frigate footage is found; absent: none), footage_failing {room: since when Frigate hasn't
-      answered for its footage}."""
+      answered for its footage}; frigates: the rooms whose still images are Frigate's;
+    - internet {address: {state, since}}: Vigie's own pings of `internet`'s addresses."""
     hours = msg.get("hours") or cfg.panel.timeline_hours
     cutoff = msg["since"] if msg.get("since") is not None else now - hours * 3600
     count, browse = msg.get("history", 25), msg.get("browse") or ()
@@ -107,6 +109,12 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
         events, doors, areas = run["timelines"].get(room, ((), (), ()))
         return history_window([e for e in events if not is_footage(e)], doors, areas, max(count, BROWSE_HISTORY if room in browse else 0), cutoff,
                               msg.get("until"))
+
+    def link(ping: Optional[str]) -> Optional[dict]:
+        """What an internet ping says: a binary_sensor's state, or Vigie's own ping of the address."""
+        if not ping:
+            return None
+        return state_of(ping) if ping.startswith("binary_sensor.") else run.get("internet", {}).get(ping)
 
     def detecting(room: str) -> bool:
         """A smoke, leak… detector of the zone is on now."""
@@ -118,17 +126,17 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
         cameras.append({
             "room": room,
             "image": cam.image,
-            "hd": cam.hd, "night": cam.night, "capture": cam.capture, "check": cam.check,
+            "hd": cam.hd, "night": cam.night, "capture": cam.capture, "alarm": cam.alarm,
             # camera.live: the entity whose live video its live view plays (www/js/stream.js), None: Vigie's images
             # (its `image` failing: its video may be frozen too)
-            "live": None if cam.live == "image" and run["images"].get(room, {}).get("failing") else live_stream(cam.live, cam.image, cam.hd),
+            "live": None if (live := cam.live or ("image" if room in run.get("frigates", ()) else "captures")) == "image" and run["images"].get(room, {}).get("failing") else live_stream(live, cam.image, cam.hd),
             "frigate": run.get("frigate", {}).get(room),  # {instance, camera}: its Frigate footage (core/frigate.py)
             "recorded": cam.frigate is not None,  # Frigate should record it, found or not
             "clips": cam.recordings is not None,  # it uploads its own clips: its recording events' `clip` say when, and `footage`
             "footage": footage_clips(run["timelines"].get(room, ((),))[0], cutoff, msg.get("until")),  # its clips that are no event
             "footage_failing": run.get("footage_failing", {}).get(room),  # since when Frigate hasn't answered (None: it does)
             # what the panel needs to tell a slow camera from one not answering (live.js)
-            "timing": {"every": run["images"].get(room, {}).get("every") or cfg.capture_pace(room)[0], "direct": cam.direct_timeout, "hd": cam.hd_timeout, "separate": cam.separate_queues},
+            "timing": {"every": run["images"].get(room, {}).get("every") or cfg.capture_pace(room)[0], "direct": cam.direct_timeout, "hd": cam.hd_timeout, "separate": room in run.get("frigates", ()) if cam.separate_queues is None else cam.separate_queues},
             "images": run["images"].get(room, {}),  # requests now (failures in a row, backoff, last error), latest image; `captured`: live images pushed, never asked
             # up or down, since when: its `ping` entity's, else Vigie's own (None: not pinged, or not known yet)
             "ping": state_of(cam.ping) if cam.ping else ping if (ping := run.get("pings", {}).get(room, {})).get("state") else None,
@@ -162,8 +170,8 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
         "recent": recent_incidents(sessions.active, now),  # the orange glow: incidents of the last 5 min
         "alarm": run["alarm"],
         "person": run["person"],  # header
-        "internet": state_of(cfg.tamper.internet_ping),
-        "online": state_of(cfg.offline.ping),  # by any link, with a second one
+        "internet": link(cfg.internet.main),
+        "online": link(cfg.internet.other),  # by any link, with a second one
         "cameras": cameras,
         "zones": zones,
         # every zone, in the configuration's order (the cards'): its heading, and its sounds for the Tests tab
@@ -199,7 +207,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
                 "entry": cfg.alarm.entry, "lock": cfg.person_check.lock,
                 "garden": {"level2_after": cfg.garden.level2_after, "alarm_after": cfg.garden.alarm_after,
                            "end_after": cfg.garden.end_after, "check_every": cfg.garden.check_every},
-                "sustain": cfg.triggered.sustain, "night_sirens_for": cfg.night.sirens_for,
+                "sustain": cfg.triggered.sustain, "home_sirens_for": cfg.home_and_night.sirens_for,
                 "capture": {"cameras": len(cfg.capture.rooms), "every": cfg.capture.every,
                             "backfill": cfg.drive.backfill},
             },
@@ -209,7 +217,8 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
 
 def config_result(doc: dict, running: bool, status: dict) -> dict:
     """vigie_alarm/config's answer for the configuration document `doc`: the schema, each setting's form value, the
-    optional sections present, the settings turned off, the YAML; `status`: the store's (revision, history…)."""
+    optional sections present, the settings turned off, what Vigie takes by itself for an unset one (auto), the YAML;
+    `status`: the store's (revision, history…)."""
     values = {}
     for n in leaves():
         v = document.get(doc, n.path, _MISSING)
@@ -217,5 +226,7 @@ def config_result(doc: dict, running: bool, status: dict) -> dict:
             values[n.path] = document.form_value(n, v)
     present = [n.path for n in nodes() if n.optional and isinstance(document.get(doc, n.path), dict)]
     off = [n.path for n in nodes() if n.nullable and document.get(doc, n.path, _MISSING) is None]
-    return {"schema": schema_json(), "values": values, "present": present, "off": off, "yaml": document.render(doc),
+    entry = guessed_entry_zone(doc.get("zones"))
+    auto = {"entry.zone": entry} if entry else {}
+    return {"schema": schema_json(), "values": values, "present": present, "off": off, "auto": auto, "yaml": document.render(doc),
             "running": running, "status": status}

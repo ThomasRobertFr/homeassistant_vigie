@@ -151,7 +151,7 @@ def test_home_mode_the_nights_rules_for_people_awake(eng, clk):
     out = fire(eng, E.T_ENTRY)
     assert eng.state == E.TRIGGERED and eng.incident_home
     assert E.SirensOn(E.FULL_AWAY) in out and not any(isinstance(c, E.AllLightsOff) for c in out)
-    assert E.StartTimer(E.T_NIGHT_STOP, eng.cfg.night.sirens_for) in out and not any(isinstance(c, E.CloseBlinds) for c in out)
+    assert E.StartTimer(E.T_NIGHT_STOP, eng.cfg.home_and_night.sirens_for) in out and not any(isinstance(c, E.CloseBlinds) for c in out)
     clk.t += 1800
     fire(eng, E.T_TRIGGER_END)
     assert eng.state == E.ARMED_HOME
@@ -209,7 +209,7 @@ def test_contacts_open_at_the_end_of_the_exit_delay_are_bypassed(eng, clk):
     out = fire(eng, E.T_EXIT)
     assert eng.state == E.ARMED_AWAY
     assert eng.bypassed == sorted([MAIN, WINDOW])
-    assert any(isinstance(c, E.Notify) and c.data.get("tag") == "vigie_bypass" for c in out)
+    assert any(isinstance(c, E.Notify) and c.kind == "armed_problems" and "Open, ignored until disarmed" in c.message for c in out)
 
 
 def test_a_bypassed_contact_closed_is_watched_again(eng, clk):
@@ -580,7 +580,7 @@ def test_alarm_now_button_only_during_the_countdown(away):
     assert away.notification_action(E.ACTION_TRIGGER) == []
 
 
-@pytest.mark.parametrize("alarm, night", [({"entry": 50, "entry_night": 90}, 90), ({"entry": 50}, 50)])
+@pytest.mark.parametrize("alarm, night", [({"entry": 50, "entry_home_and_night": 90}, 90), ({"entry": 50}, 50)])
 def test_night_entry_delay(clk, alarm, night):
     e = E.Engine(E.parse_config(raw_vigie(**alarm)), clock=clk)
     e.restore_alarm(None)

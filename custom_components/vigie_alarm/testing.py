@@ -41,8 +41,8 @@ class TestingMixin(VigieBase):
         door = entity or next(iter(cfg.main_doors), None)
         if scenario == "contact_open" and not door:
             raise ServiceValidationError("contact_open: give an entity (the configuration has no main door)")
-        if scenario == "main_link_lost" and not cfg.offline.ping:
-            raise ServiceValidationError("main_link_lost: needs offline.ping (a second internet link); else internet_lost")
+        if scenario == "main_link_lost" and not cfg.internet.main_link:
+            raise ServiceValidationError("main_link_lost: needs internet.main_link (a second internet link); else internet_lost")
         target = entity or (room if scenario in SIREN_SCENARIOS | ROOM_SCENARIOS else None)
         await self._log(f"🧪 simulation: {scenario}" + (f" ({target})" if target else ""))
         token = SIMULATED.set(True)
@@ -66,14 +66,14 @@ class TestingMixin(VigieBase):
             "internet_back": lambda: self._internet_simulated(main=True, other=True),
             "main_link_lost": lambda: self._internet_simulated(main=False, other=True),
             "light_on": lambda: e.light_switched_on(entity or "light.simulated"),
-            "person_detected": lambda: e.person_detected(str(room), "person", cfg.check_mode(str(room)) or "llm"),
+            "person_detected": lambda: e.person_detected(str(room), "person", cfg.check_mode(str(room)) or "ai"),
             "human_seen": lambda: e.human_seen([str(room)], "simulation"),
             "contact_open": lambda: e.contact_changed(str(door), "off", "on"),
         }[scenario]()
 
     def _internet_simulated(self, main: bool, other: bool) -> list[Command]:
         """Both pings' states; the other link's first, so that the main one cut alone is never an outage."""
-        cmds = self.internet_changed(other, other=True) if self.cfg.offline.ping else []
+        cmds = self.internet_changed(other, other=True) if self.cfg.internet.main_link else []
         return [*cmds, *self.internet_changed(main)]
 
     async def test_message(self, key: str, speaker: str, volume: float) -> None:

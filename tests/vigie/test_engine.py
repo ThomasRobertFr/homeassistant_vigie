@@ -186,12 +186,11 @@ def test_config_defaults():
     (lambda r: r.update({"notifications": {"summary": {"level": "loud"}}}), "summary.level: one of"),
     (lambda r: r.update({"notifications": {"summary": {"targets": ["light.x"]}}}), "summary.targets"),
     (lambda r: r.update({"notifications": {"summary": {"title": "{oops}"}}}), "unknown placeholder"),
-    (lambda r: r.update({"triggered": {"siren_refresh": 0}}), "triggered.siren_refresh: must be >= 1"),
+    (lambda r: r.update({"triggered": {"sustain": 0}}), "triggered.sustain: must be"),
     (lambda r: r.update({"tts": {"entity": "tts.test", "timeout": float("inf")}}), "tts.timeout: expected a number"),
     (lambda r: r["zones"]["living"]["speakers"][0].update({"volume": 60}), r"speakers\[0\]\.volume: must be between 0 and 1"),
     (lambda r: r.update({"arming": ["person.a"]}), "arming: expected a mapping"),
     (lambda r: r["zones"].update({"garage": "x"}), "zones.garage: expected a mapping"),
-    (lambda r: r.update({"entry": {}}), "entry.zone: missing"),
 ])
 def test_config_errors(mutate, match):
     raw = copy.deepcopy(RAW)
@@ -368,7 +367,7 @@ def test_disarm_after_pending_away(eng):
 def test_plain_disarm_only_stops(eng):
     arm(eng)
     out = disarm(eng)
-    assert kinds(out) == ["SirensOff"] + ["CancelTimer"] * 12 + ["Notify"]  # 2: the sirens' lost timers, 1: the contacts'; who disarmed
+    assert kinds(out) == ["SirensOff"] + ["CancelTimer"] * 13 + ["Notify"]  # 2: the sirens' lost timers, 1: the contacts'; who disarmed
 
 
 def test_disarm_night_no_message(eng):
@@ -444,7 +443,7 @@ RAW2["zones"]["living"]["camera"] = {"image": "camera.living_direct", "capture":
 RAW2["zones"]["living"]["sirens"].append("media_player.living_cam")
 RAW2["zones"]["bedroom"].update({"night": "off", "camera": {"image": "camera.bedroom_direct", "capture": False}})
 RAW2["zones"]["bedroom"]["sirens"].append("media_player.bedroom_cam")
-RAW2["zones"]["garden"] = {"night": "check", "camera": {"image": "camera.garden_direct", "capture": False}}
+RAW2["zones"]["garden"] = {"night": "silent", "camera": {"image": "camera.garden_direct", "capture": False}}
 RAW2.update(yaml.safe_load("""
 blinds: cover.blinds_all
 gemini:
@@ -490,8 +489,8 @@ def test_alarm_config_defaults():
     cfg = E.parse_config(RAW2)
     assert cfg.sounds.alarm.zigbee == {"melody": 11, "volume": "high", "duration": 300} and cfg.sounds.alarm.siren == {}
     assert cfg.triggered.sustain == 300 and cfg.triggered.strong_sustain == 600 and cfg.triggered.check_backoff == (10, 15, 30, 60, 90, 120)
-    assert cfg.triggered.siren_refresh == 240 and cfg.night.sirens_for == 180
-    assert cfg.cameras["bedroom"].night == "off" and cfg.cameras["garden"].night == "check"
+    assert cfg.siren_refresh == 240 and cfg.home_and_night.sirens_for == 180  # 4/5 of the shortest sound, 300 s
+    assert cfg.cameras["bedroom"].night == "off" and cfg.cameras["garden"].night == "silent"
     assert cfg.cameras["living"].night == "full" and cfg.capture.rooms == ()
 
 
@@ -503,13 +502,8 @@ def test_alarm_config_defaults():
     ({"zones": {"x": {"speakers": [{"entity": "switch.x"}]}}}, "not a media_player"),
     ({"sounds": {"alarm": {"zigbee": {"duration": 1800}}}}, "zigbee.duration"),
     ({"sounds": {"alarm": {"zigbee": {"volume": "loud"}}}}, "sounds.alarm.zigbee.volume"),
-    ({"sounds": {"alarm": {"siren": {"duration": 200}}},
-      "zones": {**RAW2["zones"], "living": {**RAW2["zones"]["living"],
-                                           "sirens": [*RAW2["zones"]["living"]["sirens"], "siren.x"]}}},
-     "shorter than sounds.alarm.siren.duration"),
     ({"triggered": {"siren": {"volume": "high"}}}, "triggered: unknown key"),
-    ({"triggered": {"siren_refresh": 400}}, "siren_refresh"),
-    ({"sounds": {"alarm": {"speaker": {"length": 200}}}}, "speaker.length must be > triggered.siren_refresh"),
+    ({"triggered": {"siren_refresh": 240}}, "triggered: unknown key.* siren_refresh"),
     ({"sounds": {"alarm": {"speaker": {"loud": "alarm.wav"}}}}, "speaker.loud: a URL"),
     ({"sounds": {"alarm": {"speaker": {"volume": 1}}}}, "sounds.alarm.speaker: unknown key"),
     ({"triggered": {"camera_sound": {"length": 300}}}, "triggered: unknown key"),
@@ -523,15 +517,13 @@ def test_alarm_config_defaults():
     ({"gemini": {"api_key": "K", "strong": ["m"]}, "openai": {"strong": ["m"]}}, "not both"),
     ({"drive": {"credentials": "/x.json"}}, "drive"),
     ({"night": {"siren": "living"}}, "night: unknown key"),
-    ({"zones": {"x": {"night": "never"}}}, "night: one of full, check, off"),
+    ({"zones": {"x": {"night": "never"}}}, "night: one of full, silent, off"),
     ({"zones": {"x": {"bedroom": True}}}, "zones.x: unknown key"),
     ({"triggered": {"check_backoff": [10, 5000]}}, r"triggered\.check_backoff\[1\]: must be between 5 and 600"),
     ({"triggered": {"check_backoff": [30, 10]}}, "check_backoff: never shorter"),
-    ({"triggered": {"check_backoff": []}}, "check_backoff: a list of seconds"),
+    ({"triggered": {"check_backoff": []}}, "check_backoff: a list of durations"),
     ({"triggered": {"check_every": 30}}, "triggered: unknown key"),
     ({"triggered": {"message_every": -5}}, "triggered.message_every"),
-    ({"sounds": {"alarm": {"zigbee": {"duration": 120}}}, "triggered": {"siren_refresh": 60}, "night": {"zone": "bedroom", "sirens_for": 180}},
-     "night.sirens_for"),
     ({"blinds": "switch.blinds"}, "not a cover"),
     ({"messages": {"intrusoin": "x"}}, "unknown kind"),
     ({"messages": {"intrusion": "Intrus dans {room}"}}, "messages.intrusion.text: unknown placeholder"),
@@ -712,10 +704,22 @@ def test_strong_sign_keeps_10_min(eng2, clk):
 def test_sirens_refreshed_before_device_stops(eng2, clk):
     trigger(eng2)
     eng2.human_seen(["living"])
-    out = []
-    for _ in range(8):
-        out += tick(eng2, clk, 30)
-    assert out.count(E.SirensOn(E.FULL_AWAY)) == 1  # once at 240 s
+    clk.t += 240
+    assert eng2.timer_fired(E.T_SIRENS) == [E.SirensOn(E.FULL_AWAY), E.StartTimer(E.T_SIRENS, 240)]
+    assert E.CancelTimer(E.T_SIRENS) in disarm(eng2)
+    assert eng2.timer_fired(E.T_SIRENS) == []
+
+
+def test_the_sirens_are_on_again_before_the_shortest_sound_stops():
+    def again(**sounds):
+        return E.parse_config({**copy.deepcopy(RAW2), "sounds": {"alarm": sounds}}).siren_refresh
+    assert again(zigbee={"duration": 300}, speaker={"length": 300}) == 240
+    assert again(zigbee={"duration": 60}) == 40  # a third to spare
+    assert again(zigbee={"duration": 30}, speaker={"length": 600}) == 20
+    raw = copy.deepcopy(RAW2)
+    raw["zones"]["living"]["sirens"] = ["siren.living"]
+    raw["sounds"] = {"alarm": {"zigbee": {"duration": 600}, "speaker": {"length": 600}}}
+    assert E.parse_config(raw).siren_refresh == 240  # how long that one rings isn't written: 300 s
 
 
 def test_disarm_ends_incident(eng2, clk):
@@ -787,10 +791,11 @@ RAW3["zones"]["garden"]["camera"]["ping"] = "binary_sensor.ping_garden"
 RAW3.update(yaml.safe_load("""
 garden:
   zone: garden
-  trigger: binary_sensor.presence_garden
   light: light.garden_floodlight_timed
 tamper:
-  internet_ping: binary_sensor.ping_internet
+  lost_after: 60
+internet:
+  ping: binary_sensor.ping_internet
 lights:
   exclude: ["*_floodlight_timed", light.christmas_tree]
   ignore_automations: [automation.holiday_lights]
@@ -804,8 +809,7 @@ def eng3(clk):
 
 def test_garden_tamper_config():
     cfg = E.parse_config(RAW3)
-    assert cfg.garden.trigger == "binary_sensor.presence_garden"
-    assert cfg.garden.siren_short is None and cfg.garden.siren_long == 120
+    assert cfg.garden.siren_long == 120 and cfg.internet.pings == ("binary_sensor.ping_internet",)
     assert cfg.cameras["living"].ping == "binary_sensor.ping_living"
     assert E.light_watched(cfg, "light.lampes_living")
     assert not E.light_watched(cfg, "light.garden_floodlight_timed")
@@ -840,7 +844,7 @@ def test_garden_first_sight(eng3):
 
 
 RAWG = copy.deepcopy(RAW3)
-RAWG["garden"].update({"warning_volume": 0.9, "spots": "light.spots", "siren_short": 10})
+RAWG["garden"].update({"warning_volume": 0.9, "spots": "light.spots"})
 RAWG["zones"]["garden"]["sirens"] = ["media_player.garden_hp"]
 
 
@@ -854,7 +858,7 @@ def test_garden_first_sight_warns_and_lights_the_living(engG):
     out = engG.garden_human()
     assert E.LightOn("light.garden_floodlight_timed") in out and E.LightOn("light.spots") in out
     assert E.Say(E.GARDEN_SPEAKER, "Warning, the alarm is on.") in out and E.StartTimer(E.T_GARDEN_WARN, 15) in out
-    assert E.GardenSiren(10) in out and not any(isinstance(c, E.CloseBlinds) for c in out)
+    assert not any(isinstance(c, (E.GardenSiren, E.CloseBlinds)) for c in out)  # the spoken warning comes first
     assert [s.entity for s in engG.cfg.speakers_of(E.GARDEN_SPEAKER)] == ["media_player.garden_hp"]
     assert engG.cfg.speakers_of(E.GARDEN_SPEAKER)[0].volume == 0.9
     assert E.GARDEN_SPEAKER not in engG.cfg.speakers  # never gets the intrusion messages
@@ -886,9 +890,10 @@ def test_garden_spots_stay_on_at_disarm(engG):
 
 def test_garden_siren_is_muted(engG):
     arm(engG)
-    run, muted = E.split_muted(engG.garden_human(), E.TestMode(True, "voice"))
-    assert muted == [E.GardenSiren(10)] and E.LightOn("light.garden_floodlight_timed") in run
-    assert any(isinstance(c, E.Say) for c in run)  # spoken messages are heard
+    said = E.Say(E.GARDEN_SPEAKER, "Warning, the alarm is on.")
+    run, muted = E.split_muted([*engG.garden_human(), E.GardenSiren(30)], E.TestMode(True, "voice"))
+    assert muted == [E.GardenSiren(30)] and E.LightOn("light.garden_floodlight_timed") in run
+    assert said in run  # spoken messages are heard
 
 
 def garden_tick(eng, clk, seen, seconds=30):
@@ -929,11 +934,11 @@ def test_garden_night_bedroom_message_at_2_min(eng3, clk):
 def test_in_home_mode_the_garden_is_not_watched(eng3):
     """The person there may be you: no light, no check, no watch. At night, they are watched."""
     arm(eng3, E.ARMED_HOME)
-    assert eng3.person_detected("garden", "person", "llm", "binary_sensor.garden_person") == []
+    assert eng3.person_detected("garden", "person", "ai", "binary_sensor.garden_person") == []
     assert eng3.garden_human() == [] and eng3.garden_first is None
     eng3.disarm()
     arm(eng3, E.ARMED_NIGHT)
-    assert eng3.person_detected("garden", "person", "llm", "binary_sensor.garden_person")
+    assert eng3.person_detected("garden", "person", "ai", "binary_sensor.garden_person")
 
 
 def test_a_garden_detection_waiting_for_its_check_is_dropped_in_home_mode(eng3, clk):
@@ -1280,7 +1285,7 @@ def test_unknown_button(eng):
 
 RAWA = copy.deepcopy(RAW3)
 for room in ("living", "bedroom", "garden"):
-    RAWA["zones"][room]["sensors"] = [{"entity": f"binary_sensor.{room}_person", "kind": "person", "check": True}]
+    RAWA["zones"][room]["sensors"] = [{"entity": f"binary_sensor.{room}_person", "kind": "person", "check": "ai"}]
     RAWA["zones"][room]["camera"]["hd"] = f"camera.{room}_hd"
 RAWA["gemini"]["fast"] = ["lite", "flash"]
 
@@ -1316,7 +1321,7 @@ def test_sensor_config_errors(sensor, match):
 
 def test_sensor_check_needs_a_camera_and_camera_person_is_gone():
     raw = copy.deepcopy(RAWA)
-    raw["zones"]["kitchen"]["sensors"] = [{"entity": "binary_sensor.kitchen_pir", "check": True}]
+    raw["zones"]["kitchen"]["sensors"] = [{"entity": "binary_sensor.kitchen_pir", "check": "ai"}]
     with pytest.raises(E.ConfigError, match="check needs the zone's camera"):
         E.parse_config(raw)
     raw["zones"]["kitchen"]["sensors"] = [{"entity": "binary_sensor.kitchen_pir"}]  # a trace: fine
@@ -1328,17 +1333,17 @@ def test_sensor_check_needs_a_camera_and_camera_person_is_gone():
 
 def test_person_check_carries_its_sensor(clk):  # the history entry names the sensor that started it
     raw = copy.deepcopy(RAWA)
-    raw["zones"]["living"]["sensors"] = [{"entity": "binary_sensor.living_pir", "check": True}]
+    raw["zones"]["living"]["sensors"] = [{"entity": "binary_sensor.living_pir", "check": "ai"}]
     e = E.Engine(E.parse_config(raw), clock=clk)
     e.restore_alarm(None)
     arm(e)
-    assert e.person_detected("living", "motion", "llm", "binary_sensor.living_pir") == [
+    assert e.person_detected("living", "motion", "ai", "binary_sensor.living_pir") == [
         E.PersonCheck("living", "llm", "binary_sensor.living_pir")]
 
 
 def test_motion_sensor_with_check(clk):
     raw = copy.deepcopy(RAWA)
-    raw["zones"]["living"]["sensors"] = [{"entity": "binary_sensor.living_pir", "check": True}]  # kind: motion
+    raw["zones"]["living"]["sensors"] = [{"entity": "binary_sensor.living_pir", "check": "ai"}]  # kind: motion
     e = E.Engine(E.parse_config(raw), clock=clk)
     e.restore_alarm(None)
     assert e.person_detected("living", "motion") == []  # disarmed: nothing
@@ -1585,7 +1590,8 @@ def test_a_trusted_sensor_waits_for_no_check(engA, clk):
 
 def test_a_camera_left_out_of_the_rounds_stays_out(clk):
     raw = copy.deepcopy(RAWA)
-    raw["zones"]["living"]["check"] = False
+    raw["zones"]["living"]["camera"]["alarm"] = False
+    raw["zones"]["living"]["sensors"][0]["check"] = "record"
     eng = E.Engine(E.parse_config(raw), clock=clk)
     quiet_alarm(eng, clk)
     assert eng.person_detected("living") == [E.PersonCheck("living", "evidence")] and detections(eng) == [("pictures", False)]
@@ -1740,7 +1746,7 @@ RAWE["zones"]["living"]["camera"]["capture"] = True
 RAWE["zones"]["living"]["camera"]["privacy"] = {"switch": "switch.living_privacy", "preset_select": "select.living_preset",
                                        "private_preset": "Private"}
 RAWE["zones"]["bedroom"]["camera"]["privacy"] = {"switch": "switch.bedroom_privacy", "preset_select": "select.bedroom_preset",
-                                         "watch_during": ["away", "vacation", "visit", "triggered"]}
+                                         "watch_during": ["away", "vacation", "visit"]}
 
 
 @pytest.fixture
@@ -1757,8 +1763,8 @@ def test_be_config():
     assert cfg.night.at == "22:00" and cfg.night.wake_at == "07:00" and cfg.resident_entities == ("person.me",)
     priv = {p.key: p for p in cfg.privacy}
     assert priv["bedroom"] == E.PrivacyCam("bedroom", "switch.bedroom_privacy",
-                                           ("away", "vacation", "visit", "triggered"), True, "select.bedroom_preset")
-    assert priv["living"].private_preset == "Private" and "night" in priv["living"].watch_during
+                                           ("away", "vacation", "visit"), True, "select.bedroom_preset")
+    assert priv["living"].private_preset == "Private" and "home_and_night" in priv["living"].watch_during
 
 
 def test_panel_timeline_hours():
@@ -1782,7 +1788,7 @@ def test_panel_on_save_and_google_are_optional():
     ({"on_save": "git snapshot"}, "panel.on_save"),
     ({"timeline_hours": 0}, "panel.timeline_hours: must be > 0 and <= 48"),
     ({"timeline_hours": 100}, "panel.timeline_hours: must be > 0 and <= 48"),
-    ({"timeline_hours": "lots"}, "panel.timeline_hours: expected a number"),
+    ({"timeline_hours": "lots"}, "panel.timeline_hours: a duration, like"),
     ({"hours": 3}, "panel: unknown key"),
 ])
 def test_panel_config_errors(panel, match):
@@ -1962,7 +1968,7 @@ def test_privacy_when_arming_away(engE):
 
 def test_privacy_when_arming_night(engE):
     out = arm(engE, E.ARMED_NIGHT)
-    assert E.Privacy("night") in out
+    assert E.Privacy("home_and_night") in out
 
 
 def test_privacy_when_disarmed(engE):
@@ -2059,10 +2065,6 @@ def test_camera_sound():
     raw["sounds"] = {"alarm": {"speaker": {"quiet": "/local/x.wav", "length": 600}}}
     cs = E.parse_config(raw).sounds.alarm.speaker
     assert cs["quiet"] == "/local/x.wav" and cs["loud"] == "/vigie_alarm_static/sounds/alarm_loud.wav" and cs["length"] == 600
-    raw["night"] = {**(raw.get("night") or {}), "sirens_for": 400}  # no refresh at night: the file must last
-    raw["sounds"] = {"alarm": {"zigbee": {"duration": 600}, "speaker": {"length": 300}}}
-    with pytest.raises(E.ConfigError, match="speaker.length"):
-        E.parse_config(raw)
 
 
 def test_ha_siren_domain_and_chime_by_kind():
@@ -2108,7 +2110,7 @@ def test_room_check_prompt():
 
 def test_unchecked_camera_not_in_checks(clk):
     raw = copy.deepcopy(RAW2)
-    raw["zones"]["garden"]["check"] = False
+    raw["zones"]["garden"]["camera"]["alarm"] = False
     eng = E.Engine(E.parse_config(raw), clock=clk)
     check = [c for c in trigger(eng) if isinstance(c, E.CheckCameras)][0]
     assert "garden" not in check.rooms and "living" in check.rooms
@@ -2165,11 +2167,11 @@ def test_restart_while_armed_is_silent(eng3, mode):
 
 
 @pytest.mark.parametrize("patch,match", [
-    ({"garden": {"zone": "garden", "siren_short": [5]}}, "garden.siren_short"),
+    ({"garden": {"zone": "garden", "siren_short": 5}}, "garden: unknown key.* siren_short"),
     ({"garden": {"zone": "garden", "siren_long": [11, 30]}}, "garden.siren_long"),
     ({"person_check": {"confirm_threshold": 0.2, "escalate_threshold": 0.3}}, "escalate_threshold"),
     ({"capture": {"clip": 30}}, "capture: unknown key"),
-    ({"triggered": {"check_backoff": ["often"]}}, r"check_backoff\[0\]: expected a number"),
+    ({"triggered": {"check_backoff": ["often"]}}, r"check_backoff\[0\]: a duration, like"),
 ])
 def test_more_config_errors(patch, match):
     raw = copy.deepcopy(RAW3)

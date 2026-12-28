@@ -31,7 +31,7 @@ zones:
       - entity: binary_sensor.living_room_camera_person
         event_only: true
         kind: person
-        check: true
+        check: ai
       - entity: binary_sensor.living_room_camera_motion
         event_only: true
       - entity: binary_sensor.living_room_motion
@@ -69,7 +69,7 @@ zones:
       - entity: binary_sensor.kitchen_camera_person
         event_only: true
         kind: person
-        check: true
+        check: ai
       - entity: binary_sensor.kitchen_camera_motion
         event_only: true
     contacts:
@@ -94,7 +94,7 @@ zones:
   garden:
     name: Garden
     icon: tree
-    night: check
+    night: silent
     camera:
       image: camera.garden_direct
       hd: camera.garden
@@ -109,7 +109,7 @@ zones:
       - entity: binary_sensor.garden_camera_person
         event_only: true
         kind: person
-        check: true
+        check: ai
       - entity: binary_sensor.garden_camera_motion
         event_only: true
     sirens:
@@ -142,8 +142,9 @@ garden:
   spots: light.living_room_spots
 tamper:
   lost_after: 30
-  internet_ping: binary_sensor.internet_ping
-  internet_lost_after: 30
+internet:
+  ping: binary_sensor.internet_ping
+  lost_after: 30
 vacation:
   scenarios:
     - name: Evening lights

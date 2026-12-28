@@ -347,7 +347,7 @@ class Hazards:
         want = now >= self.quiet_until and any(
             self._active(r) and self._in_step(r, self.cfg.hazards[r.hazard].warn(r.situation).sirens, now)
             for r in self.runs.values())
-        if want == self.sirens_on and not (want and now - self.sirens_at >= self.cfg.triggered.siren_refresh):
+        if want == self.sirens_on and not (want and now - self.sirens_at >= self.cfg.siren_refresh):
             return []
         self.sirens_on, self.sirens_at = want, now
         return [HazardSirens(want)]
@@ -378,7 +378,7 @@ class Hazards:
                 times.append(self._voice_due(run))
         times.append(self.quiet_until)
         if self.sirens_on:
-            times.append(self.sirens_at + self.cfg.triggered.siren_refresh)
+            times.append(self.sirens_at + self.cfg.siren_refresh)
         return min((t for t in times if t > now), default=now + 60)
 
     def _end(self, now: float) -> list[Command]:

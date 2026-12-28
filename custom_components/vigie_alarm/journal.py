@@ -104,6 +104,11 @@ class JournalMixin(VigieBase):
         if isinstance(data.get("private_rooms"), list):
             self.private_rooms = {r for r in data["private_rooms"] if r in logical}
         self.quiet = Quiet.load(data.get("quiet"))
+        if self.quiet.visit and (self.quiet.until is None or self.quiet.asked is None):  # saved without an end: it has one
+            v, begun = self.cfg.visits, data.get("visit")
+            begun = begun.get("started") if isinstance(begun, dict) else None
+            self.quiet.asked, self.quiet.ceiling, self.quiet.until = visit_start_times(
+                time.time(), time.time(), begun if isinstance(begun, (int, float)) else None, v.idle, v.max)
         self.events_feed.load(data.get("events"))
         self.engine.visitor = self.quiet.visit  # before any resume: a restart mid-visit stays a visit
         raw_visit = data.get("visit")
@@ -310,9 +315,8 @@ class JournalMixin(VigieBase):
         """Off or a visit (`mode`, core.visit.QUIET_*; core.Engine's visits).
 
         `until` (epoch s): the end asked for; it ends later while there is activity, at most at its ceiling
-        (core/visit.py; the time it starts at: as long as there is activity). None: until turned off (the Wi-Fi, the
-        panel's 'on'). A visit going on, asked again: it takes the new end (its ceiling still counts from its start);
-        one without an end keeps none. `chat`: the WhatsApp chat that asked for it, which gets its reminder and end
+        (core/visit.py). None: as long as there is activity. A visit going on, asked again: it takes the new end (its
+        ceiling still counts from its start). `chat`: the WhatsApp chat that asked for it, which gets its reminder and end
         ("": nobody). `source`: who started or ended it, for the owner's notification. `by_wifi`: the
         visitors' devices' rule itself (household.py). `exit_delay`: a visit ending because the visitor leaves
         (their code, Google, WhatsApp 'fin'): the exit delay runs again before the house is armed.
@@ -332,12 +336,11 @@ class JournalMixin(VigieBase):
             return False
         asked = ceiling = None
         if visit:
-            if was and self.quiet.asked is None and self.quiet.until is None and until is not None:
-                until = None  # a visit without an end (the Wi-Fi, the panel) keeps none
             if was:
                 self.engine.visit_last = max(self.engine.visit_last, now)  # asked again: someone is there
             v = self.cfg.visits
-            asked, ceiling, until = visit_start_times(now, until, self.engine.visit_started if was else None, v.idle, v.max)
+            asked, ceiling, until = visit_start_times(now, until if until is not None else now, self.engine.visit_started if was else None,
+                                                      v.idle, v.max, here=self.visitor_watch.any_present)
         if visit == was and (not visit or (until, asked, ceiling) == (self.quiet.until, self.quiet.asked, self.quiet.ceiling)):
             return True
         started = self.engine.visit_started
@@ -406,12 +409,10 @@ class JournalMixin(VigieBase):
             self._spawn(self._say_to_visitor(self.cfg.say("visit_over", entry)), "visit message")
 
     def _visit_end_text(self, asked: Optional[float], until: Optional[float]) -> str:
-        """The owner's 'until …' for a visit: no end, as long as someone moves, or a time at the earliest."""
+        """The owner's 'until …' for a visit: as long as someone moves, or a time at the earliest."""
         t = self.cfg.t
-        if asked is None or until is None:
-            return t("journal.mode_until_stopped")
         idle = round(self.cfg.visits.idle / 60)
-        if asked <= time.time() + 60:
+        if asked is None or until is None or asked <= time.time() + 60:
             return t("journal.visit_until_activity", minutes=idle)
         return t("journal.visit_until_at_least", time=time.strftime('%H:%M', time.localtime(asked)), minutes=idle)
 

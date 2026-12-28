@@ -176,6 +176,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self.cfg = cfg
         self.loaded_at = time.time()  # Vigie's start (the Overview tab: sensors that haven't spoken since)
         self.engine = Engine(cfg)
+        self.engine.sensors_to_check = self.sensors_at_arming
         self.codes = CodeCheck(cfg.access)  # the panel's codes and lockout (alarm_control_panel.py)
         self.hazards = Hazards(cfg, self.hazard_now, self.state_of, name_of=self.name_of)  # fire, leaks (hazards.py)
         self._hazard_opened: set[str] = set()
@@ -196,7 +197,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self.events_feed = self.feed()  # bus.py: the public events, the last ones kept for the panel
         self.waha = None  # the WhatsApp bridge's client (whatsapp.py), if configured
         self._saved_visit: Optional[dict] = None
-        self.visitor_watch = VisitorWatch(off_after=cfg.visits.off_after)  # the visitors' devices (household.py)
+        self.visitor_watch = VisitorWatch(idle=cfg.visits.idle)  # the visitors' devices (household.py)
         self._resident_states: dict[str, Optional[str]] = {}
         self.resident_left: dict[str, float] = {}  # resident's entity -> out since (household.py)
         self._visitor_timer: Optional[Callable[[], None]] = None
@@ -272,6 +273,8 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self.ping_watch = PingWatch(())
         self.ping_failing: Optional[str] = None  # why no ping can be sent (None: they are)
         self._pinging = False  # a round is running
+        self.link_watch = PingWatch(())  # the internet's: address -> up or down
+        self._link_pinging = False
         self._siren_keys: dict[str, str] = {}  # a siren's entity (NEO alarm switch, siren.*) -> siren key
         self._person_rooms: dict[str, str] = {}  # zone sensor with `check` -> its zone
         self._privacy_tasks: dict[str, asyncio.Task] = {}  # per camera: its sequence running or run last
@@ -401,9 +404,6 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self._start_drill()
         self._start_privacy()
         self._spawn(self.capture_sync(), "capture")  # all the time, once HA runs
-        # garden (optional external trigger; normally the person check starts the watch)
-        if cfg.garden.trigger:
-            self._unsubs.append(async_track_state_change_event(hass, [cfg.garden.trigger], self._on_garden))
         # tampering: camera pings, internet; lights
         if self._ping_rooms:
             self._unsubs.append(async_track_state_change_event(hass, list(self._ping_rooms), self._on_ping))
@@ -413,8 +413,10 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         speakers = sorted(set(cfg.sound_speakers()))
         if speakers:
             self._unsubs.append(async_track_state_change_event(hass, speakers, self.sirens.on_speaker))
-        pings = [(e, other, on) for e, other, on in ((cfg.tamper.internet_ping, False, self._on_internet),
-                                                     (cfg.offline.ping, True, self._on_online)) if e]
+        # an address: pinged by Vigie (ping.py)
+        pings = [(e, other, on) for e, other, on in ((cfg.internet.main, False, self._on_internet),
+                                                     (cfg.internet.other, True, self._on_online))
+                 if e and e.startswith("binary_sensor.")]
         said = [(st.state == "on", other) for e, other, _on in pings if (st := hass.states.get(e)) and st.state in ("on", "off")]
         for up, other in said:
             self.engine.internet_known(up, other)
@@ -582,7 +584,6 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
             self._spawn(self.set_quiet(QUIET_OFF, source=self.cfg.t("journal.visit_why_disarmed",
                                                                  who=self.engine.changed_by or "?")), "visit end")
         self._alarm_notifications(cmd.old, cmd.new)
-        self.sensors_at_arming(cmd.old, cmd.new)
         self.visitors_sync()
         self.vacation_alarm_changed(cmd.old, cmd.new)
         self._save(1)  # the alarm's state and its deadline: on disk at once (restart)

@@ -57,9 +57,9 @@ gemini: {api_key: KEY, strong: [gemini-4-carbon]}
     return E.parse_config(raw).cameras["living"]
 
 
-def test_live_is_the_captures_unless_set():
+def test_live_is_automatic_unless_set():
     cam = _cam()
-    assert cam.live == "captures" and E.live_stream(cam.live, cam.image, cam.hd) is None
+    assert cam.live is None and E.live_stream(cam.live, cam.image, cam.hd) is None
 
 
 def test_live_names_the_entity_it_plays():

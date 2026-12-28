@@ -116,10 +116,10 @@ const ISSUE = {  // core/setup.py's issue codes -> words; {e}: the entity, {z}: 
   zone_silent: $t("{z}: no siren here (the others still ring)"),
   no_main_door: $t("No main door: every contact sets the alarm off at once, there is never a countdown"),
   no_sirens: $t("No siren anywhere: the alarm can't be heard"),
-  night_silent: $t("No zone rings at night (every zone has night: check or off)"),
+  night_silent: $t("No zone rings at night (every zone has night: silent or off)"),
   no_residents: $t("No residents: Vigie never arms or disarms by itself"),
   duress_residents_only: $t("A silent call for help only tells the residents who are out: with everyone home, nobody"),
-  no_internet_ping: $t("No internet ping: a cut line can't be noticed"),
+  no_internet_ping: $t("No internet address to ping (internet): a cut line can't be noticed"),
   quiet_visit: $t("Visitor mode is on: nothing sets the alarm off"),
   frigate_no_frigate: $t("{z}: camera.frigate is set, but Frigate's integration isn't loaded (or doesn't have this camera's Frigate): no footage"),
   frigate_not_frigate: $t("{z}: camera.frigate is set without a camera name, and the image entity isn't Frigate's: set frigate.camera"),
@@ -166,7 +166,7 @@ function renderHouse(h) {
     : ` · WhatsApp : ${$n(w.alert, "# alert group", "# alert groups")}`;
   const chips = [
     chip("account", $t("Residents"), res, $t`When the last one leaves for ${secs(h.leave_after)}: armed away. The first one back disarms.`, "access"),
-    chip("timer-sand", $t("Delays"), $t`exit ${secs(ex.away ?? 0)} · entry ${secs(h.delays.entry)}${h.delays.entry_night !== h.delays.entry ? $t` (night ${secs(h.delays.entry_night)})` : ""} · alarm ${secs(h.delays.trigger_time)}`,
+    chip("timer-sand", $t("Delays"), $t`exit ${secs(ex.away ?? 0)} · entry ${secs(h.delays.entry)}${h.delays.entry_home_and_night !== h.delays.entry ? $t` (home and night ${secs(h.delays.entry_home_and_night)})` : ""} · alarm ${secs(h.delays.trigger_time)}`,
       $t`Exit delay: away ${secs(ex.away ?? 0)}, vacation ${secs(ex.vacation ?? 0)}, night ${secs(ex.night ?? 0)}, home ${secs(ex.home ?? 0)}.`, "alarm"),
     chip("weather-night", $t("Night"), h.night.at ? `${esc(h.night.at)} → ${esc(h.night.wake_at || "?")}` : `<span class="muted">${$t("by hand")}</span>`,
       $t`Night mode arms at this time if someone's home, and disarms in the morning. ${h.night.zone ? $t`Messages in ${SETUP.zones.find((z) => z.key === h.night.zone)?.name || h.night.zone}` : $t("No night messages (no night zone): only the phone notifications")}; the night alarm rings ${secs(h.night.sirens_for)}, in the zones with night: full, once.`, "night"),
@@ -193,10 +193,10 @@ function renderHouse(h) {
   setupPut("setup-house", `<div class="house">${chips.join("")}</div>`);
 }
 
-const NIGHT_WORDS = { full: $t("Night: sirens and checks"), check: $t("Night: checks only"), off: $t("Night: off (someone sleeps here)") };
+const NIGHT_WORDS = { full: $t("Night: sirens and checks"), silent: $t("Night: checks, no siren"), off: $t("Night: off (someone sleeps here)") };
 const ROLE_WORDS = { entry: ["door", $t("Entry")], night: ["weather-night", $t("Night messages")], garden: ["tree", $t("Garden watch")] };
 const SIREN_KIND = { zigbee: $t("Zigbee siren"), siren: $t("siren"), speaker: $t("speaker: alarm sound") };
-const SENSOR_CHECK = { llm: $t("model check"), trust: $t("trusted"), record: $t("record"), "": "" };
+const SENSOR_CHECK = { ai: $t("AI check"), trust: $t("trusted"), record: $t("record"), "": "" };
 // What a detector's hazard does in this mode: when the voice and the sirens start
 const hazardFx = (w) => w.voice == null && w.sirens == null ? `<span class="pill sm fx">${$t("Notification only")}</span>`
   : `<span class="pill sm fx ${w.sirens != null ? "bad" : "warn"}">${[w.voice != null ? `${$t("voice")} ${w.voice ? $t`after ${w.voice} s` : $t("at once")}` : "",
@@ -205,7 +205,7 @@ function zoneCard(z, mode) {
   const rows = (title, icon, items) => items.length ? `<div class="zsec"><div class="zsec-h muted small">${ic(icon)} ${title}</div>${items.join("")}</div>` : "";
   const row = (x, name, tags, fx) => `<div class="zrow">${stateDot(x, tags.includes("contact") ? "contact" : "")}<span class="zname">${name}</span>${tags.filter((t) => t !== "contact").map((t) => `<span class="tag">${t}</span>`).join("")}<span class="zfx">${fx}</span></div>`;
   const cam = z.camera;
-  const camFx = [cam?.check ? `<span class="tag">${$t("checks")}</span>` : "", cam?.summary ? `<span class="tag">${$t("summaries")}</span>` : "",
+  const camFx = [cam?.alarm ? `<span class="tag">${$t("AI during an alarm")}</span>` : "",
     cam?.capture ? `<span class="tag">${$t("capture")}</span>` : ""].join("");  // the configuration's flags
   const camRows = !cam ? [] : [
     row(cam, entityName(cam), [], camFx),
@@ -215,7 +215,7 @@ function zoneCard(z, mode) {
     cam.signal ? row(null, entityName(cam.signal), [$t("signal")], esc(`${cam.signal.state} dBm`)) : "",
     cam.privacy ? row(cam.privacy, entityName(cam.privacy), [$t("privacy")], `<span class="pill sm fx">${cam.privacy.state === "on" ? $t("private now") : $t("open now")}</span>`) : "",
   ].filter(Boolean);
-  const contactFx = (c) => effectPill(c.effects[mode], c.effects[mode] === "countdown" ? ` ${secs(mode === "night" || mode === "home" ? SETUP.house.delays.entry_night : SETUP.house.delays.entry)}` : "");
+  const contactFx = (c) => effectPill(c.effects[mode], c.effects[mode] === "countdown" ? ` ${secs(mode === "night" || mode === "home" ? SETUP.house.delays.entry_home_and_night : SETUP.house.delays.entry)}` : "");
   const edit = setupGo(`zones.${z.key}`, $t("Edit this zone in Settings"));
   return `<div class="card zcard" data-zone="${esc(z.key)}">
     <h3>${ic(z.icon) || ic("home")} ${esc(z.name)}<span class="grow"></span>

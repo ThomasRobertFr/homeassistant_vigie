@@ -23,4 +23,4 @@ _Loader.add_constructor("!secret", lambda loader, node: SECRETS[node.value])
 def test_example_config_is_valid():
     cfg = E.parse_config(document.current(yaml.load(EXAMPLE.read_text(), Loader=_Loader)))
     assert cfg.llm and set(cfg.cameras) == {"living_room"}
-    assert cfg.check_mode("living_room") == "llm"
+    assert cfg.check_mode("living_room") == "ai"

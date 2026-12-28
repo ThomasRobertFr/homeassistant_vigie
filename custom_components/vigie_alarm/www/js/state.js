@@ -7,7 +7,7 @@ document.body.classList.add("view-" + VIEW);
 const view = {};  // room -> {t: event time or 0 for live}
 const viewOf = (room) => view[room] || (view[room] = { t: 0, img: 0 });
 
-// The main internet link is down, a second one works (offline.ping)
+// The main internet link is down, a second one works (internet.main_link, internet.ping)
 const onOtherLink = () => S.internet?.state === "off" && S.online?.state === "on";
 
 const ALARM = {  // label, colour, icon
@@ -79,7 +79,7 @@ function cameraTrigger(c) {
     if (visitor) parts.push("detection recorded (visitor mode)" + (sign ? ", a human sign" : ""));
     else parts.push("detection → person notified" + (sign ? ", a human sign" : ""));  // the garden too: it's closed
   }
-  if (inc === "triggered" && c.check && !S.engine.visitor && !(S.engine.arm_mode === "armed_night" && c.night === "off")) parts.push("LLM check every round");
+  if (inc === "triggered" && c.alarm && !S.engine.visitor && !(S.engine.arm_mode === "armed_night" && c.night === "off")) parts.push("LLM check every round");
   return parts.length ? parts.join(", ") : null;
 }
 

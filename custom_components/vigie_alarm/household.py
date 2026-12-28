@@ -16,7 +16,7 @@ from homeassistant.core import Event, EventStateChangedData, callback
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 
 from .base import VigieBase
-from .core import AWAY_MODES, DISARMED, OFF, ON, QUIET_OFF, QUIET_VISIT, UNKNOWN_STATES, household, is_present
+from .core import AWAY_MODES, DISARMED, OFF, ON, QUIET_OFF, QUIET_VISIT, UNKNOWN_STATES, household, is_present, visit_end
 
 
 class HouseholdMixin(VigieBase):
@@ -78,13 +78,25 @@ class HouseholdMixin(VigieBase):
 
     @callback
     def _on_visitor_device(self, event: Event[EventStateChangedData]) -> None:
-        new = event.data.get("new_state")
+        new, was = event.data.get("new_state"), self.visitor_watch.any_present
         self.visitor_watch.update(event.data["entity_id"], new.state if new is not None else None, time.time())
+        if self.visitor_watch.any_present != was:
+            self._visit_replan()
         self.visitors_sync()
+
+    def _visit_replan(self) -> None:
+        """The visitors' devices came or left during a visit: activity (core/visit.py), its end is planned again."""
+        q = self.quiet
+        if not q.visit or q.asked is None or q.ceiling is None:
+            return
+        now = self.engine.visit_last = time.time()
+        q.until = q.ceiling if self.visitor_watch.any_present else visit_end(q.asked, now, self.cfg.visits.idle, q.ceiling)
+        self._save(1)
+        self._schedule_visit_end()
 
     @callback
     def visitors_sync(self) -> None:
-        """Run the visitor rules now (a device or the alarm changed, the off_after delay ran out)."""
+        """Run the visitor rules now (a device or the alarm changed, the visit can start again)."""
         if self.cfg.visitor_devices:
             self._spawn(self._visitors_sync(), "visitor rules")
 
@@ -102,22 +114,16 @@ class HouseholdMixin(VigieBase):
         if self.drill is None and self.engine.state not in (None, *UNKNOWN_STATES):
             e = self.engine  # away: armed away / vacation, its exit delay, a countdown (arm_mode is kept then)
             away = e.state != DISARMED and e.arm_mode in AWAY_MODES
-            act = w.decide(away=away, visitor=self.quiet.visit, until=self.quiet.until, now=now)
+            act = w.decide(away=away, visitor=self.quiet.visit, now=now)
             if act is not None:
                 names = ", ".join(self.visitors_present())
                 if act == OFF:
-                    why = (f"none on the Wi-Fi for {round(self.cfg.visits.off_after / 60)} min" if away
-                           else "disarmed" if e.state == DISARMED else "night mode")
+                    why = "disarmed" if e.state == DISARMED else "night mode"
                     await self._log(f"📶 visitors' devices: {why}, visitor mode ends",
                         detail=False)
                 else:
                     await self._log(f"📶 on the Wi-Fi: {names}", detail=False)
-                # A visit while they are here, at most visits.max from its start (a longer time already asked for
-                # is kept): its ceiling ends it even if a device stays (then `blocked` until they leave).
-                until = (max((e.visit_started or now) + self.cfg.visits.max, self.quiet.asked or 0.0)
-                         if act == ON else None)
-                await self.set_quiet(QUIET_VISIT if act == ON else QUIET_OFF, until, self.quiet.chat if act == ON else "",
-                                     source=f"Wi-Fi, {names}", by_wifi=True)
+                await self.set_quiet(QUIET_VISIT if act == ON else QUIET_OFF, source=f"Wi-Fi, {names}", by_wifi=True)
         self._save(1)
         if self._visitor_timer is not None:
             self._visitor_timer()
@@ -133,8 +139,8 @@ class HouseholdMixin(VigieBase):
 
     def _visitors_mode_changed(self, by_wifi: bool) -> None:
         """From set_quiet, after any change: who turned it on or off (core.VisitorWatch.mode_changed). Changed
-        another way: the rules run again (a timed visit while a device is here is taken over at once)."""
-        self.visitor_watch.mode_changed(by_wifi=by_wifi, visitor=self.quiet.visit, until=self.quiet.until)
+        another way: the rules run again."""
+        self.visitor_watch.mode_changed(by_wifi=by_wifi, visitor=self.quiet.visit)
         if not by_wifi:
             self.visitors_sync()
 

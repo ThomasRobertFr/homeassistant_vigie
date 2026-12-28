@@ -70,7 +70,7 @@ def test_a_short_gap_or_disarmed_says_nothing(eng, clk):
 
 def test_unavailable_at_arming_and_after_a_restart(eng, clk):
     eng.contact_changed(MAIN, "off", "unavailable")
-    assert any(isinstance(c, E.Notify) and c.kind == "contacts_lost" for c in arm(eng))
+    assert any(isinstance(c, E.Notify) and c.kind == "armed_problems" and "Front door" in c.message for c in arm(eng))
     again = E.Engine(eng.cfg, clock=clk)
     again.contact_changed(MAIN, None, None)  # its integration isn't loaded yet
     assert E.StartTimer(E.T_CONTACTS_LOST, 60) in again.restore_alarm(eng.alarm_state())

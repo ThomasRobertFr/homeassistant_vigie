@@ -22,9 +22,9 @@ def test_activity_based_visit_ends_idle_after_the_last_activity():
 
 def test_a_duration_asked_for_is_guaranteed_then_extended_by_activity():
     asked, ceiling, end = E.visit_start_times(T0, T0 + 6 * 3600, None, IDLE, MAX)
-    assert end == asked == T0 + 6 * 3600 and ceiling == asked  # longer than max: the ceiling is the time asked
-    assert E.visit_end(asked, T0, IDLE, ceiling) == asked
+    assert end == asked == ceiling == T0 + MAX  # never longer than visits.max
     asked, ceiling, _ = E.visit_start_times(T0, T0 + 3600, None, IDLE, MAX)
+    assert E.visit_end(asked, T0, IDLE, ceiling) == asked
     assert E.visit_end(asked, T0 + 3590, IDLE, ceiling) == T0 + 3590 + IDLE  # moving near the end: +idle
 
 
@@ -33,13 +33,13 @@ def test_a_visit_asked_again_takes_the_new_end_its_ceiling_from_its_start():
     # a card tapped an hour into a 3 h visit (its asked end: now): ends idle after the last activity
     a2, c2, end = E.visit_start_times(T0 + 3600, T0 + 3600, started, IDLE, MAX)
     assert a2 == T0 + 3600 and c2 == T0 + MAX and end == T0 + 3600 + IDLE
-    # “visit 6h” asked three hours in: past the start's ceiling, the time asked is the ceiling
+    # “visit 6h” asked three hours in: up to the ceiling, which counts from the start
     a3, c3, end = E.visit_start_times(T0 + 3 * 3600, T0 + 9 * 3600, started, IDLE, MAX)
-    assert a3 == c3 == end == T0 + 9 * 3600
+    assert a3 == c3 == end == T0 + MAX
 
 
-def test_a_visit_without_an_end_has_no_times():
-    assert E.visit_start_times(T0, None, None, IDLE, MAX) == (None, None, None)
+def test_a_visitor_s_device_keeps_the_visit_going_to_its_ceiling():
+    assert E.visit_start_times(T0, T0, None, IDLE, MAX, here=True) == (T0, T0 + MAX, T0 + MAX)
 
 
 # ---- config

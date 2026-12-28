@@ -1,14 +1,13 @@
 """When a visit ends (visitor mode: core.Engine's visits; the HA layer keeps the times). Pure.
 
-A visit with an end (`asked`: WhatsApp 'visite 2h', the panel's 1 / 2 / 3 h, a visitor code's duration; for
-the card, Google and a code without one, its start) ends at the later of `asked` and its last activity (a door,
-an indoor person detection) + `visits.idle`, but never after its ceiling: the later of `asked` and its start
-+ `visits.max`. A visit asked for again while it goes on takes the new end (its ceiling still counts from its
-start). The visitors' devices on the Wi-Fi ask for start + `visits.max`: their visit ends when they leave, at
-the latest then. A visit without an end (the panel's plain 'on') has none of these: it ends when turned off.
+A visit ends at the later of the end asked for (`asked`: WhatsApp 'visite 2h', the panel's 1 h, a visitor code's `stay`;
+for the card, Google, a code without one and the visitors' devices, its start) and its last activity + `visits.idle`,
+but never after its ceiling: its start + `visits.max`. Activity: a door, an indoor person detection, a visitor's
+device on the Wi-Fi (`here`: as long as one is, its planned end is the ceiling). A visit asked for again while it goes on takes
+the new end; its ceiling still counts from its start.
 
 So a pet sitter's visit ends `idle` after they leave; a long one goes on while someone moves, up to the ceiling;
-a duration asked for is guaranteed. A cat taken for a person can't keep the house in a visit beyond the ceiling.
+a duration asked for is guaranteed, up to the ceiling too. A cat taken for a person can't keep the house in a visit beyond the ceiling.
 """
 
 from __future__ import annotations
@@ -18,12 +17,13 @@ from typing import Any, Optional
 
 from .const import DISARMED, UNKNOWN_STATES
 
-__all__ = ["QUIET_OFF", "QUIET_VISIT", "QUIET_MODES", "Quiet", "visit_can_start", "visit_ceiling",
+__all__ = ["QUIET_OFF", "QUIET_VISIT", "QUIET_MODES", "VISIT_ASKED", "Quiet", "visit_can_start",
            "visit_end", "visit_start_times"]
 
 QUIET_OFF = "off"
 QUIET_VISIT = "visit"  # nothing sets the alarm off (core.Engine's visitor), nothing is seen or heard in the house
 QUIET_MODES = (QUIET_OFF, QUIET_VISIT)
+VISIT_ASKED = 3600  # s: a visit asked for by the panel's button or by WhatsApp, without a duration
 
 
 @dataclass
@@ -31,9 +31,9 @@ class Quiet:
     """How the house is kept quiet: off or a visit, and until when (the HA layer's state, in the Store). `asked` and
     `ceiling`: see the module's docstring."""
     mode: str = QUIET_OFF
-    until: Optional[float] = None  # epoch s: it ends by itself then; None: no end
+    until: Optional[float] = None  # epoch s: a visit ends by itself then
     chat: str = ""  # the WhatsApp chat that turned it on (its reminder and end go there)
-    asked: Optional[float] = None  # a visit's end asked for; None: none, or no visit
+    asked: Optional[float] = None  # a visit's end asked for; None: no visit
     ceiling: Optional[float] = None  # the latest a visit ends
     source: str = ""  # who started it (a code's name, "Visitor card", a WhatsApp sender…): the events' visit_source
 
@@ -69,22 +69,16 @@ def visit_can_start(state: Optional[str], unarmed: bool = False) -> bool:
     return not unarmed and state not in (None, DISARMED, *UNKNOWN_STATES)
 
 
-def visit_ceiling(started: float, asked: float, max_s: float) -> float:
-    """The latest a visit can end: its asked end, or its start + visits.max if later."""
-    return max(asked, started + max_s)
-
-
 def visit_end(asked: float, last: float, idle: float, ceiling: float) -> float:
     """When the visit ends, as known now: the later of its asked end and its last activity + idle, at most its
     ceiling."""
     return min(max(asked, last + idle), ceiling)
 
 
-def visit_start_times(now: float, asked: Optional[float], started: Optional[float], idle: float,
-                      max_s: float) -> tuple[Optional[float], Optional[float], Optional[float]]:
+def visit_start_times(now: float, asked: float, started: Optional[float], idle: float, max_s: float,
+                      here: bool = False) -> tuple[float, float, float]:
     """(asked, ceiling, planned end) for a visit starting now, or asked for again while going on (`started`: its
-    start; the ceiling counts from it). `asked` None: a visit without an end (all three None)."""
-    if asked is None:
-        return None, None, None
-    ceiling = visit_ceiling(started if started is not None else now, asked, max_s)
-    return asked, ceiling, visit_end(asked, now, idle, ceiling)
+    start). `here`: a visitor's device is on the Wi-Fi."""
+    ceiling = (started if started is not None else now) + max_s
+    asked = min(asked, ceiling)
+    return asked, ceiling, ceiling if here else visit_end(asked, now, idle, ceiling)

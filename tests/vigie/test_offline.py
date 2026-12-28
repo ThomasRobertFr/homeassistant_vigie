@@ -16,15 +16,15 @@ notify: {targets: [notify.mobile_app_phone]}
 tts: {entity: tts.test}
 entry: {zone: living}
 garden: {zone: garden, light: light.floodlight}
-tamper: {internet_ping: binary_sensor.internet, internet_lost_after: 30}
+internet: {ping: binary_sensor.internet, lost_after: 30}
 gemini: {api_key: k, fast: [f], strong: [s]}
 zones:
   living:
     camera: {image: camera.living}
     sensors:
-      - {entity: binary_sensor.living, kind: person, check: true}
-      - {entity: binary_sensor.living_nvr, kind: person, check: true}
-      - {entity: binary_sensor.living_pir, kind: motion, check: true}
+      - {entity: binary_sensor.living, kind: person, check: ai}
+      - {entity: binary_sensor.living_nvr, kind: person, check: ai}
+      - {entity: binary_sensor.living_pir, kind: motion, check: ai}
     contacts:
       - {entity: binary_sensor.front_door, name: Front door, main: true}
       - {entity: binary_sensor.window, name: Window}
@@ -32,13 +32,13 @@ zones:
     speakers: [media_player.living]
   kitchen:
     camera: {image: camera.kitchen}
-    sensors: [{entity: binary_sensor.kitchen, kind: person, check: true}]
+    sensors: [{entity: binary_sensor.kitchen, kind: person, check: ai}]
   bowls:
     camera: {image: camera.bowls}
-    sensors: [{entity: binary_sensor.bowls, kind: person, check: true, offline: record}]
+    sensors: [{entity: binary_sensor.bowls, kind: person, check: ai, offline: record}]
   garden:
     camera: {image: camera.garden}
-    sensors: [{entity: binary_sensor.garden, kind: person, check: true}]
+    sensors: [{entity: binary_sensor.garden, kind: person, check: ai}]
     sirens: [media_player.garden]
 """)
 ZONE = {"living_nvr": "living", "living_pir": "living"}
@@ -79,7 +79,7 @@ class House:
         """`name`'s sensor turns on, `after` s later."""
         self.clock.t += after
         kind = kind or ("motion" if name.endswith("pir") else "person")
-        return self.e.person_detected(ZONE.get(name, name), kind, "llm", f"binary_sensor.{name}")
+        return self.e.person_detected(ZONE.get(name, name), kind, "ai", f"binary_sensor.{name}")
 
     def modes(self, out):
         return [c.mode for c in out if isinstance(c, E.PersonCheck)]
@@ -263,7 +263,7 @@ def test_the_internet_working_the_model_is_asked():
     for i in range(3):
         assert h.modes(h.see("living", 50 if i else 0)) == ["llm"]
     h.e.internet(False)
-    h.clock.t += 10  # lost, but not for internet_lost_after yet
+    h.clock.t += 10  # lost, but not for lost_after yet
     assert not h.e.offline()
     assert h.e.internet(True) and not h.e.offline()
 
@@ -333,9 +333,9 @@ def test_known_down_at_the_start():
     assert h.e.internet(False) == []  # its ping says it again
 
 
-# ----------------------------------------------------------------------- a second link (offline.ping)
+# ----------------------------------------------------------------------- a second link (internet.main_link)
 
-TWO = {"offline": {"ping": "binary_sensor.online", "after": 60}}
+TWO = {"internet": {"ping": "binary_sensor.online", "main_link": "binary_sensor.internet", "lost_after": 60}}
 
 
 def two_links(**k):
@@ -347,8 +347,8 @@ def two_links(**k):
 
 def test_the_main_link_cut_alone_is_tampering_and_the_model_is_still_asked():
     h = two_links()
-    assert h.e.internet(False) == [E.StartTimer(E.T_INTERNET, 30)]
-    h.clock.t += 30
+    assert h.e.internet(False) == [E.StartTimer(E.T_INTERNET, 60)]
+    h.clock.t += 60
     out = h.e.timer_fired(E.T_INTERNET)
     assert [c.event["event"] for c in out if isinstance(c, E.RecordEvent)] == ["internet_lost"]
     note, = [c for c in out if isinstance(c, E.Notify)]
@@ -431,18 +431,38 @@ def test_a_disarm_forgets_the_offline_timer():
     assert E.CancelTimer(E.T_OFFLINE) not in House(online=True).e.disarm()
 
 
-def test_after_alone_moves_when_offline_starts():
-    h = House({"offline": {"after": 90}}, online=True)
-    assert h.e.internet(False) == [E.StartTimer(E.T_INTERNET, 30), E.StartTimer(E.T_OFFLINE, 90)]
+def test_the_second_ping_alone_failing_changes_nothing():
+    h = two_links()
+    assert h.e.internet(False, other=True) == []
+    h.clock.t += 600
+    assert not h.e.offline() and h.e.internet_up and h.modes(h.see("living")) == ["llm"]
+
+
+def test_a_second_ping_that_cannot_tell_leaves_the_main_one_alone():
+    h = two_links()
+    h.e.internet(False)
+    h.e.internet(None, other=True)
     h.clock.t += 60
-    assert not h.e.offline()
-    h.clock.t += 30
     assert h.e.offline()
 
 
+def test_a_second_ping_without_a_main_one():
+    h = House({**TWO, "tamper": {}}, online=True)
+    h.e.internet(False, other=True)
+    h.e.internet(None, other=True)  # nothing else can say it is back
+    h.clock.t += 60
+    assert h.e.offline() and h.e.internet_up
+
+
+def test_a_disarm_forgets_the_offline_timer():
+    h = two_links()
+    assert E.CancelTimer(E.T_OFFLINE) in h.e.disarm()
+    assert E.CancelTimer(E.T_OFFLINE) not in House(online=True).e.disarm()
+
+
 def test_the_second_ping_must_be_another_one():
-    with pytest.raises(E.ConfigError, match="offline.ping"):
-        House({"offline": {"ping": "binary_sensor.internet"}})
+    with pytest.raises(E.ConfigError, match="internet.main_link"):
+        House({"internet": {"ping": "binary_sensor.internet", "main_link": "binary_sensor.internet"}})
 
 
 # ----------------------------------------------------------------------- the countdown, the alarm
@@ -548,7 +568,7 @@ def test_the_overview_says_what_each_sensor_does():
     assert said["bowls"]["mode"] == said["living_pir"]["mode"] == "record"
     assert said["garden"]["detections"] == 1 and said["garden"]["garden"] and not said["garden"]["joint"]
     raw = copy.deepcopy(RAW)
-    del raw["tamper"]
+    del raw["internet"]
     view = E.setup_view(E.parse_config(raw), {})
     assert view["house"]["offline"] is None and view["zones"][0]["sensors"][0]["offline"] is None
 

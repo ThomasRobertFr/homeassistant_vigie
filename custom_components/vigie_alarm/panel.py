@@ -58,7 +58,7 @@ from .core.page import assemble_page
 from .core.panel_state import panel_state
 from .core.setup import entities as setup_entities, setup_view
 from .core.test_mode import NOISES
-from .core.visit import QUIET_OFF, QUIET_VISIT
+from .core.visit import QUIET_OFF, QUIET_VISIT, VISIT_ASKED
 from .util import contact_area
 
 WWW_DIR = Path(__file__).parent / "www"
@@ -251,7 +251,9 @@ def ws_state(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
         "captures": {room: vigie.captures_of(room) for room in cfg.cameras},
         "frigate": vigie.frigate_refs(),
         "footage_failing": vigie.footage_failing(),
+        "frigates": {r for r in cfg.cameras if vigie.image_is_frigates(r)},
         "pings": vigie.camera_pings(),
+        "internet": vigie.internet_pings(),
         "timelines": {room: (vigie.history.get(room, ()), vigie.door_events.get(room, ()), vigie.area_events.get(room, ()))
                       for room in {*cfg.cameras, *cfg.zones}},
     }
@@ -431,11 +433,11 @@ async def ws_set_test_mode(hass: HomeAssistant, connection, msg: dict[str, Any])
                                   vol.Optional("minutes"): vol.All(int, vol.Range(5, 1440))})
 @websocket_api.async_response
 async def ws_set_quiet(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
-    """Off or a visit; `minutes`: it ends by itself then (the panel's 1 / 2 / 3 h)."""
+    """Off or a visit, of `minutes` at least (core.visit.VISIT_ASKED without)."""
     if (vigie := _running(hass, connection, msg)) is None:
         return
     on = msg["mode"] != QUIET_OFF
-    until = time.time() + msg["minutes"] * 60 if on and msg.get("minutes") else None
+    until = time.time() + (msg["minutes"] * 60 if msg.get("minutes") else VISIT_ASKED) if on else None
     if not await vigie.set_quiet(msg["mode"], until=until, source=vigie.cfg.t("journal.source_panel")):
         connection.send_error(msg["id"], "not_armed", "The alarm is disarmed, or was set off with people home: no visit")
         return
@@ -452,7 +454,7 @@ def overview(hass: HomeAssistant, cfg: Any, vigie: Any) -> tuple[dict, dict]:
     runtime = {} if vigie is None else {"quiet": vigie.quiet.mode,
                                         "loaded_at": vigie.loaded_at, "now": time.time(),
                                         "sensors": vigie.sensor_looks(), "siren_tests": vigie.siren_tests,
-                                        "pings": vigie.camera_pings(), "ping_failing": vigie.ping_failing, "wa_chats": vigie.wa_stats.get("chats"),
+                                        "pings": vigie.camera_pings(), "internet": vigie.internet_pings(), "ping_failing": vigie.ping_failing, "wa_chats": vigie.wa_stats.get("chats"),
                                         "frigate": vigie.frigate_issues(cfg)}
     return setup_view(cfg, states, runtime), states
 

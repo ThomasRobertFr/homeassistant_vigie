@@ -47,7 +47,7 @@ async def async_register_services(hass: HomeAssistant, vigie: Vigie) -> None:
     none = vol.Schema({})
 
     def check_cameras(d: dict) -> Any:
-        r = tuple(d.get("rooms") or [k for k, c in cfg.cameras.items() if c.check])
+        r = tuple(d.get("rooms") or [k for k, c in cfg.cameras.items() if c.alarm])
         # A test incident id: the result never feeds a live incident (engine.human_seen).
         return vigie.check_cameras(CheckCameras(r, f"test_{_stamp()}", why="manual"))
 

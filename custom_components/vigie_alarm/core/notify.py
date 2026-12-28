@@ -61,8 +61,8 @@ _SESSION_KINDS = frozenset((  # what happens in an arm session: the panel shows 
     "garden", "garden_still", "garden_clear", "visit_started", "visit_person", "visit_ending", "visit_over"))
 _HAZARD_KINDS = frozenset(("hazard", "hazard_unseen", "hazard_over", "shut_off_failed"))
 _CAMERA_KINDS = frozenset(("camera_lost", "camera_back"))
-_TAB_KINDS = {**dict.fromkeys(("siren_lost", "siren_back", "sirens_down", "contacts_lost", "contacts_back", "contact_tampered", "sensors_weak", "detector_lost"), "overview"),
-              **dict.fromkeys(("cameras_down", "camera_blind", "camera_sees", "frigate_down", "frigate_back"), "monitor")}
+_TAB_KINDS = {**dict.fromkeys(("siren_lost", "siren_back", "armed_problems", "contacts_lost", "contacts_back", "contact_tampered", "detector_lost"), "overview"),
+              **dict.fromkeys(("camera_blind", "camera_sees", "frigate_down", "frigate_back"), "monitor")}
 
 
 def panel_link(kind: str, t: float, session: str = "", hazard: str = "", name: str = "") -> str:

@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, Iterable, Mapping, Optional
 
-from .commands import Notify
 
 __all__ = ["CODES", "Companions", "SensorLife", "arming_note", "find_companions", "health_entities", "problems"]
 
@@ -156,18 +155,16 @@ def problems(cfg: Any, looks: Mapping[str, dict], now: float) -> list[dict]:
 
 
 def arming_note(cfg: Any, found: list[dict], name_of: Callable[[str], str], told: Optional[Mapping[str, Any]],
-                now: float) -> tuple[Optional[Notify], Optional[dict]]:
-    """The notification at arming, and what to remember as `told` ({t, keys}). None: nothing new since the last one, less than
-    a week ago. `still` isn't told: a window nobody opens looks the same."""
+                now: float) -> tuple[list[str], Optional[dict]]:
+    """Its line in the notification at arming (Engine._armed_note), and what to remember as `told` ({t, keys}). []: nothing
+    new since the last one, less than a week ago. `still` isn't told: a window nobody opens looks the same."""
     weak = [p for p in found if p["code"] != "still"]
     if not cfg.sensor_health.at_arming or not weak:
-        return None, None if not weak else dict(told) if told else None
+        return [], None if not weak else dict(told) if told else None
     keys = sorted({f"{p['entity']}:{'battery' if p['code'].startswith('battery') else p['code']}" for p in weak})
     if told and set(keys) <= set(told.get("keys") or ()) and now - float(told.get("t") or 0) < TOLD_AGAIN:
-        return None, dict(told)
+        return [], dict(told)
     text = " · ".join(cfg.t(f"engine.sensors_weak_{p['code']}", label=name_of(p["entity"]),
                             **({"percent": p["value"]} if p["code"] == "battery" else {"days": p["value"]} if p["code"] == "unheard" else {}))
                       for p in weak)
-    labels = ", ".join(dict.fromkeys(name_of(p["entity"]) for p in weak))
-    return (Notify(cfg.t("engine.sensors_weak_title"), text, {"tag": "vigie_sensors_weak"}, "sensors_weak", {"labels": labels}),
-            {"t": now, "keys": keys})
+    return [cfg.t("engine.problem_sensors", sensors=text)], {"t": now, "keys": keys}

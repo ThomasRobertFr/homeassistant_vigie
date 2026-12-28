@@ -4,7 +4,6 @@ layer (visitor mode, Drive, test alarms, alarm), the panel's few texts, the sour
 FR: dict[str, str] = {
     # visits (journal.py, set_quiet)
     "journal.mode_title_visitor": "👋 Visite",
-    "journal.mode_until_stopped": "Jusqu'à son arrêt",
     "journal.mode_body": "{end}{source}. L'alarme reste armée, sans bruit ni lumière. {what}",
     "journal.mode_what_visitor": "Portes et passages enregistrés, jamais de compte à rebours ; caméras enregistrées et "
                                  "sauvegardées sur Drive, sans analyse ni alerte ; une notification par pièce et par "
@@ -69,7 +68,6 @@ FR: dict[str, str] = {
 
 EN: dict[str, str] = {
     "journal.mode_title_visitor": "👋 Visit",
-    "journal.mode_until_stopped": "Until turned off",
     "journal.mode_body": "{end}{source}. The alarm stays armed, with no sound or light. {what}",
     "journal.mode_what_visitor": "Doors and people recorded, never a countdown; the cameras record and go to Drive, "
                                  "with no analysis or alert; at most one notification per room per minute if someone "

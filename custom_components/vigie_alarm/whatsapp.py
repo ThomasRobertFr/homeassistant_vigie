@@ -436,7 +436,7 @@ class WhatsAppMixin(VigieBase):
                 return
             await self._wa_disarm(name, reply)
         elif cmd.name == "visit":
-            minutes = visit_minutes(wa, cmd.minutes)
+            minutes = visit_minutes(self.cfg, cmd.minutes)
             until = time.time() + minutes * 60
             # A visit: its reminder and end go to this chat; the owner is notified by set_quiet.
             if not await self.set_quiet(QUIET_VISIT, until=until, chat=msg.chat, source=f"WhatsApp, {name}"):
@@ -553,7 +553,7 @@ class WhatsAppMixin(VigieBase):
             return
         now, idle, t = time.time(), self.cfg.visits.idle, self.cfg.t
         chat = self.quiet.chat  # the chat that asked for it ("": nothing to message)
-        last = self.engine.visit_last
+        last = now if self.visitor_watch.any_present else self.engine.visit_last  # a visitor's phone on the Wi-Fi: here
         asked = self.quiet.asked if self.quiet.asked is not None else now
         ceiling = self.quiet.ceiling if self.quiet.ceiling is not None else now
         due = visit_end(asked, last, idle, ceiling)

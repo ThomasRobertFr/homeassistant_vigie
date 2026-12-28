@@ -149,7 +149,7 @@ async def test_a_weak_battery_from_the_overview_to_repairs(hass, hass_storage, h
     await v.alarm_request("arm", "armed_away", by="Alice")
     await v.handle(v.engine.timer_fired("alarm_exit"))
     await hass.async_block_till_done()
-    assert sum("🔋" in n["title"] for n in notes) == 1 and v._data_to_save()["weak_told"]["keys"] == [f"{DOOR}:battery"]
+    assert sum("🔋" in n["message"] for n in notes) == 1 and v._data_to_save()["weak_told"]["keys"] == [f"{DOOR}:battery"]
     await v.alarm_request("disarm", by="Alice")
 
     hass.states.async_set("sensor.front_door_battery", "100")

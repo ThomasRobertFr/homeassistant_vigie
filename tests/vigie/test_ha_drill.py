@@ -22,7 +22,7 @@ from custom_components.vigie_alarm.core import TestMode  # noqa: E402
 HOUSE = ("alarm: {exit: {night: 30}}\n" + VIGIE_YAML).replace("type: resident", "type: resident, presence: person.a").replace("night: false", "night: full").replace(
     "night: {zone: living}", "night: {zone: living, at: '22:00', wake_at: '07:00'}").replace(
     "    speakers:", """    camera: {image: camera.living, led: switch.living_led, privacy: {switch: switch.living_privacy}}
-    sensors: [{entity: binary_sensor.living_person, kind: person, check: true}]
+    sensors: [{entity: binary_sensor.living_person, kind: person, check: ai}]
     speakers:""") + """\
 blinds: cover.all
 gemini: {api_key: KEY, strong: [strong-model], fast: [fast-model]}

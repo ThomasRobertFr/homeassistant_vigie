@@ -48,9 +48,9 @@ def test_privacy_shutters_and_auto():
 
 
 def test_watch_during_defaults_and_values():
-    assert _cam_cfg(...).privacy[0].watch_during == ("night", "away", "vacation", "visit", "triggered")
-    cfg = _cam_cfg({"watch_during": ["triggered", "away"]})
-    assert cfg.privacy[0].watch_during == ("away", "triggered")  # in the usual order
+    assert _cam_cfg(...).privacy[0].watch_during == ("home_and_night", "away", "vacation", "visit")
+    cfg = _cam_cfg({"watch_during": ["vacation", "away"]})
+    assert cfg.privacy[0].watch_during == ("away", "vacation")  # in the usual order
     try:
         _cam_cfg({"watch_during": ["home"]})
         raise AssertionError("an unknown situation accepted")
@@ -67,7 +67,7 @@ def test_watch_during_default_without_night_where_someone_sleeps():
                                 "contacts": [{"entity": "binary_sensor.door", "name": "Door", "main": True}]},
                      "bedroom": {"night": "off", "camera": {"image": "camera.bedroom"}}}}
     priv = {p.key: p for p in E.parse_config(raw).privacy}
-    assert "night" in priv["lounge"].watch_during and "night" not in priv["bedroom"].watch_during
+    assert "home_and_night" in priv["lounge"].watch_during and "home_and_night" not in priv["bedroom"].watch_during
 
 
 def test_old_privacy_keys_are_converted():
@@ -81,10 +81,10 @@ def test_old_privacy_keys_are_converted():
         "e": {"camera": {"privacy": {"switch": "switch.e", "normal_when": "armed"}}}}}
     out, changed = migrate(raw)
     cams = {k: z["camera"]["privacy"] for k, z in out["zones"].items()}
-    assert changed and cams["a"] == {"switch": "switch.a", "watch_during": ["away", "vacation", "visit", "triggered"]}
+    assert changed and cams["a"] == {"switch": "switch.a", "watch_during": ["away", "vacation", "visit"]}
     assert cams["b"] == {"switch": "switch.b", "auto": False}
-    assert cams["c"] == {"watch_during": ["disarmed", "night", "away", "vacation", "visit", "triggered"]}
-    assert cams["d"]["watch_during"] == ["night", "away", "vacation", "visit", "triggered"]  # watched at night
+    assert cams["c"] == {"watch_during": ["disarmed", "home_and_night", "away", "vacation", "visit"]}
+    assert cams["d"]["watch_during"] == ["home_and_night", "away", "vacation", "visit"]  # watched at night
     assert cams["e"] == {"switch": "switch.e"}
     assert migrate(out) == (out, False)
     never = {"zones": {"a": {"camera": {"privacy": False}}}}  # null only: false was never a way to write it
@@ -92,21 +92,22 @@ def test_old_privacy_keys_are_converted():
     # beside the new keys, which win; null says nothing
     for priv, new in (({"drive": False, "auto": True}, {"auto": True}),
                       ({"drive": False, "auto": None}, {"auto": False}),
-                      ({"normal_when": "away", "watch_during": ["night"]}, {"watch_during": ["night"]}),
-                      ({"normal_when": "away", "watch_during": None}, {"watch_during": ["away", "vacation", "visit", "triggered"]})):
+                      ({"normal_when": "away", "watch_during": ["night"]}, {"watch_during": ["home_and_night"]}),
+                      ({"normal_when": "away", "watch_during": None}, {"watch_during": ["away", "vacation", "visit"]})):
         assert migrate({"zones": {"a": {"camera": {"privacy": priv}}}})[0]["zones"]["a"]["camera"]["privacy"] == new
 
 
 def test_watch_situation_and_watches():
     ws = E.watch_situation
     assert ws(E.DISARMED, E.ARMED_AWAY, False) == "disarmed" and ws(None, None, False) == "disarmed"
-    assert ws(E.ARMING, E.ARMED_NIGHT, False) == "night" and ws(E.ARMING, E.ARMED_AWAY, False) == "away"
+    assert ws(E.ARMING, E.ARMED_NIGHT, False) == "home_and_night" and ws(E.ARMING, E.ARMED_AWAY, False) == "away"
     assert ws(E.ARMED_VACATION, E.ARMED_VACATION, False) == "vacation"
-    assert ws(E.ARMED_HOME, E.ARMED_HOME, False) == ws(E.PENDING, E.ARMED_HOME, False) == "night"  # someone is home
-    assert ws(E.PENDING, E.ARMED_NIGHT, False) == "night"  # the entry countdown: the armed mode
+    assert ws(E.ARMED_HOME, E.ARMED_HOME, False) == ws(E.PENDING, E.ARMED_HOME, False) == "home_and_night"  # someone is home
+    assert ws(E.PENDING, E.ARMED_NIGHT, False) == "home_and_night"  # the entry countdown: the armed mode
     assert ws(E.ARMED_AWAY, E.ARMED_AWAY, True) == "visit" and ws("armed_custom_bypass", E.ARMED_AWAY, False) == "visit"
     assert ws(E.TRIGGERED, E.ARMED_NIGHT, True) == "triggered"  # wins over a visit and the mode
-    assert E.watches(("away",), "away", True) and not E.watches(("away",), "night", True)
+    assert E.watches(("away",), "away", True) and not E.watches(("away",), "home_and_night", True)
+    assert E.watches(("away",), "triggered", True)  # an alarm: always
     assert E.watches(("away",), "disarmed", False)  # house privacy off: every camera watches
 
 

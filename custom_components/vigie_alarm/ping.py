@@ -1,4 +1,4 @@
-"""Vigie runtime: the cameras' pings, sent by Vigie itself (core/cam_ping.py has the rules).
+"""Vigie runtime: the pings of the cameras and of the internet, sent by Vigie itself (core/cam_ping.py has the rules).
 
 - A camera's address: `zones.<key>.camera.host`, else its integration's (the config entry of its `hd` entity, then of
   its `image` entity). An integration serving several cameras (a video recorder) gives none: its address is the
@@ -9,6 +9,8 @@
   (tampering), unless the camera has a `ping` entity: that one decides then (listeners.py `_on_ping`).
 - Pings that can't be sent at all (no permission, no icmplib socket) say nothing about the cameras: one log line and a
   warning in the Setup view (`ping_failing`), no camera down.
+- The addresses of `internet` (its binary_sensors are read instead: listeners.py) are pinged as often, apart: a name nobody
+  answers for any more, or a network without a way out, doesn't hold back the cameras' pings.
 """
 
 from __future__ import annotations
@@ -69,8 +71,23 @@ def ping_all(hosts: list[str]) -> dict[str, Optional[float]]:
     return {h: times.get(addresses[h]) if h in addresses else None for h in out}
 
 
+def ping_links(hosts: list[str]) -> dict[str, bool]:
+    """Executor: {address: it answered}. With no way out at all, sending fails: no answer. Raises SocketPermissionError only."""
+    from icmplib import ICMPLibError, SocketPermissionError
+
+    out = {}
+    for h in hosts:
+        try:
+            out[h] = ping_all([h])[h] is not None
+        except SocketPermissionError:
+            raise
+        except (ICMPLibError, OSError):
+            out[h] = False
+    return out
+
+
 class PingMixin(VigieBase):
-    """The cameras' pings. Mixed into Vigie (vigie.py)."""
+    """The cameras' and the internet's pings. Mixed into Vigie (vigie.py)."""
 
     def _camera_host(self, room: str) -> Optional[str]:
         cam, reg = self.cfg.cameras[room], er.async_get(self.hass)
@@ -94,19 +111,54 @@ class PingMixin(VigieBase):
         self.ping_hosts = {room: h for room, h in hosts.items() if h}
         self.ping_watch = PingWatch(self.ping_hosts)
         self.engine.watched |= set(self.ping_hosts)
+        self.link_watch = PingWatch(p for p in self.cfg.internet.pings if not p.startswith("binary_sensor."))
 
     def _start_pings(self) -> None:
-        if not self.ping_hosts:
+        if not self.ping_hosts and not self.link_watch.lost:
             return
 
         @callback
         def _tick(_now: Any = None) -> None:
-            if not self._pinging:
+            if self.link_watch.lost and not self._link_pinging:
+                self._link_pinging = True
+                self._spawn(self._link_round(), "internet pings")
+            if self.ping_hosts and not self._pinging:
                 self._pinging = True
                 self._spawn(self._ping_round(), "camera pings")
 
         self._unsubs.append(async_track_time_interval(self.hass, _tick, timedelta(seconds=PING_EVERY)))
         _tick()
+
+    async def _link_round(self) -> None:
+        from icmplib import SocketPermissionError
+
+        try:
+            net, sent = self.cfg.internet, time.time()
+            try:
+                answered = await self.hass.async_add_executor_job(ping_links, list(self.link_watch.lost))
+            except SocketPermissionError as err:
+                if self.ping_failing is None:
+                    _LOGGER.warning("vigie_alarm: the internet can't be pinged: %s", err)
+                self.ping_failing = str(err) or type(err).__name__
+                return
+            news = {h: up for h, ok in answered.items() if (up := self.link_watch.result(h, ok, sent)) is not None}
+            for host, other in ((net.other, True), (net.main, False)):  # the main link last: it alone cut is no outage
+                if host in news:
+                    cmds = self.internet_changed(news[host], other=other)
+                    if cmds:
+                        self._run(cmds)
+            if news:
+                self.refresh()
+        finally:
+            self._link_pinging = False
+
+    def internet_pings(self) -> dict[str, dict]:
+        """For the panel: {address: {state, since}}, `state` absent while not known, of those Vigie pings."""
+        return {h: self._pinged(self.link_watch, h) for h in self.link_watch.lost}
+
+    @staticmethod
+    def _pinged(w: PingWatch, key: str) -> dict:
+        return {"state": "on" if w.up[key] else "off", "since": w.since[key]} if key in w.up else {}
 
     async def _ping_round(self) -> None:
         from icmplib import ICMPLibError
@@ -142,7 +194,4 @@ class PingMixin(VigieBase):
 
     def camera_pings(self) -> dict[str, dict]:
         """For the panel: {room: {state, since, host}}, `state` absent while not known, of the cameras Vigie pings."""
-        w = self.ping_watch
-        return {room: {"host": host, **({"state": "on" if w.up[room] else "off", "since": w.since[room]}
-                                        if room in w.up else {})}
-                for room, host in self.ping_hosts.items()}
+        return {room: {"host": host, **self._pinged(self.ping_watch, room)} for room, host in self.ping_hosts.items()}

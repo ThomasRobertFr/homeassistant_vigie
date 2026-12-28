@@ -14,7 +14,7 @@ HTML page of the session's events in that folder, core/report.py).
 - Restart during an alarm: the incident (id, night or not, start, last human sign) is in the Store. If the
   alarm is still triggered, it resumes once HA has started: same id and Drive folder, one "alarm still
   going off" notification, and the sirens only if a human sign is less than `sustain` old (at night,
-  what is left of `night.sirens_for`). A saved incident older than 1 h starts a new one."""
+  what is left of `home_and_night.sirens_for`). A saved incident older than 1 h starts a new one."""
 
 from __future__ import annotations
 
@@ -273,10 +273,10 @@ class IncidentMixin(VigieBase):
     # ------------------------------------------------------------------ summaries
     def _summary_pictures(self, since: float, until: float) -> list[Picture]:
         out: list[Picture] = []
-        for t, path, room, hd in self.capture_paths(since, until, [r for r, c in self.cfg.cameras.items() if c.summary]):
+        for t, path, room, hd in self.capture_paths(since, until, [r for r, c in self.cfg.cameras.items() if c.alarm]):
             out.append(Picture(path, t, room, hd, False, "capture"))
         for room, cam in self.cfg.cameras.items():
-            if not cam.summary:
+            if not cam.alarm:
                 continue  # summary: false (e.g. a camera that sees the street)
             for ev in [*self.history.get(room, ()), *self.door_events.get(room, ())]:
                 t = ev.get("t", 0)
@@ -344,7 +344,7 @@ class IncidentMixin(VigieBase):
         since = prev["t"] if same else (inc["started"] if inc is not None and not test else now - 15 * 60)
         since = max(since - 5, now - 15 * 60)
         picked = pick_pictures(self._summary_pictures(since, now), self.cfg.summary.max_images,
-                               [r for r, c in self.cfg.cameras.items() if c.summary])
+                               [r for r, c in self.cfg.cameras.items() if c.alarm])
         exists = await self.hass.async_add_executor_job(lambda: [os.path.exists(p.path) for p in picked])
         picked = [p for p, ok in zip(picked, exists) if ok]
         if not picked:
@@ -356,7 +356,7 @@ class IncidentMixin(VigieBase):
                      "an entry countdown is running (the alarm goes off unless disarmed)" if state == PENDING
                      else f"the alarm is {state}") + (f" — {'night mode, ' if self.engine.arm_mode == ARMED_NIGHT else ''}the owner is inside" if self.engine.incident_home
                                                       or self.engine.arm_mode in NIGHT_MODES else "")
-        notes = {r: c.note for r, c in self.cfg.cameras.items() if c.note and c.summary}
+        notes = {r: c.note for r, c in self.cfg.cameras.items() if c.note and c.alarm}
         prompt = summary_prompt(picked, situation, self._summary_events(since),
                                 prev.get("text", "") if same else "", notes, template=self.cfg.prompts.summary,
                                 household=self.cfg.prompts.household, language=self.cfg.language_name)

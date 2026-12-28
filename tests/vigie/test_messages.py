@@ -11,6 +11,7 @@ import pytest
 import vigie_core as E  # noqa: E402 - loaded by conftest.py
 from vigie_core import document as D
 from vigie_core import messages as M
+from vigie_core.convert import RETURNS
 from test_engine import MAIN, RAW, arm, pending
 
 VIGIE = Path(__file__).resolve().parents[2] / "custom_components" / "vigie_alarm"
@@ -236,17 +237,17 @@ def test_notification_settings():
     cfg = cfg_with(notifications={
         "summary": {"enabled": False},
         "changes_seen": {"level": "low", "targets": ["notify.mobile_app_other"]},
-        "bypassed": {"title": "Open: {labels}", "message": "Careful."},
+        "armed_problems": {"title": "To check: {problems}", "message": "Careful."},
     })
     s, d = cfg.notifications, cfg.notify.targets
     assert M.apply_notify(s, d, "summary", "t", "m", {}, {}) is None
     out = M.apply_notify(s, d, "changes_seen", "t", "m", {"level": "alarm", "tag": "x"}, {})
     assert out.data == {"level": "low", "tag": "x"} and out.targets == ("notify.mobile_app_other",)
-    out = M.apply_notify(s, d, "bypassed", "t", "m", {}, {"labels": "Back door"})
-    assert (out.title, out.message, out.targets) == ("Open: Back door", "Careful.", d)
+    out = M.apply_notify(s, d, "armed_problems", "t", "m", {}, {"problems": "Back door"})
+    assert (out.title, out.message, out.targets) == ("To check: Back door", "Careful.", d)
     out = M.apply_notify(s, d, "", "Test", "m", {"level": "info"}, {})  # a test's: as it is
     assert (out.title, out.targets) == ("Test", d)
-    assert M.apply_notify(s, d, "bypassed", "t", "m", {}, {}).title == "Open: {labels}"  # a value missing: left
+    assert M.apply_notify(s, d, "armed_problems", "t", "m", {}, {}).title == "To check: {problems}"  # a value missing: left
     assert M.all_targets(s, d) == (*d, "notify.mobile_app_other")
 
 
@@ -293,7 +294,7 @@ def test_every_notification_has_a_kind_of_the_catalogue(module):
     # the ones left without a kind are tests and rehearsals (always sent as they are)
     allowed_without = {"vigie.py": 2, "whatsapp.py": 1, "cloud.py": 2, "incident.py": 1}
     found = _kinds_in(VIGIE / module)
-    unknown = [(line, k) for line, k in found if k and k != "*" and k not in M.NOTIFY]
+    unknown = [(line, k) for line, k in found if k and k != "*" and k not in M.NOTIFY and k not in RETURNS]  # a return follows its loss
     assert not unknown, unknown
     missing = [line for line, k in found if not k]
     assert len(missing) <= allowed_without.get(module, 0), (module, missing)
@@ -362,7 +363,7 @@ def test_tamper_message_during_the_alarm():
     trigger(eng)
     eng.monitored, eng.cam_up = {"living"}, {"living": False}
     out = eng._gone("camera", "living")
-    assert says(out) == [("living", "Tampering detected and reported."), ("bedroom", "Tampering detected and reported.")]
+    assert says(out) == [(z, "You have been filmed. The pictures are already online.") for z in ("living", "bedroom")]
 
 
 def test_timings_due():
@@ -376,11 +377,23 @@ def test_timings_due():
 def test_armed_notification_only_when_turned_on():
     eng = E.Engine(E.parse_config(RAW))
     assert not any(isinstance(c, E.Notify) and c.kind == "armed" for c in arm(eng))
-    eng = E.Engine(cfg_with(notifications={"armed": {"enabled": True}}))
+    eng = E.Engine(cfg_with(notifications={"armed": {"enabled": True}, "armed_problems": {"enabled": False}}))
     eng.contacts_on = {WINDOW}
     eng.arm(E.ARMED_AWAY)
     n = next(c for c in eng.timer_fired(E.T_EXIT) if isinstance(c, E.Notify) and c.kind == "armed")
     assert n.message == "Bypassed sensors: Kitchen window." and n.data["level"] == "low"
+
+
+def test_what_is_wrong_at_arming_is_one_notification():
+    eng = E.Engine(cfg_with(notifications={"armed": {"enabled": True}}))
+    eng.sensors_to_check = lambda: ["Sensors to check: Front door"]
+    eng.contacts_on = {WINDOW}
+    eng.contact_changed(MAIN, "off", "unavailable")
+    eng.arm(E.ARMED_AWAY)
+    n, = [c for c in eng.timer_fired(E.T_EXIT) if isinstance(c, E.Notify) and c.kind.startswith(("armed", "contacts"))]
+    assert (n.kind, n.data["tag"], n.data["level"]) == ("armed_problems", "vigie_armed", "important")
+    lines = n.message.split("\n")
+    assert len(lines) == 3 and "Kitchen window" in lines[0] and "Front door" in lines[1] and lines[2].startswith("Sensors")
 
 
 def test_incident_over():

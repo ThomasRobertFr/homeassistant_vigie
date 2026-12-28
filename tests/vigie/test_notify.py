@@ -75,8 +75,9 @@ def test_a_tap_opens_the_panel_on_what_it_is_about():
 
 def test_every_linked_kind_exists():
     from vigie_core import notify
+    from vigie_core.convert import RETURNS
     from vigie_core.messages import NOTIFY
-    assert {*notify._SESSION_KINDS, *notify._HAZARD_KINDS, *notify._CAMERA_KINDS, *notify._TAB_KINDS} <= set(NOTIFY)
+    assert {*notify._SESSION_KINDS, *notify._HAZARD_KINDS, *notify._CAMERA_KINDS, *notify._TAB_KINDS} <= {*NOTIFY, *RETURNS}
 
 
 def test_the_drive_folder_becomes_a_button_and_a_non_admin_never_opens_the_panel():

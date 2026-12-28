@@ -103,6 +103,8 @@ class VigieBase:
     ping_watch: PingWatch
     ping_failing: Optional[str]
     _pinging: bool
+    link_watch: PingWatch
+    _link_pinging: bool
     _siren_keys: dict[str, str]
     _person_rooms: dict[str, str]
     _privacy_tasks: dict[str, asyncio.Task]

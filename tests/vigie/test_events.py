@@ -168,15 +168,15 @@ def test_check_result_nobody(engA):
 
 
 def test_detection_then_check_then_locked(engA, clk):
-    engA.person_detected("living", "person", "llm", "binary_sensor.living_person")
+    engA.person_detected("living", "person", "ai", "binary_sensor.living_person")
     assert engA.drain_events() == []  # disarmed: Vigie does nothing with it
     arm(engA)
     engA.drain_events()
-    engA.person_detected("living", "motion", "llm", "binary_sensor.living_person")
+    engA.person_detected("living", "motion", "ai", "binary_sensor.living_person")
     assert engA.drain_events() == [("detection", {"zone": "living", "sensor": "binary_sensor.living_person",
                                                   "kind": "motion", "then": "check", "locked": False})]
     clk.t += 10
-    engA.person_detected("living", "motion", "llm", "binary_sensor.living_person")
+    engA.person_detected("living", "motion", "ai", "binary_sensor.living_person")
     (t, d), = engA.drain_events()
     assert d["then"] == "pictures" and d["locked"] is True
     engA.person_detected("bedroom", "person", "record", "binary_sensor.bedroom_person")

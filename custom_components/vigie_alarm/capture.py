@@ -177,12 +177,18 @@ class CaptureMixin(VigieBase):
             until = {**until, "direct": 0.0}
         elif cam.fallback:  # a still image can come from either
             until = {**until, "direct": min(until["direct"], st.fallback_until)}
-        return leave_alone(kind, cam.separate_queues, bool(st.urgent), self._hd_busy(st), until, time.time())
+        return leave_alone(kind, self._separate(room), bool(st.urgent), self._hd_busy(st), until, time.time())
 
     def _checks_frozen(self, room: str) -> bool:
         """Its still images are checked for a frozen one: when they are Frigate's, unless `frozen` says."""
         cam = self.cfg.cameras[room]
         return self.image_is_frigates(room) if cam.frozen is None else cam.frozen
+
+    def _separate(self, room: str) -> bool:
+        """Its still images and its HD frames each have their queue: when the still ones are Frigate's, unless
+        `separate_queues` says."""
+        cam = self.cfg.cameras[room]
+        return self.image_is_frigates(room) if cam.separate_queues is None else cam.separate_queues
 
     def _on_backup(self, room: str) -> bool:
         """Its `image` keeps failing: its `fallback` instead, as long as it answers."""
@@ -210,7 +216,7 @@ class CaptureMixin(VigieBase):
         inflight = {k: r for k, r in st.inflight.items() if not r.task.done()}
         now = time.time()
         choice = None if prove else pick_image(st.mem, inflight, kinds, max_age, now, since=None if low else now,
-                                               separate=cam.separate_queues)
+                                               separate=self._separate(room))
         if choice is not None and choice[0] == "mem":
             return st.mem[choice[1]][0], choice[1]
         if choice is not None:
@@ -312,7 +318,7 @@ class CaptureMixin(VigieBase):
         sent: Optional[float] = None
         try:
             async with asyncio.timeout(FALLBACK_WAIT) as limit:
-                async with st.queue("hd", cam.separate_queues).turn(turn, QUEUE_WAIT):
+                async with st.queue("hd", self._separate(room)).turn(turn, QUEUE_WAIT):
                     sent = time.monotonic()
                     limit.reschedule(asyncio.get_running_loop().time() + cam.direct_timeout)
                     if self._shut(room):
@@ -352,7 +358,7 @@ class CaptureMixin(VigieBase):
         sent = time.monotonic()
         try:
             try:
-                async with st.queue(kind, self.cfg.cameras[room].separate_queues).turn(req, QUEUE_WAIT):
+                async with st.queue(kind, self._separate(room)).turn(req, QUEUE_WAIT):
                     sent = time.monotonic()  # the stats time the camera, not the wait
                     if room in self.private_rooms:  # made private while this waited
                         return None
@@ -725,7 +731,7 @@ class CaptureMixin(VigieBase):
                     continue
             else:
                 spared = 0
-            action = slot_action(kind, cam.separate_queues, hd_bg is not None and not hd_bg.done())
+            action = slot_action(kind, self._separate(room), hd_bg is not None and not hd_bg.done())
             if action == "skip" or self._leave_alone(room, kind):
                 self._count(room, "skipped")
                 self.health.slot(room, "skipped", time.time())

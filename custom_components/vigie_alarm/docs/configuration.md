@@ -552,12 +552,12 @@ notifications:
 |---|---|---|---|---|
 | `welcome` | A countdown starts while away. | the entry zone | `{seconds_left}` | on |
 | `no_door` | Instead of the welcome: someone is indoors while away though no main door opened (`alarm.entry_no_door`). | every zone's speakers | `{seconds_left}` | on |
-| `entry_warning` | Before the end of an away countdown, with the entry chime. Timed: `before` [60, 30] s by default. | the entry zone | `{seconds_left}`, `{minutes_left}` | on |
+| `entry_warning` | Before the end of an away countdown, with the entry chime. Timed: `before` [1 min, 30 s] by default. | the entry zone | `{seconds_left}`, `{minutes_left}` | on |
 | `disarmed` | Disarmed after a countdown or an alarm while away. | the entry zone | `{who}` | on |
 | `night_door` | A contact opens at night (the countdown). | the night zone | `{label}` | on |
 | `intrusion` | The alarm going off while away, again every triggered.message_every. | every zone's speakers | – | on |
 | `home_door` | A contact opens in home mode (the countdown). | the entry zone | `{label}` | on |
-| `night_intrusion` | The alarm going off at night or in home mode, once. | the night zone, or the entry zone in home mode | – | on |
+| `home_and_night_intrusion` | The alarm going off at night, in home mode, or set off while disarmed (a panic button): once. | the night zone, or the entry zone in home mode | – | on |
 | `lights_off` | A light switched on during an away alarm (turned off again). | every zone's speakers | – | on |
 | `garden_warning` | The garden watch's first level. | the garden's speakers | – | on |
 | `garden_night` | Someone still in the garden at night. | the night zone | – | on |
@@ -566,7 +566,7 @@ notifications:
 | `armed` | The exit delay is over: armed away. Home mode armed. | the entry zone | – | off |
 | `night_armed` | Night mode armed. | the night zone | – | off |
 | `visit_start` | A visit starts. | the entry zone | `{who}` | on |
-| `visit_ending` | Before the end of a visit that has an end. Timed: `before` [300, 120] s by default. | the entry zone | `{seconds_left}`, `{minutes_left}` | on |
+| `visit_ending` | Before the end of a visit that has an end. Timed: `before` [5 min, 2 min] by default. | the entry zone | `{seconds_left}`, `{minutes_left}` | on |
 | `visit_over` | A visit ends while the alarm is on. | the entry zone | – | on |
 | `person_seen` | The alarm going off while away: someone seen in a zone for the first time (instead of the next intrusion message). | every zone's speakers | `{zone}` | on |
 | `tamper` | The alarm going off: a watched camera or siren goes offline. | every zone's speakers; at night the night zone, in home mode the entry zone | `{name}` | on |
@@ -589,36 +589,28 @@ The level shown is the one Vigie gives. Six kinds vary, their highest is shown: 
 | `person_seen` | While the alarm goes off: a camera check sees someone, or a trusted sensor detects them. | alarm | `{zone}`, `{description}` | on |
 | `no_image` | A detection the camera gave no image for: not checked. | alarm | `{zone}`, `{state}` | on |
 | `llm_unavailable` | A detection the vision model couldn't check. | alarm | `{zone}`, `{state}` | on |
-| `camera_lost` | A watched camera stops answering. | important | `{name}`, `{seconds}` | on |
-| `siren_lost` | A watched siren becomes unreachable. | important | `{name}`, `{seconds}` | on |
-| `internet_lost` | The internet is down while armed (with a second link: the main one). | important | `{seconds}` | on |
-| `internet_recap` | The internet is back: what was detected meanwhile, whether the alarm went off. Nothing happened: not sent. | alarm | `{minutes}`, `{detections}`, `{zones}`, `{reason}` | on |
-| `camera_back` | A lost camera answers again. | info | `{name}` | on |
-| `siren_back` | A lost siren is reachable again. | info | `{name}` | on |
-| `cameras_down` | Cameras unreachable at arming. | info | `{zones}` | on |
-| `camera_blind` | While armed: cameras that answer but give no live image, from any source. | important | `{zones}` | on |
-| `camera_sees` | Those cameras give live images again. | info | `{zones}` | on |
-| `frigate_down` | While armed: Frigate gives no live image of two cameras or more. It says whether the cameras' own are used. | important | `{zones}` | on |
-| `frigate_back` | Frigate's images are live again. | info | `{zones}` | on |
-| `sirens_down` | Sirens unreachable at arming. | info | `{sirens}` | on |
-| `contacts_lost` | Door or window contacts unreachable, while armed or at arming. | important | `{labels}` | on |
-| `contacts_back` | Every lost contact is reachable again. | info |  | on |
+| `camera_lost` | A watched camera stops answering. Its return is told to the same phones. | important | `{name}`, `{seconds}` | on |
+| `siren_lost` | A watched siren becomes unreachable. Its return is told to the same phones. | important | `{name}`, `{seconds}` | on |
+| `internet_lost` | The internet is down while armed. | important | `{seconds}` | on |
+| `internet_recap` | The internet is back: what was detected meanwhile, and whether the alarm went off. Nothing happened: not sent. | alarm | `{minutes}`, `{detections}`, `{zones}`, `{reason}` | on |
+| `camera_blind` | While armed: cameras that answer but give no live image, from any source. Their return is told too. | important | `{zones}` | on |
+| `frigate_down` | While armed: Frigate gives no live image of two cameras or more. It says whether the cameras' own are used. Its return is told too. | important | `{zones}` | on |
+| `contacts_lost` | Door or window contacts unreachable while armed. Their return is told too. | important | `{labels}` | on |
 | `contact_tampered` | While armed: a contact's own tamper switch says its case was opened. | important | `{label}` | on |
-| `sensors_weak` | At arming: sensors with a low battery, an open case or not heard from ([Sensor health](#sensor-health)). | info | `{labels}` | on |
 | `changes_seen` | A camera check sees signs of a burglary. | alarm | `{zones}`, `{changes}` | on |
 | `summary` | The incident summary, with its likelihood. | alarm | `{label}`, `{likelihood}`, `{text}` | on |
 | `sirens_stopped` | The sirens stop: no sign of anyone for a while. | info | `{minutes}` | on |
 | `sirens_restarted` | A sign turns the sirens back on. | alarm | `{what}` | on |
 | `incident_over` | The trigger time is over: back to armed (or disarmed, as before the alarm), with what was seen and the Drive link. | important | `{minutes}`, `{zones}`, `{label}`, `{likelihood}`, `{folder}` | on |
-| `armed` | Armed: the mode, and what was bypassed. | low | `{mode}`, `{labels}` | off |
-| `bypassed` | Armed with contacts open: ignored until disarmed. | important | `{labels}` | on |
+| `armed` | Armed, and nothing is wrong (else: armed_problems, when it is on). | low | `{mode}`, `{labels}` | off |
+| `armed_problems` | Armed, but something is wrong, a line each: contacts open (ignored until disarmed), cameras, sirens or contacts that don't answer, sensors to look at (sensor_health.at_arming). | important | `{mode}`, `{problems}` | on |
 | `leaving` | The countdown's I'm leaving button: armed away. | info | `{seconds}` | on |
 | `disarmed` | Disarmed from away or vacation: who and how. | important | `{who}`, `{how}` | on |
 | `code_refused` | A wrong alarm code (and the lock after too many). | important | `{what}` | on |
 | `muted` | Test mode: a siren (or a message) that would have sounded. | low | `{what}` | on |
 | `visit_started` | A visit starts. | info | `{end}`, `{source}` | on |
 | `visit_person` | Someone seen during a visit (recorded, no alert). | important | `{zone}` | off |
-| `visit_ending` | A visit ends soon. Timed: `before` [300] s by default (5 min). | info | `{seconds_left}`, `{minutes_left}`, `{until}` | off |
+| `visit_ending` | A visit ends soon. Timed: `before` [5 min] by default. | info | `{seconds_left}`, `{minutes_left}`, `{until}` | off |
 | `visit_over` | A visit is over. | info | `{duration}` | on |
 | `garden` | Someone in the garden while armed: the first level. | important | `{what}` | on |
 | `garden_still` | Still someone in the garden: the outdoor siren. | important | `{minutes}` | on |
@@ -628,10 +620,8 @@ The level shown is the one Vigie gives. Six kinds vary, their highest is shown: 
 | `hazard_over` | A hazard's recording ended, with its Drive link. | info | `{hazard}`, `{label}`, `{folder}` | on |
 | `shut_off_failed` | What a hazard shuts off (hazards.<key>.shut_off) didn't answer. | alarm | `{hazard}`, `{name}` | on |
 | `detector_lost` | A smoke, leak… detector is unavailable for a while, in any alarm state. | important | `{labels}` | on |
-| `drive_failed` | Drive is out of reach, or refuses pictures. | important | `{error}` | on |
-| `drive_back` | Drive answers again: what an outage held back is sent. | info | `{files}` | on |
-| `whatsapp_down` | Vigie's WhatsApp is down. | important | `{text}` | on |
-| `whatsapp_up` | Vigie's WhatsApp is back. | info | – | on |
+| `drive_failed` | Drive is out of reach, or refuses pictures. Its return is told too. | important | `{error}` | on |
+| `whatsapp_down` | Vigie's WhatsApp is down. Its return is told too. | important | `{text}` | on |
 | `whatsapp_keepalive` | The weekly reminder to open WhatsApp Business. | info | – | on |
 | `whatsapp_disarm_failed` | A disarm asked from WhatsApp failed. | important | `{name}` | on |
 | `whatsapp_visit` | A visit ended from WhatsApp. | important | `{name}` | on |

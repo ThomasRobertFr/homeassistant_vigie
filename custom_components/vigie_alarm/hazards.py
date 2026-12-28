@@ -218,13 +218,12 @@ class HazardsMixin(VigieBase):
         """Of the cameras about to go private, those that may: none a hazard is recording (closed at its end)."""
         if self.hazards.record is None:
             return close
-        keep = {c.key for c in self.cfg.privacy if "triggered" in c.watch_during}
-        self._hazard_opened.update(k for k in close if k in keep)
-        return [k for k in close if k not in keep]
+        self._hazard_opened.update(close)
+        return []
 
     def _hazard_privacy(self) -> None:
-        """A hazard starts (or goes on after a restart): every camera that watches when the alarm goes off is opened."""
-        cams = [c for c in self.cfg.privacy if c.auto and "triggered" in c.watch_during and self._privacy_now(c) is not False]
+        """A hazard starts (or goes on after a restart): every camera Vigie drives watches, as during an alarm."""
+        cams = [c for c in self.cfg.privacy if c.auto and self._privacy_now(c) is not False]
         self._hazard_opened.update(c.key for c in cams if self._privacy_now(c))
         self._request_privacy(cams, False, "hazard")
 

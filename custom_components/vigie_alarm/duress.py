@@ -177,10 +177,10 @@ class DuressMixin(VigieBase):
         return c is not None and (not watches(c.watch_during, sit, True) if self.house_privacy else sit == "disarmed")
 
     def _duress_cameras(self) -> None:
-        """The private cameras that watch when the alarm goes off, opened if the configuration says so."""
+        """The private cameras that Vigie drives, opened if the configuration says so."""
         if not self.cfg.duress.open_cameras:
             return
-        cams = [c for c in self.cfg.privacy if c.auto and "triggered" in c.watch_during and self._privacy_now(c)]
+        cams = [c for c in self.cfg.privacy if c.auto and self._privacy_now(c)]
         self._duress_opened.update(c.key for c in cams)
         self._request_privacy(cams, False, "")
 

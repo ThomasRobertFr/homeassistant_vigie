@@ -15,7 +15,6 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 
 from .base import VigieBase
-from .core import DISARMED, ARMING, ARMED_STATES
 from .core.sensor_health import Companions, arming_note, find_companions, health_entities, problems
 
 LOOK_EVERY = timedelta(hours=1)
@@ -104,12 +103,11 @@ class SensorHealthMixin(VigieBase):
         st = self.hass.states.get(entity)
         return health_entities(self.cfg).get(entity) or (st.attributes.get("friendly_name") if st else None) or entity
 
-    def sensors_at_arming(self, old: Optional[str], new: str) -> None:
-        """The house has just been armed: the sensors to look at are told (core.sensor_health.arming_note)."""
-        if self.drill is not None or new not in ARMED_STATES or old not in (DISARMED, ARMING):
-            return
+    def sensors_at_arming(self) -> list[str]:
+        """The house has just been armed: the sensors to look at, for the engine's notification (core.sensor_health.arming_note)."""
+        if self.drill is not None:
+            return []
         now = time.time()
         name: Callable[[str], str] = self._sensor_name
-        note, self.weak_told = arming_note(self.cfg, problems(self.cfg, self.sensor_looks(), now), name, self.weak_told, now)
-        if note is not None:
-            self._spawn(self._notify(note.title, note.message, note.data, note.kind, note.fields), "notification")
+        lines, self.weak_told = arming_note(self.cfg, problems(self.cfg, self.sensor_looks(), now), name, self.weak_told, now)
+        return lines

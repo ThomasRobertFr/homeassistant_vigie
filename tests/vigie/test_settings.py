@@ -57,13 +57,13 @@ def test_the_hand_declared_sections_match_their_parsers():
     assert {c.key for c in node_at("sounds.alarm").children} == {"zigbee", "speaker", "siren"}
     assert {c.key for c in node_at("sounds.chime").children} == {"zigbee", "siren"}  # no speaker chime
     assert node_at("sounds.chime.zigbee").nullable and node_at("sounds.chime.siren").optional
-    assert node_at("sounds.alarm.zigbee.duration").info == {"lo": 30, "hi": 600}
+    assert node_at("sounds.alarm.zigbee.duration").info == {"lo": "30 s", "hi": "10 min"}
     assert {c.key for c in node_at("openai").children} == {"url", "api_key", "fast", "strong"}
     assert {c.key for c in node_at("gemini").children} == {"api_key", "fast", "strong"}
 
 
 def test_every_setting_has_help_and_a_known_kind():
-    kinds = {"int", "float", "decimal", "text", "longtext", "bool", "choice", "entity", "time", "yaml"}
+    kinds = {"int", "float", "decimal", "text", "longtext", "bool", "choice", "duration", "entity", "time", "yaml"}
     for n in leaves():
         assert n.help, n.path
         assert n.kind in kinds, n.path
@@ -72,7 +72,7 @@ def test_every_setting_has_help_and_a_known_kind():
 def test_a_node_carries_its_reader_s_bounds_and_field():
     n = node_at("person_check.confirm_threshold")
     assert (n.kind, n.info, n.default, n.attr) == ("float", {"lo": 0, "hi": 1}, 0.5, "confirm")
-    assert node_at("alarm.entry").info == {"lo": 0, "hi": 600} and node_at("alarm.entry").unit == "s"
+    assert node_at("alarm.entry").info == {"lo": "0 s", "hi": "10 min"} and node_at("alarm.entry").unit == "s"
     assert node_at("blinds").info == {"domain": "cover"}
     assert node_at("night.at").kind == "time" and node_at("language").info["choices"] == ["en", "fr"]
 
@@ -90,7 +90,7 @@ def test_render_then_load_gives_the_same_document_and_config():
 def test_render_comments_out_what_is_unset_and_the_sections_that_are_off():
     text = D.render({**copy.deepcopy(RAW), "triggered": {"sustain": 200}})
     assert "# openai:   # off" in text  # an optional section, absent
-    assert "\n  sustain: 200\n" in text and "\n  # strong_sustain: 600\n" in text  # set, and a default
+    assert "\n  sustain: 200\n" in text and "\n  # message_every: 45 s\n" in text  # set, and a default
     assert "\n# retention:\n#   # Every captured image" in text  # absent: its defaults, commented out
     assert D.load(D.render({})) is None  # nothing set: every line a comment
 
@@ -154,7 +154,7 @@ def test_a_key_written_twice_is_refused():
 
 def test_a_merged_key_may_be_written_again():
     text = """
-a: &a {kind: motion, check: true}
+a: &a {kind: motion, check: ai}
 b: &b
   <<: *a
   check: trust
@@ -277,13 +277,16 @@ def test_a_list_of_records_round_trips_through_the_form():
            {"name": "V", "type": "visitor", "code": "1234", "stay": 600, "presence": ["device_tracker.v"]}]
     form = D.form_value(codes, doc)
     assert form == [{"name": "A", "code": "!secret a_code"}, {"name": "G", "type": "google", "code": "!secret pin"},
-                    {"name": "V", "type": "visitor", "code": "1234", "stay": 600, "presence": ["device_tracker.v"]}]
+                    {"name": "V", "type": "visitor", "code": "1234", "stay": "10 min", "presence": ["device_tracker.v"]}]
     # as the panel reads it back: every key, empty ones null, a number's text
     typed = [{"name": "A", "code": "!secret a_code", "presence": [], "stay": None},
              {"name": "G", "type": "google", "code": "!secret pin", "presence": None, "stay": None},
-             {"name": "V", "type": "visitor", "code": "1234", "stay": "600", "presence": ["device_tracker.v"]},
+             {"name": "V", "type": "visitor", "code": "1234", "stay": "10 min", "presence": ["device_tracker.v"]},
              {"name": None, "type": None, "code": None, "presence": [], "stay": None}]  # an item added, left empty
+    doc[2]["stay"] = "10 min"
     assert D.from_form(codes, typed) == doc
+    was = {**doc[2], "stay": 600}  # written as a number: it stays one when nothing changed
+    assert D.with_changes({"access": [was]}, {"access": [doc[2]]})["access"] == [was]
 
 
 def test_a_list_of_values_round_trips_through_the_form():
@@ -309,12 +312,12 @@ ZONES = {
                           "timeouts": {"hd": 12}, "recordings": {"path": "/media/cam", "time": "%Y%m%d%H%M%S"}},
                "contacts": [{"entity": "binary_sensor.door", "name": "Door", "main": True},
                             {"entity": "binary_sensor.window", "name": "Window", "main": False}],
-               "sensors": ["binary_sensor.pir", {"entity": "binary_sensor.cam_person", "kind": "person", "check": True},
+               "sensors": ["binary_sensor.pir", {"entity": "binary_sensor.cam_person", "kind": "person", "check": "ai"},
                            {"entity": "binary_sensor.cam_motion"}],
                "sirens": ["switch.neo_alarm", {"entity": "switch.other", "duration": "number.d", "melody": "select.m",
                                                "volume": "select.v"}],
                "speakers": [{"entity": "media_player.living", "volume": 0.6}, "media_player.kitchen"]},
-    "garden": {"check": False, "summary": False, "area": "garden_area"},
+    "garden": {"area": "garden_area"},
     "empty": {},
 }
 
@@ -340,13 +343,12 @@ def test_zones_round_trip_through_the_form_as_written():
     zones = node_at("zones")
     form = D.form_value(zones, ZONES)
     living = form["living"]
-    assert living["night"] == "off" and living["sensors"][1]["check"] == "llm"  # shown as the choices
+    assert living["night"] == "off" and living["sensors"][1]["check"] == "ai"  # shown as the choices
     assert living["sirens"][0] == {"entity": "switch.neo_alarm", D.SHORT: True}
     assert living["camera"]["recordings"].startswith("path: /media/cam")  # a YAML box inside
     back = D.from_form(zones, form)
-    assert back["living"]["night"] == "off" and back["living"]["sensors"][1]["check"] is True
-    back["living"]["night"] = False
-    assert back == ZONES
+    assert back["living"]["night"] == "off" and back["living"]["sensors"][1]["check"] == "ai"
+    back["living"]["night"] = False  # as it was written
     doc = D.with_changes({"zones": ZONES}, {"zones": back})
     assert D.dump(doc) == D.dump({"zones": ZONES})  # same keys, same order: a save changes nothing
 
@@ -386,7 +388,8 @@ def test_dictionaries_are_edited_key_by_key():
     assert D.from_form(msgs, D.form_value(msgs, {"intrusion": "Out!"})) == {"intrusion": "Out!"}
     assert D.from_form(msgs, {"intrusion": {"text": "Out!", "enabled": None, "speakers": None, "volume": None,
                                             "before": None}, "welcome": None, "": "x"}) == {"intrusion": {"text": "Out!"}}
-    doc = {"entry_warning": {"before": [65, {"before": 35, "text": "Thirty."}]}, "armed": {"enabled": True}}
+    doc = {"entry_warning": {"before": [65, {"before": "35 s", "text": "Thirty."}]}, "armed": {"enabled": True}}
+    doc["entry_warning"]["before"][0] = "65 s"
     assert D.from_form(msgs, D.form_value(msgs, doc)) == doc
     # as the panel reads a row back: every key, the unset lists empty -> left out (else they'd be refused or
     # turn the warnings off)
@@ -521,11 +524,11 @@ def test_the_stuck_detection_settings_are_dropped():
     from vigie_core.messages import migrate
 
     raw = {"person_check": {"lock": 30, "stuck_reset_after": 60},
-           "zones": {"salon": {"sensors": [{"entity": "binary_sensor.a", "check": True, "stuck_reload": True},
+           "zones": {"salon": {"sensors": [{"entity": "binary_sensor.a", "check": "ai", "stuck_reload": True},
                                            {"entity": "binary_sensor.b"}]}}}
     out, changed = migrate(raw)
     assert changed and out == {"person_check": {"lock": 30}, "zones": {"salon": {"sensors": [
-        {"entity": "binary_sensor.a", "check": True}, {"entity": "binary_sensor.b"}]}}}
+        {"entity": "binary_sensor.a", "check": "ai"}, {"entity": "binary_sensor.b"}]}}}
     assert migrate(out) == (out, False)
     assert migrate({"person_check": {"stuck_reset_after": 60}}) == ({}, True)
 

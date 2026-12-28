@@ -26,7 +26,7 @@ function renderMetrics(e, a) {
     ? `${$t`${incidentName(e).toLowerCase()} incident since ${ago(a.since)}`} · ${e.sirens_on ? $t("sirens on") : $t("sirens stopped")}`
       + (e.sustain_until && e.sustain_until > now ? ` · ${$t`they stop in ${leftClock(e.sustain_until)} (last human sign ${ago(e.last_sign)})`}` : "")
       + (e.strong_until && e.strong_until > now ? ` · <span style="color:var(--bad)">${$t("tamper")}</span>` : "")
-    : engIdle($t("idle"), $t`will show the incident and when the sirens stop · sirens for ${engSpan(C.sustain)} after the last human sign, ${engSpan(C.night_sirens_for)} at night`)));
+    : engIdle($t("idle"), $t`will show the incident and when the sirens stop · sirens for ${engSpan(C.sustain)} after the last human sign, ${engSpan(C.home_sirens_for)} at night`)));
 
   const locks = Object.keys(e.pc_locks || {});
   rows.push(engineRow("robot-outline", $t("LLM checks"), locks.length

@@ -15,7 +15,7 @@ let cfgMode = "form";  // "form" | "yaml"
 let cfgEdits = {};  // form: path -> new value (null: unset; for an optional section, {}: on, null: off)
 const CFG_SHORT = "~short";  // a record written as its entity alone: written back so (core/document.py)
 
-const cfgPlaceholder = (n) => n.default === undefined || n.default === null ? ""
+const cfgPlaceholder = (n) => CFG?.auto?.[n.path] ? $t`automatic: ${cfgZoneName(CFG.auto[n.path])}` : n.default === undefined || n.default === null ? ""
   : typeof n.default === "object" ? "" : String(n.default);
 const cfgNumber = {
   html: (n, v, id) => `<input type="number" id="${id}" step="any" value="${v ?? ""}" placeholder="${esc(cfgPlaceholder(n))}"`
@@ -26,6 +26,13 @@ const cfgText = {
   html: (n, v, id) => `<input type="text" id="${id}" value="${esc(v ?? "")}" placeholder="${esc(cfgPlaceholder(n))}"`
     + ` spellcheck="false">`,
   read: (el) => el.value.trim() === "" ? null : el.value.trim(),
+};
+
+// A duration ("20 min", or a plain number in the setting's unit) in seconds; null: not one.
+const CFG_UNITS = { s: 1, min: 60, h: 3600, d: 86400 };
+const cfgSecs = (v) => {
+  const m = String(v ?? "").trim().match(/^(\d+(?:\.\d+)?)\s*(s|min|h|d)?$/);
+  return m ? +m[1] * CFG_UNITS[m[2] || "s"] : null;
 };
 
 // ---- Home Assistant's states, areas, devices and entities (the frontend's, else the registries once).
@@ -59,6 +66,7 @@ async function cfgLoadRegistries() {
       device: Object.fromEntries(ents.entities.map((x) => [x.ei, dev[x.di] ? dev[x.di].name_by_user || dev[x.di].name : null])) };
   } catch (_) { cfgReg = { areas: {}, area: {}, device: {} }; }
 }
+const cfgZoneName = (k) => { const z = CFG?.values?.zones?.[k]; return z?.name || cfgAreaName(z?.area || k); };
 const cfgAreaName = (a) => cfgReg?.areas?.[a] || a;
 
 // Whether an entity fits a field's role (its info.suggest: "binary_sensor[door,window]", "switch.*_alarm", "siren").
@@ -218,10 +226,13 @@ const cfgArea = (cls) => ({
   read: (el) => el.value.trim() === "" ? null : el.value,
 });
 // A switch: unset while at its default and not written (data-had), so a save writes only what was set.
+// One whose default isn't on or off (info.auto: what it is while unset): a choice of the three.
 const cfgBool = {
-  html: (n, v, id) => `<input type="checkbox" class="switch" id="${id}" data-def="${n.default ? 1 : 0}"`
+  html: (n, v, id) => n.info?.auto ? `<select id="${id}" class="cf-auto"><option value="">${$t`Automatic: ${esc($t(n.info.auto))}`}</option>`
+    + [["1", true, $t("on")], ["0", false, $t("off")]].map(([k, x, name]) => `<option value="${k}"${v === x ? " selected" : ""}>${name}</option>`).join("") + "</select>"
+    : `<input type="checkbox" class="switch" id="${id}" data-def="${n.default ? 1 : 0}"`
     + `${v === null || v === undefined ? "" : ` data-had="1"`}${(v ?? n.default) ? " checked" : ""}>`,
-  read: (el) => !el.dataset.had && el.checked === (el.dataset.def === "1") ? null : el.checked,
+  read: (el) => el.matches(".cf-auto") ? (el.value === "" ? null : el.value === "1") : !el.dataset.had && el.checked === (el.dataset.def === "1") ? null : el.checked,
 };
 const cfgChoice = {
   html: (n, v, id) => `<select id="${id}"><option value="">${esc(n.default !== undefined && n.default !== null && n.default !== "" ? $t`(default: ${n.default})` : "—")}</option>`
@@ -236,7 +247,7 @@ const cfgChoice = {
 // A hazard's warn_… section in a few words ("Voice after 60 s, sirens at once"); "": not set, its default applies
 function cfgWarnSum(v) {
   if (v === null || v === undefined) return "";
-  const at = (name, s) => s ? `${name} ${s.after ? $t`after ${s.after} s` : $t("at once")}` : "";
+  const at = (name, s) => s ? `${name} ${cfgSecs(s.after) ? $t`after ${esc(s.after)}` : $t("at once")}` : "";
   const t = [at($t("voice"), v.voice), at($t("sirens"), v.sirens)].filter(Boolean).join(", ");
   return t ? t[0].toUpperCase() + t.slice(1) : $t("Notifications only");
 }
@@ -457,7 +468,7 @@ const cfgChanged = (el) => el.dispatchEvent(new Event("input", { bubbles: true }
 
 const CFG_EDITORS = {  // by widget (dedicated editors), then by kind
   list: cfgTreeEditor, keyed: cfgTreeEditor, dict: cfgTreeEditor, scalar: cfgText,
-  int: cfgNumber, float: cfgNumber, decimal: cfgNumber,
+  int: cfgNumber, float: cfgNumber, decimal: cfgNumber, duration: cfgText,
   text: cfgText, entity: cfgEntity, time: cfgText, area: cfgAreaPick,
   longtext: cfgArea(""), yaml: cfgArea("mono"),
   bool: cfgBool, choice: cfgChoice,
@@ -471,7 +482,7 @@ const cfgBounds = (n) => {
   if (i.lo !== undefined && i.hi !== undefined) b.push($t`${i.lo} to ${i.hi}`);
   else if (i.lo !== undefined) b.push(`≥ ${i.lo}`);
   else if (i.gt !== undefined) b.push(`> ${i.gt}`);
-  if (n.unit) b.push(n.unit);
+  if (n.unit && n.kind !== "duration") b.push(n.unit);  // a duration is written with its own
   return b.join(" · ");
 };
 
@@ -491,11 +502,11 @@ function cfgField(n) {
 // The form's groups, in order: each one's title and its sections, each with its icon (core.js MDI). A section in no
 // group would come last, under "Other" (test_panel_js.py checks that there is none).
 const CFG_GROUPS = [
-  { title: () => $t("The house"), icons: { zones: "floor-plan", garden: "tree", hazards: "fire", tamper: "shield-alert", sensor_health: "alert-outline" } },
+  { title: () => $t("The house"), icons: { zones: "floor-plan", garden: "tree", hazards: "fire", tamper: "shield-alert", internet: "web", sensor_health: "alert-outline" } },
   { title: () => $t("People and access"), icons: { access: "account-key", visits: "door-open", duress: "account-alert" } },
   { title: () => $t("Arming and modes"), icons: { alarm: "shield-home", arming: "home-account", entry: "timer-sand",
     night: "weather-night", vacation: "beach" } },
-  { title: () => $t("When the alarm goes off"), icons: { triggered: "alarm-light", sounds: "volume-high", lights: "lightbulb-on-outline", blinds: "blinds" } },
+  { title: () => $t("When the alarm goes off"), icons: { triggered: "alarm-light", home_and_night: "bed", sounds: "volume-high", lights: "lightbulb-on-outline", blinds: "blinds" } },
   { title: () => $t("Messages and notifications"), icons: { messages: "message-text-outline", tts: "account-voice",
     notifications: "bell-ring-outline", notify: "cellphone-message", whatsapp: "whatsapp" } },
   { title: () => $t("Vision model"), icons: { person_check: "account-search-outline", offline: "web-off", gemini: "creation",

@@ -18,7 +18,7 @@ zones:
   living:
     camera: {image: camera.living, ping: binary_sensor.ping_living, privacy: {switch: switch.living_privacy}}
     sensors:
-      - {entity: binary_sensor.living_person, kind: person, check: true}
+      - {entity: binary_sensor.living_person, kind: person, check: ai}
       - {entity: binary_sensor.living_motion}
     contacts:
       - {entity: binary_sensor.front_door, name: Front door, main: true}
@@ -28,11 +28,11 @@ zones:
   bedroom:
     night: "off"
     camera: {image: camera.bedroom}
-    sensors: [{entity: binary_sensor.bedroom_motion, kind: motion, check: true}]
+    sensors: [{entity: binary_sensor.bedroom_motion, kind: motion, check: ai}]
     sirens: [media_player.bedroom_cam]
     speakers: [media_player.bedroom]
   garden:
-    night: check
+    night: silent
     camera: {image: camera.garden}
     sensors: [{entity: binary_sensor.garden_person, kind: person, check: trust}]
   cellar:

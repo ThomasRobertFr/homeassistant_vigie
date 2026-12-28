@@ -15,7 +15,8 @@ const mgLang = () => CFG.values.language || "en";
 const mgVal = (root) => JSON.parse(root.dataset.v || "{}");
 const mgSaved = (path) => { const v = CFG.values[path]; return v && typeof v === "object" ? v : {}; };
 const mgSame = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-const mgSecs = (list) => list.map((s) => s >= 60 && s % 60 === 0 ? `${s / 60} min` : `${s} s`).join(", ");
+const mgTime = (x) => cfgSecs(x) ?? 0;  // a `before`, as written ("1 min"): in seconds
+const mgTimes = (list) => list.map((x) => typeof x === "number" ? `${x} s` : x).join(", ");
 const mgBefore = (o) => (o.before || []).map((b) => (typeof b === "object" ? b : { before: b }));  // form items
 const mgOn = (k, o) => o.enabled ?? k.enabled;
 
@@ -32,7 +33,7 @@ function mgZones() {
 }
 const mgZoneName = (z) => mgZones().find((x) => x[0] === z)?.[1] || z;
 function mgDefaultTo(k) {
-  const entry = CFG.values["entry.zone"], night = CFG.values["night.zone"];
+  const entry = CFG.values["entry.zone"] || CFG.auto?.["entry.zone"], night = CFG.values["night.zone"];
   const nz = night ? mgZoneName(night) : $t("no night zone");
   return { entry: entry ? mgZoneName(entry) : $t("the entry zone"), night: nz, all: $t("Every zone"), garden: $t("Garden warning"),
     entry_night: entry && entry === night ? mgZoneName(entry) : $t`${entry ? mgZoneName(entry) : $t("Entry")}, ${nz} at night`,
@@ -59,7 +60,7 @@ function mgRow(n, key, o, saved) {
     tags.push(mgTag($t(lvl), o.level ? "own" : ["alarm", "important"].includes(lvl) ? lvl : "", o.level ? $t("Yours") : $t("Vigie's level")));
   }
   if (k.timed && (o.before || k.before.length)) {
-    tags.push(mgTag($t`${mgSecs(o.before ? mgBefore(o).map((b) => b.before) : k.before)} before`, o.before ? "own" : ""));
+    tags.push(mgTag($t`${mgTimes(o.before ? mgBefore(o).map((b) => b.before) : k.before)} before`, o.before ? "own" : ""));
   }
   if (mgSpoken(n)) {
     if (o.volume != null) tags.push(mgTag($t`volume ${o.volume}`, "own"));
@@ -106,10 +107,10 @@ function mgEdit(n, key, o) {
   if (k.timed) {
     const b = o.before ? mgBefore(o) : k.before.map((s) => ({ before: s })), last = b.length === 1;
     f.push(`<div class="mg-f"><span>${$t("Before the end")}</span><div><div class="mg-chips">`
-      + b.map((x) => `<span class="mg-sec"${x.text ? ` data-tip="${esc($t`Its own text: ${x.text}`)}"` : ""}>${mgSecs([x.before])}${x.text ? " ✎" : ""}`
-        + `<button data-mg-bdel="${x.before}" ${last ? `disabled data-tip="${$t("The last one: turn the message off instead")}"` : `data-tip="${$t("Remove")}"`} aria-label="${$t("Remove")}">${ic("close")}</button></span>`).join("")
-      + `<input type="number" min="1" max="86400" placeholder="${$t("seconds")}" data-mg-badd="1"><button class="mg-chip" data-mg-baddgo="1">${ic("plus")} ${$t("Add")}</button></div>`
-      + `<div class="mg-under"><span>${o.before ? `${$t`Yours. Default: ${k.before.length ? mgSecs(k.before) : $t("none")}.`} <a href="#" data-mg-breset="1">${$t("Back to the default")}</a>.` : $t("The default.")}`
+      + b.map((x) => `<span class="mg-sec"${x.text ? ` data-tip="${esc($t`Its own text: ${x.text}`)}"` : ""}>${esc(mgTimes([x.before]))}${x.text ? " ✎" : ""}`
+        + `<button data-mg-bdel="${esc(x.before)}" ${last ? `disabled data-tip="${$t("The last one: turn the message off instead")}"` : `data-tip="${$t("Remove")}"`} aria-label="${$t("Remove")}">${ic("close")}</button></span>`).join("")
+      + `<input type="text" placeholder="${$t("90 s, 5 min…")}" data-mg-badd="1" spellcheck="false"><button class="mg-chip" data-mg-baddgo="1">${ic("plus")} ${$t("Add")}</button></div>`
+      + `<div class="mg-under"><span>${o.before ? `${$t`Yours. Default: ${k.before.length ? mgTimes(k.before) : $t("none")}.`} <a href="#" data-mg-breset="1">${$t("Back to the default")}</a>.` : $t("The default.")}`
       + ` ${spoken ? $t("Each one says the text with the time left.") : $t("Each one sends the text with the time left.")}</span></div></div></div>`);
   }
   const yaml = Object.keys(o).length ? `${n.path}.${key}: ${JSON.stringify(mgClean(o)).replace(/"(\w+)":/g, "$1: ")}` : $t("nothing: every setting is the default");
@@ -212,15 +213,15 @@ document.addEventListener("click", async (ev) => {
   } else if (d.mgBdel || d.mgBaddgo) {
     const cur = o.before ? mgBefore(o) : k.before.map((s) => ({ before: s }));
     let next;
-    if (d.mgBdel) next = cur.filter((x) => x.before !== +d.mgBdel);
+    if (d.mgBdel) next = cur.filter((x) => String(x.before) !== d.mgBdel);
     else {
-      const s = Math.round(+box.querySelector("[data-mg-badd]").value);
-      if (!(s >= 1 && s <= 86400)) { toast($t("A whole number of seconds, 1 to 86400")); return; }
-      if (cur.some((x) => x.before === s)) { toast($t`${mgSecs([s])} is already there`); return; }
-      next = [...cur, { before: s }];
+      const typed = box.querySelector("[data-mg-badd]").value.trim(), s = cfgSecs(typed);
+      if (!(s >= 1 && s <= 86400 && Number.isInteger(s))) { toast($t("A time from 1 s to 24 h: 90 s, 5 min…")); return; }
+      if (cur.some((x) => mgTime(x.before) === s)) { toast($t`${typed} is already there`); return; }
+      next = [...cur, { before: /[a-z]$/.test(typed) ? typed.replace(/\s*([a-z]+)$/, " $1") : `${typed} s` }];
     }
-    next.sort((a, b) => b.before - a.before);
-    const same = mgSame(next.map((x) => x.before), k.before) && !next.some((x) => x.text);
+    next.sort((a, b) => mgTime(b.before) - mgTime(a.before));
+    const same = mgSame(next.map((x) => mgTime(x.before)), k.before.map(mgTime)) && !next.some((x) => x.text);
     mgSet(root, key, "before", same ? null : next.map((x) => (x.text ? x : { before: x.before, [CFG_SHORT]: true })));
     mgDraw(root);
   } else if (d.mgBreset) {
@@ -233,7 +234,7 @@ document.addEventListener("click", async (ev) => {
     mgDraw(root);
   } else if (d.mgHear) {
     const spk = (S?.tests?.speakers || []), targets = o.speakers?.length ? o.speakers : [];
-    const to = targets.find((z) => spk.includes(z)) || [CFG.values["entry.zone"], ...spk].find((z) => z && spk.includes(z));
+    const to = targets.find((z) => spk.includes(z)) || [CFG.values["entry.zone"] || CFG.auto?.["entry.zone"], ...spk].find((z) => z && spk.includes(z));
     if (!to) { toast($t("No speaker to say it on")); return; }
     if (to === "garden" && !await sure($t("Play it on the garden camera? It is heard OUTDOORS (neighbours, street)."), $t("Play it"))) return;
     run($t`${key} on ${mgZoneName(to)}`, () => svc("test_message", { message: key, speaker: to, ...(o.volume != null ? { volume: o.volume } : {}) }));
@@ -264,6 +265,6 @@ document.addEventListener("change", (ev) => {
     cfgChanged(root);
   }
 }, true);
-document.addEventListener("keydown", (ev) => {  // Enter in the seconds box adds it
+document.addEventListener("keydown", (ev) => {  // Enter in the time's box adds it
   if (ev.key === "Enter" && ev.target.dataset?.mgBadd) { ev.preventDefault(); ev.target.nextElementSibling?.click(); }
 });

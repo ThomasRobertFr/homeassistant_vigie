@@ -59,7 +59,7 @@ def entities(cfg: Any) -> list[str]:
         out += list(z.contacts) + [s.entity for s in z.sensors] + [d.entity for d in z.detectors] + [cfg.sirens[k].entity for k in z.sirens]
         out += list(z.sound_speakers) + [s.entity for s in z.speakers]
     out += list(cfg.resident_entities) + list(cfg.visitor_devices)
-    out += [e for e in (cfg.tts.entity, cfg.blinds, *cfg.online_pings,
+    out += [e for e in (cfg.tts.entity, cfg.blinds, *(p for p in cfg.internet.pings if p.startswith("binary_sensor.")),
                         cfg.garden.light, cfg.garden.spots) if e]
     out += [x.entity for h in cfg.hazards.values() for x in h.shut_off]
     return list(dict.fromkeys(out))
@@ -123,11 +123,19 @@ def _warn_words(hazard: Any, modes: Mapping[str, str]) -> dict[str, dict]:
 
 def _offline(cfg: Any, s: Any) -> Optional[dict]:
     """What a sensor's detections do while the internet is down (core/offline.py); None: as when it is up."""
-    if s.check != "llm" or not cfg.offline.enabled or not cfg.online_pings:
+    if s.check != "ai" or not cfg.offline.enabled or not cfg.internet.pings:
         return None
     mode, rule, joint = sensor_rule(cfg, s.entity)
     return {"mode": mode, "detections": rule.detections, "within": rule.within, "on_for": rule.on_for,
             "joint": joint and cfg.offline.joint.enabled, "garden": s.zone == cfg.garden.zone}
+
+
+def _internet(cfg: Any, states: Mapping[str, Mapping[str, Any]], pinged: Mapping[str, dict]) -> Optional[dict]:
+    """What says whether the main link works: a binary_sensor's state, or that of Vigie's own ping of an address."""
+    main = cfg.internet.main
+    if not main or main.startswith("binary_sensor."):
+        return _st(states, main)
+    return {"host": main, **(pinged.get(main) or {})}
 
 
 def _zone(cfg: Any, key: str, states: Mapping[str, Mapping[str, Any]], asked: dict[str, dict[str, str]],
@@ -142,7 +150,7 @@ def _zone(cfg: Any, key: str, states: Mapping[str, Mapping[str, Any]], asked: di
         "fallback": _st(states, cam.fallback), "hd": _st(states, cam.hd), "ping": _st(states, cam.ping or None), "pinged": pings.get(key), "ping_off": cam.ping is False,
         "signal": _st(states, cam.signal), "led": _st(states, cam.led),
         "privacy": _st(states, privacy.switch if privacy else cam.privacy_switch),
-        "capture": cam.capture, "check": cam.check, "summary": cam.summary,
+        "capture": cam.capture, "alarm": cam.alarm,
     }
     night_keys, night_speakers = cfg.sirens_for(FULL_NIGHT)  # the night alarm's sirens (the engine's own list)
     chimes = cfg.entry_sirens()
@@ -239,7 +247,7 @@ def _issues(cfg: Any, zones: list[dict], house: dict, states: Mapping[str, Mappi
         add("info", "no_residents")
     if cfg.duress.to == ("residents",):  # with everyone home, nobody would be told
         add("warn", "duress_residents_only")
-    if not cfg.tamper.internet_ping:
+    if not cfg.internet.ping:
         add("info", "no_internet_ping")
     order = {lvl: i for i, lvl in enumerate(ISSUE_LEVELS)}
     return sorted(out, key=lambda i: order[i["level"]])
@@ -262,10 +270,10 @@ def setup_view(cfg: Any, states: Mapping[str, Mapping[str, Any]], runtime: Optio
         "residents": [{**(_st(states, e) or {}), "home": (states.get(e) or {}).get("state") in _HOME}
                       for e in cfg.resident_entities],
         "leave_after": cfg.arming.leave_after,
-        "delays": {"exit": exit_, "entry": cfg.alarm.entry, "entry_night": cfg.alarm.entry_for(ARMED_NIGHT), "trigger_time": cfg.alarm.trigger_time,
+        "delays": {"exit": exit_, "entry": cfg.alarm.entry, "entry_home_and_night": cfg.alarm.entry_for(ARMED_NIGHT), "trigger_time": cfg.alarm.trigger_time,
                    "warnings": [w.before for w in (cfg.spoken("entry_warning").before if cfg.spoken("entry_warning").enabled else ()) if w.before < cfg.alarm.entry]},  # those said
         "night": {"at": cfg.night.at, "wake_at": cfg.night.wake_at, "zone": cfg.night.zone,
-                  "sirens_for": cfg.night.sirens_for,  # the night alarm: once, these zones only, no sustain
+                  "sirens_for": cfg.home_and_night.sirens_for,  # the night alarm: once, these zones only, no sustain
                   "ringing": [z.key for z in cfg.zones.values()
                               if set(z.sirens) & set(cfg.sirens_for(FULL_NIGHT)[0])
                               or set(z.sound_speakers) & set(cfg.sirens_for(FULL_NIGHT)[1])]},
@@ -277,10 +285,10 @@ def setup_view(cfg: Any, states: Mapping[str, Mapping[str, Any]], runtime: Optio
         "notify": len(cfg.notify.targets),
         "tts": _st(states, cfg.tts.entity),
         "blinds": _st(states, cfg.blinds),
-        "internet": _st(states, cfg.tamper.internet_ping),
+        "internet": _internet(cfg, states, runtime.get("internet") or {}),
         "vision": None if not cfg.llm else {"provider": cfg.vision.provider, "fast": list(cfg.vision.fast),
                                             "strong": list(cfg.vision.strong)},
-        "offline": None if not (cfg.offline.enabled and cfg.online_pings and cfg.llm) else {
+        "offline": None if not (cfg.offline.enabled and cfg.internet.pings and cfg.llm) else {
             "joint": None if not cfg.offline.joint.enabled else {
                 "detections": cfg.offline.joint.detections, "within": cfg.offline.joint.within, "zones": cfg.offline.joint.zones}},
         "drive": bool(cfg.drive.folder),

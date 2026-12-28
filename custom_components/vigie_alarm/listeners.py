@@ -123,12 +123,6 @@ class ListenersMixin(VigieBase):
             self._run(cmds)
 
     @callback
-    def _on_garden(self, event: Event[EventStateChangedData]) -> None:
-        old, new = event.data.get("old_state"), event.data.get("new_state")
-        if new is not None and new.state == "on" and (old is None or old.state != "on"):
-            self._run(self.engine.garden_human())
-
-    @callback
     def _on_ping(self, event: Event[EventStateChangedData]) -> None:
         new = event.data.get("new_state")
         if new is None or new.state not in ("on", "off"):
@@ -163,7 +157,7 @@ class ListenersMixin(VigieBase):
 
     @callback
     def _on_online(self, event: Event[EventStateChangedData]) -> None:
-        """offline.ping: the internet by any link. While it can't tell, the main link's ping decides alone."""
+        """With a second link, internet.ping: any of them. While it can't tell, the main link's decides alone."""
         new = event.data.get("new_state")
         cmds = self.internet_changed({"on": True, "off": False}.get(new.state) if new is not None else None, other=True)
         if cmds:

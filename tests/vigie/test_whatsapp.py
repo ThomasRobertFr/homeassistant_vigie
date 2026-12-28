@@ -55,7 +55,7 @@ def test_config_parsed():
     wa = cfg_with().whatsapp
     assert wa.enabled and wa.url == "http://waha:3000" and wa.session == "default"
     assert wa.alert_chats == (GROUP, GROUP2) and wa.visitor_chats == (VISITOR,)  # a list, or one id
-    assert wa.start_after == 30 and wa.summary_collages == 2 and wa.visit_minutes == 180 and wa.test_chat == ""
+    assert wa.start_after == 30 and wa.summary_collages == 2 and wa.test_chat == ""
     assert cfg_with({**WA, "test_chat": "15555550101@c.us"}).whatsapp.test_chat == "15555550101@c.us"
     assert W.chats_of(wa, W.ALERT) == (GROUP, GROUP2) and W.chats_of(wa, W.TEST) == ()
 
@@ -83,7 +83,7 @@ def test_config_absent_is_off():
     ({"visitor_chats": ["15555550101"]}, "chat id"),
     ({"test_chat": GROUP}, "must all be different"),
     ({"test_chat": "15555550101"}, "test_chat"),
-    ({"visit_minutes": 2}, "visit_minutes"),
+    ({"visit_minutes": 180}, "unknown key"),
     ({"summary_collages": 6}, "summary_collages"),
     ({"summary_collages": -1}, "summary_collages"),
     ({"typo": 1}, "unknown key"),
@@ -162,9 +162,9 @@ def test_can_disarm_only_during_an_alarm():
 
 
 def test_visit_minutes_clamped():
-    wa = cfg_with().whatsapp
-    assert W.visit_minutes(wa, None) == 180 and W.visit_minutes(wa, 1) == 5
-    assert W.visit_minutes(wa, 99999) == 1440
+    cfg = cfg_with()
+    assert W.visit_minutes(cfg, None) == 60 and W.visit_minutes(cfg, 1) == 5
+    assert W.visit_minutes(cfg, 99999) == 240  # visits.max
 
 
 def test_signature():

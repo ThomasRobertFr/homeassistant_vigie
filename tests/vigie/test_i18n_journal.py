@@ -7,17 +7,17 @@ from vigie_core.lang import tr
 
 
 def visit_notice(lang: str, source: str) -> tuple[str, str]:
-    """As journal.py's _visit_told builds it, for a visit without an end."""
+    """As journal.py's _visit_told builds it, for a visit that lasts while someone moves."""
     return (tr(lang, "journal.mode_title_visitor"),
-            tr(lang, "journal.mode_body", end=tr(lang, "journal.mode_until_stopped"), source=f" ({source})" if source else "",
+            tr(lang, "journal.mode_body", end=tr(lang, "journal.visit_until_activity", minutes=20), source=f" ({source})" if source else "",
                what=tr(lang, "journal.mode_what_visitor")))
 
 
 def test_visit_notice():
     title, body = visit_notice("en", tr("en", "journal.source_card_named", name="Alex"))
-    assert title == "👋 Visit" and body.startswith("Until turned off (NFC card, Alex). The alarm stays armed, with no sound or light. ")
+    assert title == "👋 Visit" and body.startswith("While someone moves (ends 20 min after the last movement) (NFC card, Alex). The alarm stays armed, with no sound or light. ")
     title, body = visit_notice("fr", "")
-    assert title == "👋 Visite" and body.startswith("Jusqu'à son arrêt. L'alarme reste armée, sans bruit ni lumière. ")
+    assert title == "👋 Visite" and body.startswith("Tant que quelqu'un bouge (fin 20 min après le dernier mouvement). L'alarme reste armée, sans bruit ni lumière. ")
 
 
 def test_drive_and_drill_french_unchanged():

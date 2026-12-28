@@ -1,7 +1,7 @@
 """Camera privacy's decisions and steps (privacy.py runs them), without Home Assistant.
 
-- Which cameras watch (`watch_situation`, `watches`): the alarm's situation (disarmed, night, away, vacation,
-  visit, triggered) against each camera's `privacy.watch_during`. Triggered wins, then a visit, then the mode; the
+- Which cameras watch (`watch_situation`, `watches`): the alarm's situation (disarmed, home_and_night, away, vacation,
+  visit) against each camera's `privacy.watch_during`; all of them while the alarm goes off (triggered). A visit wins over the mode; the
   exit delay follows the mode being armed, the entry countdown the armed mode. House privacy off: every camera
   watches. The engine asks for a new look (commands.Privacy) whenever the situation changes.
 
@@ -27,7 +27,7 @@ _VISIT_STATE = "armed_custom_bypass"  # the alarm panel shows a visit so
 
 
 def watch_situation(state: Optional[str], arm_mode: Optional[str], visitor: bool) -> str:
-    """The alarm's situation for the cameras' privacy (config.WATCH_SITUATIONS)."""
+    """The alarm's situation for the cameras' privacy (config.WATCH_SITUATIONS, or `triggered`)."""
     if state == TRIGGERED:
         return "triggered"
     if state in (None, DISARMED):
@@ -36,13 +36,13 @@ def watch_situation(state: Optional[str], arm_mode: Optional[str], visitor: bool
         return "visit"
     mode = arm_mode if state in (ARMING, PENDING) else state
     if mode in NIGHT_MODES:
-        return "night"
+        return "home_and_night"
     return "vacation" if mode == ARMED_VACATION else "away"
 
 
 def watches(watch_during: Iterable[str], situation: str, house_privacy: bool) -> bool:
     """A camera Vigie drives watches now (else it is private)."""
-    return not house_privacy or situation in watch_during
+    return not house_privacy or situation == "triggered" or situation in watch_during
 
 
 def privacy_plan(cams: Iterable[tuple[str, Iterable[str], Optional[bool]]], prev: Optional[str], situation: str,

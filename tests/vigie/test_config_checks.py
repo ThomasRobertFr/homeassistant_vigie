@@ -108,16 +108,6 @@ def test_a_section_whose_settings_are_all_optional_may_be_empty():
         E.parse_config(raw_with(**{section: {}}))
 
 
-# --------------------------------------------------------------------------- sounds
-
-def test_the_night_sirens_are_never_longer_than_their_sound():
-    raw = raw_with(sounds={"alarm": {"zigbee": {"duration": 120}}})  # no camera in this house
-    raw["night"] = {**raw["night"], "sirens_for": 180}
-    refused(raw, "night.sirens_for must be <= sounds.alarm.zigbee.duration")
-    raw["night"]["sirens_for"] = 120
-    E.parse_config(raw)
-
-
 # --------------------------------------------------------------------------- codes
 
 def test_a_code_without_quotes_is_refused_and_never_shown():

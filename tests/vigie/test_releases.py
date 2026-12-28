@@ -42,17 +42,17 @@ SECRETS = {"google_alarm_pin": "5349", "unquoted_code": 5349, "alarm_code": "123
 EXPECTED = {  # the settings a start names, in order: the old forms, then what a save refuses
     "1.0.0": ["messages.last60", "messages.last30", "alarm.codes", "google_assistant", "sounds.alarm.speaker.loud", "person_check.stuck_reset_after",
               "zones.living_room.sensors[0].stuck_reload", "zones.living_room.camera.privacy.normal_when", "zones.hall_2.camera.privacy.drive",
-              "zones.entrée.camera.privacy",
+              "zones.entrée.camera.privacy", "night.sirens_for",
               "access[0].code", "access[1].code", "zones.living_room.contacts[0].main", "zones.living_room.camera.capture", "zones.hall_2.sirens",
               "zones.entrée", "garden", "messages.welcome.text", "messages.night_door.text", "messages.test", "gemini and openai", "lights.exclude", "lights.ignore_automations", "whatsapp"],
-    "2.0.0": ["entry.warnings", "alarm.codes", "zones.2.sensors[0].stuck_reload",
+    "2.0.0": ["entry.warnings", "alarm.codes", "zones.2.sensors[0].stuck_reload", "night.sirens_for", "triggered.siren_refresh",
               "access[0].code", "zones.2", "garden", "messages.welcome.text", "notifications.triggered.message", "notify.critical", "gemini",
-              "lights.exclude", "whatsapp", "night.sirens_for"],
+              "lights.exclude", "whatsapp"],
     "2.0.0-cameras": ["messages.last60", "alarm.codes", "sounds.alarm.speaker.quiet", "person_check.stuck_reset_after", "zones.living_room.camera.privacy.normal_when",
                       "zones.bedroom.camera.privacy.normal_when", "zones.hall_2.camera.privacy.drive", "zones.entrée.camera.privacy",
                       "access[0].code", "zones.living_room.camera.capture", "zones.hall_2.sirens", "zones.entrée",
                       "messages.entry_warning.text", "gemini and openai", "lights.exclude", "lights.ignore_automations"],
-    "example": ["entry.warnings", "alarm.codes", "arming.residents"],
+    "example": ["entry.warnings", "alarm.codes", "arming.residents", "zones.living_room.sensors[0].check"],
 }
 
 
@@ -83,7 +83,7 @@ def test_a_release_s_settings_mean_what_they_did():
     _, _, cfg = release("1.0.0")
     assert [cfg.timing_message("entry_warning", t, t.before) for t in cfg.spoken("entry_warning").before] == ["One minute.", "Thirty seconds."]
     priv = {p.key: p for p in cfg.privacy}
-    assert priv["living_room"].auto and "night" not in priv["living_room"].watch_during
+    assert priv["living_room"].auto and "home_and_night" not in priv["living_room"].watch_during
     assert not priv["hall_2"].auto and "disarmed" in priv["entrée"].watch_during
     assert {s.entity for s in cfg.sirens.values()} == {"siren.hall", "siren.stairs", "siren.landing"}
     assert cfg.main_doors and cfg.capture.rooms == ("living_room", "hall_2", "entrée") and not cfg.llm
@@ -92,28 +92,29 @@ def test_a_release_s_settings_mean_what_they_did():
     # {label} was accepted in every message and failed when said: the countdown now has its words
     assert cfg.message("welcome", seconds_left=60) == E.DEFAULT_MESSAGES["en"]["welcome"].format(seconds_left=60)
     _, _, cfg = release("2.0.0-cameras")
-    assert cfg.vision.provider == "openai" and "night" in {p.key: p for p in cfg.privacy}["bedroom"].watch_during
+    assert cfg.vision.provider == "openai" and "home_and_night" in {p.key: p for p in cfg.privacy}["bedroom"].watch_during
 
 
-def test_what_2_1_0_brought_is_accepted_as_it_is():
+def test_what_2_1_0_brought_means_the_same():
     doc, warnings, cfg = release("2.1.0")
-    assert [w.split(":")[0] for w in warnings] == ["alarm.codes"] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
+    assert [w.split(":")[0] for w in warnings] == ["alarm.codes", "alarm.entry_night", "notifications.contacts_back",
+                                                   "zones.living_room.camera.privacy.watch_during"] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
     cam, [priv] = cfg.cameras["living_room"], cfg.privacy
-    assert (cfg.alarm.entry_night, cfg.alarm.entry_no_door) == (45, 30)
+    assert (cfg.alarm.entry_home_and_night, cfg.alarm.entry_no_door) == (45, 30)
     assert (cam.host, cam.signal, cam.separate_queues, cam.live) == ("10.0.0.2", "sensor.living_room_signal", True, "hd")
     assert cfg.capture_pace("living_room") == (5, 20)
-    assert (priv.watch_during, priv.auto) == (("away", "vacation", "triggered"), False)
+    assert (priv.watch_during, priv.auto) == (("away", "vacation"), False)
     f = cam.frigate
     assert (f.camera, f.copy, f.before, f.max, f.pause_in_privacy, f.events) == ("living", False, 30, 600, False, True)
     assert cfg.message("no_door", seconds_left=30) == "Leave. 30 seconds."
     assert not cfg.notifying("contacts_lost") and cfg.notifying("home_during_alarm")
 
 
-def test_what_2_2_0_brought_is_accepted_as_it_is():
+def test_what_2_2_0_brought_means_the_same():
     doc, warnings, cfg = release("2.2.0")
-    assert [w.split(":")[0] for w in warnings] == ["alarm.codes"] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
+    assert [w.split(":")[0] for w in warnings] == ["alarm.codes", "notifications.drive_back"] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
     assert cfg.cameras["living_room"].frigate.files == "/media/nvr/recordings"
-    assert not cfg.notifying("drive_back") and cfg.notifying("drive_failed")
+    assert cfg.notifying("drive_failed")
 
 
 def test_what_2_3_0_brought_is_accepted_as_it_is():
@@ -132,12 +133,14 @@ def test_what_2_3_0_brought_is_accepted_as_it_is():
     assert (shut.entity, shut.to, shut.tries, shut.retry_every, leak.record_for) == ("valve.mains", "closed", 3, 20, 900)
 
 
-def test_what_2_4_0_brought_is_accepted_as_it_is():
+def test_what_2_4_0_brought_means_the_same():
     doc, warnings, cfg = release("2.4.0")
-    assert [w.split(":")[0] for w in warnings] == ["alarm.codes"] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
+    assert [w.split(":")[0] for w in warnings] == [
+        "alarm.codes", "tamper.internet_ping", "offline.ping", "tamper.internet_lost_after", "offline.after", "zones.living_room.sensors[0].check",
+        "zones.living_room.sensors[1].check", "zones.cat_corner.sensors[0].check"] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
     off, (own, trust) = cfg.offline, cfg.zones["living_room"].sensors
     assert cfg.notify.without_panel == ("notify.mobile_app_partner",) and not cfg.notifying("internet_recap")
-    assert cfg.online_pings == ("binary_sensor.main_link", "binary_sensor.internet") and cfg.offline_after == 90
+    assert (cfg.internet.main_link, cfg.internet.ping, cfg.internet.lost_after) == ("binary_sensor.main_link", "binary_sensor.internet", 30)
     assert (off.rule.detections, off.rule.within, off.rule.on_for, off.rule.apart) == (4, 60, 2, 5)
     assert (off.joint.enabled, off.joint.detections, off.joint.within, off.joint.zones) == (False, 5, 80, 2)
     assert (own.offline.mode, own.offline.detections, own.offline.within, own.offline.joint) == ("rule", 2, 30, False)
@@ -178,8 +181,6 @@ TOLERATED = {  # what: (the configuration, what the warning says, what the runni
     "zone of digits": (raw_with(zone(2)), "zones.2: a zone key", lambda c: "2" in c.zones),
     "siren key": (raw_with(SIREN_2), "zones.hall_2.sirens: two sirens would be named hall_2",
                   lambda c: {c.sirens[k].entity for k in c.sirens_for(E.FULL_AWAY)[0]} >= {"siren.a", "siren.b", "siren.c"}),
-    "night sirens": (raw_with(sounds={"alarm": {"zigbee": {"duration": 120}}}, night={"zone": "bedroom", "sirens_for": 180}, triggered={"siren_refresh": 60}),
-                     "night.sirens_for: longer than sounds.alarm.zigbee.duration", lambda c: c.night.sirens_for == 180),
     "spoken": (raw_with(messages={"welcome": "In {seconds_left:03d} s"}), "messages.welcome.text: a placeholder is its name alone, like {seconds_left}",
                lambda c: c.message("welcome", seconds_left=60) == "In 060 s"),
     "spoken before": (raw_with(messages={"entry_warning": {"before": [{"before": 60, "text": "{seconds_left!s}"}]}}),
@@ -212,7 +213,6 @@ def test_what_2_0_0_accepted_still_starts_and_a_save_refuses_it(raw, warning, ru
     (raw_with(messages={"welcome": "{who!r}"}), "unknown placeholder"),
     (raw_with(notifications={"triggered": {"message": "{label}"}}), "unknown placeholder"),
     (raw_with(messages={"night_door": "{label.x}"}), "bad value"),
-    (raw_with(zone("yard", camera=CAMERA), night={"zone": "bedroom", "sirens_for": 900}), "night.sirens_for must be"),  # with a camera, 2.0.0 checked it
 ])
 def test_what_2_0_0_refused_is_still_refused_at_a_start(raw, match):
     with pytest.raises(E.ConfigError, match=match):

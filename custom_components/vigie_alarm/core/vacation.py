@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any, Callable, Optional
 
+from . import durations
 from .const import ARMED_STATES, ARMED_VACATION
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -71,11 +72,11 @@ class Planned:
 
 def _seconds(v: Any, where: str, allow_negative: bool = False) -> int:
     try:
-        s = int(float(v))
+        s = int(float(durations.plain(v)))
     except (TypeError, ValueError):
-        raise VacationError(f"{where}: expected a number of seconds, got {v!r}") from None
+        raise VacationError(f"{where}: a duration, like 30 s, 20 min or 2 h, got {v!r}") from None
     if s < 0 and not allow_negative:
-        raise VacationError(f"{where}: expected seconds >= 0")
+        raise VacationError(f"{where}: expected 0 or more")
     return s
 
 
@@ -122,7 +123,7 @@ def _step(raw: Any, where: str) -> Any:
         w = raw["wait"]
         if isinstance(w, list):
             if len(w) != 2:
-                raise VacationError(f"{where}.wait: a number of seconds or [min, max]")
+                raise VacationError(f"{where}.wait: a duration or [min, max]")
             lo, hi = _seconds(w[0], f"{where}.wait"), _seconds(w[1], f"{where}.wait")
             if lo > hi:
                 raise VacationError(f"{where}.wait: min > max")

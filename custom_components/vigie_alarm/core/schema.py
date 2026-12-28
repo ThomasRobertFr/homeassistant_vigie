@@ -7,7 +7,7 @@ drift from what the parser reads; the keys a parser reads by hand (zones, sounds
 declared here. tests/vigie/test_settings.py checks both against the parser.
 
 A node's `kind` says how the panel edits it: int, float, decimal, text, longtext, bool, choice, entity, time,
-area (a form field), yaml (a YAML text box), section (its children). `widget` names a dedicated editor the panel may
+area (a form field), duration (its number shown and typed with its unit, "20 min"; default, lo and hi too), yaml (a YAML text box), section (its children). `widget` names a dedicated editor the panel may
 offer instead of the YAML box (list; later mapping, zones, messages…); the panel falls back on the kind.
 
 A list's `item` says what one of its items is: a field's node (a list of texts, entities, numbers…) or a section
@@ -17,8 +17,8 @@ messages…), a mapping of a key (info.keys: how it is picked, a choice, an enti
 messages and notifications also carry info.editor: the panel draws its own table of every kind (their catalogue
 in info.keys: groups, kinds) over the same values. A record's info may carry:
 - short: the key a record holding only it is written as (sirens: `switch.x_alarm` for {entity: switch.x_alarm});
-- show: how a choice shows a value written another way (sensors' check: true shows as llm), and keep: how a
-  choice's value is written back (llm as true);
+- show: how a choice shows a value written another way (sensors' check: YAML's false shows as off);
+- auto: what an unset bool does (its default isn't true or false), beside on and off in the form;
 - types: the `type`s of its record this field is for (access): the panel hides it for the others;
 - secret: the journal never says it, nor do the diagnostics;
 - reference: a save takes the value as a `!secret` reference only (core/document.py's new_literal): the keys that can cost money;
@@ -31,6 +31,7 @@ from dataclasses import MISSING, dataclass, field, fields, replace
 from typing import Any, Optional
 
 from . import config as C
+from . import durations
 from .clients import OPENAI_URL
 from .const import ARMED_STATES
 from .lang import DEFAULT_MESSAGES
@@ -131,7 +132,7 @@ def _node(path: str, kind: str, help: str, **kw: Any) -> Node:
 _SOUND_HELP = {  # the keys of config.py's _ZIGBEE_SOUND, _SPEAKER_SOUND, _SIREN_SOUND readers
     "melody": ("The melody's number on the Zigbee siren.", ""),
     "volume": ("The Zigbee siren's volume.", ""),
-    "duration": ("How long the siren sounds by itself (Vigie switches it on again before the end, but at night).", "s"),
+    "duration": ("How long the siren sounds by itself (Vigie switches it on again before the end).", "s"),
     "loud": ("The alarm sound file's URL (/local/… or http…), played while the camera alarm sound is loud.", ""),
     "quiet": ("The quieter file, played while the camera alarm sound is quiet (for tests).", ""),
     "length": ("The files' length.", "s"),
@@ -200,12 +201,14 @@ def _kind(nodes: tuple, **kinds: str) -> tuple:
 
 
 _Z = "zones.*"
+_FRIGATE = "on when image is Frigate's"  # what camera.frozen and separate_queues are, unset
 _CONTACT_CLASSES = "binary_sensor[door,window,opening,garage_door]"
 _ZONE = Node(key="", path=_Z, kind="section", children=(
     *_hint(_kind(_fields(C.Zone, _Z), area="area", name="text", icon="text", night="choice"), "night",
-           choices=["full", "check", "off"], show={"false": "off", "true": "full"}),
+           choices=["full", "silent", "off"], show={"false": "off", "true": "full"}),
     _section(f"{_Z}.camera", "Its camera, at most one.", (
-        *_hint(_fields(C.Camera, f"{_Z}.camera"), "image", suggest=["camera"]),
+        *_hint(_hint(_hint(_fields(C.Camera, f"{_Z}.camera"), "image", suggest=["camera"]), "frozen", auto=_FRIGATE),
+               "separate_queues", auto=_FRIGATE),
         _section(f"{_Z}.camera.privacy", "Its privacy, while house privacy is on: it watches during `watch_during` and "
                  "is private the rest of the time (by default: private while disarmed, and at night where someone "
                  "sleeps). With its shutter's switch, Vigie closes the shutter; without one, Vigie keeps the camera "
@@ -235,13 +238,10 @@ _ZONE = Node(key="", path=_Z, kind="section", children=(
           "camera's person check while armed.", default=[], widget="list", item=Node(
               key="", path=f"{_Z}.sensors[]", kind="section", info={"short": "entity"}, children=(*_hint(
                   _fields(C.Sensor, f"{_Z}.sensors[]", check=_node(
-                      f"{_Z}.sensors[].check", "choice", "What turning on does while armed: llm (the vision model "
-                      "checks the camera's pictures), trust (the detection alarms by itself), record (pictures and "
-                      "a notification, no alarm). Empty: a trace only.",
-                      info={"choices": ["llm", "trust", "record"], "show": {"true": "llm", "false": ""},
-                            "keep": {"llm": True}})),
+                      f"{_Z}.sensors[].check", "choice", _help(C.Sensor, "check"), default="off",
+                      info={"choices": ["ai", "trust", "record", "off"], "show": {"false": "off"}})),
                   "entity", suggest=["binary_sensor[motion,occupancy,presence]"]),
-                  _section(f"{_Z}.sensors[].offline", "With check: true, what it does while the internet is down and the "
+                  _section(f"{_Z}.sensors[].offline", "With check: ai, what it does while the internet is down and the "
                            "vision model can't look: its own rule instead of offline.rule, trust or record. Off: offline.rule "
                            "(a motion sensor: record).",
                            _fields(C.SensorOffline, f"{_Z}.sensors[].offline"), optional=True)))),
@@ -385,7 +385,7 @@ def _kind_help(kinds: dict) -> dict:
         if kind.placeholders:
             bits.append("Placeholders: " + ", ".join("{" + p + "}" for p in kind.placeholders) + ".")
         if kind.timed:
-            bits.append(f"Timed (before): default {list(kind.before)} s." if kind.before else "Timed (before).")
+            bits.append(f"Timed (before): default {', '.join(map(durations.text, kind.before))}." if kind.before else "Timed (before).")
         out[k] = " ".join(bits)
     return out
 
@@ -394,7 +394,7 @@ def _kinds(kinds: dict, groups: tuple) -> dict:
     """The messages and notifications editor's catalogue (www/js/messages.js): each kind as data, by group."""
     def one(k: Any) -> dict:
         out = {"help": k.help, "enabled": k.enabled, "placeholders": list(k.placeholders),
-               "timed": k.timed, "before": list(k.before)}
+               "timed": k.timed, "before": [durations.text(b) for b in k.before]}
         if hasattr(k, "to"):
             out.update(where=k.where, to=k.to)
         if hasattr(k, "level"):
@@ -430,7 +430,18 @@ def _with_items(nodes: tuple) -> tuple:
     return tuple(one(n) for n in nodes)
 
 
-SCHEMA: tuple[Node, ...] = _with_items((
+def _durations(n: Node) -> Node:
+    """The node, and those in it, each number whose unit is a time as a duration."""
+    kids, item = tuple(map(_durations, n.children)), _durations(n.item) if n.item is not None else None
+    if n.unit in durations.PLAIN and n.kind in ("int", "float", "decimal"):
+        info = {k: durations.text(v, n.unit) if k in ("lo", "hi", "gt") else v for k, v in n.info.items()}
+        return replace(n, kind="duration", default=durations.text(n.default, n.unit), info=info)
+    if item is not None and item.kind == "duration" and isinstance(n.default, list):  # a list of them: check_backoff
+        return replace(n, item=item, default=[durations.text(x, n.unit) for x in n.default])
+    return replace(n, children=kids, item=item)
+
+
+SCHEMA: tuple[Node, ...] = tuple(map(_durations, _with_items((
     _section("alarm", "Vigie as the alarm: its delays.",
              _fields(C.AlarmCore, "alarm", exit=_section("alarm.exit", "Exit delay by armed mode.", _EXIT))),
     _node("access", "yaml", "Who can come in, at least one resident with a code. A resident's code disarms, and their presence arms "
@@ -449,9 +460,10 @@ SCHEMA: tuple[Node, ...] = _with_items((
     _section("tts", "Spoken messages.", _fields(C.Tts, "tts"), required=True),
     _node("blinds", "entity", "A cover closed when the alarm goes off while away.", info={"domain": "cover"}),
     _section("sounds", "How each kind of siren makes the alarm and the entry chime.", _SOUNDS),
-    _section("entry", "The entry countdown (main doors while away); its messages are in messages: welcome, entry_warning.", _fields(C.Entry, "entry"),
-             required=True),
+    _section("entry", "The entry countdown (main doors while away); its messages are in messages: welcome, entry_warning.", _fields(C.Entry, "entry")),
     _section("night", "Night mode (armed night).", _fields(C.Night, "night")),
+    _section("home_and_night", "The alarm going off with people home: at night, in home mode, or set off while disarmed.",
+             _fields(C.HomeAndNight, "home_and_night")),
     _section("arming", "Automatic arming and disarming, with the residents.", _fields(C.Arming, "arming")),
     _section("visits", "When a visit ends, and the visitor card.", _fields(C.Visits, "visits")),
     _section("duress", "A silent call for help: a duress code, or a hidden button (vigie_alarm.duress).",
@@ -466,6 +478,8 @@ SCHEMA: tuple[Node, ...] = _with_items((
                  _node("garden.warning_volume", "float", "The garden speakers' volume for the warning message.",
                        default=1.0, info={"lo": 0, "hi": 1}),), optional=True),
     _section("tamper", "Tampering alerts.", _fields(C.Tamper, "tamper")),
+    _section("internet", "How Vigie knows that the internet works, to tell when the line is cut and to do without the vision model.",
+             _fields(C.Internet, "internet")),
     _section("sensor_health", "Contacts, detectors, presence sensors and sirens to look at: a low battery, an open case, nothing "
              "heard for long (Overview, and at arming).", _fields(C.SensorHealth, "sensor_health")),
     _section("lights", "Lights during the alarm.", _fields(C.Lights, "lights")),
@@ -476,9 +490,9 @@ SCHEMA: tuple[Node, ...] = _with_items((
     ), optional=True),
     _section("person_check", "The person check by the vision model.", _fields(C.PersonCheck, "person_check")),
     _section("offline", "Person detections while the internet is down and the vision model can't look (needs "
-             "tamper.internet_ping or offline.ping): how many make a presence, which starts the countdown while away.",
+             "internet.ping): how many make a presence, which starts the countdown while away.",
              _fields(C.Offline, "offline") + (
-                 _section("offline.rule", "The general rule, for each sensor with check: true on its own. A sensor may have "
+                 _section("offline.rule", "The general rule, for each sensor with check: ai on its own. A sensor may have "
                           "its own (zones › sensors › offline).", _fields(C.OfflineRule, "offline.rule")),
                  _section("offline.joint", "The joint rule: the detections of every sensor together, but those that "
                           "only record and the garden's.", _fields(C.OfflineJoint, "offline.joint")))),
@@ -496,7 +510,7 @@ SCHEMA: tuple[Node, ...] = _with_items((
           "text, speakers, volume, before}}. Vigie's own list of kinds, each with its placeholders (docs/configuration.md)."),
     _node("notifications", "yaml", "Phone notifications that differ from the defaults: {kind: {enabled, title, "
           "message, targets, level, before}} (docs/configuration.md)."),
-))
+))))
 
 
 def _walk(nodes: tuple) -> list[Node]:

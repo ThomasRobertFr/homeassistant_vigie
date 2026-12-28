@@ -11,7 +11,7 @@ RAWN["zones"]["living"]["camera"] = {"image": "camera.living_direct", "capture":
 RAWN["zones"]["living"]["sensors"] = [{"entity": "binary_sensor.living_person", "kind": "person", "check": "trust"}]
 RAWN["zones"]["bedroom"]["camera"] = {"image": "camera.bedroom_direct", "capture": False}
 RAWN["zones"]["bedroom"]["sensors"] = [{"entity": "binary_sensor.bedroom_person", "kind": "person", "check": "record"}]
-RAWN["zones"]["garden"] = {"night": "check", "camera": {"image": "camera.garden_direct", "capture": False},
+RAWN["zones"]["garden"] = {"night": "silent", "camera": {"image": "camera.garden_direct", "capture": False},
                            "sensors": [{"entity": "binary_sensor.garden_person", "kind": "person", "check": "trust"}]}
 RAWN["garden"] = {"zone": "garden"}
 
@@ -31,11 +31,11 @@ def test_config_without_llm():
     assert not cfg.llm and set(cfg.cameras) == {"living", "bedroom", "garden"}
     assert cfg.check_mode("living") == "trust" and cfg.check_mode("bedroom") == "record" and cfg.check_mode("kitchen") == ""
     raw = copy.deepcopy(RAWN)
-    raw["zones"]["living"]["sensors"][0]["check"] = True  # an LLM check with no LLM
-    with pytest.raises(E.ConfigError, match="check: true needs a vision model"):
+    raw["zones"]["living"]["sensors"][0]["check"] = "ai"  # an LLM check with no LLM
+    with pytest.raises(E.ConfigError, match="check: ai needs a vision model"):
         E.parse_config(raw)
     raw["zones"]["living"]["sensors"][0]["check"] = "maybe"
-    with pytest.raises(E.ConfigError, match="trust, record or false"):
+    with pytest.raises(E.ConfigError, match="trust, record or off"):
         E.parse_config(raw)
     raw["zones"]["living"]["sensors"][0]["check"] = False
     assert "binary_sensor.living_person" not in E.parse_config(raw).check_sensors()

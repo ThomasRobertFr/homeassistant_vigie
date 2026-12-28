@@ -25,6 +25,7 @@ from .const import AWAY_MODES, PENDING, TRIGGERED
 from .lang import CATALOGUE, tr
 from .lang.whatsapp import FILLER, WORDS
 from .summary import likelihood_label
+from .visit import VISIT_ASKED
 
 # The command words (accents and case ignored) and the words that may come around them, per language:
 # lang/whatsapp.py WORDS and FILLER.
@@ -50,7 +51,7 @@ def home_name(cfg: Config) -> str:
 
 
 def help_text(cfg: Config, kind: str) -> str:
-    return cfg.t(HELP[kind], home=home_name(cfg), minutes=cfg.whatsapp.visit_minutes)
+    return cfg.t(HELP[kind], home=home_name(cfg), minutes=visit_minutes(cfg, None))
 
 
 def state_text(lang: str, state: str) -> str:
@@ -161,8 +162,8 @@ def disarm_ok(kind: Optional[str], state: Optional[str], group_told: bool) -> bo
     return can_disarm(state)
 
 
-def visit_minutes(cfg: WhatsApp, asked: Optional[int]) -> int:
-    return max(5, min(cfg.visit_max_minutes, asked or cfg.visit_minutes))
+def visit_minutes(cfg: Config, asked: Optional[int]) -> int:
+    return max(5, min(cfg.visits.max, asked * 60 if asked else VISIT_ASKED) // 60)
 
 
 def verify_signature(key: str, body: bytes, signature: Optional[str], algorithm: Optional[str]) -> bool:

@@ -27,6 +27,7 @@ from typing import Any, Callable, Iterator, Optional
 
 import yaml
 
+from . import durations
 from .config import ConfigError
 from .messages import MessageError, migrate
 from .schema import SCHEMA, Node, entry_of, node_at
@@ -290,6 +291,23 @@ def in_order_of(old: Any, new: Any) -> Any:
     return new
 
 
+def _as_written(n: Optional[Node], old: Any, new: Any) -> Any:
+    """`new` with each duration that is still `old`'s written as it was there (1200 or "20 min"): the form shows and gives back
+    both the same way."""
+    if n is None or old is None:
+        return new
+    if n.kind == "duration":
+        return old if durations.plain(old, n.unit) == durations.plain(new, n.unit) else new
+    if isinstance(old, dict) and isinstance(new, dict):
+        kids = {c.key: c for c in n.children}
+        return {k: _as_written(kids.get(k) if kids else n.item, old.get(k), v) for k, v in new.items()}
+    if isinstance(old, list) and isinstance(new, list) and n.item is not None:
+        return [_as_written(n.item, a, b) for a, b in zip(old, new)] + new[len(old):]
+    if isinstance(new, dict) != isinstance(old, dict) or not n.children:
+        return new
+    return _as_written(next((c for c in n.children if c.key == n.info.get("short")), None), old, new)
+
+
 def with_changes(doc: dict, changes: dict[str, Any]) -> dict:
     """A copy of `doc` with each path set to its value (None: removed; a section emptied by it goes too,
     unless it is an optional one, whose presence turns its feature on). Raises ConfigError for a path
@@ -317,7 +335,8 @@ def with_changes(doc: dict, changes: dict[str, Any]) -> dict:
             elif value is OFF:
                 cur[parts[-1]] = None
             else:
-                cur[parts[-1]] = in_order_of(cur.get(parts[-1]), copy.deepcopy(value))
+                old = cur.get(parts[-1])
+                cur[parts[-1]] = in_order_of(old, _as_written(node_at(path), old, copy.deepcopy(value)))
         if value is None:
             for i in range(len(parts) - 1, 0, -1):  # sections emptied
                 section = ".".join(parts[:i])
@@ -429,6 +448,8 @@ def _form(n: Node, v: Any) -> Any:
         return _one_line(v) if n.widget == "scalar" and _scalar(v) else dump(v)
     if not _scalar(v):
         raise _Unfit
+    if n.kind == "duration":  # as a text with its unit, whatever is written
+        return durations.text(durations.plain(v, n.unit), n.unit)
     show = n.info.get("show") or {}
     return show.get(_bool_key(v), v) if show else v
 
@@ -485,7 +506,7 @@ def from_form(n: Node, v: Any) -> Any:
         m = re.fullmatch(r"!secret\s+(\S+)", v.strip())
         if m:
             return load(f"{SECRET} {m.group(1)}", n.path)
-        if n.kind in ("int", "float", "decimal"):
+        if n.kind in ("int", "float", "decimal", "duration"):
             return load(v, n.path)  # "12" -> 12; a word stays a text and parse_config refuses it
     return v
 
@@ -495,7 +516,8 @@ def from_form(n: Node, v: Any) -> Any:
 _HEADER = """\
 # Vigie's configuration (Vigie tools › Settings › YAML). Every key, with its help; a commented-out key shows its
 # default, a commented-out section takes its defaults or, marked "off", is off (uncomment it, then fill its
-# keys). Durations are in seconds.
+# keys). A duration is written with its unit: 30 s, 20 min, 2 h, 45 d. Without one, it is in seconds (a few settings: in
+# days or hours, as their help says).
 # The vision model's key: !secret <key>, the value in secrets.yaml (any other setting may be written so too). Saving checks the whole configuration:
 # nothing is saved if Vigie refuses it. What is saved applies with Settings' "Apply now" (or the next restart)."""
 
@@ -503,18 +525,19 @@ _HEADER = """\
 def _note(n: Node) -> str:
     bits = []
     lo, hi, gt = n.info.get("lo"), n.info.get("hi"), n.info.get("gt")
+    lo, hi, gt = (f"{x:g}" if isinstance(x, (int, float)) else x for x in (lo, hi, gt))  # a duration's: a text
     if lo is not None and hi is not None:
-        bits.append(f"{lo:g} to {hi:g}")
+        bits.append(f"{lo} to {hi}")
     elif lo is not None:
-        bits.append(f"at least {lo:g}")
+        bits.append(f"at least {lo}")
     elif gt is not None:
-        bits.append(f"more than {gt:g}")
+        bits.append(f"more than {gt}")
     if n.info.get("choices"):
         bits.append(" | ".join(n.info["choices"]))
     if n.info.get("domain"):
         bits.append(f"a {n.info['domain']}.* entity")
     if n.unit and n.unit != "s":
-        bits.append(n.unit)
+        bits.append(f"a plain number: in {'hours' if n.unit == 'h' else n.unit}" if n.kind == "duration" else n.unit)
     if n.required:
         bits.append("required")
     return f" ({'; '.join(bits)})" if bits else ""

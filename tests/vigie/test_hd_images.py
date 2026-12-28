@@ -32,8 +32,8 @@ def test_capture_config_decimals_and_checks():
 
 def test_the_capture_rates_take_decimals_in_the_editor():
     from vigie_core.schema import node_at
-    assert node_at("capture.every").kind == node_at("capture.hd_every").kind == "decimal"
-    assert node_at("capture.every").info == {"gt": 0}
+    assert node_at("capture.every").kind == node_at("capture.hd_every").kind == "duration"
+    assert E.parse_config({**copy.deepcopy(RAWE), "capture": {"every": 0.5}}).capture.every == 0.5
 
 
 def test_is_hd():

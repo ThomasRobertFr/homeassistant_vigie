@@ -22,9 +22,9 @@ PING, DOOR, SENSOR, HOLDS = ("binary_sensor.internet", "binary_sensor.front_door
 HOUSE = VIGIE_YAML.replace("summary:", f"""  kitchen:
     camera: {{image: camera.kitchen, capture: false}}
     sensors:
-      - {{entity: {SENSOR}, kind: person, check: true}}
-      - {{entity: {HOLDS}, kind: person, check: true, offline: {{detections: 1, on_for: 10}}}}
-tamper: {{internet_ping: {PING}, internet_lost_after: 1}}
+      - {{entity: {SENSOR}, kind: person, check: ai}}
+      - {{entity: {HOLDS}, kind: person, check: ai, offline: {{detections: 1, on_for: 10}}}}
+internet: {{ping: {PING}, lost_after: 1}}
 gemini: {{api_key: k, fast: [f], strong: [s]}}
 summary:""")
 
@@ -262,10 +262,10 @@ async def test_a_restart_in_the_middle_keeps_the_outage(hass, hass_storage, ping
     v.stop()
 
 
-# ----------------------------------------------------------------------- a second link (offline.ping)
+# ----------------------------------------------------------------------- a second link (internet.main_link)
 
 ONLINE = "binary_sensor.online"
-TWO_LINKS = HOUSE.replace("gemini:", f"offline: {{ping: {ONLINE}, after: 1}}\ngemini:", 1)
+TWO_LINKS = HOUSE.replace(f"{{ping: {PING}, ", f"{{ping: {ONLINE}, main_link: {PING}, ").replace("gemini:", "offline: {after: 1}\ngemini:", 1)
 
 
 async def _two_links(hass, hass_storage, main, online):
@@ -348,5 +348,5 @@ async def test_simulated_outages(hass, hass_storage):
 
 async def test_the_main_link_scenario_needs_a_second_one(hass, house):
     from homeassistant.exceptions import ServiceValidationError
-    with pytest.raises(ServiceValidationError, match="offline.ping"):
+    with pytest.raises(ServiceValidationError, match="internet.main_link"):
         await house.simulate("main_link_lost", None, None)

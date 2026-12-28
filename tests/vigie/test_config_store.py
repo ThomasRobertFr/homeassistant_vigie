@@ -88,7 +88,7 @@ async def test_edit_and_save(hass: HomeAssistant, hass_storage, hass_ws_client):
     r = await _ws(client, type="vigie_alarm/config")
     assert r["success"], r
     res = r["result"]
-    assert res["running"] and res["values"]["summary.every"] == 120
+    assert res["running"] and res["values"]["summary.every"] == "2 min"
     assert "code: !secret alarm_code" in res["yaml"] and "4321" not in str(res)
 
     # saved: Vigie goes on with what it started with
@@ -109,15 +109,15 @@ async def test_edit_and_save(hass: HomeAssistant, hass_storage, hass_ws_client):
     # the whole YAML
     text = r2 = (await _ws(client, type="vigie_alarm/config"))["result"]["yaml"]
     assert "\n# triggered:\n" in text  # absent: commented out, with its defaults
-    text += "triggered:\n  strong_sustain: 900\n"
+    text += "triggered:\n  sustain: 900\n"
     r = await _ws(client, type="vigie_alarm/config_check", yaml=text)
-    assert r["success"] and r["result"]["changed"] == ["triggered.strong_sustain"], r
+    assert r["success"] and r["result"]["changed"] == ["triggered.sustain"], r
     r = await _ws(client, type="vigie_alarm/config_save", revision=2, yaml=text)
     assert r["success"], r
-    assert r["result"]["changed"] == ["triggered.strong_sustain"]
-    assert vigie.cfg.triggered.strong_sustain == 600
-    assert r["result"]["status"]["pending"] == ["summary.every", "triggered.strong_sustain"]
-    assert store.doc["triggered"] == {"strong_sustain": 900} and r2
+    assert r["result"]["changed"] == ["triggered.sustain"]
+    assert vigie.cfg.triggered.sustain == 300
+    assert r["result"]["status"]["pending"] == ["summary.every", "triggered.sustain"]
+    assert store.doc["triggered"] == {"sustain": 900} and r2
 
     # back to an older version
     r = await _ws(client, type="vigie_alarm/config_save", revision=3, restore=1)
@@ -563,9 +563,9 @@ OLD_YAML = VIGIE_YAML.replace("entry: {zone: living}", """entry:
     "{image: camera.a, capture: false, privacy: {switch: switch.a_privacy, drive: false, normal_when: away}}\n").replace(
     "summary:", "  yard:\n    camera: {image: camera.b, capture: false, privacy: null}\nperson_check: {stuck_reset_after: 60}\nsummary:")
 CURRENT_YAML = VIGIE_YAML.replace("    night: false\n", "    night: false\n    camera: {image: camera.a, capture: false, "
-    "privacy: {switch: switch.a_privacy, auto: false, watch_during: [away, vacation, visit, triggered]}}\n").replace(
+    "privacy: {switch: switch.a_privacy, auto: false, watch_during: [away, vacation, visit]}}\n").replace(
     "summary:", "  yard:\n    camera: {image: camera.b, capture: false, privacy: {watch_during: "
-    "[disarmed, night, away, vacation, visit, triggered]}}\n"
+    "[disarmed, home_and_night, away, vacation, visit]}}\n"
     "messages: {entry_warning: {before: [{before: 50, text: Old words.}]}}\nsummary:")
 
 
