@@ -123,7 +123,7 @@ stateDiagram-v2
   [*] --> ringing: the alarm goes off
   ringing --> quiet: no sign for 5 min (away)
   quiet --> ringing: a new sign
-  ringing --> quiet: after 3 min (night)
+  ringing --> quiet: after 3 min (people home)
   ringing --> [*]: disarm
   quiet --> [*]: disarm
 ```
@@ -131,7 +131,7 @@ stateDiagram-v2
 - **Signs:** a door or window opening, someone detected by a zone's sensor or seen on a camera, a light switched on.
 - **Strong signs** (10 min): a camera or siren going offline during the incident, the internet going down. On its own, tampering never sets the alarm off.
 - **Away:** blinds closed, lights off (turned off again if someone switches one on), the voice message every 45 s.
-- **At night:** the sirens ring for 3 minutes, only in the zones where nobody sleeps, and one message is said in the bedroom.
+- **With people home:** the sirens ring for 3 minutes (at night, only in the zones where nobody sleeps), one message is said, and the blinds and lights are left alone, so that people can get out.
 - **Sirens:** any `siren.*`, Zigbee2MQTT sirens, or a speaker playing an alarm sound (handy for cameras with a speaker).
 
 Details: [the alarm going off](custom_components/vigie_alarm/docs/how-it-works.md#the-alarm-going-off), [tampering](custom_components/vigie_alarm/docs/how-it-works.md#tampering).
@@ -213,7 +213,7 @@ When a cleaner or guests come while you're out, they can use visitor's mode in m
 | Wake-up time | disarms night mode |
 
 **Visits:** doors and people never set the alarm off. Everything is recorded in the visit's own folder, with no sound and few notifications. A visit ends 20 min after the last movement (4 h at most). It starts from:
-- the panel or the keypad card
+- the panel or the keypad card, while armed
 - a visitor's code
 - a visitor's phone joining the Wi-Fi
 - a message in a visitor WhatsApp chat
@@ -259,7 +259,9 @@ Details: [setting it up](custom_components/vigie_alarm/docs/configuration.md#fir
 ### And also
 
 - **Pretends you're home** on vacation: scheduled lights and blinds, at random times.
-- **Rehearsal and testing features:** you can make sure everything works without annoying everyone.
+- **Test mode:** Vigie runs for days without waking the neighbours, and a test alarm shows you all of it.
+- **A silent call for help:** a second code disarms as usual, and discreetly tells the people you chose.
+- **Watches its own parts:** you hear about a low battery, a sensor that went quiet or a camera that is down before you leave.
 
 ## What you need
 
@@ -276,14 +278,11 @@ Vigie also runs without cameras (doors and sirens only), but you lose most of wh
 1. **Install Vigie.** Search for **Vigie** in HACS and install it. If HACS doesn't list it yet, add `https://github.com/ThomasRobertFr/homeassistant_vigie` as a custom repository (type *Integration*) first. Or copy `custom_components/vigie_alarm/` into `/config/custom_components/`.
 2. **Add it:** **Settings › Devices & services › Add integration › Vigie**. Two panels appear in the sidebar, **Vigie** and **Vigie tools**, and a notification says Vigie has no configuration yet.
 3. **Fill in what Vigie needs** in **Vigie tools › Settings**. Type `required` in the search box: only the settings that must be set are left.
-   - **Codes** (`alarm.codes`): a name and a code for each resident. Write `!secret alarm_code` to keep the code in `secrets.yaml`.
+   - **People and codes** (`access`): each resident, with a name, a code, and their `person` entity to arm when everyone has left. Write `!secret alarm_code` to keep the code in `secrets.yaml`.
    - **Phones** (`notify.targets`): your phones' `notify.mobile_app_…` services.
    - **Voice** (`tts.entity`): the text-to-speech entity for the spoken messages.
-   - **Zones**: one per room. Pick the room's area, and **From the area** adds its doors, windows, sirens and speakers. Mark the front door as a **main** door: it starts the countdown instead of the alarm.
-   - **Entry zone** (`entry.zone`): the zone of the front door. Its speaker greets whoever comes in.
-
-   **Save**: Vigie checks the configuration first and points at what is wrong.
-4. **Press Start Vigie**, there in Settings. The alarm starts with the configuration you saved. Later changes wait for **Apply now**, at the same place: no restart of Home Assistant.
+   - **Zones**: one per room. Pick the room's area, and **From the area** adds its doors, windows, sirens and speakers. Mark the front door as a **main** door: it starts the countdown instead of the alarm, and the speaker of its zone greets whoever comes in.
+4. **Press Save and start.** Vigie checks the configuration first and points at what is wrong, then the alarm starts. Later, **Save and apply** uses your changes without restarting Home Assistant.
 5. **Check it** in **Vigie tools › Overview**: each zone with its parts, what each one does when you're away or asleep, and what is missing or unavailable. Then **Vigie tools › Tests** to hear the speakers and get a test notification.
 
    ![Vigie tools › Overview: the house's settings, then each zone's camera, doors and windows, sensors and sirens, with what each does at night](custom_components/vigie_alarm/docs/images/overview.png)
@@ -295,7 +294,8 @@ Then: [cameras, presence sensors and notifications](custom_components/vigie_alar
 
 ## Before you rely on it
 
-- **The sirens start muted.** Turn "Sounds" on in Vigie tools › Settings once you've watched for false alarms for a while. [Sounds](custom_components/vigie_alarm/docs/modes.md#sounds-off)
+- **It starts in test mode:** the sirens are muted and your alert groups are never told, for a fire too. Turn it off in Vigie tools › Settings once you've watched for false alarms for a while. [Test mode](custom_components/vigie_alarm/docs/modes.md#test-mode)
+- **Updating?** What changes in your settings and automations: [Upgrading](custom_components/vigie_alarm/docs/upgrading.md).
 - **Privacy and cost.** With a cloud model, pictures of your home go to its provider; an alarm costs about $0.08 a minute with Gemini. A local model keeps them at home. [Setup](custom_components/vigie_alarm/docs/setup.md#gemini-vision-model)
 - **Disk.** About 60 MB per camera with the default retention; more if you keep more. [Capture and retention](custom_components/vigie_alarm/docs/configuration.md#disk-use)
 - **Not a certified fire alarm.** Keep detectors that ring on their own: Vigie warns only while Home Assistant, the network and power are up. [Fire and leaks](custom_components/vigie_alarm/docs/how-it-works.md#fire-and-leaks)
@@ -310,7 +310,7 @@ The full documentation is on [www.thomas-robert.fr/ha/vigie](https://www.thomas-
 
 **Setting it up**, in this order:
 1. [Configuration](custom_components/vigie_alarm/docs/configuration.md): zones, cameras, presence sensors, sirens, fire and leaks, notifications, disk use.
-2. [Modes, visits and rehearsals](custom_components/vigie_alarm/docs/modes.md): the sounds start off, how a cleaner or a guest comes in, and the rehearsal that tests everything. Read it before relying on the alarm.
+2. [Modes, visits and test alarms](custom_components/vigie_alarm/docs/modes.md): the test mode it starts in, how a cleaner or a guest comes in, and the test alarm. Read it before relying on the alarm.
 3. [External services](custom_components/vigie_alarm/docs/setup.md): the vision model, Google Drive, WhatsApp, Google Assistant.
 4. [Vigie with Frigate](custom_components/vigie_alarm/docs/frigate.md), if you have it or want it: footage in the panel, incident video, detections.
 
@@ -320,6 +320,7 @@ The full documentation is on [www.thomas-robert.fr/ha/vigie](https://www.thomas-
 
 **Going further:**
 - [How it works](custom_components/vigie_alarm/docs/how-it-works.md): what Vigie does for each event, in each alarm state.
+- [Upgrading](custom_components/vigie_alarm/docs/upgrading.md): what to do after an update.
 - [Migrating from Alarmo](custom_components/vigie_alarm/docs/migrating-from-alarmo.md).
 - [Development](custom_components/vigie_alarm/docs/development.md): the code layout, checks and conventions. For AI agents: [AGENTS.md](AGENTS.md).
 

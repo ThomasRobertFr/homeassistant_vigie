@@ -2,12 +2,13 @@
 # Every setting: custom_components/vigie_alarm/docs/configuration.md
 # tests/vigie/test_example_config.py checks that Vigie accepts this file.
 
+access:                           # who can come in; the alarm arms when every resident has left
+  - {name: Me, type: resident, code: !secret alarm_code, presence: person.me}
+  - {name: Partner, type: resident, code: !secret alarm_code_partner, presence: person.partner}
+  - {name: Cleaner, type: visitor, code: !secret alarm_code_cleaner}     # starts a visit, never disarms
+
 alarm:
-  entry: 120                      # seconds to type the code after the main door opens
-  codes:
-    - {name: Me, code: !secret alarm_code}
-    - {name: Partner, code: !secret alarm_code_partner}
-    - {name: Cleaner, code: !secret alarm_code_cleaner, visitor: true}   # starts a visit, never disarms
+  entry: 2 min                    # to type the code after the main door opens
 
 language: en                      # en or fr
 
@@ -27,7 +28,7 @@ zones:
       hd: camera.living_room_hd
       ping: binary_sensor.ping_living_room_cam
     sensors:
-      - {entity: binary_sensor.living_room_person, kind: person, check: true}   # the vision model confirms
+      - {entity: binary_sensor.living_room_person, kind: person, check: ai}     # the vision model confirms
       - {entity: binary_sensor.living_room_pir, kind: motion}                   # a mark on the timeline only
     detectors:                    # smoke and leaks: they warn whatever the alarm's state
       - {entity: binary_sensor.living_room_smoke, hazard: fire}
@@ -42,18 +43,16 @@ zones:
 
 hazards:                          # fire and leak are built in: only what differs from their defaults
   leak:
-    warn_night: {voice: {after: 120}}                 # asleep: the voice only, no sirens
+    warn_night: {voice: {after: 2 min}}               # asleep: the voice only, no sirens
     shut_off: [{entity: switch.water_main}]           # turned off at once, and tried again until it is
 
-entry: {zone: living_room}
 messages:
   entry_warning:
     before:
-      - {before: 60, text: "The alarm is on. One minute before the siren."}
-      - {before: 30, text: "Thirty seconds before the siren. You are being filmed."}
+      - {before: 60 s, text: "The alarm is on. One minute before the siren."}
+      - {before: 30 s, text: "Thirty seconds before the siren. You are being filmed."}
 
 night: {zone: bedroom, at: "22:00", wake_at: "07:00"}
-arming: {residents: [person.me, person.partner]}
 
 gemini:
   api_key: !secret gemini_api_key
