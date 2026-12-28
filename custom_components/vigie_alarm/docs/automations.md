@@ -151,6 +151,16 @@ actions:
 
 An automation can call it; a dashboard button pressed by a non-admin user is refused. To let them, have the button toggle a helper (`input_button`) that this automation watches. [Test it](how-it-works.md#testing-it) before relying on it.
 
+**A silent call for help** ([what follows](how-it-works.md#a-silent-call-for-help)): the same automation with another button and
+
+```yaml
+actions:
+  - action: vigie_alarm.duress
+    data: {reason: "Button under the desk"}
+```
+
+Nothing sounds or shows in the house, so don't add anything to it that does. A duress code or this action fires `{type: duress}` on the bus (`on`, `by`: whose code, `reason`), for something of your own such as a call. It is never on `event.vigie` nor in Vigie's list of events, which people in the house could see.
+
 **A smoke or leak detector** needs no automation: put it in its zone ([Fire and leaks](configuration.md#fire-and-leaks)). To add something of your own, such as every light on so that people can get out:
 
 ```yaml

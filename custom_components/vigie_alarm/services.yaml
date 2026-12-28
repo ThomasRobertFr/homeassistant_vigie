@@ -250,6 +250,23 @@ trigger:
       example: Panic button, bedroom
       selector:
         text:
+duress:
+  description: A silent call for help, from an automation (a hidden button). Those of duress.to are told, with pictures, and the cameras are recorded. Nothing shows or sounds in the house and the alarm's state doesn't change. For a loud panic button, use trigger.
+  fields:
+    action:
+      description: start, stop (the recording and the messages end, nobody is told), or test (those of duress.to get a message marked as a test, nothing else happens).
+      required: false
+      default: start
+      example: start
+      selector:
+        select:
+          options: ["start", "stop", "test"]
+    reason:
+      description: What the message says of it.
+      required: false
+      example: Button under the desk
+      selector:
+        text:
 delete_session:
   description: Delete one finished arm session from Vigie's journal (a test alarm, say), with its events. With pictures, also the capture images of its alarm (countdown to end) and its incidents' Drive folders (to Drive's bin, 30 days to restore). The panel's session pane has a button for it.
   fields:

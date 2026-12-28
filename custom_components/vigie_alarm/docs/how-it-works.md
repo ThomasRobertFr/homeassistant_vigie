@@ -10,6 +10,7 @@ What Vigie does for each event, in each alarm state. The [README](../../../READM
 - [The garden](#the-garden)
 - [The alarm going off](#the-alarm-going-off)
 - [Fire and leaks](#fire-and-leaks)
+- [A silent call for help](#a-silent-call-for-help)
 - [Notifications](#notifications)
 - [Tampering](#tampering)
 - [Arming and disarming](#arming-and-disarming)
@@ -302,6 +303,30 @@ flowchart LR
 Vigie adds to a detector's own siren, it doesn't replace it: it needs Home Assistant, the network and power.
 
 **To try it,** turn the [sounds off](modes.md#sounds-off) and press the detector's test button. What `shut_off` lists is really shut off.
+
+## A silent call for help
+
+For someone made to turn the alarm off, or who can't be heard asking for help. Two ways to start it, both off until `duress.to` says who is told ([how to set it up](configuration.md#a-silent-call-for-help)):
+
+- **A duress code**, typed at the keypad instead of the usual code. It does exactly what that person's code does: the alarm is really disarmed, by the same name. While the codes are locked, it is refused like the others, but the call goes out.
+- **`vigie_alarm.duress`**, from an automation: a hidden button ([recipe](automations.md#recipes)). The alarm's state doesn't change.
+
+What follows, whatever the alarm's state:
+
+- **Those of `duress.to` are told at once**, by name or with the button's `reason`, with pictures of the cameras that watch, and asked to call the police rather than the house. They are told again at each time of `again` (1, 3 and 10 min after the call), with new pictures.
+- **"I'm on it"**, a button of their phones' notification, ends the reminders and tells everyone who pressed it, by their Home Assistant name. The recording goes on. WhatsApp has no button.
+- **The cameras that watch go on watching** and are recorded for `record_for`, with everything sent to an incident's Drive folder. An alarm's recording goes on in the same folder. Then they go private as usual. A camera that was already private stays so, unless `open_cameras` is on: it can be seen moving.
+- **The WhatsApp alert groups**, if they were told of an alarm, don't get "disarmed" while it goes on: it would read as all is well.
+- **Sounds off and the silent alarm change nothing.** A rehearsal ends.
+- **After a restart** it goes on where it was.
+
+**Nothing in the house tells it from a plain disarm:** not the keypad, the dashboards, the entities, the usual notifications, the journal or the logbook, even when Drive or WhatsApp fails meanwhile. What could:
+
+- a camera that usually turns away at the disarm, and doesn't;
+- a phone in the house that gets the message: one of `duress.to`, or in a WhatsApp group that is;
+- an administrator's screen: the settings show that duress codes exist, and the day's uploads, Home Assistant's own log and the Drive folder show pictures being sent.
+
+It isn't a call to the police, and needs Home Assistant, the internet and someone who reads the message. Try it with `action: test`, then once for real with the people concerned.
 
 ## Notifications
 

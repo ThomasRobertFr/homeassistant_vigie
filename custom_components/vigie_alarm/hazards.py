@@ -234,4 +234,5 @@ class HazardsMixin(VigieBase):
         self._hazard_opened = set()
         cams = [c for c in self.cfg.privacy if c.key in opened
                 and (not watches(c.watch_during, sit, True) if self.house_privacy else sit == "disarmed")]
-        self._request_privacy(cams, True, "hazard over")
+        keep = self.duress_keeps_open([c.key for c in cams])  # those that may close
+        self._request_privacy([c for c in cams if c.key in keep], True, "hazard over")

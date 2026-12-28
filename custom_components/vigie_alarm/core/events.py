@@ -9,7 +9,8 @@ fields, then the context (`event_context`), the situation the event happened in.
   camera check rounds, the signs, tampering, a vision model down;
 - state edges seen by the HA layer after each change (`state_events`): lockdown, the sirens, the garden watch;
 - the hazards' (core/hazards.py: fire, leaks), beside the alarm's: detected, seen, shut off, over;
-- the HA layer's own facts: summaries, visits, rehearsals, refused codes.
+- the HA layer's own facts: summaries, visits, rehearsals, refused codes;
+- `duress` (duress.py), on the bus only: never on `event.vigie` nor in the panel's list, which people in the house can see.
 
 The types and their fields are an API: add, never rename.
 """
@@ -21,7 +22,7 @@ from typing import Any, Callable, Optional
 
 from .const import ARMED_AWAY, ARMED_VACATION, PRESENCE_PREFIX, TRIGGERED
 
-__all__ = ["EVENT_TYPES", "DETECTION_THEN", "CONTEXT_KEYS", "LOCKDOWN_MODES", "RECENT_EVENTS", "EventFeed", "is_lockdown", "event_context",
+__all__ = ["EVENT_TYPES", "HIDDEN_TYPES", "DETECTION_THEN", "CONTEXT_KEYS", "LOCKDOWN_MODES", "RECENT_EVENTS", "EventFeed", "is_lockdown", "event_context",
            "event_payload", "state_events", "zone_of"]
 
 RECENT_EVENTS = 200  # kept for Vigie tools › Monitoring (and the Store)
@@ -33,6 +34,7 @@ EVENT_TYPES = (
     "visit_started", "visit_ended", "rehearsal", "code_refused",
     "hazard", "hazard_seen", "hazard_shut_off", "hazard_over",
 )
+HIDDEN_TYPES = ("duress",)  # on the bus only: not among event.vigie's types, nor on the panel
 
 # `detection`'s `then`: what Vigie does with a zone sensor's detection (the PersonCheck mode it starts).
 DETECTION_THEN = {"llm": "check", "trusted": "trusted", "detect": "trusted", "record": "record", "visit": "visit",
@@ -73,7 +75,7 @@ def event_context(*, state: Optional[str], arm_mode: Optional[str], visit: bool,
 
 def event_payload(etype: str, data: dict, context: dict) -> dict:
     """The payload fired: `type`, the event's fields, the context (a field never overrides the context)."""
-    if etype not in EVENT_TYPES:
+    if etype not in (*EVENT_TYPES, *HIDDEN_TYPES):
         raise ValueError(f"unknown Vigie event type {etype!r}")
     return {"type": etype, **{k: v for k, v in data.items() if k not in CONTEXT_KEYS and k != "type"}, **context}
 

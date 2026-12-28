@@ -64,6 +64,7 @@ class PrivacyMixin(VigieBase):
         close, open_ = privacy_plan([(k, c.watch_during, self._privacy_now(c)) for k, c in auto.items()], prev, sit,
                                     self.house_privacy, unknown, switched)
         close = self.hazard_keeps_open(close)  # a fire or a leak being recorded (hazards.py)
+        close = self.duress_keeps_open(close)
         self._request_privacy([auto[k] for k in close], True, sit)
         self._request_privacy([auto[k] for k in open_], False, sit)
 

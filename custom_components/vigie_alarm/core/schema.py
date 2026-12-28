@@ -330,6 +330,8 @@ _ITEMS: dict[str, Node] = {  # the lists edited item by item, by path
     "tamper.camera_restarts": _item("tamper.camera_restarts", "text", "HH:MM-HH:MM"),
     "vacation.when": _item("vacation.when", "choice", info={"choices": list(ARMED_STATES)}),
     **{f"{p}.{k}": _item(f"{p}.{k}", "text", _MODEL) for p in ("gemini", "openai") for k in ("fast", "strong")},
+    "duress.to": _item("duress.to", "text", "A notify.* or script.* action, a chat id (…@g.us, …@c.us), or groups"),
+    "duress.again": _item("duress.again", "int", unit="s", info={"lo": 30, "hi": 86400}),
     "whatsapp.alert_chats": _item("whatsapp.alert_chats", "text", "A group id (…@g.us)"),
     "whatsapp.visitor_chats": _item("whatsapp.visitor_chats", "text", "A chat id (…@g.us or …@c.us)"),
 }
@@ -446,6 +448,8 @@ SCHEMA: tuple[Node, ...] = _with_items((
     _section("night", "Night mode (armed night).", _fields(C.Night, "night")),
     _section("arming", "Who lives here: automatic arming and disarming.", _fields(C.Arming, "arming")),
     _section("visitors", "Visits and visitor mode.", _fields(C.Visitors, "visitors")),
+    _section("duress", "A silent call for help: a duress code, or a hidden button (vigie_alarm.duress).",
+             _fields(C.DuressCfg, "duress")),
     _section("triggered", "The alarm going off.", _fields(C.Triggered, "triggered")),
     _section("capture", "Images of every camera, all the time (the local evidence).", _fields(C.Capture, "capture")),
     _section("retention", "How long pictures and journal entries are kept (the purge runs every hour).",

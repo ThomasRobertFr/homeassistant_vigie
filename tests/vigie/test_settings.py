@@ -226,7 +226,8 @@ def test_the_secret_settings():
             yield from walk((*n.children, *((n.item,) if n.item else ())))
     every = list(walk(SCHEMA))
     secret = {n.path for n in every if n.info.get("secret")}
-    assert secret == {"alarm.codes[].code", "gemini.api_key", "openai.api_key", "whatsapp.api_key", "whatsapp.webhook_id",
+    assert secret == {"alarm.codes[].code", "alarm.codes[].duress_code", "gemini.api_key",
+                      "openai.api_key", "whatsapp.api_key", "whatsapp.webhook_id",
                       "whatsapp.hmac_key"}
     # a new setting that looks like one: secret=True on its reader
     like = re.compile(r"(^|_)(code|key|password|token|webhook|hmac)(_|$)")

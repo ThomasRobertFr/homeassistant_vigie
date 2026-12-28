@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from .core.cam_ping import PingWatch
     from .core.clients import ApiError, Drive, VisionClient
     from .core.frigate import FrigateRef
+    from .core.duress import Duress
     from .core.hazards import Hazards
     from .core.sensor_health import Companions, SensorLife
     from .core.whatsapp import Waha
@@ -57,6 +58,8 @@ class VigieBase:
     _capture_pending: dict[str, tuple]
     hazards: Hazards
     _hazard_opened: set[str]
+    duress: Duress
+    _duress_opened: set[str]
     _capture_wait: bool
     capture_index: CaptureIndex
     _purging: bool
@@ -293,13 +296,28 @@ class VigieBase:
         def hazard_keeps_open(self, close: list[str]) -> list[str]:
             ...
 
+        def duress_start(self, who: str="", reason: str="") -> bool:
+            ...
+
+        def duress_quiet(self) -> bool:
+            ...
+
+        async def duress_handled(self, action: str, user_id: Optional[str]) -> None:
+            ...
+
+        def duress_keeps_open(self, close: list[str]) -> list[str]:
+            ...
+
+        def event_context(self) -> dict:
+            ...
+
         def _privacy_now(self, c: Any) -> Optional[bool]:
             ...
 
         def _request_privacy(self, cams: list, on: bool, why: str) -> None:
             ...
 
-        async def _wa_send(self, chat: str, text: str, images: tuple=()) -> bool:
+        async def _wa_send(self, chat: str, text: str, images: tuple=(), hidden: bool=False) -> bool:
             ...
 
         def capture_paths(self, since: float, until: float, rooms: Any=None) -> list[tuple[float, str, str, bool]]:

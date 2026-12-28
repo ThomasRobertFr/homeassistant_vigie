@@ -546,6 +546,7 @@ class CaptureMixin(VigieBase):
         rooms, c = list(self.cfg.capture.rooms), self.cfg.capture
         cap: dict[str, Any] = {
             "rooms": rooms, "started": time.time(), "anchor": (0, 0.0), "tasks": {}, "incident": None, "hazard": None,
+            "duress": None,
             "stats": _new_stats(rooms)}
         self._capture = cap
         hd_rooms = [r for r in rooms if self.cfg.cameras[r].hd]
@@ -565,10 +566,10 @@ class CaptureMixin(VigieBase):
         return cap["incident"] if cap is not None else None
 
     def incident_captures(self) -> list[dict]:
-        """Everything whose images are uploaded now: the incident's and a hazard's (hazards.py), each into its own
-        folder. Neither one's end touches the other's."""
+        """Everything whose images are uploaded now: the incident's, a hazard's (hazards.py) and a silent call for
+        help's (duress.py: never shown, `capture_state`). None's end touches the others'."""
         cap = self._capture
-        return [cap[slot] for slot in ("incident", "hazard") if cap[slot] is not None] if cap is not None else []
+        return [cap[slot] for slot in ("incident", "hazard", "duress") if cap[slot] is not None] if cap is not None else []
 
     async def start_capture(self, folder: str, rooms: Optional[list] = None, seconds: Optional[float] = None,
                             slot: str = "incident") -> None:
@@ -644,6 +645,9 @@ class CaptureMixin(VigieBase):
             hazard = cap["hazard"]
             if hazard is not None and self.hazards.record != hazard["folder"]:
                 await self.stop_capture("hazard")
+            duress = cap["duress"]
+            if duress is not None and self.duress.record != duress["folder"]:
+                await self.stop_capture("duress")
 
     def capture_anchor(self, next_in: float = 0) -> None:
         """A camera check round starts, the next one in `next_in` s (triggered.check_backoff; 0: unknown, a

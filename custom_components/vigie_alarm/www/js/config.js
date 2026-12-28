@@ -488,7 +488,7 @@ function cfgField(n) {
 const CFG_GROUPS = [
   { title: () => $t("The house"), icons: { zones: "floor-plan", garden: "tree", hazards: "fire", tamper: "shield-alert", sensor_health: "alert-outline" } },
   { title: () => $t("Arming and daily life"), icons: { alarm: "shield-home", arming: "home-account", entry: "timer-sand",
-    entrance_light: "outdoor-lamp", night: "weather-night", visitors: "account-key", vacation: "beach", google_assistant: "microphone-message" } },
+    entrance_light: "outdoor-lamp", night: "weather-night", visitors: "account-key", duress: "account-alert", vacation: "beach", google_assistant: "microphone-message" } },
   { title: () => $t("When the alarm goes off"), icons: { triggered: "alarm-light", sounds: "volume-high", lights: "lightbulb-on-outline", blinds: "blinds" } },
   { title: () => $t("Messages and notifications"), icons: { messages: "message-text-outline", tts: "account-voice",
     notifications: "bell-ring-outline", notify: "cellphone-message", whatsapp: "whatsapp" } },

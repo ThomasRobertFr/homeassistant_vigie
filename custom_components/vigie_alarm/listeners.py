@@ -10,6 +10,7 @@ from typing import Any
 from homeassistant.core import Event, EventStateChangedData, callback
 
 from .base import VigieBase
+from .core.const import ACTION_DURESS_ACK
 from .core import (ACTION_HAZARD_SEEN, ACTION_ITS_ME, ACTION_SILENCE, ACTION_VISIT_ALARM, PENDING, QUIET_SILENT, QUIET_VISIT,
                    TRIGGERED, siren_reachable)
 
@@ -109,6 +110,9 @@ class ListenersMixin(VigieBase):
         action = str(event.data.get("action", ""))
         if action == ACTION_VISIT_ALARM:  # "Pas prévu → alarme" on a visit's notification
             self._spawn(self.visit_not_expected(), "visit not expected")
+            return
+        if action.startswith(ACTION_DURESS_ACK):
+            self._spawn(self.duress_handled(action, event.context.user_id), "notification")
             return
         source = self.cfg.t("journal.source_notification")
         if action == ACTION_HAZARD_SEEN:

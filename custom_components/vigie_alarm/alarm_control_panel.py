@@ -83,7 +83,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     else:
         try:
             warning = pin_warning(pin, pin_secret)
-            pin = check_pin(pin, [c.code for c in vigie.cfg.alarm.keypad_codes()])
+            pin = check_pin(pin, vigie.cfg.alarm.typed())
             if warning:
                 _LOGGER.warning("vigie_alarm: %s", warning)
                 hass.data[DATA_CONFIG].pin_warning = warning
@@ -174,13 +174,20 @@ class VigieAlarm(AlarmControlPanelEntity):
         res = await self._check(code, what, required)
         return res.name if res is not None and res.ok else await self._user()
 
+    def _typed(self, code: str | None) -> CodeResult:
+        """The code checked. A duress code asks for help first (duress.py), then counts as its owner's."""
+        res = self._vigie.codes.check(code)
+        if res.duress:
+            self._vigie.duress_start(who=res.duress)
+        return res
+
     async def _check(self, code: str | None, what: str, required: bool) -> CodeResult | None:
         """The code's result (None: no code, not required); required, a wrong or missing one is journalled,
         notified and refused. A visitor's code is never enough for what needs a code (refused too)."""
         v = self._vigie
         if not required:
-            return v.codes.check(code) if code else None
-        res = v.codes.check(code)
+            return self._typed(code) if code else None
+        res = self._typed(code)
         if res.ok and res.visitor is not None and what != "disarm":
             await v._log(f"🔐 {what}: {res.name}'s code is a visitor's, it can't do that", detail=False)
             raise _refusal("code_visitor")

@@ -127,6 +127,7 @@ from .core import (
 )
 from .core.cam_ping import PingWatch
 from .core.clients import Drive, VisionClient
+from .core.duress import Duress
 from .core.hazards import Hazards
 from .core.live_image import SourceWatch
 from .core.sensor_health import Companions, SensorLife
@@ -138,6 +139,7 @@ from .journal import JournalMixin
 from .leds import LedsMixin
 from .listeners import ListenersMixin
 from .privacy import PrivacyMixin
+from .duress import DuressMixin
 from .hazards import HazardsMixin
 from .outage import OutageMixin
 from .frigate import FrigateHealthMixin, FrigateMixin
@@ -168,7 +170,7 @@ SENDING_TASKS = frozenset({"past-hour upload", "hazard backfill", "test backfill
 
 class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, PingMixin, DoorsMixin, RecordingsMixin, CamerasMixin, CaptureMixin,
             CloudMixin, ResendMixin, IncidentMixin, PrivacyMixin, TtsMixin, TestingMixin, WhatsAppMixin, DrillMixin,
-            CardMixin, HouseholdMixin, VacationMixin, EventsMixin, FrigateMixin, FrigateHealthMixin, SourcesMixin, HazardsMixin, OutageMixin, SensorHealthMixin, RepairsMixin):
+            CardMixin, HouseholdMixin, VacationMixin, EventsMixin, FrigateMixin, FrigateHealthMixin, SourcesMixin, HazardsMixin, DuressMixin, OutageMixin, SensorHealthMixin, RepairsMixin):
     """Runtime: feeds the engine and executes its commands."""
 
     def __init__(self, hass: HomeAssistant, cfg: Config) -> None:
@@ -179,6 +181,8 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self.codes = CodeCheck(cfg.alarm.codes)  # the panel's codes and lockout (alarm_control_panel.py)
         self.hazards = Hazards(cfg, self.hazard_now, self.state_of, name_of=self.name_of)  # fire, leaks (hazards.py)
         self._hazard_opened: set[str] = set()
+        self.duress = Duress(cfg)  # a silent call for help (duress.py)
+        self._duress_opened: set[str] = set()  # the cameras it opened or kept open
         self._hazard_lock = asyncio.Lock()  # its commands, one batch at a time, in order
         self._hazard_session: Optional[str] = None  # its journal session
         self._hazard_muted: Optional[str] = None  # the hazard whose muted sirens were told
@@ -466,6 +470,7 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
                 # end): nothing would set the alarm off at the next arming. Ended now.
                 await self.set_quiet(QUIET_OFF, source=self.cfg.t("journal.visit_why_disarmed", who="?"))
             self.resume_hazards()
+            self.resume_duress()
             self._resume_outage()
             if resume_cmds:  # after startup: cameras, TTS and covers must be there
                 if self.engine.state in (PENDING, TRIGGERED):
@@ -498,6 +503,8 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         if self.drill is not None:  # an alarm rehearsal: only its allow-list runs (drill.py)
             cmds = self._drill_filter(cmds)
         cmds = self._alarm_requests(cmds)
+        if self.duress.record is not None:  # "disarmed" would tell the alert groups that all is well
+            cmds = [c for c in cmds if not (isinstance(c, GroupPost) and c.kind == "disarmed")]
         if not cmds:
             self.refresh()  # the engine's events of the call that returned nothing (bus.py)
             return

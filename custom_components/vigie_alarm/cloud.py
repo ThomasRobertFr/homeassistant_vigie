@@ -96,7 +96,7 @@ class CloudMixin(VigieBase):
         failed = [f for f, res in zip(files, results) if res == FAILED]
         for f in failed:
             self._incident_files.get(folder, set()).discard(os.path.basename(f))
-        if failed and not quiet:
+        if failed and not quiet and not self.duress.hides(folder):
             err = (self.uploads.get("last_error") or {}).get("error", "?")
             await self._notify(self.cfg.t("journal.drive_upload_failed_title"),
                                self.cfg.t("journal.drive_upload_failed", failed=len(failed), total=len(files),

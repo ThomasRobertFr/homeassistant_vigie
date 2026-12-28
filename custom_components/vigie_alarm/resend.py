@@ -47,7 +47,7 @@ class ResendMixin(VigieBase):
             return
         self._held.setdefault(folder, {}).update(dict.fromkeys(paths))
         self._incident_files.setdefault(folder, set()).update(os.path.basename(p) for p in paths)
-        if self._uplink.down and self._late_sent is None:
+        if self._uplink.down and self._late_sent is None and not self.duress.hides(folder):
             self._late_sent = 0
             err = (self.uploads.get("last_error") or {}).get("error", "?")
             self._spawn(self._notify(self.cfg.t("journal.drive_down_title"), self.cfg.t("journal.drive_down", error=err),
@@ -63,13 +63,14 @@ class ResendMixin(VigieBase):
         if self._uplink.failed(err, time.time()):
             day_stats(self.uploads, ok=0, failed=0, bytes=0)["last_error"] = {"t": time.time(), "file": name,
                                                                               "error": str(err)[:200]}
-            self._spawn(self._log(f"☁️ Drive doesn't answer ({err}): the pictures are kept, sent once it does",
-                                  detail=False), "Drive log")
+            if not self.duress_quiet():
+                self._spawn(self._log(f"☁️ Drive doesn't answer ({err}): the pictures are kept, sent once it does",
+                                      detail=False), "Drive log")
             self._resend_start()
 
     def _link_answered(self) -> None:
         gap = self._uplink.answered(time.time())
-        if gap is not None:
+        if gap is not None and not self.duress_quiet():
             self._spawn(self._log(f"☁️ Drive answers again, after {gap / 60:.1f} min", detail=False), "Drive log")
 
     def _resend_start(self) -> None:

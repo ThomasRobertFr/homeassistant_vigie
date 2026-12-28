@@ -177,6 +177,7 @@ Nothing to change in your settings. What behaves differently:
 - **New notifications,** on by default: `contact_tampered` (a contact's own tamper switch, while armed) and `sensors_weak` (at arming, the sensors with a low battery, an open case or no sign of life: [Sensor health](configuration.md#sensor-health)).
 - **The `tamper` event has a new `what`:** `case`, a contact's case opened (`lost: true`) or closed.
 - **Vigie has entries in Home Assistant's Repairs,** and a [diagnostics download](panel.md#repairs-and-diagnostics).
+- **A silent call for help is new** (`duress`, `alarm.codes[].duress_code`, `vigie_alarm.duress`): off until you say who is told ([how to set it up](configuration.md#a-silent-call-for-help)).
 
 ## How long old forms are accepted
 

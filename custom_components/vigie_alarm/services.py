@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 import probatio as vol  # HA's voluptuous (it installs probatio under that name too)
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service, async_set_service_schema
 from homeassistant.helpers.typing import VolSchemaType
@@ -97,6 +98,17 @@ async def async_register_services(hass: HomeAssistant, vigie: Vigie) -> None:
         # a real alarm from an automation (a panic button), whatever the alarm's state
         await vigie.alarm_request("trigger", by=d["reason"], reason=d["reason"], anytime=True)
 
+    def duress(d: dict) -> None:
+        # a silent call for help from an automation (a hidden button), or its end, or a test of who is told
+        if d["action"] == "stop":
+            vigie.duress_stop()
+        elif not cfg.duress.to:
+            raise ServiceValidationError("duress.to is empty: nobody to tell")
+        elif d["action"] == "test":
+            vigie.duress_test()
+        else:
+            vigie.duress_start(reason=d["reason"])
+
     table: list[tuple[str, VolSchemaType, Callable[[dict], Any]]] = [
         (SERVICE_TEST_SOUNDS, vol.Schema({vol.Optional("targets", default=list): vol.All(
             cv.ensure_list, [vol.In(opts["test_sounds"]["targets"])])}),
@@ -145,6 +157,9 @@ async def async_register_services(hass: HomeAssistant, vigie: Vigie) -> None:
          silent),
         ("trigger", vol.Schema({vol.Required("reason"): vol.All(cv.string, vol.Strip, vol.Length(min=1, max=120))}),
          trigger),
+        ("duress", vol.Schema({vol.Optional("action", default="start"): vol.In(["start", "stop", "test"]),
+                               vol.Optional("reason", default="panic button"): vol.All(cv.string, vol.Strip, vol.Length(min=1, max=120))}),
+         duress),
         ("delete_session", vol.Schema({vol.Required("session_id"): cv.string, vol.Optional("pictures", default=False): bool}),
          lambda d: vigie.delete_session(d["session_id"], d["pictures"])),
         ("summary_test", none, lambda d: vigie.summarize(f"test_{_stamp()}", test=True)),

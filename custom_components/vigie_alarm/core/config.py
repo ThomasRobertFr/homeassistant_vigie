@@ -1164,6 +1164,9 @@ class AlarmCode:
     visitor: Optional[int] = _opt(None, _code_visitor,
                                   help="A visitor's code: starts a visit instead of disarming, for at least this many"
                                        " seconds (true: while there is activity).")
+    duress_code: str = _opt("", _Read(_code, "text", secret=True),
+                            help="A second code of this resident's, for when someone forces them: it does what their code "
+                                 "does, and tells `duress.to` without a sign in the house. !secret <key>, 4 to 8 digits.")
 
 
 _CODE_RE = re.compile(r"\d{4,8}")
@@ -1198,6 +1201,10 @@ def _codes(v: Any, where: str) -> tuple:
             raise ConfigError(f"{cw}: `code` must be 4 to 8 digits (quote it in secrets.yaml)")
         if code.google and code.visitor is not None:
             raise ConfigError(f"{cw}: the google code always starts a visit: no `visitor` here")
+        if code.duress_code and (code.google or code.visitor is not None):
+            raise ConfigError(f"{cw}: `duress_code` is for a resident's code (not google, not visitor)")
+        if code.duress_code and not _CODE_RE.fullmatch(code.duress_code):
+            raise ConfigError(f"{cw}: `duress_code` must be 4 to 8 digits (quote it in secrets.yaml)")
         codes.append(code)
     return tuple(codes)
 
@@ -1232,8 +1239,46 @@ class AlarmCore:
     def keypad_codes(self) -> tuple:
         return tuple(c for c in self.codes if not c.google)
 
+    def typed(self) -> list[str]:
+        """Everything the keypad takes: the codes and the duress codes."""
+        return [x for c in self.keypad_codes() for x in (c.code, c.duress_code) if x]
+
     def google_code(self) -> Optional[AlarmCode]:
         return next((c for c in self.codes if c.google), None)
+
+
+def _duress_to(v: Any, where: str) -> tuple:
+    if v == [] or v == ():
+        return ()
+    if isinstance(v, (list, tuple)) and NOTIFY_PHONES in v:
+        raise ConfigError(f"{where}: not {NOTIFY_PHONES}: they are with the people in the house, where the message would "
+                          "be seen. Name who is told (a notify.* action, a chat id)")
+    return _hazard_to(v, where)
+
+
+def _duress_again(v: Any, where: str) -> tuple:
+    if not isinstance(v, (list, tuple)):
+        raise ConfigError(f"{where}: a list of seconds after the call, e.g. [60, 180, 600]")
+    out = tuple(_num(x, f"{where}[{i}]", lo=30, hi=86400) for i, x in enumerate(v))
+    if any(b <= a for a, b in zip(out, out[1:])):
+        raise ConfigError(f"{where}: each longer than the one before, got {list(out)}")
+    return out
+
+
+@dataclass(frozen=True)
+class DuressCfg:
+    """duress: a silent call for help, by a duress code (alarm.codes) or vigie_alarm.duress (core/duress.py)."""
+    to: tuple = _opt((), _duress_to,
+                     help="Who is told: a notify.* or script.* action, a WhatsApp chat id, groups (whatsapp.alert_chats). "
+                          "People who are not in the house: a phone there would show the message. Empty: off.")
+    record_for: int = _opt(1800, _n(lo=60, hi=86400), unit="s",
+                           help="The cameras that watch are recorded, and stay out of privacy, for this long.")
+    again: tuple = _opt((60, 180, 600), _duress_again, unit="s",
+                        help="Told again this long after the call, with new pictures, until someone presses \"I'm on it\". "
+                             "Empty list: told once. None comes after record_for.")
+    open_cameras: bool = _opt(False, _flag, kind="bool",
+                              help="Also open the private cameras that watch when the alarm goes off. Someone in the "
+                                   "house can see them move.")
 
 
 PRESENCE_DOMAINS = ("person", "device_tracker", "binary_sensor")
@@ -1484,6 +1529,7 @@ class Config:
     vacation: Vacation = field(default_factory=Vacation)  # presence simulation while away (core/vacation.py)
     alarm: AlarmCore = field(default_factory=AlarmCore)  # Vigie as the alarm: delays and codes
     hazards: dict[str, Hazard] = field(default_factory=dict)  # fire, leak and the house's own, by key
+    duress: DuressCfg = field(default_factory=DuressCfg)  # a silent call for help (core/duress.py)
 
     @property
     def language_name(self) -> str:
@@ -1668,7 +1714,7 @@ class Config:
 _TOP_KEYS = ("alarm", "zones", "sounds", "entry", "night", "tts", "notify", "blinds", "triggered", "garden", "tamper",
              "lights", "person_check", "capture", "arming", "gemini", "openai", "drive", "messages", "notifications", "panel",
              "entrance_light", "retention", "summary", "whatsapp", "visitors", "prompts", "language", "storage",
-             "google_assistant", "vacation", "hazards", "offline", "sensor_health")
+             "google_assistant", "vacation", "hazards", "offline", "sensor_health", "duress")
 
 
 def _on(raw: Any, where: str = "", needs: str = "") -> bool:
@@ -1710,9 +1756,9 @@ def _alarm(raw: Any) -> AlarmCore:
     codes = alarm.codes
     if sum(c.google for c in codes) > 1:
         raise ConfigError("alarm.codes: at most one code with google: true")
-    keypad = [c.code for c in codes if not c.google]
+    keypad = alarm.typed()
     if len(set(keypad)) != len(keypad):
-        raise ConfigError("alarm.codes: two names with the same code (the journal couldn't tell who it was)")
+        raise ConfigError("alarm.codes: the same code twice (the journal couldn't tell who it was, or a duress code from a plain one)")
     if not any(not c.google and c.visitor is None for c in codes):
         raise ConfigError("alarm.codes: at least one resident's keypad code (not google, not visitor)")
     return alarm
@@ -2161,7 +2207,7 @@ def _parse(raw: Any) -> Config:
         whatsapp=_whatsapp(raw.get("whatsapp")), sounds=sounds, prompts=_prompts(raw.get("prompts")),
         language=language,
         vacation=_vacation(raw.get("vacation")),
-        hazards=_hazards(raw.get("hazards"), language),
+        hazards=_hazards(raw.get("hazards"), language), duress=_section(DuressCfg, raw.get("duress"), "duress"),
     )
 
 
@@ -2295,6 +2341,11 @@ def _validate(cfg: Config) -> Config:
                 if (to == NOTIFY_GROUPS and not cfg.whatsapp.alert_chats) or (_CHAT.fullmatch(to) and not cfg.whatsapp.enabled):
                     raise ConfigError(f"hazards.{h.key}.notify[{i}].to: {to} needs "
                                       + ("whatsapp.alert_chats" if to == NOTIFY_GROUPS else "whatsapp"))
+    if any(c.duress_code for c in cfg.alarm.codes) and not cfg.duress.to:
+        raise ConfigError("alarm.codes: a duress code needs duress.to (who is told)")
+    for to in cfg.duress.to:
+        if (to == NOTIFY_GROUPS and not cfg.whatsapp.alert_chats) or (_CHAT.fullmatch(to) and not cfg.whatsapp.enabled):
+            raise ConfigError(f"duress.to: {to} needs " + ("whatsapp.alert_chats" if to == NOTIFY_GROUPS else "whatsapp"))
     if not cfg.person_check.escalate <= cfg.person_check.confirm:
         raise ConfigError("person_check: need escalate_threshold <= confirm_threshold")
     return cfg

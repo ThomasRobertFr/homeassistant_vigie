@@ -333,6 +333,31 @@ hazards:
 
 What follows from a detection, step by step: [How it works](how-it-works.md#fire-and-leaks).
 
+## A silent call for help
+
+A code to type when someone forces you to disarm ([what it does](how-it-works.md#a-silent-call-for-help)):
+
+```yaml
+alarm:
+  codes:
+    - {name: Alice, code: !secret alice_code, duress_code: !secret alice_duress}
+duress:
+  to: [notify.mobile_app_neighbour, 33600000000@c.us]
+```
+
+- **`duress.to` is for people who are not in the house.** The message would show on a phone there: `phones` is refused, and `groups` reaches everyone in your alert groups, you included if you are in them.
+- **Choose a code you can't type by mistake** and will remember under stress. One digit away from your own is too close.
+- It is for residents' codes, not a visitor's nor Google's.
+- Without a duress code, `duress.to` is enough for [a hidden button](automations.md#recipes).
+- **Test it:** `vigie_alarm.duress` with `action: test` sends them a message marked 🧪.
+
+| `duress` | Default | |
+|---|---|---|
+| `to` | none | `notify.*` or `script.*` actions, WhatsApp chat ids, `groups` |
+| `record_for` | 30 min | how long the cameras are recorded and stay out of privacy |
+| `again` | 1, 3, 10 min | when they are told again, with new pictures, until someone presses **I'm on it**. `[]`: told once. None comes after `record_for` |
+| `open_cameras` | off | also open the private cameras (it can be seen) |
+
 ## Internet
 
 Vigie needs to know when the internet is down, for two things: a cut line may be [tampering](how-it-works.md#tampering), and a cloud vision model can't be asked meanwhile ([Without internet](#without-internet)). Give it a ping:
@@ -637,6 +662,7 @@ Each one has its help and default in the editor. Unknown keys are refused, and s
 | `sounds` | How each kind of siren sounds for the alarm, and the entry chime | [Sirens](#sirens) |
 | `triggered` | The alarm going off: how long the sirens last after the last sign, the voice message's rhythm | [The alarm going off](how-it-works.md#the-alarm-going-off) |
 | `hazards` | Smoke, leaks and dangers of your own: how people are warned, who is told, what is shut off | [Fire and leaks](#fire-and-leaks) |
+| `duress` | A silent call for help: who is told, how often, how long the cameras are recorded | [A silent call for help](#a-silent-call-for-help) |
 | `blinds` | A cover closed when the alarm goes off | |
 | `arming` | `residents`: arms when the last one leaves, disarms when one comes back | [Arming](how-it-works.md#arming-and-disarming) |
 | `visitors` | Visitors' devices, how long a visit lasts, the visitor card | [Visits](modes.md#visits) |

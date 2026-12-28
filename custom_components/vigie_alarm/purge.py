@@ -84,6 +84,7 @@ class PurgeMixin(VigieBase):
                     out.append((t0, t1))
                 elif sp["kind"] == "visit":
                     out.append((t0, t1, self.cfg.retention.visit))
+        out += [(t0 - b, t1 + 60) for t0, t1 in self.duress.spans()]
         out += [(inc["started"] - b, now + 3600) for inc in self.incident_captures()]
         return out
 

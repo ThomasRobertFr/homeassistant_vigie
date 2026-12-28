@@ -248,11 +248,12 @@ class WhatsAppMixin(VigieBase):
                         "WhatsApp test-chat post")
 
     # ------------------------------------------------------------------ out
-    async def _wa_send(self, chat: str, text: str, images: tuple = ()) -> bool:
+    async def _wa_send(self, chat: str, text: str, images: tuple = (), hidden: bool = False) -> bool:
         """One message and its pictures, the first image captioned with the text. `images`: local paths, or
         (path, label) pairs. The first picture goes alone, full size (the summary's key picture); the
         others as mosaics of COLLAGE_TILES stacked in one column, each labelled with its room. Logged on
-        failure; never raises."""
+        failure; never raises. `hidden` (a silent call for help): nothing of it in the journal, the counters or a
+        "WhatsApp is down" notification."""
         if self.waha is None or not chat:
             return False
         items = [(i, "") if isinstance(i, str) else (str(i[0]), str(i[1]) if len(i) > 1 else "") for i in images]
@@ -276,10 +277,13 @@ class WhatsAppMixin(VigieBase):
                     sent_text = True
                 if not sent_text:
                     await self.waha.send_text(chat, text)
-                self._wa_count(True)
+                if not hidden:
+                    self._wa_count(True)
                 return True
             except WahaError as err:
                 _LOGGER.warning("vigie_alarm: WhatsApp send to %s failed: %s", chat, err)
+                if hidden:
+                    return False
                 await self._log(f"💬 WhatsApp: sending failed ({err})", detail=False)
                 self._wa_count(False, str(err))
                 if time.monotonic() - self._wa_checked_at > 600:  # is the session itself down? (at most every 10 min)
