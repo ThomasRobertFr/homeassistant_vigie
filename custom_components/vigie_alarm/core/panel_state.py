@@ -128,8 +128,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
             "footage": footage_clips(run["timelines"].get(room, ((),))[0], cutoff, msg.get("until")),  # its clips that are no event
             "footage_failing": run.get("footage_failing", {}).get(room),  # since when Frigate hasn't answered (None: it does)
             # what the panel needs to tell a slow camera from one not answering (live.js)
-            "timing": {"every": run["images"].get(room, {}).get("every") or cfg.capture_pace(room)[0], "hd_every": cfg.capture_pace(room)[1],
-                       "direct": cam.direct_timeout, "hd": cam.hd_timeout, "separate": cam.separate_queues},
+            "timing": {"every": run["images"].get(room, {}).get("every") or cfg.capture_pace(room)[0], "direct": cam.direct_timeout, "hd": cam.hd_timeout, "separate": cam.separate_queues},
             "images": run["images"].get(room, {}),  # requests now (failures in a row, backoff, last error), latest image; `captured`: live images pushed, never asked
             # up or down, since when: its `ping` entity's, else Vigie's own (None: not pinged, or not known yet)
             "ping": state_of(cam.ping) if cam.ping else ping if (ping := run.get("pings", {}).get(room, {})).get("state") else None,

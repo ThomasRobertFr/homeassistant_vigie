@@ -24,9 +24,9 @@ document.addEventListener("mouseover", (ev) => {
     clearTimeout(tipTimer);
     if (Date.now() - touchAt < 1500 && el.closest("button, [role=slider]")) tipTimer = setTimeout(hideTip, 3000);
   }
-  const m = ev.target.closest?.(".cam .tl .m, #zoom .ptrack .zm");  // a click is likely: have its picture signed
+  const m = ev.target.closest?.(".tl .m[data-tl]");  // a click is likely: have its picture signed
   if (m && S) {
-    const e = cardOf(m.dataset.tl || Z.room)?.history.find((h) => String(h.t) === (m.dataset.t || m.dataset.zt));
+    const e = cardOf(m.dataset.tl)?.history.find((h) => String(h.t) === m.dataset.t);
     if (e) { const { files, def } = evFiles(e); signedNow(files[def], false); }
   }
 });
@@ -34,7 +34,7 @@ document.addEventListener("mouseout", (ev) => { if (ev.target.closest?.(TIPS)) h
 let tipX = -1, tipY = -1;  // the pointer
 for (const e of ["mouseover", "mousemove"]) document.addEventListener(e, (ev) => { tipX = ev.clientX; tipY = ev.clientY; }, { passive: true });
 function keepTip() {  // the page was redrawn: the popup goes on with (and as) the element that replaced its own, under the pointer
-  if (!tipEl || tipEl.isConnected) return;  // not redrawn (the settings, a card that kept its element): it stays
+  if (!tipEl || (tipEl.isConnected && tipEl.getClientRects().length)) return;  // not redrawn (the settings, a card that kept its element), nor hidden (⏭ once it plays): it stays
   const el = document.elementFromPoint(tipX, tipY)?.closest(TIPS);
   if (el && el.dataset.tipid === tipEl.dataset.tipid) showTip(el); else { tip.hidden = true; tipEl = null; }
 }

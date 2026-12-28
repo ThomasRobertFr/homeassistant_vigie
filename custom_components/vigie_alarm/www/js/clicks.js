@@ -2,13 +2,14 @@
 const runSvc = (b) => run(b.dataset.label || b.textContent.trim(), () => svc(b.dataset.svc, b.dataset.data ? JSON.parse(b.dataset.data) : {}));  // a [data-svc] button's
 document.addEventListener("click", async (ev) => {
   const t = ev.target;
-  const pb = t.closest("[data-pplay], [data-pskip], [data-pspeed], [data-pmute], [data-pstop], [data-pfilm]");  // a card's playing controls (playback.js)
+  const pb = t.closest("[data-pplay], [data-pskip], [data-pspeed], [data-pmute], [data-lvmute], [data-pstop], [data-pfilm]");  // a card's playing controls (playback.js)
   if (pb) {
     const d = pb.dataset;
     if (d.pplay) playToggle(d.pplay);
     else if (d.pskip) playSkip(d.pskip, +d.dir);
     else if (d.pspeed) speedMenu(pb);
     else if (d.pmute) soundToggle(d.pmute);
+    else if (d.lvmute) lvSoundToggle(d.lvmute);
     else if (d.pfilm) filmFull();
     else playStop();
     return;
@@ -43,18 +44,6 @@ document.addEventListener("click", async (ev) => {
   if (sh) { if (sh.dataset.span) openSpan(sh.dataset.sess, +sh.dataset.span, true); else openJournal(sh.dataset.sess, true); return; }
   const up = t.closest("[data-spanup]");  // a span's detail: back to its whole session
   if (up) { ev.preventDefault(); openJournal(up.dataset.spanup); return; }
-  const mk = t.closest(".cam :is(.mk, .ownclip.pick)[data-mk]");
-  if (mk) {  // a motion key point: the capture's image at its start
-    const room = mk.dataset.mk;
-    const c = S.cameras.find((x) => x.room === room);
-    if (c?.capture || recorded(c)) capGoto(room, +mk.dataset.t);
-    return;
-  }
-  const tlc = !t.closest(".m") && t.closest(".cam .tl[data-room]");
-  if (tlc) {  // the timeline (not a marker): the capture's image nearest that moment
-    capGoto(tlc.dataset.room, filmRoom(tlc.dataset.room) ? filmIn(tlAt(tlc, ev.clientX)) : tlAt(tlc, ev.clientX));
-    return;
-  }
   const b = t.closest("button");
   if (!b) return;
   if (b.dataset.dlgclose) {
@@ -66,20 +55,15 @@ document.addEventListener("click", async (ev) => {
     renderJournal();
   } else if (b.dataset.calls) {
     showCalls(b.dataset.calls.split(","));
+  } else if (b.dataset.evnav) {
+    stepEvent(b.dataset.evnav, +b.dataset.dir);
   } else if (b.dataset.nav) {
     const room = b.dataset.nav;
     if (b.dataset.dir === "live") { toLive(room); renderCams(); syncOthers(room); } else stepCard(room, +b.dataset.dir);
   } else if (b.dataset.sl) {
     jumpToEvent(b.dataset.ss, b.dataset.sl);
   } else if (b.dataset.tl) {
-    const room = b.dataset.tl, v = viewOf(room), t = +b.dataset.t;
-    const e = cardOf(room)?.history.find((h) => h.t === t);
-    if (e && e.mode === "area" && !zoneOnly(room)) {  // no picture of its own: the capture's image at that moment
-      capGoto(room, t);
-    } else {
-      v.t = v.t === t ? 0 : t; v.img = 0; v.imgSet = false;  // clicking the selected event again goes back to live
-      renderCams(); syncOthers(room);
-    }
+    cardEvent(b.dataset.tl, +b.dataset.t);  // with the keyboard; the pointer: tracks.js
   } else if (b.dataset.priv) {
     const on = b.dataset.on === "true";
     if (on && !await sure($t`Make the ${roomName(b.dataset.priv)} camera private? It stops watching until the alarm's situation next changes.`, $t("Make private"))) return;
@@ -95,36 +79,44 @@ document.addEventListener("click", async (ev) => {
   }
 });
 
-// A card's ◀ (dir 1: older) or ▶ (-1): a click, ← →, a swipe, and again and again while held (hold.js). From event to event,
-// or through every capture image (the arrows button). A promise, settled once the picture is shown; false: none further.
+function cardEvent(room, t) {  // an event picked on a timeline, shown on its card; the one shown already: back to live
+  const v = viewOf(room), e = cardOf(room)?.history.find((h) => h.t === t);
+  if (e && e.mode === "area" && !zoneOnly(room)) { capGoto(room, t); return; }  // no picture of its own: the capture's image at that moment
+  v.t = v.t === t ? 0 : t; v.img = 0; v.imgSet = false;
+  renderCams(); syncOthers(room);
+}
+
+// A card's ◀ (dir 1: older) or ▶ (-1): the previous or next picture, by a click, ← →, a swipe, and again and again while held
+// (hold.js): the capture's images, from an event or live the one just before or after that moment. A camera the capture doesn't
+// take has only its events' pictures. A promise, settled once the picture is shown; false: none further.
 async function stepCard(room, dir) {
-  const v = viewOf(room), older = dir > 0, c = S.cameras.find((x) => x.room === room);
-  if (!c) return false;
-  if (STEP_ALL && capRooms().includes(room) && !v.cap) {  // every image, from an event or live: the capture image just before / after that moment
+  const v = viewOf(room), older = dir > 0;
+  if (!capRooms().includes(room)) return stepEvent(room, dir);
+  lastRoom = room;
+  if (!v.cap) {
     const t0 = v.t, at = t0 || lastPictureAt(room) || nowS();
     if (!t0 && !older) return false;
-    lastRoom = room;
     const W = await loadCapImages(room, at), i = older ? W.L.findLastIndex((x) => x.t < at) : W.L.findIndex((x) => x.t > at);
     if (i < 0 || v.t !== t0 || v.cap) return false;  // none, or the card moved meanwhile
     v.t = 0; v.img = 0; v.imgSet = false; v.cap = { at: W.L[i].t, i };
-  } else if (!STEP_ALL && v.cap) {  // events only, from a capture image: the event before / after it
-    const at = v.cap.at, next = () => adjEventAt(room, at, older ? -1 : 1), nb = next();
-    if (!nb) return older && camHist(room).length <= 25 ? load().then(() => !!next()) : false;  // the oldest one loaded: fetch the older events
-    v.cap = null; v.t = nb.t; v.img = 0; v.imgSet = false;
-  } else if (v.cap) {  // browsing the capture: one image at a time
-    const cap = v.cap;
-    lastRoom = room;
-    const n = await capStep(room, room, { at: cap.at, i: cap.i ?? 0 }, -dir);
+  } else {
+    const cap = v.cap, n = await capStep(room, room, { at: cap.at, i: cap.i ?? 0 }, -dir);
     if (!n || v.cap !== cap) return false;
     cap.at = n.at; cap.i = n.i;
     if (PLAY.on && PLAY.rooms.includes(room)) PLAY.at = n.at;
-  } else {
-    const hist = camHist(room), was = v.t ? hist.findIndex((h) => h.t === v.t) + 1 : 0;
-    const idx = Math.max(0, Math.min(hist.length, was + dir));
-    if (idx === was) return false;
-    v.t = idx ? hist[idx - 1].t : 0; v.img = 0; v.imgSet = false;
-    if (idx && hist.length <= 25) load();  // fetch the older events
   }
+  renderCams(); syncOthers(room);
+  return cardShown(room);
+}
+// ⏮ (dir 1) or ⏭ (-1), Shift + ← →: the event before or after the moment the card shows; past the newest one, live. As stepCard.
+async function stepEvent(room, dir) {
+  const v = viewOf(room), at = v.t || v.cap?.at || 0, events = () => [...(cardOf(room)?.history || [])].reverse(), hist = events();  // newest first
+  const older = (list) => list.find((e) => !at || e.t < at), nb = dir > 0 ? older(hist) : at ? hist.findLast((e) => e.t > at) : null;
+  if (!nb && dir > 0) return hist.length <= 25 ? load().then(() => !!older(events())) : false;  // the oldest one loaded: fetch the older events
+  if (!nb && !at) return false;
+  if (nb) { v.t = nb.t; v.cap = null; v.img = 0; v.imgSet = false; } else toLive(room);
+  if (nb && hist.length <= 25) load();
+  periodFollow(nb ? nb.t : nowS());
   renderCams(); syncOthers(room);
   return cardShown(room);
 }
@@ -139,23 +131,19 @@ async function cardShown(room) {  // its picture signed, then loaded (or missing
 }
 
 // ← → on the page (no dialog open, not in a field or on the period bar's handles): the card last clicked steps, as
-// its ◀ ▶ do (so they follow the arrows button), or skips back / forward while it plays (playback.js); a zone without a camera steps through its events.
+// its ◀ ▶ do, or skips back / forward while it plays (playback.js). With Shift, and in a zone without a camera: from event to event.
 let keyRoom = null;
 document.addEventListener("pointerdown", (ev) => { const c = ev.target.closest?.(".cam[data-room]"); if (c) keyRoom = c.dataset.room; }, true);
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
-  if (ev.defaultPrevented || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || document.querySelector("dialog[open]")
+  if (ev.defaultPrevented || ev.altKey || ev.ctrlKey || ev.metaKey || document.querySelector("dialog[open]")
     || ev.target.closest?.("input, select, textarea, [contenteditable], #ptrack")) return;
-  const room = keyRoom || lastRoom, left = ev.key === "ArrowLeft";
+  const room = keyRoom || lastRoom, dir = ev.key === "ArrowLeft" ? 1 : -1;
   if (!room || playArrow(ev, room)) return;
-  const b = document.querySelector(`.cam[data-room="${room}"] .step.${left ? "prev" : "next"}`);
-  if (b) { ev.preventDefault(); if (!b.disabled) stepCard(room, left ? 1 : -1); return; }
-  const z = cardOf(room);
-  if (!z?.history?.length) return;
-  ev.preventDefault();
-  const hist = [...z.history].reverse(), v = viewOf(room);  // newest first
-  let idx = v.t ? hist.findIndex((h) => h.t === v.t) + 1 : 0;
-  idx = Math.max(0, Math.min(hist.length, idx + (left ? 1 : -1)));
-  v.t = idx ? hist[idx - 1].t : 0; v.img = 0; v.imgSet = false;
-  renderCams();
+  if (ev.shiftKey || zoneOnly(room)) {
+    if (cardOf(room)?.history?.length) { ev.preventDefault(); stepEvent(room, dir); }
+    return;
+  }
+  const b = document.querySelector(`.cam[data-room="${room}"] .step.${dir > 0 ? "prev" : "next"}`);
+  if (b) { ev.preventDefault(); if (!b.disabled) stepCard(room, dir); }
 });

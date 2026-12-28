@@ -32,7 +32,7 @@ The live images and Frigate's frames they show are refused to other users too.
 | Part | Shows |
 |---|---|
 | **Top bar** | The alarm state (a click opens [the keypad](#the-alarm-at-hand)), who is home, the internet (with an internet ping configured; with a second link, whether it works by the other one). While they apply: test mode, a visit, house privacy off, bypassed contacts, lost cameras, sirens not answering. What is going on now is in [a band below](#the-alarm-at-hand), which takes the place of the alarm state while it says it. **?** opens this documentation |
-| **Period bar** | The time shown: live by default (the last `panel.timeline_hours`). Its calendar button [goes to a date and a time](#going-to-a-date-and-a-time). The **Pin timeline** button of the top bar keeps it in sight while you scroll (not on a phone held sideways, too low for it) |
+| **Period bar** | The time shown, live by default (the last `panel.timeline_hours`), as [a timeline](#timelines) of every zone together. Its calendar button [goes to a date and a time](#going-to-a-date-and-a-time). The **Pin timeline** button of the top bar keeps it in sight while you scroll (not on a phone held sideways, too low for it) |
 | **Cameras** | One card per zone: its picture, [its sensors](#a-zones-sensors), and a timeline of its events. A zone without a camera has a barred camera in place of the picture; an event picked on its timeline is described there. A zone with [`hide_empty`](configuration.md#zones) shows only while it has something to show |
 | **Journal** | One entry per arm session (its mode, times and counts), each followed by its parts: a countdown, the alarm, the garden watch, a visit. A fire or a leak has an entry of its own: the detectors, whether someone has seen it, what didn't shut off |
 
@@ -43,7 +43,16 @@ The live images and Frigate's frames they show are refused to other users too.
   - on a past event, that event's status.
 - **Bottom right:** the event's LLM check, images and clip, or "not answering" (at once for a camera whose ping fails; its dot is then grey), or "backup image" when its usual image fails or is frozen (`camera.fallback`).
 
-**◀ and ▶** step through its events, or every capture image (the arrows button of the top bar). Hold one to step again and again, on a card or in the viewer.
+**To step through the past,** on a card or in the viewer:
+
+| | Where | Goes to |
+|---|---|---|
+| ◀ ▶ | On the picture | The previous or next picture: the capture's, SD and HD. For a camera that isn't captured, its events' |
+| ⏮ ⏭ | On the two ends of the timeline, when there is such an event | The previous or next event of that timeline |
+| ← → | Keyboard | The picture; with **Shift**, the event |
+| Swipe | On the picture | The picture, as ◀ ▶ |
+
+Hold a button to step again and again. With ⏮ ⏭, the timelines slide to keep the event in sight. In the viewer, an event's own pictures come first, and ⏮ ⏭ skip the events that have none.
 
 **A camera that stopped answering** shows the last picture it took, dimmed, with its time and when it was lost. A click opens it in the viewer, where ← goes back through the ones before. If it was lost while armed, that picture stays on its "Camera unreachable" event in the journal, as long as the journal is kept (`retention.keep`). A private camera shows nothing.
 
@@ -70,7 +79,11 @@ With more than 3 sensors in a group, those that look the same are drawn as a sma
 
 #### Timelines
 
-A timeline shows the zone's events: person checks coloured by verdict, doors, presence sensors, tampering, Vigie's actions. Hover it for the time; drag along it, with the mouse or a finger, to see the moments under the pointer.
+A timeline shows the zone's events: person checks coloured by verdict, doors, tampering, Vigie's actions. Hover it for the time.
+
+The grey curve along the bottom is the activity of its presence sensors: the higher, the more detections; the darker, the busier the moments around. Every zone has the same scale, up to the busiest moment shown (at least 4 detections), so a quiet zone, or a quiet night, looks quiet. Hover it for the sensors and their detections at that time, click it for the first of them.
+
+The period bar shows every zone's events together, and the activity of all their presence sensors, on its own scale: hover it for the zones that moved. Where events are too close to tell apart, the most serious is on top, and its tooltip names the others. In a camera's viewer, the bar becomes that zone's timeline.
 
 An arm session is a band, on the period bar and on every timeline. Where something happened in it, that part of the band takes its colour, icon and name.
 
@@ -84,14 +97,25 @@ The time under the pointer has a film beside it where the camera has video at th
 
 Hover a line for the details. Under a hatched part, a line means the camera was failing; without one, it was private or Vigie wasn't running. The whole history is in [Camera health](#camera-health).
 
+**Moving in time,** the same on the period bar, on a camera's timeline and in the viewer:
+
+| Do this | To |
+|---|---|
+| Click or drag on the timeline, with the mouse or a finger | See that moment: on its camera, or from the period bar on every camera |
+| Drag the hours under it, or scroll sideways (⇧ + wheel) | Slide the period |
+| Ctrl + wheel, a trackpad's pinch, or two fingers | Zoom in or out around the pointer, from 5 min to 48 h. On the period bar zoomed out, only what is around the period changes, up to 48 h too |
+| The zoom-out button of the period bar | See more before and after the period: a tenth of the bar on each side at each of the first four presses, then twice as much time, up to 24 h. The period becomes a window: drag it, or its handles. The zoom-in button goes back, a step at a time |
+
+While the period bar is dragged, the cameras show Vigie's own images. Frigate's come once you let go.
+
 **Clicking:**
 
 | Click on | Shows |
 |---|---|
-| A timeline | The capture at that moment |
+| An event on a timeline | The event on its camera, or in the viewer when it is open. Again: back to live |
 | A camera's picture | The viewer: the event's pictures, its clip's file and the vision model's answer |
-| A session's band, or its journal entry | The whole session: its events, and every timeline set to it |
-| A part of a band (a countdown, the alarm…), or its journal entry | That part alone |
+| A session's name on a timeline (a band too narrow for one: the band), or its journal entry | The whole session: its events, and every timeline set to it, with a little room before and after so that the ⏮ ⏭ buttons don't cover its ends |
+| The name of a part of it (a countdown, the alarm…), or its journal entry | That part alone |
 
 #### Going to a date and a time
 
@@ -160,16 +184,16 @@ While a camera plays, or is paused, its timeline becomes its seek bar, until ■
 
 - **The moment played stays in the middle.** The timeline slides under it, and shows 1.5 min of playing at the speed chosen: 1.5 min at 1×, 3 min at 2×, 45 min at 30×.
 - **Drag the timeline** to move in time: the picture follows, held until you let go. A click brings that moment to the middle; a click on an event opens it.
-- **↺ and ↻,** at its ends, go back or forward by 5 s of playing: 5 s at 1×, 10 s at 2×, 2 min 30 s at 30×. They work while paused, and going back skips empty stretches too. The **← →** keys do the same. The ◀ ▶ buttons and swipes, which go from event to event, come back after ■.
+- **↺ and ↻,** at its ends, go back or forward by 5 s of playing: 5 s at 1×, 10 s at 2×, 2 min 30 s at 30×. They work while paused, and going back skips empty stretches too. The **← →** keys do the same. They take the place of ⏮ ⏭, which come back after ■, as ◀ ▶ and swipes do.
 - **To move further,** the zoom button (beside ↻ on a card, or the bar's) shows the whole period: click or drag there, and zoom back in.
 
 #### Live video
 
 With `camera.live: image` or `hd`, the card plays that camera entity's video instead of Vigie's images. A click opens it in the viewer.
 
-- **Only while you watch:** the video runs while its card is on screen or open in the viewer. It stops when the card shows a past moment, and at once when the camera goes private.
+- **Only while you watch:** the video runs while its card is on screen, open in the viewer, or heard. It stops when the card shows a past moment, and at once when the camera goes private.
 - **Never blank:** while the video connects or is down, the card shows Vigie's images. "No live video" says why when you hover it, and the panel keeps trying.
-- **The HD button** changes Vigie's images, not the video.
+- **Sound:** off until you tap the sound button, at the bottom right of the card or of the viewer. One camera at a time, a past moment playing included: the last one you asked for. It goes on when you scroll the page, and stops with the live view: a past moment, privacy, the page hidden, or another camera opened in the viewer. Greyed: this video has no sound.
 
 The panel reads the video through Home Assistant's camera API (WebRTC, else HLS).
 

@@ -1,9 +1,9 @@
 // ---- The film strip: while a camera plays or is paused, its card's timeline, and the period bar in the viewer that follows
 // it, show only FILM_REAL s of playing around the clock (at the speed chosen: 1.5 min at 1×, 3 min at 2×…), whose line
-// stays in the middle: the timeline slides under it. A drag slides it (the video follows, held, and goes on once
+// stays in the middle: the timeline slides under it. A drag (tracks.js) slides it (the video follows, held, and goes on once
 // released), a click brings that moment to the middle, a click on an event opens it as usual. The zoom button (the bar's,
 // or the one over the end of a card's timeline) goes to the whole period and back, everywhere (to move far). The buttons
-// that skip SKIP_REAL s of playing (playback.js) are over its ends (in the viewer, « » give way). ■: the period again.
+// that skip SKIP_REAL s of playing (playback.js) are over its ends, in place of ⏮ ⏭. ■: the period again.
 // Drawn (period_bar.js drawBar, timeline.js timelineHtml) as a strip three times as wide as its timeline, cut at round
 // moments, so its markup changes only once per width played; between two draws it is only moved (filmPlace, at each
 // frame). One clock, so one position for all of them.
@@ -34,7 +34,7 @@ function filmMove() {  // pos towards the clock: a jump (a skip, a click) slides
 function filmSync() {  // before the timelines are drawn (drawBar, first in renderCams). True: the viewer's bar is a strip; its range set, or given back to the period
   if (!PLAY.on) FB.full = false;
   const any = filmAny(), on = filmOn();
-  if (on) { pAnim++; if (!FB.was) pWide = false; }  // no re-fit meanwhile
+  if (on) { pStop(); if (!FB.was) pPad = 0; }  // no re-fit meanwhile
   if (any) {
     if (!FB.any) FB.at = 0;
     filmMove();
@@ -83,15 +83,11 @@ function filmAxis(a, b, pct) {  // two to four times written in the width shown
 function filmHtml(h, cut, of = "bar") {  // the strip, the line in the middle, and the name of what goes on there (the bands' own names would slide away)
   const x = (S.sessions || []).find((y) => FB.pos >= y.started && FB.pos <= sessEnd(y));
   const g = x && sessionSegments(x).find((k) => FB.pos >= k.t0 && FB.pos <= k.t1), L = g && segLook(x, g);
-  return `<div class="fstrip" data-cut="${cut}" data-wide="${filmWide()}">${h}</div>` + (L ? `<div class="${of === "bar" ? "sb" : "ss"} fname" style="--c:${L.c}"><span class="nm">${L.icon} ${esc(L.name)}</span></div>` : "")
+  return `<div class="fstrip" data-cut="${cut}" data-wide="${filmWide()}">${h}</div>` + (L ? `<div class="sb fname" style="--c:${L.c}"><span class="nm">${L.icon} ${esc(L.name)}</span></div>` : "")
     + `<span class="capcur" style="left:50%"></span><span class="bubble film-t" data-of="${of}" style="left:50%" hidden></span>`;
 }
-function filmFuture(pct) {  // a card's strip: what hasn't happened yet hatched
-  const n = pct(nowS());
-  return (n < 100 ? `<div class="future" style="left:${n.toFixed(2)}%"></div>` : "");
-}
 function filmSkips(room) {  // the skips over the ends of a card's timeline while it plays, and the zoom button
-  return !canSkip(room) ? "" : [-1, 1].map((d) => `<button class="tlbtn ${d < 0 ? "l" : "r"}" data-pskip="${room}" data-dir="${d}" data-tipid="skip${d}-${esc(room)}" data-tip="${skipTip(d)}" aria-label="${skipTip(d)}">${icSkip(d, skipBy())}</button>`).join("") + filmButton(room);
+  return [-1, 1].map((d) => `<button class="tlbtn ${d < 0 ? "l" : "r"}" data-pskip="${room}" data-dir="${d}" data-tipid="skip${d}-${esc(room)}" data-tip="${skipTip(d)}" aria-label="${skipTip(d)}">${icSkip(d, skipBy())}</button>`).join("") + filmButton(room);
 }
 function filmButton(room) {
   const t = FB.full ? $t("Zoom in: around the moment played") : $t("Zoom out: the whole period");
@@ -126,33 +122,3 @@ function filmDragEnd() {
   playTick();
 }
 for (const [id, d] of [["film-back", -1], ["film-fwd", 1]]) $(id).onclick = () => playSkip(Z.room, d);
-// The viewer's bar (the cards' timelines: footage.js, their drag)
-let filmPress = null;  // {id, x, left, w, zt, mk}
-for (const el of [$("ptrack"), $("paxis")]) {  // before period_bar.js's own (included after): theirs don't see the film's
-  el.addEventListener("pointerdown", (ev) => {
-    if (!filmOn()) return;
-    ev.stopImmediatePropagation(); ev.preventDefault();
-    if (ev.button > 0 || !ev.isPrimary || FB.drag) return;
-    tlHov.hidden = true;
-    const r = $("ptrack").getBoundingClientRect();
-    filmPress = { id: ev.pointerId, x: ev.clientX, left: r.left, w: r.width || 1, zt: ev.target.closest("[data-zt]")?.dataset.zt, mk: ev.target.closest(".mk, .ownclip.pick")?.dataset.t };
-    el.setPointerCapture(ev.pointerId);
-    filmDragStart(Z.room, "bar", ev.clientX, r.width);
-  });
-  el.addEventListener("pointermove", (ev) => {
-    if (!filmPress) return;
-    ev.stopImmediatePropagation();
-    if (ev.pointerId === filmPress.id && (FB.drag?.moved || Math.abs(ev.clientX - filmPress.x) >= 4)) filmDragMove(ev.clientX);
-  });
-  for (const e of ["pointerup", "pointercancel"]) el.addEventListener(e, (ev) => {
-    const p = filmPress, d = FB.drag;
-    if (!p || ev.pointerId !== p.id) return;
-    ev.stopImmediatePropagation();
-    filmPress = null;
-    filmDragEnd();
-    if (!d || d.moved || e === "pointercancel") return;
-    if (p.zt) { zoomPickEvent(+p.zt); return; }
-    capGoto(Z.room, filmIn(p.mk ? +p.mk : d.at0 + ((p.x - p.left) / p.w * 2 - 1) * filmHalf()));
-    playTick();
-  });
-}

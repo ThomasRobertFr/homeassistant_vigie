@@ -9,20 +9,25 @@
 // per camera. It is closed at once otherwise (lvSync, after each redraw), and when the page goes away. A video whose
 // frames stop for LV_FROZEN ms while it is still connected is down too: never a frozen picture tagged live. The HD
 // button doesn't change a streamed camera's video (only the images under it).
-const LV = {};      // room -> {entity, video, via ("WebRTC", "HLS"), pc, unsub, hls, up, hosted, started, timers}: the streams open
+// Sound: off until its button is tapped (lvEar), for one camera at a time, a film's sound included (playback.js heard). The
+// camera heard keeps its stream when its card scrolls away, and its sound through a reconnection. It ends with its live
+// view (the past, private, the page hidden), or once the viewer shows that camera's past or another camera.
+const LV = {};      // room -> {entity, video, via ("WebRTC", "HLS"), pc, unsub, hls, up, silent: it has no sound, hosted, started, timers}: the streams open
                     // (its card shows only the glowing live dot: no age, no label)
 const lvFail = {};  // room -> {n, until, why, hls}: its last failure (kept across closes), until a first frame
 const lvScreen = {};  // room -> {on, off: ms it left the screen}
 const LV_RETRY = 10, LV_RETRY_MAX = 300, LV_START = 15000, LV_OFF_GRACE = 5000, LV_DISCONNECT = 5000, LV_FROZEN = 10000;
 const lvUp = (room) => !!LV[room]?.up;
+let lvEar = null;  // the camera heard live (null: none)
 function lvWanted(c) {
   if (!c?.live || document.hidden || isPrivate(c)) return false;
   if ($("zoom").open && Z.live && Z.room === c.room) return true;  // opened live in the viewer
   const v = view[c.room], s = lvScreen[c.room];
-  return !v?.t && !v?.cap && !!s && (s.on || Date.now() - s.off < LV_OFF_GRACE);
+  return !v?.t && !v?.cap && (c.room === lvEar || (!!s && (s.on || Date.now() - s.off < LV_OFF_GRACE)));
 }
 function lvSync() {  // after each redraw, visibility change, card entering or leaving the screen
   const cams = S?.cameras || [];
+  lvEarCheck();
   for (const room of Object.keys(LV)) {
     const c = cams.find((x) => x.room === room);
     if (!lvWanted(c) || c.live !== LV[room].entity) lvClose(room);
@@ -65,12 +70,36 @@ function lvAttach() {  // each video in its card over the images (same task: it 
 }
 function lvHost(room) {  // the camera's live video in the viewer (null: every one back in its card); it zooms there (pinchzoom.js)
   for (const [r, L] of Object.entries(LV)) if (L.hosted && r !== room) { L.hosted = false; L.video.style.transform = ""; pzVidReset(); }
+  lvEarCheck();
   const L = room && LV[room];
   if (L && (!L.hosted || L.video.parentNode !== $("zoom-vid").parentNode)) {
     L.hosted = true; L.video.style.transform = "";
     $("zoom-vid").after(L.video); pzVidReset(L.video);
   }
   lvAttach();
+}
+function lvMute() { for (const [room, L] of Object.entries(LV)) if (L.video.muted !== (room !== lvEar)) L.video.muted = room !== lvEar; }
+function lvEarCheck() {  // the camera heard isn't watched live any more: its sound ends, and doesn't come back by itself
+  const elsewhere = $("zoom").open && Z.room && !(Z.live && Z.room === lvEar);
+  if (lvEar && (elsewhere || !lvWanted(camOf(lvEar)))) { lvEar = null; scheduleCams(); }
+  lvMute();
+}
+function lvHear(room) {  // this camera's live sound, it alone (null: none)
+  if (lvEar === room) return;
+  lvEar = room; lvMute();
+  scheduleCams();  // the buttons; a stream kept only for its sound is closed
+}
+function lvSoundLook(room) {  // its sound button, as playback.js soundLook
+  if (!lvUp(room)) return null;
+  if (LV[room].silent) return ["volume-off", $t("No sound in this live video"), "none"];
+  return lvEar === room ? ["volume-high", $t("Mute"), ""] : ["volume-off", $t("Hear this camera"), ""];
+}
+function lvSoundToggle(room) { if (lvUp(room) && !LV[room].silent) lvHear(lvEar === room ? null : room); }
+function lvPlay(room, L) {
+  L.video.play().catch((e) => {
+    if (e?.name !== "NotAllowedError" || L.video.muted || LV[room] !== L) return;
+    lvHear(null); L.video.play().catch(() => {});  // the browser refuses the sound of a stream opened again: muted, until the next tap
+  });
 }
 function lvPill(room) {  // its stream is down: why, the images shown instead
   const f = lvFail[room];
@@ -84,12 +113,13 @@ async function lvOpen(room, entity) {
   const f = lvFail[room];
   if (f && Date.now() < f.until) return;  // waiting to retry: the next redraw tries again
   const video = document.createElement("video");
-  video.className = "lvid"; video.muted = true; video.autoplay = true; video.playsInline = true;
-  const L = LV[room] = { entity, video, pc: null, unsub: null, hls: null, up: false, hosted: false, started: Date.now(), timers: [] };
+  video.className = "lvid"; video.muted = room !== lvEar; video.autoplay = true; video.playsInline = true;
+  const L = LV[room] = { entity, video, pc: null, unsub: null, hls: null, up: false, silent: false, hosted: false, started: Date.now(), timers: [] };
   const mine = () => LV[room] === L;
   video.addEventListener("playing", () => {
     if (!mine() || L.up) return;
     L.up = true; delete lvFail[room];
+    if (L.pc) L.silent = !video.srcObject?.getAudioTracks().length;
     let frames = -1, since = Date.now();
     L.timers.push(setInterval(() => {  // its frames still coming?
       const n = video.getVideoPlaybackQuality?.().totalVideoFrames ?? -1;
@@ -125,7 +155,7 @@ async function lvWebrtc(room, L) {
   pc.ontrack = (e) => {
     stream.addTrack(e.track);
     if (L.video.srcObject !== stream) L.video.srcObject = stream;
-    L.video.play().catch(() => {});
+    lvPlay(room, L);
   };
   let sid = null;
   const pending = [];  // our candidates found before HA named the session
@@ -166,15 +196,16 @@ async function lvHls(room, L) {
   if (!r?.url) throw new Error($t("no stream address from Home Assistant"));
   const v = L.video;
   L.via = "HLS";
-  if (v.canPlayType("application/vnd.apple.mpegurl")) { v.src = r.url; v.play().catch(() => {}); return; }  // Safari, iOS
+  if (v.canPlayType("application/vnd.apple.mpegurl")) { v.src = r.url; lvPlay(room, L); return; }  // Safari, iOS
   const Hls = await loadHls();
   if (!mine()) return;
   if (!Hls.isSupported()) throw new Error($t("this browser can't play it"));
   L.hls = new Hls({ liveSyncDurationCount: 2, backBufferLength: 10 });  // the URL carries HA's own token
   L.hls.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal && mine()) lvDown(room, L, $t`video error (${d.details})`); });
+  L.hls.on(Hls.Events.BUFFER_CODECS, (_e, d) => { L.silent = hlsSilent(d); });
   L.hls.loadSource(r.url);
   L.hls.attachMedia(v);
-  v.play().catch(() => {});
+  lvPlay(room, L);
 }
 function lvDown(room, L, why, again = false) {  // its stream failed: the images, a retry later (`again`: at once)
   if (LV[room] !== L) return;

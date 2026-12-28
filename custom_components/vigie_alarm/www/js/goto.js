@@ -66,7 +66,7 @@ function gotoPaint() {  // with the period bar too (renderPeriod): the hours to 
   $("goto-time").textContent = hm(G.t);
   $("goto-dlg").querySelector('[data-gmin="1"]').disabled = G.t + 60 > now;
   const pct = (t) => Math.max(0, Math.min(100, (t - day) / (end - day) * 100));
-  gotoPut("goto-bar", zoneBands(day, end, pct) + (now < end ? `<div class="future" style="left:${pct(now).toFixed(2)}%"></div>` : "") + `<span class="capcur" style="left:${pct(G.t).toFixed(2)}%"></span>`);
+  gotoPut("goto-bar", sessionBands(day, end, pct) + (now < end ? `<div class="future" style="left:${pct(now).toFixed(2)}%"></div>` : "") + `<span class="capcur" style="left:${pct(G.t).toFixed(2)}%"></span>`);
   $("goto-bar").setAttribute("aria-valuetext", hm(G.t));
   gotoPut("goto-axis", niceAxis(day, end, pct, false));
   $("goto-hint").textContent = gotoHint(now - G.t);

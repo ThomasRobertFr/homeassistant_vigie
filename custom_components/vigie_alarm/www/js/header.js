@@ -1,4 +1,4 @@
-// ---- The top bar: the theme, the page's render at each poll, the alarm and its pills, the HD button.
+// ---- The top bar: the theme, the page's render at each poll, the alarm and its pills.
 // HA's theme (the iframe is same-origin): its colours and font, so the panel looks like the dashboards. Read at every
 // render (cheap), so a theme or dark-mode change follows. Outside HA, or if it fails, the CSS defaults stay.
 const THEME_VARS = {
@@ -62,33 +62,3 @@ function renderHeaderExtra(e, a) {
     sdown.join(", "));
   $("h-extra").innerHTML = out.join("");
 }
-
-let HD_ONLY = true;  // browse only the capture's HD frames (the header's HD button, remembered; on by default)
-try { HD_ONLY = localStorage.getItem("vigie_hd_only") !== "0"; } catch (_) {}
-function hdOnlyButton() {
-  $("hd-only").classList.toggle("on", HD_ONLY);
-  $("hd-only").setAttribute("aria-pressed", String(HD_ONLY));
-}
-function setHdOnly(on) {
-  HD_ONLY = on;
-  try { localStorage.setItem("vigie_hd_only", on ? "1" : "0"); } catch (_) {}
-  hdOnlyButton();
-  for (const k of Object.keys(capImgs)) delete capImgs[k];  // fetched again, filtered or not
-  for (const [room, v] of Object.entries(view)) {
-    if (!v.cap) continue;
-    v.cap.i = null;  // the nearest image to that moment in the new list
-    loadCapImages(room, v.cap.at).then(() => renderCams());
-  }
-  if (Z.room && Z.capt && !(Z.follow && PLAY.on)) {  // (the film in the viewer goes on with the new images)
-    const room = Z.room, at = Z.capt.at;
-    loadCapImages(room, at, "z:" + room).then((W) => { if (W.L.length) openCapture(room, { at, i: capNearest(W.L, at) }); });
-  }
-  if ($("zoom").open && Z.live && Z.room) {  // a live camera in the viewer: HD frames now, or back to its card's images
-    if (on) liveViewerOpened(Z.room);
-    else hdRoom = null;
-  }
-  hdOnlySwitched();
-  renderCams();
-}
-$("hd-only").onclick = () => setHdOnly(!HD_ONLY);
-hdOnlyButton();

@@ -1,6 +1,6 @@
 // ---- The period: the camera timelines cover a start and an end, always shown in the period bar (#pbar). By default
 // the live preset, the last `panel.timeline_hours` (3 h) (`last`: its start slides with now; the bar's live button); a
-// drag, a nudge, a session (journal or bar) make it a chosen period; closing that session, or live, go back to it.
+// drag, a zoom, a session (journal or bar) make it a chosen period; closing that session, or live, go back to it.
 // The header's timeline-clock button pins / unpins the bar to the top.
 let PERIOD = { s: 0, e: 0, live: true, sid: null, last: true };  // live: the end follows now; sid: the journal session it still matches
 const PV = { a: 0, b: 0 };    // what the period bar shows (its zoom)
@@ -12,18 +12,30 @@ function tlRange() {  // [start, end] of the camera timelines
   return [PERIOD.s, PERIOD.live ? Math.max(now, PERIOD.s + MIN_SPAN) : PERIOD.e];
 }
 
-// ---- The period bar (#pbar): sessions as bands (a click selects one), incidents as stripes, every camera event
-// as a tick, the period as a window with two handles (drag them, or the window; ←/→ on a focused handle: 5 min,
-// with ⇧: 1 h), a button on each side extends it by 1 h (the end's greyed while live). In a camera's viewer it is that zone's timeline: its events as markers
-// instead of the ticks (a click opens one), the capture's gaps hatched and the image shown as a line; a click
-// that isn't a drag (on the window, or outside it but not on a session) shows the capture at that moment. The bar shows the period with a margin on each side; that zoom stays
-// put while a handle is dragged (else the handle runs away from the pointer) and is re-fitted when it's released.
-let pDrag = null, pSnap = { s: false, e: false }, pAnim = 0, pFrame = 0;
-// In a camera's viewer the bar shows the period alone, edge to edge (no window, no handles; drag the hour axis to slide
-// it); the zoom-out button (24 h around) widens it to edit the period as on the page, the zoom-in one goes back. pWide: widened.
-// While a video plays there, it shows the moments around the clock instead: film_bar.js.
-let pWide = false;
-const zoomFit = () => !!zoomBarRoom() && !pWide;
+// ---- The period bar (#pbar): on the page every zone's timeline together (timeline.js houseTrack), in a camera's viewer that zone's
+// (zoneTrack). It shows the period alone, edge to edge, as the cards do, or zoomed out, some room on each side of it: a tenth of the bar's
+// width more at each press of the zoom-out button (pPad), then twice as much time, up to 24 h (zoomSpans); the zoom-in one goes back. The period is then a window with two
+// handles (drag them, or the window; ←/→ on a focused handle: 5 min, with ⇧: 1 h). The room stays the same when the period moves.
+// While a handle is dragged the bar stays put (else the
+// handle runs away from the pointer); the period is centred again on release. While a video plays in the viewer, the bar shows the moments
+// around the clock: film_bar.js. Its gestures, the cards' too: tracks.js.
+let pSnap = { s: false, e: false }, pAnim = 0, pFitting = false, pFrame = 0;  // pFitting: its zoom is sliding to the period's (fitBar)
+let pPad = 0, pMoved = false;  // pPad: the room before the period, and after it, as a share of the bar (0: none); pMoved: slid away from the period (tracks.js)
+const PADS = [0, 0.1, 0.2, 0.3, 0.4], DAY_VIEW = 24 * HOUR, VIEW_MAX = 7 * DAY_VIEW;  // the steps; then twice as much shown at each, up to 24 h; at most a week
+const zoomFit = () => pPad === 0;
+const viewSpan = (pad) => { const [s, e] = tlRange(); return (e - s) / (1 - 2 * pad); };
+function zoomSpans() {  // what the bar shows at each step, in s, from the period alone
+  const L = PADS.map(viewSpan).filter((x, i) => !i || x <= VIEW_MAX);
+  while (L.at(-1) < DAY_VIEW) L.push(Math.min(DAY_VIEW, L.at(-1) * 2));
+  return L;
+}
+const zoomMax = () => Math.max(SPAN_MAX, zoomSpans().at(-1));  // the most it shows: with a pinch (tracks.js), further than the buttons
+const padOf = (span) => Math.max(0, (1 - viewSpan(0) / span) / 2);  // the room on each side when the bar shows `span` s
+function zoomStep(d) {  // pPad once zoomed out (d > 0) or in by a step; null: no further
+  const L = zoomSpans(), now = viewSpan(pPad), to = d > 0 ? L.find((x) => x > now * 1.01) : L.findLast((x) => x < now / 1.01);
+  return to == null ? null : padOf(to);
+}
+function pStop() { pAnim++; pFitting = false; }  // stops a re-fit in progress
 function periodDay(t) {  // "Today", "Yesterday", "Thu 27 Nov"
   const k = Math.round((dayStart(Date.now() / 1000) - dayStart(t)) / 86400);
   return k === 0 ? $t("Today") : k === 1 ? $t("Yesterday") : sessionDay(t);
@@ -56,40 +68,64 @@ function setPeriod(s, e, o = {}) {
   if (o.refit !== false) fitBar();
   if (o.render !== false) { renderCams(); load(); }
 }
+const EDGE_PX = 34;  // what ⏮ or ⏭ covers of a card's timeline (27 px, panel.css .tlbtn), and half an event's mark
+let cardWidth = 360;
+const cardW = () => cardWidth;  // a card's timeline, in px (they are all as wide), as last measured
+function cardMeasure() { return (cardWidth = [...document.querySelectorAll(".cam .tlb > .tl")].find((el) => el.clientWidth)?.clientWidth || cardWidth); }
+const edgeShare = () => Math.min(0.2, EDGE_PX / cardMeasure());  // the same, as a share of a card's timeline
+function periodAround(t0, t1, live) {  // [start, end] of the period that shows a session or a span: some room on each side, clear of ⏮ ⏭ (none
+  // after now), and at least MIN_SPAN
+  const now = nowS(), k = edgeShare(), len = t1 - t0;
+  const e = live ? now : Math.min(now, Math.ceil(t1 + Math.max(len * k / (1 - 2 * k), (MIN_SPAN - len) / 2)));
+  return [Math.floor(Math.min(t0 - (e - t0) * k / (1 - k), e - MIN_SPAN)), e];
+}
+function sessionPeriod(x, o = {}) {  // the period becomes a session's
+  const live = x.ended == null;
+  setPeriod(...periodAround(x.started, sessEnd(x), live), { sid: x.id, live, ...o });
+}
 function periodHold(t, o = {}) {  // the period moves to a moment outside it, keeping its length (o.min: at least that long)
   const [a, b] = tlRange(), len = Math.max(b - a, o.min || 0);
   if (!t || (t >= a && t <= b)) return;
   const e = Math.min(nowS(), t + len / 2);
   setPeriod(e - len, e, o);
 }
+const FOLLOW_MARGIN = 0.1;
+function periodFollow(t) {  // ⏮ ⏭ to a moment: the period slides just enough to keep it in sight, a tenth of its length left beyond it (clear of the buttons; never
+  // past now). A session's own period moves only for a moment outside it.
+  const [a, b] = tlRange(), len = b - a, now = nowS(), m = len * FOLLOW_MARGIN, edge = PERIOD.sid ? 0 : m - 1;
+  if (!t || PLAY.on || (t >= a + edge && (t <= b - edge || PERIOD.live))) return;  // playing: the period follows the clock (playback.js)
+  const e = t < a + edge ? t - m + len : Math.min(now, t + m);
+  setPeriod(e - len, e, { last: e >= now && Math.abs(len - tlHours() * HOUR) < 60 });  // back where the live preset is: live again
+}
 function lastHours(o = {}) {  // back to the live preset
   const now = nowS();
   setPeriod(now - tlHours() * 3600, now, { live: true, sid: null, last: true, ...o });
 }
-function marginTarget() {  // the period plus a margin on each side (≥ 30 min, 35 % of the period), never far past now
-  const [s, e] = tlRange(), now = nowS(), pad = Math.max(1800, (e - s) * 0.35);
-  return { a: s - pad, b: Math.max(Math.min(e + pad, now + Math.max(600, (e - s) * 0.06)), e + 300) };
+function fitTarget() {  // what the bar shows: the period, with the room pPad gives on each side; what would be to come goes before it
+  pPad = Math.min(pPad, padOf(zoomMax()));  // a longer period: no further than that
+  const [s, e] = tlRange(), len = viewSpan(pPad), b = Math.min(e + pPad * len, Math.max(e, nowS() + pPad * AHEAD * len));
+  return { a: zoomFit() ? s : b - len, b };
 }
-function fitTarget() {  // what the bar shows: the period alone in a camera's viewer (unless widened), else with its margin
-  if (!zoomFit()) return marginTarget();
-  const [s, e] = tlRange();
-  return { a: s, b: e };
-}
+const AHEAD = 0.25;  // the room after now, as a share of the room asked: enough to hold the end's handle
 function fitBar(animate = true) {
-  const T = fitTarget(), id = ++pAnim;
+  pStop(); pMoved = false;
+  const T = fitTarget(), id = pAnim;
   if (!animate || !PV.b) { PV.a = T.a; PV.b = T.b; return; }
+  pFitting = true;
   const A = { ...PV }, t0 = performance.now();
   const step = (now) => {
     if (id !== pAnim) return;
     const k = Math.min(1, (now - t0) / 260), f = 1 - Math.pow(1 - k, 3);
     PV.a = A.a + (T.a - A.a) * f; PV.b = A.b + (T.b - A.b) * f;
+    pFitting = k < 1;
     drawBar();
-    if (k < 1) requestAnimationFrame(step);
+    if (k < 1) requestAnimationFrame(step); else ensureMotion();  // what waited for it
   };
   requestAnimationFrame(step);
 }
 function periodFetchRange() {  // what the bar may show: the events to fetch (vigie_alarm/state since / until)
-  const T = marginTarget(), a = Math.min(PV.a || T.a, T.a, PERIOD.s), b = Math.max(PV.b || T.b, T.b);  // the margin's events too (the viewer's arrows)
+  const T = fitTarget(), [s, e] = tlRange(), pad = Math.max(1800, (e - s) * 0.35);  // a margin's events too (the viewer's arrows)
+  const a = Math.min(PV.a || T.a, T.a, s - pad), b = Math.max(PV.b, T.b, e + pad);
   return { since: Math.floor(a / 600) * 600, until: PERIOD.live ? null : Math.ceil(b / 600) * 600 + 600 };
 }
 
@@ -98,26 +134,24 @@ function renderPeriod() {  // the bar and its live button (with renderCams: ever
   if (PERIOD.last) { const [s0, e0] = tlRange(); Object.assign(PERIOD, { s: s0, e: e0, live: true }); }
   $("p-live").classList.toggle("on", PERIOD.last);
   const from = PERIOD.sid && (S?.sessions || []).find((x) => x.id === PERIOD.sid);
-  if (from && PERIOD.live && from.ended != null) { PERIOD.live = false; PERIOD.e = from.ended; fitBar(); }  // it was disarmed meanwhile
+  const over = from && PERIOD.live && from.ended != null;  // it was disarmed meanwhile
+  if (over) { PERIOD.live = false; PERIOD.e = from.ended; }
+  if (from && PERIOD.s < from.started) [PERIOD.s, PERIOD.e] = periodAround(from.started, sessEnd(from), PERIOD.live);  // its room follows: it goes on, or ended just now
+  if (over) fitBar();
   if (PERIOD.live) PERIOD.e = nowS();
   if (!PV.b) fitBar(false);
   const [s, e] = tlRange(), sameDay = dayStart(s) === dayStart(e);
-  $("p-when").innerHTML = `${dayBoth(s)}${hm(s)} → ${PERIOD.live ? `<span class="pill sm info">${ic("broadcast")} ${$t("now")}</span>` : `${sameDay ? "" : dayBoth(e)}${hm(e)}`}`;
+  $("p-when").innerHTML = `<span>${dayBoth(s)}${hm(s)} →</span> <span>${PERIOD.live ? `<span class="pill sm info">${ic("broadcast")} ${$t("now")}</span>` : `${sameDay ? "" : dayBoth(e)}${hm(e)}`}</span>`;
   $("p-dur").textContent = "· " + dur(e - s);
   const sess = S?.sessions || [];
   const match = PERIOD.sid && sess.find((x) => x.id === PERIOD.sid);
   $("p-match").innerHTML = match ? `<span class="pill sm info">${sessionIcon(match)} ${$t`${esc(sessionName(match))} session`}</span>` : "";
-  document.querySelectorAll("#pbar [data-nudge]").forEach((b) => {
-    const up = +b.dataset.d > 0, isS = b.dataset.nudge === "s";
-    b.disabled = isS ? up && s + HOUR > e - MIN_SPAN : up ? PERIOD.live : e - HOUR < s + MIN_SPAN;
-  });
   drawBar();
   gotoPaint();
 }
 // Pinned (the header's timeline-clock button, once in period mode), the bar sticks under the header; once stuck (the marker just
 // above it went under the header), it gets a shadow.
-// Not on a phone on its side: too low for it. On a phone upright it sticks without its last row (« 🔍 »), whose height the
-// page keeps (--pbar-row), so nothing moves when it does. --pbar-h: what it covers under the header (0 when it doesn't
+// Not on a phone on its side: too low for it. --pbar-h: what it covers under the header (0 when it doesn't
 // stick), for what scrolls to just under it (the journal's detail).
 let hdrH = 0, pPinned = false;
 const lowMQ = matchMedia("(max-height: 500px)");
@@ -132,9 +166,7 @@ function updatePbarStuck() {
 function pbarRoom() {
   const bar = $("pbar"), root = document.documentElement.style, sticks = bar.classList.contains("pinned");
   if (bar.closest("#zoom") || !bar.offsetParent) return;  // in a camera's viewer: the page's comes back with it
-  const row = bar.classList.contains("stuck") ? 0 : bar.querySelector(".prow").getBoundingClientRect().bottom - bar.querySelector(".ptrack-wrap").getBoundingClientRect().bottom;
-  if (!bar.classList.contains("stuck")) root.setProperty("--pbar-row", `${row}px`);
-  root.setProperty("--pbar-h", sticks ? `${Math.ceil(bar.offsetHeight - (phoneMQ.matches ? row : 0)) + 6}px` : "0px");
+  root.setProperty("--pbar-h", sticks ? `${Math.ceil(bar.offsetHeight) + 6}px` : "0px");
 }
 new ResizeObserver(pbarRoom).observe($("pbar"));
 lowMQ.addEventListener("change", updatePbarStuck);
@@ -146,63 +178,51 @@ function hdrRoom() {
 new ResizeObserver(hdrRoom).observe(document.querySelector("header"));
 addEventListener("scroll", updatePbarStuck, { passive: true });
 
+const barW = () => $("ptrack").clientWidth || 600;
+const barBands = (w) => ({ icon: 1700 / w, name: 9000 / w });  // px an icon and a name need, in % of it
+function barCursor() {  // the moment the page's bar has its line at: the one dragged to, the one played, else the one every camera shows (null: they differ, or live)
+  if (TG.at != null) return TG.at;
+  if (PLAY.on) return PLAY.at;
+  const L = recRooms().map(cursorOf);
+  return L.length && L.every((t) => t != null && Math.abs(t - L[0]) < 1) ? L[0] : null;
+}
 function drawBar() {
   if (!S) return;
-  const film = filmSync();  // a video playing in the viewer: a strip around the clock (film_bar.js)
-  const tr = $("ptrack"), [s, e] = tlRange(), va = film ? filmCut() : PV.a, vb = film ? va + 3 * filmWide() : PV.b, span = vb - va, now = nowS();
-  const pct = (t) => (t - va) / span * 100, cl = (x) => Math.max(-1, Math.min(101, x)), f = (x) => x.toFixed(2);
-  let h = "";
-  for (const x of S.sessions || []) for (const g of sessionSegments(x)) {  // sessions, cut by their spans (timeline.js)
-    const a = pct(g.t0), b = pct(g.t1);
-    if (b < 0 || a > 100) continue;
-    const L = segLook(x, g), w = cl(b) - cl(a), id = `${esc(x.id)}-${Math.round(g.t0)}`;
-    h += `<div class="sb${g.span ? " sp" : ""}" style="left:${f(cl(a))}%;width:${f(w)}%;--c:${L.c}" data-psess="${esc(x.id)}"`
-      + (g.span ? ` data-pspan="${g.span.t0}"` : "") + ` data-tipid="pb-${id}" data-tip-html="${esc(segTip(x, g))}">`
-      + `<span class="nm">${w > 1.5 ? L.icon : ""} ${w > 9 ? esc(L.name) : ""}</span></div>`;
-  }
-  for (let m = dayStart(va) + 86400; m < vb; m = dayStart(m + 90000)) h += `<div class="mid" style="left:${f(pct(m))}%"></div>`;
-  const zr = zoomBarRoom(), zc = zr && cardOf(zr);  // in a camera's viewer: that zone's timeline
+  const film = filmSync(), now = nowS();  // a video playing in the viewer: a strip around the clock (film_bar.js)
+  if (!film && !pFitting && !pMoved && TG.p?.mode !== "window") Object.assign(PV, fitTarget());  // the period slides with now
+  const tr = $("ptrack"), [s, e] = tlRange(), va = film ? filmCut() : PV.a, vb = film ? va + 3 * filmWide() : PV.b;
+  const zr = zoomBarRoom(), zc = zr && cardOf(zr), wide = !zoomFit() && !film;  // zc: in a camera's viewer, that zone
+  const raw = (t) => (t - va) / (vb - va) * 100, a = raw(s), b = raw(e), cl = (x) => Math.max(0, Math.min(100, x)), f = (x) => cl(x).toFixed(2);
   tr.classList.toggle("zt", !!zc);
-  let marks = "";
-  if (zc) {
-    const sel = Z.evT, capAt = pDrag?.scrub ?? ZS.show ?? (Z.capt ? Z.capt.at : Z.foot || null);  // the capture image, or the footage's moment (footage.js); a drag: under the pointer
-    if (capAt != null && !film) h += `<span class="capcur" style="left:${f(pct(capAt))}%"></span>`;
-    marks = zoneRecord(zc, va, vb, pct, "z")  // under its events, as on the card
-      + [...(zc.history || [])].filter((ev) => { const x = pct(ev.t); return x >= -1 && x <= 101; }).sort((p, q) => tlRank(p) - tlRank(q)).map((ev) => {
-      const st = evSt(ev), minor = st === "trace" || st === "false_positive" || st === "area";
-      return `<span class="zm${minor ? " minor" : ""}${ev.pending ? " pending" : ""}${ev.t === sel ? " sel" : ""}" style="left:${f(pct(ev.t))}%;--c:var(--st-${st})"`
-        + ` data-zt="${ev.t}" data-tipid="pz-${ev.t}" data-tip-html="${esc(tlTip(ev))}"></span>`;
-    }).join("");
-  } else for (const c of [...S.cameras, ...(S.zones || [])]) for (const ev of c.history || []) {  // every zone's events
-    const x = pct(ev.t);
-    if (x < 0 || x > 100) continue;
-    const st = evSt(ev);
-    h += `<span class="ev${st === "trace" || st === "false_positive" ? " minor" : ""}" style="left:${f(x)}%;--c:var(--st-${st})"></span>`;
+  let under = "", over = "";  // zoomed out: the period as a window with its handles, the rest dimmed
+  if (wide) {
+    const edge = (which, t, x, off, label) => `<div class="h${pSnap[which] ? " snap" : ""}${off ? " off" : ""}" data-pdrag="${which}" tabindex="0" role="slider" aria-label="${label}" aria-valuetext="${t}" style="left:${f(x)}%"></div>`;
+    under = `<div class="win" data-pdrag="m" style="left:${f(a)}%;width:${(cl(b) - cl(a)).toFixed(2)}%"></div>`;
+    over = `<div class="dim" style="left:0;width:${f(a)}%"></div><div class="dim" style="left:${f(b)}%;right:0"></div>`
+      + edge("s", hm(s), a, a < 0, $t("start of the period")) + edge("e", PERIOD.live ? $t("now") : hm(e), b, b > 100, $t("end of the period"));
   }
-  const nx = pct(now);
-  if (nx < 100) h += `<div class="future" style="left:${f(Math.max(0, nx))}%"></div><div class="nowl" style="left:${f(nx)}%"></div>`;
-  const a = pct(s), b = pct(e), fit = zoomFit();  // the period: outside dimmed, a window, two handles (not in the fitted viewer)
-  $("pbar").classList.toggle("zfit", fit);
-  for (const w of document.querySelectorAll("#pbar .p-wide")) {  // zoom out (24 h around), or in the widened viewer: back to the period alone
-    const inn = !!(zr && (pWide || FB.full));
-    const t = FB.full ? $t("Zoom in: around the moment played") : film ? $t("Zoom out: the whole period") : inn ? $t("Zoom in: the period only") : $t("Zoom out: 24 h around");
-    if (w.dataset.tip !== t) { w.dataset.tip = t; w.setAttribute("aria-label", t); w.innerHTML = ic(inn ? "magnify-plus-outline" : "magnify-minus-outline"); }
+  const opts = { over, bands: barBands(film ? 3 * barW() : barW()), out: wide ? (t) => t < s - 1 || t > e + 60 : null };
+  let h = under + (zc ? zoneTrack(zc, va, vb, film ? 3 * barW() : barW(), { ...opts, sel: Z.evT, id: "z", tab: false,
+    cursor: film ? null : TG.at ?? ZS.show ?? (Z.capt ? Z.capt.at : Z.foot || null) })  // the capture image, or the footage's moment (footage.js); a drag: under the pointer
+    : houseTrack(va, vb, film ? 3 * barW() : barW(), { ...opts, cursor: barCursor() }));
+  if (TG.p?.mode === "window") {
+    const bubble = (x, t) => `<span class="bubble" style="left:${Math.max(4, Math.min(96, x)).toFixed(2)}%">${t}</span>`;
+    if (TG.p.edge !== "e") h += bubble(a, hm(s));
+    if (TG.p.edge !== "s") h += bubble(b, PERIOD.live ? $t("now") : hm(e));
   }
-  if (!fit && !film) h += `<div class="dim" style="left:0;width:${f(Math.max(0, cl(a)))}%"></div><div class="dim" style="left:${f(Math.min(100, cl(b)))}%;right:0"></div>`;
-  if (!fit && !film) h += `<div class="win" data-pdrag="m" style="left:${f(cl(a))}%;width:${f(cl(b) - cl(a))}%"></div>`
-    + `<div class="h${pSnap.s ? " snap" : ""}${a < 0 ? " off" : ""}" data-pdrag="s" tabindex="0" role="slider" aria-label="${$t("start of the period")}" aria-valuetext="${hm(s)}" style="left:${f(Math.max(0, Math.min(100, a)))}%"></div>`
-    + `<div class="h${pSnap.e ? " snap" : ""}${b > 100 ? " off" : ""}" data-pdrag="e" tabindex="0" role="slider" aria-label="${$t("end of the period")}" aria-valuetext="${PERIOD.live ? $t("now") : hm(e)}" style="left:${f(Math.max(0, Math.min(100, b)))}%"></div>`;
-  h += marks;  // the viewer's markers on top of everything: a click opens the event, a drag moves what is under it (pointerdown)
-  if (pDrag?.moved) {
-    if (pDrag.kind !== "e") h += `<span class="bubble" style="left:${f(Math.max(4, Math.min(96, a)))}%">${hm(s)}</span>`;
-    if (pDrag.kind !== "s") h += `<span class="bubble" style="left:${f(Math.max(4, Math.min(96, b)))}%">${PERIOD.live ? $t("now") : hm(e)}</span>`;
+  for (const w of document.querySelectorAll("#pbar [data-pzoom]")) {  // zoom out, zoom in; while a video plays in the viewer: the whole period, or around the clock
+    const out = +w.dataset.pzoom > 0, play = filmable();
+    const t = play ? (out ? $t("Zoom out: the whole period") : $t("Zoom in: around the moment played")) : out ? $t("Zoom out: more before and after the period") : $t("Zoom in: less before and after the period");
+    if (w.dataset.tip !== t) { w.dataset.tip = t; w.setAttribute("aria-label", t); }
+    w.disabled = play ? out === FB.full : zoomStep(+w.dataset.pzoom) == null;
   }
   if (film) h = filmHtml(h, va);
   if (tr.dataset.html === h) { if (film) filmPlace(); return; }  // unchanged: the hover (tooltips) and the focus stay
   const focused = document.activeElement?.closest?.("#ptrack") ? document.activeElement.dataset.pdrag : null;
   tr.dataset.html = h; tr.innerHTML = h;
   if (focused) tr.querySelector(`[data-pdrag="${focused}"]`)?.focus();
-  $("paxis").innerHTML = film ? filmAxis(va, vb, pct) : niceAxis(va, vb, pct, fit);  // fitted: the period's start and end labelled at the edges
+  const pct = tlPct(va, vb);
+  $("paxis").innerHTML = film ? filmAxis(va, vb, pct) : niceAxis(va, vb, pct, !wide, PERIOD.live ? $t("now") : "");  // the period's start and end labelled at the edges
   if (film) filmPlace();
   keepTip();
 }
@@ -218,61 +238,6 @@ function pSnapTo(t, which) {  // to a session's or an incident's edge, or now, w
   return Math.round(t / unit) * unit;
 }
 const pRedraw = () => { if (!pFrame) pFrame = requestAnimationFrame(() => { pFrame = 0; renderCams(); }); };
-$("ptrack").addEventListener("pointerdown", (ev) => {
-  if (ev.button > 0) return;
-  let kind = ev.target.closest("[data-pdrag]")?.dataset.pdrag || null;
-  if (ev.target.closest("[data-zt], .mk, .ownclip, .hl, .nofoot")) {  // a marker (the viewer): a drag moves the handle or the window under it; a click stays the marker's
-    const under = ev.target.ownerDocument.elementsFromPoint(ev.clientX, ev.clientY).find((el) => el.dataset?.pdrag);
-    kind = under ? under.dataset.pdrag : null;
-  }
-  const [s, e] = tlRange();
-  pAnim++;  // stops a re-fit in progress: the zoom stays put during the drag
-  pDrag = { kind, sess: ev.target.closest("[data-psess]")?.dataset.psess || null, span: ev.target.closest("[data-pspan]")?.dataset.pspan || null, zt: ev.target.closest("[data-zt]")?.dataset.zt || null, mk: ev.target.closest(".mk, .ownclip.pick")?.dataset.t || null,
-    x0: ev.clientX, left: $("ptrack").getBoundingClientRect().left, s0: s, e0: e, moved: false, w: $("ptrack").clientWidth || 1, va: PV.a, vb: PV.b };
-  $("ptrack").setPointerCapture(ev.pointerId);
-  if (kind) ev.target.closest("[data-pdrag]")?.focus?.({ preventScroll: true });
-  ev.preventDefault();
-});
-$("ptrack").addEventListener("pointermove", (ev) => {
-  const d = pDrag;
-  if (!d || (!d.kind && !zoomBarRoom())) return;
-  const dx = ev.clientX - d.x0;
-  if (!d.moved && Math.abs(dx) < 4) return;
-  d.moved = true;
-  if (!d.kind) {  // the viewer, not on the window or a handle: the moment under the pointer, as a click would show it (a drag along the card's timeline)
-    d.scrub = Math.min(d.va + (ev.clientX - d.left) / d.w * (d.vb - d.va), nowS());
-    drawBar();
-    zoomScrub(d.scrub);
-    return;
-  }
-  const dt = dx / d.w * (d.vb - d.va), now = nowS();
-  pSnap = { s: false, e: false };
-  let s = PERIOD.s, e = tlRange()[1];
-  if (d.kind === "s") s = Math.min(pSnapTo(d.s0 + dt, "s"), e - MIN_SPAN);
-  else if (d.kind === "e") e = Math.max(Math.min(pSnapTo(d.e0 + dt, "e"), now), s + MIN_SPAN);
-  else { const len = d.e0 - d.s0; s = Math.min(pSnapTo(d.s0 + dt, "s"), now - len); e = s + len; }
-  setPeriod(s, e, { refit: false, render: false });
-  pRedraw();
-});
-function pDragEnd() {
-  const d = pDrag;
-  if (!d) return;
-  pDrag = null; pSnap = { s: false, e: false };
-  if (d.scrub != null) { zoomScrub(d.scrub); drawBar(); return; }  // the viewer's drag: its last moment
-  if (!d.moved && d.sess && d.kind !== "s" && d.kind !== "e" && !zoomFit()) {  // (the fitted viewer: a click is a moment)  // a click on a session band (not a drag): select it
-    if (d.span) return openSpan(d.sess, +d.span, false, false);  // on one of its spans: that span alone (its card, its period)
-    if (d.sess !== selectedSession) return openJournal(d.sess, false, false);
-    const x = (S?.sessions || []).find((y) => y.id === d.sess);
-    if (x) return setPeriod(x.started, sessEnd(x), { sid: x.id, live: x.ended == null });
-  }
-  if (!d.moved && (d.zt || (d.kind !== "s" && d.kind !== "e")) && zoomBarRoom()) {  // the viewer: a marker opens its event (even over a handle), elsewhere the capture's moment
-    if (d.zt) zoomPickEvent(+d.zt); else zoomPickMoment(d.mk ? +d.mk : d.va + (d.x0 - d.left) / d.w * (d.vb - d.va));  // a key point: the capture at its start
-    return;
-  }
-  fitBar(); renderCams(); load();
-}
-$("ptrack").addEventListener("pointerup", pDragEnd);
-$("ptrack").addEventListener("pointercancel", pDragEnd);
 $("ptrack").addEventListener("keydown", (ev) => {
   const k = ev.target.dataset?.pdrag;
   if ((k !== "s" && k !== "e") || (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight")) return;
@@ -280,45 +245,13 @@ $("ptrack").addEventListener("keydown", (ev) => {
   const d = (ev.key === "ArrowLeft" ? -1 : 1) * (ev.shiftKey ? HOUR : 300), [s, e] = tlRange();
   if (k === "s") setPeriod(s + d, e); else setPeriod(s, Math.max(e + d, s + MIN_SPAN));
 });
-document.querySelectorAll("#pbar [data-nudge]").forEach((b) => b.addEventListener("click", () => {
-  const d = +b.dataset.d * HOUR, [s, e] = tlRange();
-  if (b.dataset.nudge === "s") setPeriod(s + d, e); else setPeriod(s, Math.max(e + d, s + MIN_SPAN));
-}));
-document.querySelectorAll("#pbar .p-wide").forEach((b) => b.onclick = () => {  // the 24 h around the period (the next change re-fits)
-  if (filmable()) { filmFull(); return; }  // a video playing: the whole period, or around the clock
-  if (zoomBarRoom()) {  // the viewer: zoom out widens the bar (window, handles), zoom in fits it to the period again
-    pWide = !pWide;
-    if (!pWide) { fitBar(); drawBar(); return; }
-  }
-  const [s, e] = tlRange(), c = (s + e) / 2;
-  pAnim++;
-  PV.a = Math.min(s - HOUR, c - 12 * HOUR); PV.b = Math.min(Math.max(e + HOUR, c + 12 * HOUR), nowS() + HOUR);
-  drawBar(); load();
+document.querySelectorAll("#pbar [data-pzoom]").forEach((b) => b.onclick = () => {
+  if (filmable()) { filmFull(); return; }
+  const to = zoomStep(+b.dataset.pzoom);
+  if (to == null) return;
+  pPad = to;
+  fitBar(); drawBar(); load();
 });
-// The fitted viewer's hour axis: a drag slides the period (its length kept), like panning a map: right = earlier.
-let pPan = null;
-$("paxis").addEventListener("pointerdown", (ev) => {
-  if (ev.button > 0 || !zoomFit()) return;
-  const [s, e] = tlRange();
-  pAnim++;
-  pPan = { x0: ev.clientX, s0: s, len: e - s, w: $("paxis").clientWidth || 1, moved: false };
-  $("paxis").setPointerCapture(ev.pointerId);
-  ev.preventDefault();
-});
-$("paxis").addEventListener("pointermove", (ev) => {
-  const p = pPan;
-  if (!p) return;
-  const dx = ev.clientX - p.x0;
-  if (!p.moved && Math.abs(dx) < 4) return;
-  p.moved = true;
-  const s = Math.min(Math.round((p.s0 - dx / p.w * p.len) / 60) * 60, nowS() - p.len);
-  setPeriod(s, s + p.len, { refit: false, render: false });
-  const [a, b] = tlRange(); PV.a = a; PV.b = b;
-  pRedraw();
-});
-function pPanEnd() { const p = pPan; pPan = null; if (p?.moved) { fitBar(false); renderCams(); load(); } }
-$("paxis").addEventListener("pointerup", pPanEnd);
-$("paxis").addEventListener("pointercancel", pPanEnd);
 $("tl-period").onclick = () => { pPinned = !pPinned; updatePbarStuck(); };  // pins / unpins the bar to the top
 
 // Go to a date and a time (the calendar button): the period moves around that moment, its length kept, and every camera

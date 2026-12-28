@@ -1,4 +1,4 @@
-// ---- Holding ◀ ▶, on a card or in the viewer (and − + in the window that goes to a date, goto.js): step after step, as holding ← or → does, with a finger or the mouse.
+// ---- Holding ◀ ▶ or ⏮ ⏭, on a card or in the viewer (and − + in the window that goes to a date, goto.js): step after step, as holding ← or → does, with a finger or the mouse.
 // One step as it is pressed, the next after HOLD_FIRST ms, then one every HOLD_EVERY ms at most, and never before the last
 // picture is shown: a step is a promise, settled once its picture is (false: there is none further, the hold ends).
 // The hold is on a room and a direction, not on the button: each step redraws the card and replaces it, and a pressed
@@ -15,14 +15,15 @@ async function holdSteps(step, on) {  // step() again and again while on() says 
   }
 }
 const holdStop = () => { hold = null; };
-const HOLD_BTN = ".cam .view .step, #zoom .znav, #goto-dlg [data-gmin]";
+const HOLD_BTN = ".cam .view .step, [data-evnav], #zoom .znav, #ev-prev, #ev-next, #goto-dlg [data-gmin]";
 document.addEventListener("pointerdown", (ev) => {
   holdStop();  // (a second finger too)
   holdUp = null;
   const b = ev.isPrimary && ev.button === 0 && ev.target.closest?.(HOLD_BTN);
   if (!b || b.disabled) return;
-  const { nav: room, dir, gmin } = b.dataset, me = hold = {};
-  const [box, step] = room ? ["cams", () => stepCard(room, +dir)] : gmin ? ["goto-dlg", () => gotoMinute(+gmin)] : ["zoom", () => stepZoom(b.id === "zoom-prev" ? -1 : 1)];
+  const { nav: room, evnav, dir, gmin } = b.dataset, me = hold = {};
+  const [box, step] = room ? ["cams", () => stepCard(room, +dir)] : evnav ? ["cams", () => stepEvent(evnav, +dir)] : gmin ? ["goto-dlg", () => gotoMinute(+gmin)]
+    : ["zoom", { "zoom-prev": () => stepZoom(-1), "zoom-next": () => stepZoom(1), "ev-prev": () => zoomEvent(-1), "ev-next": () => zoomEvent(1) }[b.id]];
   holdUp = 0;
   try { $(box).setPointerCapture(ev.pointerId); } catch (_) {}
   holdSteps(step, () => hold === me);

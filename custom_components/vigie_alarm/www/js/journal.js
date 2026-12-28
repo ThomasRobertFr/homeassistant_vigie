@@ -383,7 +383,7 @@ function openJournal(id, toggle = false, scroll = true) {
   else {  // a session: the camera timelines cover it (period mode)
     journalTab = "sessions"; selectedSession = id;
     const s = (S?.sessions || []).find((x) => x.id === id);
-    if (s) setPeriod(s.started, s.ended ?? nowS(), { sid: id, live: s.ended == null, render: false });
+    if (s) sessionPeriod(s, { render: false });
   }
   $("sess-dlg-head").dataset.key = ""; $("sess-dlg-body").dataset.key = "";
   renderJournal(); renderCams(); load();
@@ -394,8 +394,8 @@ function openSpan(sid, t0, toggle = false, scroll = true) {  // a span's card (o
   const s = (S?.sessions || []).find((x) => x.id === sid), i = spanOf(s, t0);
   if (!i) return openJournal(sid, false, scroll);
   journalTab = "sessions"; selectedSession = sid; selectedSpan = t0;
-  const live = i.t1 == null && s.ended == null, t1 = i.t1 ?? sessEnd(s), pad = Math.max(0, MIN_SPAN - (t1 - t0)) / 2;  // at least MIN_SPAN, around it
-  setPeriod(t0 - pad, live ? nowS() : t1 + pad, { sid: null, live, render: false });
+  const live = i.t1 == null && s.ended == null, t1 = i.t1 ?? sessEnd(s);
+  setPeriod(...periodAround(t0, t1, live), { sid: null, live, render: false });
   if (i.kind === "alarm") footIncident(t0);  // the cameras recorded by Frigate: on its start, ▶ to watch it (footage.js)
   $("sess-dlg-head").dataset.key = ""; $("sess-dlg-body").dataset.key = "";
   renderJournal(); renderCams(); load();

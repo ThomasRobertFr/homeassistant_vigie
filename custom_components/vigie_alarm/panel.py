@@ -326,21 +326,19 @@ async def ws_camera_health(hass: HomeAssistant, connection, msg: dict[str, Any])
 
 
 @websocket_api.require_admin
-@websocket_api.websocket_command({vol.Required("type"): "vigie_alarm/image", vol.Required("room"): str,
-                                  vol.Optional("want", default="sd"): vol.In(("sd", "hd"))})
+@websocket_api.websocket_command({vol.Required("type"): "vigie_alarm/image", vol.Required("room"): str})
 @websocket_api.async_response
 async def ws_image(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     """A camera's live image for the panel, through Vigie's queue (`Vigie.panel_image`): {kind, t,
     url} (a signed URL of `LiveImage`), or None when there is none. Asked only for a camera the capture
-    doesn't take and that isn't private (the others' images are pushed, or there are none). "sd": a card;
-    "hd": the camera opened in the viewer (an HD frame, asked again as soon as the previous one is shown)."""
+    doesn't take and that isn't private (the others' images are pushed, or there are none)."""
     if (vigie := _running(hass, connection, msg)) is None:
         return
     room = msg["room"]
     if room not in vigie.cfg.cameras:
         connection.send_error(msg["id"], "unknown_camera", f"no camera {room}")
         return
-    got = await vigie.panel_image(room, msg["want"])
+    got = await vigie.panel_image(room)
     if got is None:
         connection.send_result(msg["id"], None)
         return

@@ -429,7 +429,7 @@
 
   /* ---- Camera bubbles */
   /* a camera: its heading (room, doors), then its bubble (picture, pictures, verdict), then its timeline bubble */
-  .card.cam { background: none; padding: 0; border-radius: 0; display: flex; flex-direction: column; gap: 8px; }
+  .card.cam { scroll-margin: calc(var(--hdr-h, 56px) + var(--pbar-h, 0px) + 10px) 0 10px; background: none; padding: 0; border-radius: 0; display: flex; flex-direction: column; gap: 8px; }
   .cam h3 { margin: 14px 0 0; padding: 0 6px; min-height: 24px; font-size: 16px; }
   .cam h3 .emo { color: var(--muted); display: inline-flex; }
   .cam h3 .emo .mdi { width: 20px; height: 20px; }
@@ -513,6 +513,7 @@
   .cam .evpill { display: inline-flex; align-items: center; gap: 6px; background: rgba(0,0,0,.5); color: #fff; font-size: 12px;
     border-radius: var(--r-chip); padding: 3px 11px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); white-space: nowrap; }
   .cam .view > .evpills { position: absolute; right: 14px; bottom: 14px; max-width: calc(100% - 140px); }  /* right: the play controls are bottom left */
+  .cam .view:has(> .pctl.r) > .evpills { right: 50px; }  /* beside the live sound's button */
   .cam .evpills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .cam .evpill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c, transparent); flex: none; }
   .cam .evpill.st-human { --c: var(--st-human); } .cam .evpill.st-likely_human { --c: var(--st-likely_human); }
@@ -526,7 +527,8 @@
   .cam .row:not(:has(*)) { display: none; }
   .verdict { font-size: 12.5px; }
 
-  /* ---- Timelines: a bubble of their own (one vertical line per camera event, coloured by status; left = now - hours) */
+  /* ---- Timelines (timeline.js): a card's, and the period bar (.ptrack; .zt: a camera's viewer's), the same marks on each. Every tick a
+     vertical line per event, coloured by status */
   :root { --st-human: var(--bad); --st-likely_human: #ec7a2c; --st-possible_human: #d9b21f; --st-pet: #9a6be0;
     --st-false_positive: var(--ok); --st-trace: color-mix(in srgb, var(--muted) 70%, var(--panel)); --st-pending: var(--accent); --st-contact: #1aa3b5; --st-tamper: #e8590c;
     --st-area: color-mix(in srgb, #7b61ff 55%, var(--panel)); }
@@ -534,7 +536,7 @@
   .tlb > .tlaxis { margin: 3px 0 0; }
   .tl { position: relative; height: 26px; overflow: hidden; container-type: inline-size; }
   /* Every tick stands on the timeline's bottom edge, its height saying how much it matters: an event
-     (all the height), a minor one (trace, false positive, area: 11 px), a sensor's key point (6 px, grey) */
+     (all the height), a minor one (trace, false positive, area: 11 px); under them, the presence sensors' activity (.acts, at most 9 px) */
   .tl .m { position: absolute; top: 0; bottom: 0; width: 9px; margin: 0 0 0 -4px; padding: 0; border: 0; border-radius: 0;
     background: none; cursor: pointer; }
   .tl .m::before { content: ""; position: absolute; left: 3px; top: 4px; bottom: 0; width: 3px; border-radius: 2px 2px 0 0;
@@ -549,14 +551,16 @@
   /* the capture (all the time; thinned after retention.full): a click anywhere on the timeline (not on a
      marker) shows the image nearest that moment; where it has none (privacy mode, camera unreachable, purged): grey
      hatching; the frame shown: a line */
-  .tl[data-room] { cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; }  /* a finger drags along it (footage.js) */
+  .tl[data-room], .ptrack { cursor: pointer; }
+  .tlb > :is(.tl, .tlaxis), .ptrack-wrap > :is(.tl, .tlaxis) { touch-action: pan-y; user-select: none; -webkit-user-select: none; }  /* a finger drags along them, two zoom (tracks.js) */
+  .tlb > .tlaxis, .ptrack-wrap > .tlaxis { cursor: grab; padding-bottom: 4px; }  /* the hours: a drag slides the period */
+  .tlb > .tlaxis:active, .ptrack-wrap > .tlaxis:active { cursor: grabbing; }
   .tl .capgap { position: absolute; top: 4px; bottom: 4px; border-radius: 3px;
     background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 16%, transparent) 0 2px, transparent 2px 6px);
     background-size: 100cqw 100%; background-position-x: calc(var(--l) * -1cqw); }  /* --l: the block's left edge in % of the track: the stripes line up across blocks */
   .tl .capcur { position: absolute; top: 1px; bottom: 1px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--accent); pointer-events: none; }
-  /* the zone's presence sensors (a camera's own detection, a PIR…): a key point per pulse, among the events, under them */
   /* the camera's health (health.js): where requests failed (red), slots were skipped or missed (amber), the ping was down */
-  :is(.tl, .ptrack) .hl { position: absolute; bottom: 0; height: 3px; border-radius: 1px; opacity: .85; }
+  .tl .hl { position: absolute; bottom: 0; height: 3px; border-radius: 1px; opacity: .85; }
   .view video.fvid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; background: transparent; border-radius: var(--r-card); }  /* footage.js: shown at its first frame */
   .view video.fvid.on { opacity: 1; }
   .view video.lvid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; background: transparent; border-radius: var(--r-card); cursor: zoom-in; }  /* stream.js: a live video, shown at its first frame */
@@ -569,7 +573,7 @@
   .view .pctl button:hover { background: rgba(0,0,0,.75); }
   .view .pctl button .mdi { width: 16px; height: 16px; fill: currentColor; }
   .view .pctl.r { left: auto; right: 14px; }  /* the sound */
-  :is(.pctl button, .zsound).none .mdi { opacity: .4; }  /* a recording without sound */
+  :is(.pctl button, .zsound).none .mdi { opacity: .4; }  /* a recording, a live video without sound */
   .mdi.skip .arc { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }  /* back / forward (core.js icSkip) */
   .mdi.skip text { font: 700 9.5px/1 system-ui, sans-serif; letter-spacing: -.4px; text-anchor: middle; fill: currentColor; }
   .mdi.skip.long text { font-size: 7.6px; }
@@ -587,15 +591,11 @@
     font-size: 11px; font-variant-numeric: tabular-nums; background: var(--text); color: var(--bg); white-space: nowrap; }
   .tlhov[hidden] { display: none; }
   /* every gap in Frigate's footage (timeline.js recGaps): amber along the bottom, under the camera's health */
-  :is(.tl, .ptrack) .nofoot { position: absolute; bottom: 0; height: 3px; min-width: 2px; border-radius: 1px; background: var(--warn); opacity: .85; }
+  .tl .nofoot { position: absolute; bottom: 0; height: 3px; min-width: 2px; border-radius: 1px; background: var(--warn); opacity: .85; }
   /* a camera's own clips that are no event (timeline.js clipMarks) */
-  :is(.tl, .ptrack) .ownclip { position: absolute; bottom: 0; height: 4px; min-width: 3px; border-radius: 1px; background: var(--accent); opacity: .75; }
-  :is(.tl, .ptrack) .ownclip.pick { cursor: pointer; }
-  :is(.tl, .ptrack) .ownclip.pick::after { content: ""; position: absolute; inset: -9px -2px 0; }  /* easier to aim at */
-  :is(.tl, .ptrack) .mk { position: absolute; bottom: 0; height: 13px; width: 7px; margin-left: -3px; cursor: pointer; }
-  :is(.tl, .ptrack) .mk::before { content: ""; position: absolute; left: 2px; bottom: 0; width: 3px; height: 6px; border-radius: 2px 2px 0 0;
-    background: color-mix(in srgb, var(--text) 10%, transparent); }  /* faint: where pulses pile up, they add up to a brighter patch */
-  :is(.tl, .ptrack) .mk:hover::before { background: color-mix(in srgb, var(--text) 85%, transparent); left: 1px; width: 5px; height: 9px; }
+  .tl .ownclip { position: absolute; bottom: 0; height: 4px; min-width: 3px; border-radius: 1px; background: var(--accent); opacity: .75; }
+  .tl .ownclip.pick { cursor: pointer; }
+  .tl .ownclip.pick::after { content: ""; position: absolute; inset: -9px -2px 0; }  /* easier to aim at */
   .tlaxis { position: relative; height: 15px; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; margin: 0 0 2px; }
   .tlaxis span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; line-height: 14px; }
   .tlaxis span.tick { width: 1px; height: 4px; background: var(--muted); opacity: .5; transform: none; }
@@ -605,9 +605,18 @@
   /* the line under the session band's alarm lane: the session's spans in their colour */
   :root { --span-visit: #12a37b; }  /* green: apart from the accent (HA's primary colour, often blue) and the alarm colours */
   .tl .span { position: absolute; bottom: 0; height: 3px; min-width: 2px; border-radius: 2px; background: var(--c); pointer-events: none; }
-  /* a zone timeline's sessions, as on the period bar: each segment (the session, a span of it) a tinted band under a coloured line */
-  .tl .ss { position: absolute; top: 0; bottom: 0; pointer-events: none; background: color-mix(in srgb, var(--c) 15%, transparent);
+  /* the sessions: each segment (the session, a span of it) a tinted band under a coloured line; its name opens it, or all of a band too narrow for one */
+  .tl .sb { position: absolute; top: 0; bottom: 0; pointer-events: none; background: color-mix(in srgb, var(--c) 15%, transparent);
     border-top: 3px solid color-mix(in srgb, var(--c) 75%, transparent); }
+  .tl .sb.sp { min-width: 3px; background: color-mix(in srgb, var(--c) 22%, transparent); }  /* a span: a little stronger */
+  .tl .sb.pick { pointer-events: auto; cursor: pointer; }
+  .tl .sb.pick:hover { background: color-mix(in srgb, var(--c) 40%, transparent); }
+  .tl .sb .nm { position: absolute; left: 6px; top: 1px; font-size: 10px; line-height: 12px; white-space: nowrap; overflow: hidden; max-width: calc(100% - 10px);
+    color: color-mix(in srgb, var(--c) 80%, var(--text)); display: flex; align-items: center; gap: 3px; }
+  .tl .sb .nm[data-psess] { pointer-events: auto; cursor: pointer; }
+  .tl .sb .nm[data-psess]:hover { font-weight: 700; color: var(--text); }
+  .tl .mid { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed color-mix(in srgb, var(--text) 30%, transparent); pointer-events: none; }  /* midnight */
+  .tl .nowl { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--muted); pointer-events: none; }  /* now (the moment shown: a blue line) */
 
   /* ---- The header's range switch: the last N hours | a period (#pbar) */
   .rng { display: inline-flex; align-items: stretch; background: var(--panel); border-radius: var(--r-chip); padding: 3px; gap: 2px; }
@@ -616,15 +625,14 @@
   .rng > .on, .rng > button.on:hover { background: var(--tint); color: var(--accent); }
   .rng > button:disabled { opacity: .35; cursor: default; background: none; }
 
-  /* ---- Period bar (above the cameras): sessions as bands, incidents as stripes, every camera event as a tick,
-     the period as a window with two handles; the bar's zoom follows the period (re-fitted when a drag ends).
+  /* ---- Period bar (above the cameras): a timeline of every zone's events; zoomed out, the period as a window with two handles.
      Pinned (.pinned: the header's ⟷ button, once in period mode), it sticks under the header (--hdr-h, kept by JS),
      with a shadow once it has stuck (.stuck). */
   .pcard { background: var(--panel); border-radius: var(--r-card); padding: 10px 14px 4px; margin: 2px 0 6px; }
   #pbar.pinned { position: sticky; top: calc(var(--hdr-h, 56px) + 6px); z-index: 4; overflow-anchor: none; }
   #pbar.stuck { box-shadow: 0 6px 16px -6px rgba(0,0,0,.35); }
   .rng > button.on.pinned, .rng > button.on.pinned:hover { background: var(--accent); color: var(--panel); }
-  .p-wide.m { display: none; }
+  .p-zoom { display: inline-flex; flex: none; }
   .phead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 2px 6px; }
   .phead > .mdi { color: var(--muted); }
   .phead .when { font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -635,103 +643,69 @@
   .pbtn.ico .mdi { width: 20px; height: 20px; }
   .pbtn.ico:hover { color: var(--text); }
   .pbtn.on, .pbtn.on:hover { background: var(--tint); color: var(--accent); }  /* live: on the live preset */
-  .prow { display: flex; align-items: flex-start; gap: 8px; }  /* the extend buttons (28 px, as the bar) level with the bar, whatever is under it */
-  .nudge { display: flex; flex: none; }  /* one button each side: extend the period (the end's is greyed while live) */
-  .nudge button { display: inline-flex; align-items: center; justify-content: center; padding: 4px 6px; min-width: 34px; min-height: 28px; }
-  .ptrack-wrap { flex: 1; min-width: 0; }
   .ptrack-wrap .tlaxis { margin: 2px 0 0; }
-  .ptrack { position: relative; height: 28px; border-radius: 12px; background: var(--soft); overflow: hidden; container-type: inline-size; touch-action: none;
-    user-select: none; -webkit-user-select: none; cursor: crosshair; }
-  :is(.ptrack, .tl, #goto-bar) .future { position: absolute; top: 0; bottom: 0; right: 0;
+  .ptrack { height: 28px; border-radius: 12px; background: var(--soft); }
+  .tl .future { position: absolute; top: 0; bottom: 0; right: 0; pointer-events: none;
     background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text) 6%, transparent) 0 3px, transparent 3px 7px); }
-  .ptrack .nowl { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); opacity: .7; }
-  .ptrack.zt .nowl { width: 0; margin: 0; background: none; border-left: 1px dashed var(--muted); opacity: 1; }  /* the viewer: now, not the image shown (its line is blue) */
-  .ptrack .mid { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed color-mix(in srgb, var(--text) 30%, transparent); }
-  .ptrack .sb { position: absolute; top: 0; bottom: 0; cursor: pointer; background: color-mix(in srgb, var(--c) 15%, transparent);
-    border-top: 3px solid color-mix(in srgb, var(--c) 75%, transparent); }
-  .ptrack .sb:hover { background: color-mix(in srgb, var(--c) 24%, transparent); }
-  :is(.ptrack .sb, .tl .ss) .nm { position: absolute; left: 6px; top: 1px; font-size: 10px; line-height: 12px; white-space: nowrap; overflow: hidden; max-width: calc(100% - 10px);
-    color: color-mix(in srgb, var(--c) 80%, var(--text)); display: flex; align-items: center; gap: 3px; pointer-events: none; }
-  .ptrack .sb.sp { min-width: 3px; background: color-mix(in srgb, var(--c) 22%, transparent); }  /* a span: a little stronger */
-  .ptrack .sb.sp:hover { background: color-mix(in srgb, var(--c) 32%, transparent); }
-  /* every zone's events: standing on the bar's bottom edge (the period window's line over their foot), under the sessions'
-     names; a ring parts close ticks */
-  .ptrack .ev { position: absolute; bottom: 0; width: 3px; margin-left: -1.5px; height: 13px; border-radius: 2px 2px 0 0; background: var(--c); pointer-events: none;
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--soft) 70%, transparent); }
-  .ptrack .ev.minor { height: 8px; width: 2px; margin-left: -1px; box-shadow: none; }
-  /* in a camera's viewer the bar is its zone's timeline (the page's height): the zone's events as markers (a click opens one; a click
-     elsewhere, not a drag, shows the capture at that moment), the capture's gaps hatched, the image shown a line */
-  .ptrack.zt { cursor: pointer; }
-  #pbar.zfit #paxis { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; padding-bottom: 4px; }  /* the fitted viewer: drag to slide the period */
-  #pbar.zfit #paxis:active { cursor: grabbing; }  /* the zone's sensors under it, as on the card (empty outside the viewer) */
-  .ptrack.zt .sb { cursor: pointer; }
-  .ptrack .zm { position: absolute; top: 0; bottom: 0; width: 11px; margin-left: -5px; cursor: pointer; border-radius: 4px; }
-  .ptrack .zm::before { content: ""; position: absolute; left: 4px; bottom: 0; height: 24px; width: 3px; border-radius: 2px 2px 0 0; background: var(--c); }  /* on the bar's bottom edge, as the cards' */
-  .ptrack .zm.minor::before { height: 11px; }
-  .ptrack .zm:hover::before { left: 3px; width: 5px; height: 27px; }
-  .ptrack .zm.minor:hover::before { height: 14px; }
-  .ptrack .zm.pending::before { animation: live 1.4s ease-in-out infinite; }
-  .ptrack .zm.sel { background: color-mix(in srgb, var(--accent) 28%, transparent); }
-  .ptrack.zt .mk::before { background: color-mix(in srgb, var(--text) 22%, transparent); }  /* on a grey bar: as visible as on the cards' white one */
-  .ptrack .capgap { position: absolute; top: 4px; bottom: 4px; border-radius: 3px; pointer-events: none;
-    background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 16%, transparent) 0 2px, transparent 2px 6px);
-    background-size: 100cqw 100%; background-position-x: calc(var(--l) * -1cqw); }  /* --l: the block's left edge in % of the track: the stripes line up across blocks */
-  .ptrack .capcur { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--accent); pointer-events: none; }
-  :is(.ptrack, .tl) .dim { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--panel) 62%, transparent); pointer-events: none; }
-  .ptrack .win { position: absolute; top: 0; bottom: 0; cursor: grab; box-shadow: inset 0 2px 0 var(--accent), inset 0 -2px 0 var(--accent); }
+  /* every zone's together (the page's bar): under the sessions' names, a ring parts close ones; the minor ones (a camera's own recordings…) faint */
+  .ptrack:not(.zt) .m { top: auto; height: 17px; }
+  .ptrack:not(.zt) .m::before { top: 2px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--soft) 70%, transparent); }
+  .ptrack:not(.zt) .m.minor { height: 11px; }
+  .ptrack:not(.zt) .m.minor::before { top: auto; height: 9px; width: 2px; box-shadow: none; opacity: .55; }
+  .ptrack:not(.zt) .m:hover::before, .ptrack:not(.zt) .m.sel::before { top: 0; opacity: 1; }
+  .ptrack:not(.zt) .m.minor:hover::before { top: auto; height: 11px; }
+  .tl .m.out { opacity: .4; }  /* outside the period (the bar zoomed out) */
+  /* the presence sensors: how many pulses, as a curve (timeline.js activityHtml); over it, its bars of time, seen when hovered */
+  .tl .acts { position: absolute; left: 0; right: 0; bottom: 0; height: 9px; pointer-events: none; }
+  .tl .acts svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; }
+  .tl .acts stop { stop-color: var(--text); }
+  .tl .acts i { position: absolute; top: 0; bottom: 0; pointer-events: auto; }
+  .tl .acts i:hover { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+  .tl .dim { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--panel) 62%, transparent); pointer-events: none; }
+  .ptrack .win { position: absolute; top: 0; bottom: 0; cursor: grab; touch-action: none; box-shadow: inset 0 2px 0 var(--accent), inset 0 -2px 0 var(--accent); }
   .ptrack .win:active { cursor: grabbing; }
-  .ptrack .h { position: absolute; top: 0; bottom: 0; width: 28px; margin-left: -14px; cursor: ew-resize; display: flex; justify-content: center; outline: none; }
+  .ptrack .h { position: absolute; top: 0; bottom: 0; touch-action: none; width: 28px; margin-left: -14px; cursor: ew-resize; display: flex; justify-content: center; outline: none; }
   .ptrack .h::before { content: ""; width: 4px; height: 100%; background: var(--accent); }
   .ptrack .h::after { content: ""; position: absolute; top: 50%; transform: translateY(-50%); width: 10px; height: 18px; border-radius: 5px;
     background: var(--accent); box-shadow: 0 1px 4px rgba(0,0,0,.3); }
   .ptrack .h.snap::after { background: var(--ok); }
   .ptrack .h.off::after { opacity: .5; }
   .ptrack .h:focus-visible::after { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
-  :is(.ptrack, .tl) .bubble { position: absolute; top: 3px; transform: translateX(-50%); background: var(--accent); color: var(--panel); font-size: 11px;
+  .tl .bubble { position: absolute; top: 3px; transform: translateX(-50%); background: var(--accent); color: var(--panel); font-size: 11px;
     font-weight: 600; padding: 1px 7px; border-radius: 99px; pointer-events: none; white-space: nowrap; z-index: 2; font-variant-numeric: tabular-nums; }
   /* a video playing (film_bar.js), on its card's timeline and the viewer's bar: the timeline slides under the line in the middle */
   .fstrip { position: absolute; top: 0; bottom: 0; left: 0; width: 300%; will-change: transform; }  /* three widths are drawn (film_bar.js) */
-  .film :is(.ptrack, .ptrack .sb, .tl[data-room]) { cursor: grab; } .film :is(.ptrack, .tl[data-room]):active, .film .ptrack:active .sb { cursor: grabbing; }
+  .film .tl { cursor: grab; } .film .tl:active { cursor: grabbing; }
   .film .tlaxis { overflow: hidden; }
   .film .fstrip .nm { display: none; }
-  .film :is(.ptrack, .tl) .fname { left: 0; right: 0; background: none; border-color: transparent; pointer-events: none; }
-  .film :is(.ptrack, .tl) > .capcur { width: 3px; margin-left: -1.5px; }
-  .film :is(.tl, .ptrack) .fstrip .mk::before { background: color-mix(in srgb, var(--text) 40%, transparent); }  /* spread out: they no longer add up */
-  /* over a playing timeline's ends: back, forward, and on a card the zoom button beside it */
+  .film .tl .fname { left: 0; right: 0; background: none; border-color: transparent; pointer-events: none; }
+  .film .tl > .capcur { width: 3px; margin-left: -1.5px; }
+  /* over a timeline's two ends: ⏮ ⏭ (each only while there is such an event); while it plays ↺ ↻, and on a card the zoom button */
   .tlb, .ptrack-wrap { position: relative; }
+  :is(.tlb:has(> .tlbtn.l), #zoom .ptrack-wrap:has(> .ev.l:not([hidden]))) .sb .nm { --x: max(6px, 31px - var(--a, 0) * 1cqw); left: var(--x); max-width: calc(100% - var(--x) - 4px); }  /* a session's name clear of it */
   .tlbtn { position: absolute; z-index: 1; top: 2px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
     background: color-mix(in srgb, var(--panel) 88%, transparent); color: var(--text); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent); }
   .tlbtn::after { content: ""; position: absolute; inset: -4px -2px; }  /* a finger's */
   .tlbtn:hover { background: color-mix(in srgb, var(--text) 10%, var(--panel)); }
+  .tlbtn[hidden] { display: none; }
   .tlbtn.l { left: 3px; } .tlbtn.r { right: 3px; } .tlbtn.z { right: 31px; color: var(--muted); }
   .tlbtn .mdi { width: 15px; height: 15px; }
   .tlbtn .mdi.skip { width: 21px; height: 21px; }
-  .film .fname .nm { left: 32px; }  /* beside the button */
   .film .fstrip .capgap { background-size: 300cqw 100%; background-position-x: calc(var(--l) * -3cqw); }
-  /* the viewer's bar: « » give way (they change the period, which stops the video) */
-  #pbar:not(.skips) .tlbtn, #pbar.skips .nudge { display: none; }
-  #p-pb:empty { display: none; }
+  main #pbar .tlbtn, #pbar:not(.skips) .tlbtn:not(.ev), #pbar.skips .tlbtn.ev { display: none; }
   .when .ds { display: none; }
   @media (max-width: 700px) {
-    /* Phones: the header compact, on a second line when its pills need one (no help; play stays there), sync
-       and speed in the period card's title line (moved there by placePlayback), the period's text compact
-       (short day, no duration) */
+    /* Phones: the header compact, on a second line when its pills need one (no help),
+       the period's text compact (short day, no duration) */
     header { gap: 6px 5px; padding: 8px 10px; }
     header .pill.ico-only { padding: 5px 8px; }
     #h-help { display: none; }
     .phead { gap: 6px; flex-wrap: nowrap; }
     .phead > .mdi, #p-dur, #p-match, .when .pill .mdi { display: none; }
-    .phead .when { white-space: nowrap; }
+    .phead .when { flex: 0 1 auto; line-height: 1.05; } .phead .when > span { display: inline-block; white-space: nowrap; }  /* a long one (two days) on two lines, the end under the start */
+    .phead > button, .p-zoom { flex: none; }
     .when .dl { display: none; }
     .when .ds { display: inline; }
-    #p-pb { background: none; padding: 0; }
-    .prow { flex-wrap: wrap; }
-    .ptrack-wrap { order: -1; flex-basis: 100%; }
-    .nudge { margin: 0 0 4px; }
-    .p-wide.d { display: none; }
-    .p-wide.m { display: inline-flex; margin: 0 auto 4px; }  /* below the bar, between the two extend buttons */
-    main #pbar.stuck :is(.nudge, .p-wide.m) { display: none; }  /* stuck: without its last row, whose height the page keeps */
-    main #pbar.stuck { margin-bottom: calc(6px + var(--pbar-row, 0px)); }
     /* a band's text and its button on one line; with two buttons, they take the next one */
     .band { padding: 6px 8px 6px 14px; gap: 6px 10px; }
     .band .t { min-width: 90px; }
@@ -739,7 +713,7 @@
     .band:has(button + button) .t { min-width: calc(100% - 40px); }
     .band button + button, .band button:has(+ button) { flex: 1; }
   }
-  /* A phone, either way up: the status pills on one line, scrolled sideways, the timelines' and images' buttons always in
+  /* A phone, either way up: the status pills on one line, scrolled sideways, the timelines' buttons always in
      sight at its right and large enough for a finger */
   @media (max-width: 700px), (max-height: 500px) {
     #h-pills { display: flex; gap: 5px; flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-right: 12px; mask-image: linear-gradient(to left, transparent, #000 14px); -webkit-mask-image: linear-gradient(to left, transparent, #000 14px); }
@@ -747,7 +721,7 @@
     #h-pills .pill { flex: none; }
     .h-grow { display: none; }
     header .rng { padding: 0; }
-    :is(#tl-rng, #tl-img, #p-pb) > button { padding: 3px 8px; min-width: 34px; min-height: 32px; justify-content: center; }
+    #tl-rng > button { padding: 3px 8px; min-width: 34px; min-height: 32px; justify-content: center; }
   }
   @media (max-height: 500px) { header { padding-block: 7px; gap: 6px 8px; } .band { padding-block: 5px; } .band button { padding-block: 7px; } }
 
@@ -888,7 +862,7 @@
   .g-hours { padding: 0 18px; }
   #goto-bar { height: 34px; border-radius: 12px; background-color: var(--soft); cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
   #goto-bar .capcur { width: 3px; }
-  #goto-bar .ss.sp { min-width: 4px; background: color-mix(in srgb, var(--c) 45%, transparent); }  /* an incident of a few minutes, still seen in a day */
+  #goto-bar .sb.sp { min-width: 4px; background: color-mix(in srgb, var(--c) 45%, transparent); }  /* an incident of a few minutes, still seen in a day */
   #goto-hint { padding: 2px 18px 14px; min-height: 34px; }
   @media (max-width: 700px) { #goto-cal button { height: 42px; } .g-row button { width: 46px; height: 40px; } #goto-bar { height: 40px; } #goto-hint { min-height: 52px; } }
   @media (max-height: 500px) { #goto-cal button { height: 32px; padding-bottom: 4px; } #goto-cal i { bottom: 3px; } #goto-dlg .sheet-h { padding-block: 6px 2px; } .g-row { padding-block: 4px; } #goto-hint { min-height: 0; padding-bottom: 8px; } }
@@ -945,7 +919,6 @@
   #zoom-top { flex: none; }
   #zoom-top:empty { display: none; }
   #zoom #pbar { position: static; box-shadow: none; margin: 0; }
-  #zoom #tl-sync { display: none; }
   #zoom.cam .zmedia { border-radius: 28px; overflow: hidden; }
   @media (min-aspect-ratio: 3/4) { #zoom.cam :is(.zpz > img, .zvz > video, .zmedia > .zgone) { max-height: min(72vh, var(--zoom-h, 90vh) - var(--ztop-h, 0px) - 10px); } }  /* what is left under the bar (--ztop-h: viewer.js) */
   #zoom:focus { outline: none; }

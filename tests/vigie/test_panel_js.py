@@ -281,11 +281,11 @@ const seen = () => ({{ error: els.error.textContent, off: !!ctx.document.body.cl
 
 LIVE = """
 js("core", "state", "live");
-Object.assign(ctx, { HD_ONLY: false, scheduleCams() {}, Image: class {}, conn: { subs: 0, open: 0, refuse: false,
+Object.assign(ctx, { scheduleCams() {}, Image: class {}, conn: { subs: 0, open: 0, refuse: false,
   async subscribeMessage(cb) { this.subs++; if (this.refuse) throw { code: "unknown_command", message: "Unknown command." }; this.open++; this.cb = cb; return async () => { this.open--; }; } } });
 ctx.parent = { hassConnection: { conn: ctx.conn } };
 const { conn } = ctx, step = async (ms) => { now += ms; ctx.liveRetry(); await settle(); };
-const cams = (...list) => V("(x) => { S = x; }")({ cameras: list.map(([room, captured, privacy]) => ({ room, images: { captured }, privacy: { state: privacy || "off" }, timing: { every: 3, direct: 3, hd: 8, hd_every: 10 } })) });
+const cams = (...list) => V("(x) => { S = x; }")({ cameras: list.map(([room, captured, privacy]) => ({ room, images: { captured }, privacy: { state: privacy || "off" }, timing: { every: 3, direct: 3, hd: 8 } })) });
 const push = (room, t = now / 1000) => conn.cb({ room, kind: "direct", t, url: "u" });
 """
 
@@ -413,7 +413,7 @@ def test_a_long_footage_is_asked_in_playlists_frigate_can_make():
     """Frigate fails on a playlist of more than 1080 segments (3 h): from a moment 5 h ago, the first ends well before, and the next goes on from there."""
     out = page("""
 ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
-for (const id of ["tl-step", "hd-only", "tl-period"]) Object.assign(ctx.document.getElementById(id), { before() {}, after() {} });
+Object.assign(ctx.document.getElementById("tl-period"), { after() {} });
 ctx.zoomBarRoom = () => null; ctx.filmWide = () => 60;
 js("core", "timeline", "footage", "playback");
 class Hls { constructor() { this.config = {}; } on() {} loadSource() {} attachMedia() {} destroy() {} static isSupported() { return true; } }
@@ -458,7 +458,7 @@ const round = async () => { ctx.ensureFootage(); for (let i = 0; i < 20; i++) { 
 
 CLIPS = """
 ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
-for (const id of ["tl-step", "hd-only", "tl-period"]) Object.assign(ctx.document.getElementById(id), { before() {}, after() {} });
+Object.assign(ctx.document.getElementById("tl-period"), { after() {} });
 ctx.zoomBarRoom = () => null; ctx.cardOf = (room) => ctx.S.cameras.find((c) => c.room === room);
 js("core", "timeline", "footage", "playback");
 const rec = (t, a, b, path) => ({ t, why: "recording", clip: [a, b], video: path });
@@ -1039,7 +1039,7 @@ def test_the_period_leaves_the_session_with_it():
     out = page("""
 js("core", "state", "events", "journal");
 let back = 0;
-Object.assign(ctx, { lastHours() { back++; ctx.PERIOD.sid = null; }, setPeriod(s, e, o) { ctx.PERIOD.sid = o.sid; }, PERIOD: { sid: null }, nowS: () => 9,
+Object.assign(ctx, { lastHours() { back++; ctx.PERIOD.sid = null; }, sessionPeriod(x) { ctx.PERIOD.sid = x.id; }, PERIOD: { sid: null }, nowS: () => 9,
   renderCams() {}, load() {}, requestAnimationFrame() {} });
 V("renderJournal = () => {}; (x) => { S = x; }")({ sessions: [{ id: "a", started: 1, ended: 5 }] });
 const out = [];
@@ -1380,3 +1380,356 @@ console.log(JSON.stringify([of("- code: !secret my_key  # why"), of("t: |\\n  a:
                    ["key t", "punc :", "punc |", "str   a: 1 # b", "key n", "punc :", "num 90"],
                    ["key x", "punc :", "punc {", "key on", "punc :", "const true", "punc ,", "key l", "punc :", "punc [", "num 1", "punc ,", "punc ]", "punc }"],
                    ["key m", "punc :", "com # c"], 4, 4, 0]
+
+
+# A card's and the viewer's steps, on a camera the capture takes (images every 10 s from 1000 to 1100) and one it doesn't.
+STEPS = """
+ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
+ctx.ResizeObserver = class { observe() {} }; ctx.zoomBarRoom = () => null; ctx.tip = {};
+const plain = ctx.document.getElementById, dom = (o = {}) => new Proxy(o, { get: (t, k) => k in t ? t[k] : k === "style" || k === "dataset" ? (t[k] = {}) : k === "classList" ? { toggle() {}, add() {}, remove() {}, contains: () => false } : () => null });
+ctx.document.getElementById = (id) => els[id] ||= dom();
+Object.assign(ctx.document, { createComment: () => ({ after() {} }), addEventListener() {}, body: dom(), createElement: () => dom() });
+js("core", "state", "events", "timeline", "playback", "clicks", "viewer");
+const evs = [{ t: 1004, frames: ["a", "b"] }, { t: 1050, mode: "area" }, { t: 1062, frames: ["c"] }], cams = [
+  { room: "hall", capture: true, history: evs }, { room: "door", history: evs }], more = Array.from({ length: 26 }, (_, i) => ({ t: 10 + i }));
+for (const c of cams) c.history = [...more, ...evs];
+Object.assign(ctx, { CAMS: cams, ZONES: [{ room: "attic", history: [...more, ...evs] }] });
+V("(x) => { S = x; }")({ cameras: ctx.CAMS, zones: ctx.ZONES, sessions: [], contacts: [], engine: { lost: [] } });
+Object.assign(ctx, { cardOf: (r) => [...ctx.CAMS, ...ctx.ZONES].find((c) => c.room === r), renderCams() {}, syncOthers() {}, cardShown: async () => true, FOLLOWED: [], periodFollow: (t) => ctx.FOLLOWED.push(t), nowS: () => 1100, lastPictureAt: () => 0,
+  ws: async (m) => ({ images: Array.from({ length: 11 }, (_, i) => ({ t: 1000 + i * 10, path: `p${i}`, hd: i % 3 === 0 })), since: 900, until: 1200 }) });
+const at = (r) => { const v = V("viewOf")(r); return v.cap ? `image ${v.cap.at}` : v.t ? `event ${v.t}` : "live"; };
+"""
+
+
+def test_a_cards_arrows_go_from_picture_to_picture_and_its_timelines_from_event_to_event():
+    out = page(STEPS + """
+(async () => {
+  const go = async (room, ...steps) => { const seen = []; for (const [f, d] of steps) seen.push([await ctx[f](room, d), at(room)]); return seen; };
+  const P = "stepCard", E = "stepEvent";
+  console.log(JSON.stringify({
+    pictures: await go("hall", [P, -1], [P, 1], [P, 1], [P, -1]),  // live: the latest image; SD and HD alike
+    events: await go("hall", [E, 1], [E, 1], [E, -1], [P, 1], [E, -1], [E, -1], [E, -1]),
+    from_event: await go("hall", [E, 1], [P, -1]),
+    not_captured: await go("door", [P, 1], [P, 1], [P, -1], [P, -1], [P, -1]),
+    zone: await go("attic", [E, 1], [E, -1]) }));
+})();
+""")
+    assert out["pictures"] == [[False, "live"], [True, "image 1090"], [True, "image 1080"], [True, "image 1090"]]
+    # from 1090: the events before; from an event, ◀ is the image just before it; past the newest event: live
+    assert out["events"] == [[True, "event 1062"], [True, "event 1050"], [True, "event 1062"], [True, "image 1060"],
+                             [True, "event 1062"], [True, "live"], [False, "live"]]
+    assert out["from_event"] == [[True, "event 1062"], [True, "image 1070"]]
+    assert out["not_captured"] == [[True, "event 1062"], [True, "event 1050"], [True, "event 1062"], [True, "live"], [False, "live"]]
+    assert out["zone"] == [[True, "event 1062"], [True, "live"]]
+
+
+def test_a_timeline_has_a_button_only_where_there_is_an_event_to_go_to():
+    out = page(STEPS + """
+const dirs = (hist, t) => [...ctx.eventSkips("hall", hist, t).matchAll(/data-dir="(-?1)"/g)].map(([, d]) => +d);  // 1: the previous event's, -1: the next's
+console.log(JSON.stringify([dirs([], 0), dirs(evs, 0), dirs(evs, 1050), dirs(evs, 1004), dirs(evs, 1000)]));
+""")
+    assert out == [[], [1], [1, -1], [-1], [-1]]
+
+
+def test_the_viewers_arrows_and_the_bars_events():
+    """← → : an event's own pictures, then the capture's; ⏮ ⏭: the events with pictures."""
+    out = page(STEPS + """
+Object.assign(ctx, { zoomBarRoom: () => "hall", showZoom() {}, zoomShown: async () => true, load: async () => {},
+  openCapture: async (room, n) => { Object.assign(V("Z"), { room, live: false, capt: { at: n.at, i: n.i }, evT: 0, items: [{}], idx: 0, tok: V("Z").tok + 1 }); },
+  openEvent: async (room, ev, first) => { Object.assign(V("Z"), { room, live: false, capt: null, evT: ev.t, items: ev.frames.map(() => ({})), idx: first === "last" ? ev.frames.length - 1 : 0, tok: V("Z").tok + 1 }); } });
+const Z = () => V("Z"), shown = () => Z().live ? "live" : Z().capt ? `image ${Z().capt.at}` : `event ${Z().evT} ${Z().idx + 1}/${Z().items.length}`;
+const go = async (room, ...steps) => { Object.assign(Z(), { room, live: true, capt: null, foot: 0, evT: 0, items: [{}], idx: 0 }); const seen = [];
+  for (const [f, d] of steps) seen.push([await ctx[f](d), shown()]); return seen; };
+(async () => { const P = "stepZoom", E = "zoomEvent"; console.log(JSON.stringify([
+  await go("hall", [P, 1], [E, -1], [E, 1], [E, -1], [P, 1], [P, 1], [E, 1], [P, -1]), await go("hall", [P, -1], [P, -1]), await go("door", [P, -1], [P, -1], [P, -1], [P, 1])])); })();
+""")
+    assert out[0] == [[False, "live"], [True, "event 1062 1/1"], [False, "event 1062 1/1"], [True, "event 1004 1/2"], [True, "event 1004 2/2"],
+                      [True, "image 1010"], [True, "event 1062 1/1"], [True, "image 1060"]]
+    assert out[1] == [[True, "image 1090"], [True, "image 1080"]]
+    assert out[2] == [[True, "event 1062 1/1"], [True, "event 1004 2/2"], [True, "event 1004 1/2"], [True, "event 1004 2/2"]]
+
+
+# The timelines' gestures (tracks.js), on a page of one camera and one zone without, 3 h live until 100020 (nowS).
+TRACKS = """
+now = 100020e3;
+ctx.matchMedia = () => ({ matches: false, addEventListener() {} }); ctx.ResizeObserver = class { observe() {} };
+ctx.requestAnimationFrame = () => 0; ctx.performance = { now: () => now }; ctx.zoomBarRoom = () => ctx.VIEWER || null;
+Object.assign(ctx, { Z: { follow: false }, selectedSession: null, selectedSpan: null });
+const on = {}, did = [];
+ctx.document.addEventListener = (k, f) => (on[k] ||= []).push(f);
+ctx.document.documentElement = { style: { setProperty() {} } }; ctx.document.elementsFromPoint = () => ctx.HIT || [];
+ctx.document.querySelector = (q) => q.includes("header") ? { offsetHeight: 50 } : q.includes(".tl") ? track : null;
+const track = { clientWidth: 1000, closest: () => null, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000 }) };
+const dom = (id) => new Proxy({ style: { setProperty() {} }, dataset: {}, classList: { toggle() {}, add() {}, remove() {}, contains: () => false }, innerHTML: "", clientWidth: 1000, offsetHeight: 50, getBoundingClientRect: track.getBoundingClientRect },
+  { get: (t, k) => k in t ? t[k] : () => null });
+Object.assign(ctx.document, { body: dom(), createElement: dom, getElementById: (id) => els[id] ||= dom(id) });
+js("core", "state", "events", "timeline", "footage", "playback", "film_bar", "period_bar", "tracks");
+V("(x) => { S = x; }")({ cameras: [{ room: "hall", capture: true, history: [{ t: 95000 }] }], zones: [{ room: "attic", history: [] }], sessions: [{ id: "s1", started: 90000, ended: 96000, incidents: [] }], config: {}, contacts: [], engine: { lost: [] } });
+Object.assign(ctx, { renderCams() {}, load() {}, hideTip() {}, drawBar() {}, cardOf: (r) => V("S").cameras.find((c) => c.room === r),
+  capShow: async (r, t) => { did.push(["shown", r, Math.round(t)]); }, capGoto: (r, t) => did.push(["card", r, Math.round(t)]), cardEvent: (r, t) => did.push(["event", r, t]),
+  zoomPickMoment: async (t) => did.push(["viewer", Math.round(t)]), zoomPickEvent: (t) => did.push(["viewer event", t]), zoomScrub: (t) => did.push(["viewer drag", Math.round(t)]),
+  openJournal: (id) => did.push(["session", id]), openSpan: (id, t) => did.push(["span", id, t]) });
+V("lastHours")({ refit: false }); Object.assign(V("PV"), { a: 89220, b: 100020 });
+const period = () => ctx.tlRange();
+// an element of a timeline: `of`: the bar or a card's room; axis: on its hours
+const on_ = (of, axis = false) => { const part = { classList: { contains: (c) => axis && c === "tlaxis" } }, box = { classList: { contains: (c) => of === "bar" && c === "ptrack-wrap" }, closest: () => ({ dataset: { room: of } }) };
+  return { closest: (q) => q.includes("ptrack-wrap") ? box : q === ".tl, .tlaxis" ? part : null }; };
+const mark = (sel, dataset) => ({ closest: () => true, matches: (q) => q.includes(sel), dataset });
+const fire = (k, target, x, o = {}) => { const e = { target, clientX: x, clientY: 5, pointerId: 1, isPrimary: true, button: 0, pointerType: "mouse", prevented: false, preventDefault() { this.prevented = true; }, stopPropagation() {}, ...o }; on[k].forEach((f) => f(e)); return e; };
+const tap = (el, x) => { fire("pointerdown", el, x); fire("pointerup", el, x); }, drag = (el, a, b) => { fire("pointerdown", el, a); fire("pointermove", el, (a + b) / 2); fire("pointermove", el, b); fire("pointerup", el, b); };
+"""
+
+
+def test_a_click_on_a_timeline_shows_that_moment_there():
+    """On a card: that card; on the page's bar: every camera; in the viewer: there. The same place is the same moment on the three."""
+    out = page(TRACKS + """
+tap(on_("hall"), 500); tap(on_("bar"), 500); ctx.VIEWER = "hall"; tap(on_("bar"), 500); ctx.VIEWER = null;
+tap(on_("attic"), 500);  // nothing recorded there
+tap(on_("bar", true), 500);  // the hours: only a drag
+console.log(JSON.stringify(did));
+""")
+    assert out == [["card", "hall", 94620], ["shown", "hall", 94620], ["viewer", 94620]]
+
+
+def test_a_click_on_what_a_timeline_draws_opens_it():
+    out = page(TRACKS + """
+const ev = mark(".m[data-tl]", { tl: "hall", t: "95000" }), band = mark("[data-psess]", { psess: "s1" }), span = mark("[data-psess]", { psess: "s1", pspan: "90500" }), clip = mark(".ownclip.pick", { t: "91000" });
+ctx.HIT = [ev, band]; tap(on_("hall"), 500); tap(on_("bar"), 500); ctx.VIEWER = "hall"; tap(on_("bar"), 500); ctx.VIEWER = null;
+ctx.HIT = [band]; tap(on_("hall"), 500); tap(on_("bar"), 500); ctx.HIT = [span]; tap(on_("bar"), 500);
+ctx.HIT = [clip]; tap(on_("hall"), 500);
+ctx.HIT = [ev]; const n = did.length; drag(on_("hall"), 500, 600);  // begun on an event: a drag, not a click
+console.log(JSON.stringify([did.slice(0, n), did.at(-1)]));
+""")
+    assert out[0] == [["event", "hall", 95000], ["event", "hall", 95000], ["viewer event", 95000], ["session", "s1"], ["session", "s1"],
+                      ["span", "s1", 90500], ["card", "hall", 91000]]
+    assert out[1] == ["card", "hall", 95700]
+
+
+def test_the_hours_and_the_wheel_slide_the_period_and_never_past_now():
+    out = page(TRACKS + """
+const out = [];
+const see = () => out.push([...period(), V("PERIOD").live, V("PERIOD").last]);
+drag(on_("bar", true), 500, 600); see();  // to the right: earlier, by a tenth of the 3 h
+drag(on_("hall", true), 600, 500); see();  // back to now: live again
+const w = (o) => fire("wheel", on_("hall"), 500, { deltaX: 0, deltaY: 0, deltaMode: 0, ...o }).prevented;
+out.push([w({ deltaX: -100 }), w({ deltaY: 80 }), w({ deltaX: 5000 })]); see();
+console.log(JSON.stringify(out));
+""")
+    (a, b, live, last), back, wheel, end = out
+    assert abs(a - 88140) <= 60 and b - a == 10800 and not live and not last
+    assert back == [89220, 100020, True, True]
+    assert wheel == [True, False, True]  # up and down stays the page's
+    assert end == [89220, 100020, True, True]
+
+
+def test_zooming_a_timeline_keeps_the_moment_under_the_pointer():
+    out = page(TRACKS + """
+const out = [], w = (x, dy) => { fire("wheel", on_("bar"), x, { deltaX: 0, deltaY: dy, deltaMode: 0, ctrlKey: true }); V("TG").shown = null; V("Object.assign")(V("PV"), { a: period()[0], b: period()[1] }); };
+w(500, -50); out.push(period());
+for (let i = 0; i < 20; i++) w(500, -50); out.push(period()[1] - period()[0]);
+for (let i = 0; i < 40; i++) w(500, 50); out.push(period());
+console.log(JSON.stringify(out));
+""")
+    (a, b), least, longest = out
+    assert 6400 < b - a < 6700 and abs((a + b) / 2 - 94620) < 60
+    assert least == 300
+    assert longest[1] == 100020 and longest[1] - longest[0] == 48 * 3600
+
+
+def test_two_fingers_zoom_a_timeline():
+    out = page(TRACKS + """
+const el = on_("hall"), t = { pointerType: "touch" }, two = { ...t, pointerId: 2, isPrimary: false };
+fire("pointerdown", el, 400, t); fire("pointerdown", el, 600, two);
+fire("pointermove", el, 200, t); fire("pointermove", el, 800, two);
+const at = period(); fire("pointerup", el, 200, t); fire("pointerup", el, 800, two);
+console.log(JSON.stringify([at, did, V("TG").p, V("TG").busy]));
+""")
+    (a, b), did, press, busy = out
+    assert abs((b - a) - 3600) <= 60 and abs((a + b) / 2 - 94620) <= 60  # three times as wide: a third of the 3 h
+    assert did == [] and press is None and busy is False
+
+
+def test_the_bars_activity_counts_the_sensors_pulses():
+    out = page(TRACKS + """
+Object.assign(V("MOTION").by, { "b.pir": [90010, 90015, 90400, 80000], "b.person": [90012] });
+const zones = [{ room: "hall", sensors: [{ entity: "b.pir", kind: "motion" }, { entity: "b.person", kind: "person" }] }, { room: "attic" }];
+const wide = ctx.activityBins(zones, 89200, 100000, 1000), narrow = ctx.activityBins(zones, 89200, 100000, 100);
+console.log(JSON.stringify([wide.step, wide.bins, narrow.step, narrow.bins.map((b) => b.n)]));
+""")
+    assert out[0] == 60 and [b["n"] for b in out[1]] == [3, 1]
+    assert out[1][0]["by"] == {"hall": {"person": 1, "motion": 2}} and out[1][0]["t"] == 90000
+    assert out[2] == 600 and out[3] == [4]
+
+
+ACTIVITY = TRACKS + """
+const hall = { room: "hall", capture: true, sensors: [{ entity: "b.pir", kind: "motion", name: "PIR" }, { entity: "b.person", kind: "person", name: "Camera", check: true }] };
+const attic = { room: "attic", sensors: [{ entity: "b.attic", kind: "motion" }] };
+Object.assign(V("S"), { cameras: [hall], zones: [attic], zone_info: [] });
+const every = (t, n) => Array.from({ length: n }, (_, i) => t + i);
+Object.assign(V("MOTION").by, { "b.pir": [...every(90005, 4), ...every(90065, 16), ...every(90125, 4), 95000], "b.person": [90003], "b.attic": [90010] });
+const zone = (c) => ctx.zoneActivity(c, 89200, 100000, 1000, c.room), house = () => ctx.houseActivity(89200, 100000, 1000);
+const bars = (h) => [...h.matchAll(/<i style="left:([\\d.]+)%;width:([\\d.]+)%"(.*?) data-tipid="(.*?)" data-tip="([^]*?)"/g)].map(([, left, width, pick, id, tip]) => ({ left: +left, width: +width, pick, id, tip }));
+"""
+
+
+def test_the_activity_curve_goes_through_each_bars_count():
+    """Its height is a bar's own count, its opacity that of the minutes around it too; one pulse in a quiet zone stays low and faint on
+    the scale the zones share."""
+    out = page(ACTIVITY + """
+const points = (c) => ctx.actPoints(ctx.activityBins([c], 89200, 100000, 1000), ctx.zonesMax(89200, 100000, 1000)).map((p) => [p.t, Math.round(p.h), Math.round(p.o * 10) / 10]);
+console.log(JSON.stringify([points(hall), points(attic)]));
+""")
+    hall, attic = out
+    assert [p[:2] for p in hall] == [[89970, 0], [90030, 65], [90090, 100], [90150, 60], [90210, 0], [94950, 0], [95010, 40], [95070, 0]]  # 5, 16, 4 and 1 pulses, of 16
+    shade = [p[2] for p in hall]
+    assert shade[2] > shade[1] > shade[3] > shade[4] > shade[6] == 2.7 and max(shade) <= 85
+    assert attic == [[89970, 0, 1.8], [90030, 40, 2.7], [90090, 0, 1.8]]
+
+
+def test_a_lone_pulse_stays_low_when_nothing_else_moved():
+    """The full height is never fewer than 4 pulses, on the zones' scale and on the whole house's."""
+    out = page(ACTIVITY + """
+const range = [89200, 100000, 1000], max = () => [ctx.zonesMax(...range), V("binsMax")(ctx.activityBins([hall, attic], ...range))];
+const busy = max();
+Object.assign(V("MOTION"), { at: 1, by: { "b.attic": [90010] } });
+const alone = ctx.actPoints(ctx.activityBins([attic], ...range), max()[0])[1];
+console.log(JSON.stringify([busy, max(), alone.h, Math.round(alone.o * 10) / 10]));
+""")
+    assert out == [[16, 16], [4, 4], 60, 10.6]
+
+
+def test_a_zones_activity_is_one_shape_with_its_own_gradient():
+    """One shape for the whole curve, never above a count: nothing see-through overlaps."""
+    out = page(ACTIVITY + """
+console.log(JSON.stringify([zone(hall), zone(attic), house(), zone({ room: "x" }), zone({ room: "y", sensors: [{ entity: "b.none" }] })]));
+""")
+    hall, attic, house, none, quiet = out
+    assert none == quiet == ""
+    for html, name in ((hall, "act-z-hall"), (attic, "act-z-attic"), (house, "act-b")):
+        assert html.count("<path") == 1 and f'id="{name}"' in html and f'fill="url(#{name})"' in html
+    d = hall.split(' d="')[1].split('"')[0]
+    assert d.startswith("M7.13 100C") and d.endswith(" 100Z") and "H53.24" in d  # flat over the hour without any
+    ys = [float(y) for part in d.replace("Z", "").split("C")[1:] for y in part.split("H")[0].split(" ")[1::2]]
+    assert min(ys) == 0 and max(ys) == 100
+
+
+def test_the_activity_under_the_pointer_opens_its_first_pulse_and_names_its_sensors():
+    out = page(ACTIVITY + """
+const [first, second] = bars(zone(hall)), [all] = bars(house());
+ctx.HIT = [mark(".acts i[data-mk]", { mk: "hall", t: "90003" })]; tap(on_("hall"), 200);
+console.log(JSON.stringify([first, second, all, did]));
+""")
+    first, second, house, did = out
+    assert first["pick"] == ' data-mk="hall" data-t="90003"' and did == [["card", "hall", 90003]]
+    assert "Motion · PIR × 4" in first["tip"] and "Person · Camera (starts a check) × 1" in first["tip"]
+    assert abs(first["left"] + first["width"] - second["left"]) < 0.02
+    assert house["pick"] == "" and "hall: person × 1, motion × 4" in house["tip"] and "attic: motion × 1" in house["tip"]
+
+
+ZOOM = TRACKS + """
+const press = (d) => { const to = ctx.zoomStep(d); if (to == null) return null; V("(x) => { pPad = x; }")(to); return ctx.fitBar(false), at(); };
+const at = () => { const { a, b } = V("PV"), [s, e] = period(); return [(s - a) / (b - a), (b - e) / (b - a), b - a].map((x) => Math.round(x * 100) / 100); };  // the room before, after (shares of the bar), what it shows
+"""
+
+
+def test_the_bar_zooms_out_and_in_by_steps():
+    """A tenth of the bar more on each side of the period at each step, then up to 24 h, and back to the period alone."""
+    out = page(ZOOM + """
+V("setPeriod")(50000, 60800, { refit: false, render: false }); ctx.fitBar(false);
+const out = [ctx.zoomStep(-1)]; for (const d of [1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1]) out.push(press(d));
+const shown = (len) => { V("setPeriod")(50000, 50000 + len, { refit: false, render: false }); V("(x) => { pPad = x; }")(0); return [...Array(12)].map(() => press(1)?.[2]).filter(Boolean); };
+console.log(JSON.stringify([...out, shown(300), shown(48000)]));
+""")
+    assert out[0] is None and out[6] is None and out[12] is None  # nothing further
+    assert out[5][2] == 86400
+    assert out[13] == [375, 500, 750, 1500, 3000, 6000, 12000, 24000, 48000, 86400]  # a period of 5 min
+    assert out[14] == [60000, 80000, 120000, 240000]  # a long one
+    assert out[1:5] == [[0.1, 0.1, 13500], [0.2, 0.2, 18000], [0.3, 0.3, 27000], [0.4, 0.4, 54000]]
+    assert out[7:11] == [[0.4, 0.4, 54000], [0.3, 0.3, 27000], [0.2, 0.2, 18000], [0.1, 0.1, 13500]] and out[11] == [0, 0, 10800]
+
+
+def test_moving_the_period_keeps_the_bars_zoom():
+    out = page(ZOOM + """
+press(1); press(1); press(1); const live = at();
+ctx.HIT = [mark("[data-pdrag]", { pdrag: "m" })];
+drag(on_("bar"), 800, 500); ctx.fitBar(false);  // (its slide is drawn by frames: none here)
+console.log(JSON.stringify([live, at(), V("PERIOD").live, V("pPad")]));
+""")
+    live, moved, is_live, pad = out
+    assert live == [0.53, 0.08, 27000]  # live: what would be to come goes before the period
+    assert moved == [0.3, 0.3, 27000] and not is_live and round(pad, 2) == 0.3
+
+
+def test_the_wheel_on_the_bar_zoomed_out_stops_at_the_period():
+    out = page(ZOOM + """
+V("setPeriod")(50000, 60800, { refit: false, render: false }); ctx.fitBar(false); press(1); press(1);
+const w = (dy) => { fire("wheel", on_("bar"), 500, { deltaX: 0, deltaY: dy, deltaMode: 0, ctrlKey: true }); return [Math.round(V("pPad") * 100) / 100, ...period()]; };
+const out = [w(20), ctx.zoomStep(1), ctx.zoomStep(-1)];
+for (let i = 0; i < 9; i++) w(50); out.push(w(50)); const wide = V("PV").b - V("PV").a, far = [ctx.zoomStep(1), ctx.zoomStep(-1)];
+for (let i = 0; i < 9; i++) w(-50);  // one gesture: it doesn't go on to shorten the period
+console.log(JSON.stringify([...out, Math.round(wide), period(), ...far]));
+""")
+    assert out[0] == [0.25, 50000, 60800]  # between two steps: the next ones are the round ones
+    assert round(out[1], 2) == 0.3 and round(out[2], 2) == 0.2
+    assert out[3] == [0.47, 50000, 60800] and out[4] == 48 * 3600  # further than the buttons
+    assert out[6] is None and round(out[7], 4) == 0.4375  # which then only go back, to 24 h
+    assert out[5] == [50000, 60800]
+
+
+def test_a_sessions_period_leaves_room_for_the_event_buttons():
+    """The session starts and ends clear of what covers a card's timeline (34 px of 1000), as it goes on too; nothing after now."""
+    out = page(TRACKS + """
+ctx.document.querySelectorAll = (q) => q === ".cam .tlb > .tl" ? [{ clientWidth: 0 }, track] : [];
+ctx.gotoPaint = () => {};
+const X = V("S").sessions[0], nowS = V("nowS"), out = [];
+const px = (t) => { const [a, b] = period(); return Math.round((t - a) / (b - a) * 1000); };
+const see = () => { const { live, sid } = V("PERIOD"); out.push([px(X.started), px(X.ended ?? nowS()), live, sid, period()[1] - period()[0]]); };
+const open = (x) => { Object.assign(X, x); ctx.sessionPeriod(X, { refit: false, render: false }); see(); };
+open({});
+open({ started: 90000, ended: 90010 });  // a short one: in the middle of 5 min
+open({ started: nowS() - 3600, ended: nowS() - 10 });  // just over
+open({ started: nowS() - 3600, ended: null });  // going on
+now += 7200e3; ctx.renderPeriod(); see();  // and 2 h later
+X.ended = nowS() - 3600; ctx.renderPeriod(); see();  // disarmed meanwhile
+V("setPeriod")(X.started, X.ended, { refit: false, render: false }); ctx.renderPeriod(); see();  // a handle dragged to its very start: left there
+console.log(JSON.stringify(out));
+""")
+    assert [x[:4] for x in out] == [[34, 966, False, "s1"], [483, 517, False, "s1"], [34, 997, False, "s1"], [34, 1000, True, "s1"],
+                                    [34, 1000, True, "s1"], [34, 966, False, "s1"], [0, 1000, False, None]]
+    assert out[1][4] == 300
+
+
+def test_the_timelines_slide_to_the_event_a_button_goes_to():
+    """Just enough, the period's length kept, a tenth of it left beyond the event, never past now. A session's: only once outside it."""
+    out = page(ZOOM + """
+const go = (t) => { ctx.periodFollow(t); return [...period().map(Math.round), V("PERIOD").last]; };
+const out = [go(95000), go(100050), go(89000), go(89000), go(80000), go(91000), go(99900), go(100020)];
+press(1); press(1); const zoomed = go(80000); ctx.fitBar(false); const zoomedAt = at();
+const near = go(79000), far = go(89000);  // in it, but too close to its ends
+V("setPeriod")(90000, 96000, { sid: "s1", live: false, render: false }); const session = [go(90001), go(95999), go(97000)];
+V("PLAY").on = true; const playing = go(50000);
+console.log(JSON.stringify([...out, zoomed, zoomedAt, playing, near, far, session]));
+""")
+    live = [89220, 100020, True]
+    assert out[0] == out[1] == live  # in it; newer than the page's clock
+    assert out[2] == out[3] == [87920, 98720, False]  # 18 min (a tenth of 3 h) before the event
+    assert out[4] == [78920, 89720, False]
+    assert out[5] == [81280, 92080, False]
+    assert out[6] == out[7] == live  # near now: live again
+    assert out[8] == [78920, 89720, False] and out[9] == [0.2, 0.2, 18000]  # the bar's zoom stays
+    assert out[11] == [77920, 88720, False] and out[12] == [79280, 90080, False]
+    assert out[13] == [[90000, 96000, False], [90000, 96000, False], [91600, 97600, False]]
+    assert out[10] == out[13][2]  # playing: the period follows the clock
+
+
+def test_the_event_buttons_take_the_timelines_along():
+    out = page(STEPS + """
+(async () => {
+  for (const d of [1, 1, -1, -1]) await ctx.stepEvent("hall", d);  // the last one: live
+  const card = ctx.FOLLOWED.splice(0);
+  Object.assign(ctx, { zoomBarRoom: () => "hall", openEvent: async () => {}, zoomShown: async () => true, load: async () => {} });
+  Object.assign(V("Z"), { room: "hall", live: true, capt: null, foot: 0, evT: 0 }); await ctx.zoomEvent(-1);
+  console.log(JSON.stringify([card, ctx.FOLLOWED]));
+})();
+""")
+    assert out == [[1062, 1050, 1062, 1100], [1062]]

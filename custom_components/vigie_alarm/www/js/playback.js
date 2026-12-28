@@ -6,11 +6,7 @@
 const capImgs = {};  // key (the room for its card, "z:" + room for the viewer) -> {L: [{t, path, hd}], since, until}
 function loadCapImages(room, at, key = room) {
   return ws({ type: "vigie_alarm/capture_images", room, at })
-    .then((r) => {
-      let L = r.images || [];
-      if (HD_ONLY && L.some((x) => x.hd)) L = L.filter((x) => x.hd);  // a camera without HD frames keeps its images
-      return (capImgs[key] = { L, since: r.since, until: r.until });
-    })
+    .then((r) => (capImgs[key] = { L: r.images || [], since: r.since, until: r.until }))
     .catch(() => (capImgs[key] = capImgs[key] || { L: [], since: at, until: at }));
 }
 function capWin(key, at) {  // the window if it holds `at`
@@ -90,7 +86,8 @@ function setSync(on) {
 // of that moment. A moment picked on a timeline while playing: playing goes on from there.
 // A camera's own clips: between two of them, the capture's images (no "no footage": such a camera records only what it
 // notices); the next one is loaded a little before the clock reaches it. An event with a clip plays from the clip's start.
-// Sound: at 1×, Frigate's footage of the camera last used, unless muted (its sound button, remembered). A browser may
+// Sound: at 1×, Frigate's footage of the camera last used, unless muted (its sound button, remembered) or a camera is
+// heard live (stream.js lvEar: one sound at a time, the last asked for). A browser may
 // refuse it (nothing tapped yet): the film goes on muted and the button says so, until the next tap on it.
 const SPEEDS = [1, 2, 4, 8, 15, 30, 60, 120, 240], VID_MAX = 8;
 const PLAY = { on: false, paused: false, at: 0, rooms: [], speed: 1, timer: 0, last: 0, hold: false, grab: false, busy: {}, mode: {}, gap: {}, muted: false, refused: false };
@@ -113,6 +110,7 @@ function playStart(room = lastRoom) {
   if (!room || !recRooms().includes(room)) return;
   lastRoom = room;
   if ($("zoom").open && Z.room === room) zoomPlayPrep();  // the viewer on that camera: its moment, the viewer follows
+  if (PLAY.speed === 1 && !PLAY.muted) lvHear(null);  // this film's sound instead
   const rooms = SYNC ? recRooms() : [room];
   const [t0] = tlRange();
   let at = (viewOf(room).t ? clipStart(room, viewOf(room).t) : cursorOf(room)) || t0;
@@ -186,7 +184,7 @@ function playVid(r) {  // its footage at the clock
   vid.classList.toggle("on", F.ready); vid.classList.remove("frozen");
   return true;
 }
-const heard = (r) => PLAY.speed === 1 && r === lastRoom && !PLAY.muted && !PLAY.refused;  // real time, the camera last used only
+const heard = (r) => PLAY.speed === 1 && r === lastRoom && !PLAY.muted && !PLAY.refused && !lvEar;  // real time, the camera last used only
 function soundLook(r) {  // its sound button (null: none, nothing to hear): [icon, what a tap does, class]
   if (PLAY.speed !== 1 || !playVidOn(r)) return null;
   if (FV[r]?.silent) return ["volume-off", $t("No sound in this recording"), "none"];
@@ -197,7 +195,7 @@ function soundToggle(r) {  // heard: muted; else heard, it alone
   if (!playVidOn(r) || FV[r]?.silent) return;
   PLAY.muted = heard(r);
   PLAY.refused = false;
-  if (!PLAY.muted) lastRoom = r;
+  if (!PLAY.muted) { lastRoom = r; lvHear(null); }
   try { localStorage.setItem("vigie_play_muted", PLAY.muted ? "1" : "0"); } catch (_) {}
   playTick();
 }
@@ -301,13 +299,15 @@ function playPaint() {  // the clock on the cards showing their video, in place 
     if (el) el.textContent = hhmmss(PLAY.at);
   }
 }
-function playControls(c, v, ev) {  // a card on a moment (a capture image, Frigate's frame, an event): ▶ / ❚❚, the speed, the sound, ■ while playing
-  if ((!v.cap && !ev) || !(c.capture || recorded(c))) return "";
+const soundBtn = (room, snd, act) => (snd ? `<span class="pctl r"><button data-${act}="${room}" class="psound ${snd[2]}" aria-label="${snd[1]}" data-tipid="snd-${esc(room)}" data-tip="${snd[1]}">${ic(snd[0])}</button></span>` : "");  // bottom right
+function playControls(c, v, ev) {  // a card on a moment (a capture image, Frigate's frame, an event): ▶ / ❚❚, the speed, the sound, ■ while playing; live: its video's sound
+  if (!v.cap && !ev) return soundBtn(c.room, lvSoundLook(c.room), "lvmute");
+  if (!(c.capture || recorded(c))) return "";
   const mine = playing(c.room), on = mine && !PLAY.paused, snd = soundLook(c.room);
   return `<span class="pctl"><button data-pplay="${c.room}" aria-label="${on ? $t("Pause") : $t("Play")}">${ic(on ? "pause" : "play")}</button>`
     + `<button class="pspeed" data-pspeed="${c.room}" aria-label="${$t("Speed")}">${PLAY.speed}×</button>`
     + (mine ? `<button data-pstop="${c.room}" aria-label="${$t("Stop")}">${ic("stop")}</button>` : "") + `</span>`
-    + (snd ? `<span class="pctl r"><button data-pmute="${c.room}" class="psound ${snd[2]}" aria-label="${snd[1]}" data-tipid="snd-${esc(c.room)}" data-tip="${snd[1]}">${ic(snd[0])}</button></span>` : "");  // the sound: bottom right
+    + soundBtn(c.room, snd, "pmute");
 }
 // The speed: a menu under its button (the cards' and the viewer's). 1× (with sound) to 8×: the footage; above:
 // the capture's images.
@@ -338,34 +338,7 @@ document.addEventListener("keydown", (ev) => {
   ev.preventDefault(); playToggle(lastRoom);
 });
 
-// ---- What ◀ ▶ (the cards) and ← → (the viewer) step through, for a camera the capture takes (the header's arrows
-// button, remembered): events (an event's own pictures first in the viewer; from a capture image, the event before
-// or after it), or every capture image (from an event or live, the one just before or after that moment).
-let STEP_ALL = false;
-try { STEP_ALL = localStorage.getItem("vigie_step") === "all"; } catch (_) {}
-function stepButton() {
-  const b = $("tl-step"), t = STEP_ALL ? $t("Arrows: all images") : $t("Arrows: events");
-  b.innerHTML = ic(STEP_ALL ? "filmstrip" : "image-multiple-outline");
-  b.classList.toggle("on", STEP_ALL);
-  b.setAttribute("aria-label", t); b.dataset.tipid = "tl-step"; b.dataset.tip = t;
-}
-$("tl-step").onclick = () => {
-  STEP_ALL = !STEP_ALL;
-  try { localStorage.setItem("vigie_step", STEP_ALL ? "all" : "events"); } catch (_) {}
-  stepButton(); showTip($("tl-step"));
-  renderCams();
-  if ($("zoom").open) showZoom();
-};
-stepButton();
+try { for (const k of ["vigie_step", "vigie_hd_only"]) localStorage.removeItem(k); } catch (_) {}  // choices of buttons that are gone
 $("tl-sync").onclick = () => setSync(!SYNC);
 $("tl-sync").classList.toggle("on", SYNC);
 const phoneMQ = matchMedia("(max-width: 700px)");
-function placePlayback() {  // sync moves (its handler stays): header on wide screens, period card on phones
-  if (zoomBarRoom()) return;  // the period bar is in the viewer: it's placed back when it closes
-  $("hd-only").before($("tl-step"));  // the arrows button: always in the header, with HD
-  if (phoneMQ.matches) $("p-pb").append($("tl-sync"));
-  else $("tl-period").after($("tl-sync"));  // pin | sync, arrows | HD
-}
-phoneMQ.addEventListener("change", placePlayback);
-placePlayback();
-

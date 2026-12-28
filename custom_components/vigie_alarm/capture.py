@@ -457,21 +457,15 @@ class CaptureMixin(VigieBase):
         best = max(((k, st.mem[k][1]) for k in kinds if k in st.mem), key=lambda x: x[1], default=None)
         return best if best is not None and now - best[1] <= max_age else None
 
-    async def panel_image(self, room: str, want: str) -> Optional[tuple[str, float]]:
+    async def panel_image(self, room: str) -> Optional[tuple[str, float]]:
         """The panel's live image of a camera the capture doesn't take: (kind, epoch) of an image in
-        `CamState.mem`.
-
-        want "sd" (a card): any image under LIVE_FRESH s (a request of either kind being taken is
-        joined), else a new direct image. want "hd" (the camera opened in the viewer): a new HD frame
-        (joining one already being taken), so they follow each other. A background request (`_get`): none
+        `CamState.mem`: any image under LIVE_FRESH s (a request of either kind being taken is
+        joined), else a new direct image. A background request (`_get`): none
         while Vigie leaves the camera alone, nor for a camera the capture takes (the panel doesn't ask
         for those, their images are pushed; a panel a poll behind gets the newest one)."""
-        cam = self.cfg.cameras[room]
-        kinds = ("hd",) if want == "hd" and cam.hd else KINDS
-        if self.is_capturing(room):
-            return self._mem_newest(room, KINDS, LIVE_MAX_AGE)
-        await self._get(room, kinds, low=True, max_age=None if kinds == ("hd",) else LIVE_FRESH)
-        return self._mem_newest(room, kinds, LIVE_FRESH) or self._mem_newest(room, KINDS, LIVE_MAX_AGE)
+        if not self.is_capturing(room):
+            await self._get(room, KINDS, low=True, max_age=LIVE_FRESH)
+        return self._mem_newest(room, KINDS, LIVE_MAX_AGE)
 
     def live_newest(self, room: str) -> list[tuple[str, float]]:
         """(kind, epoch) of each kind's image in memory up to LIVE_MAX_AGE s old, oldest first: what a

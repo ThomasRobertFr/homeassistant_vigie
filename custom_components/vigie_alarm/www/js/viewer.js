@@ -1,18 +1,18 @@
 // ---- Media viewer: a camera event (its pictures and its clip, with its details below), a live camera (its picture
 // keeps refreshing), a journal picture or an LLM call's image (the pictures next to it). ← → or the thumbnails browse.
 // From a camera (an event or live), the period bar (#pbar) comes along, in its own box above the picture, the header's
-// play, speed and HD in its title; it is the zone's timeline there: its drags set the period, a marker opens that
-// event, a click elsewhere the capture's image at that moment. ← → past an event's first or last picture go on to the
-// older or newer event (swipes too, on a phone). An event or a capture image outside the period moves the period to
+// play and speed in its title; it is the zone's timeline there, with the gestures of the others (tracks.js): an event opens
+// here, a click or a drag elsewhere shows the capture's image at that moment. ← → past an event's first or last picture go on to the
+// capture's images before or after it (swipes too, on a phone), ⏮ ⏭ at the bar's ends (Shift + ← →) to the older or newer event. An event or a capture image outside the period moves the period to
 // it (same length). Its controls play this camera here (playback.js: the period bar is where playing moves), as the
 // card's do: a camera's own clip is played so too, from its event, whose title then links to the file. A clip ▶ can't play
 // (its span not known yet, no picture beside it) stays an item with its own controls (play, time, seek, sound, full screen).
-// The header's arrows button (#tl-step, playback.js) comes along too: ← → from event to event, or through every capture image.
 const Z0 = () => ({ items: [], idx: 0, room: null, live: false, cap: [], pills: "", tail: "", evT: 0, capt: null, foot: 0, follow: false, tok: 0 });
 let Z = Z0();
-const zAnchor = Object.fromEntries(["pbar", "hd-only"].map((id) => { const a = document.createComment(id); $(id).before(a); return [id, a]; }));
+const pbarAnchor = document.createComment("pbar");
+$("pbar").before(pbarAnchor);
 function zoomBarRoom() { return $("zoom").open && $("pbar").closest("#zoom") ? Z.room : null; }  // the camera whose viewer holds the period bar (hoisted: playback.js asks at load)
-const stepAll = () => STEP_ALL && !!Z.room && capRooms().includes(Z.room);  // ← → through every capture image
+const zoomCaptured = () => !!Z.room && capRooms().includes(Z.room);  // ← → through the capture's images
 function adjEventAt(room, t, d) {  // the nearest event with pictures before (d < 0) or after (d > 0) the moment t
   const hist = camHist(room).filter(hasMedia);  // newest first
   return d < 0 ? hist.find((h) => h.t < t) : hist.findLast((h) => h.t > t);
@@ -20,14 +20,10 @@ function adjEventAt(room, t, d) {  // the nearest event with pictures before (d 
 function zoomTakeBar(on) {
   if (on === !!$("pbar").closest("#zoom")) return;
   $("zoom").classList.toggle("cam", on);  // two boxes: the bar, the picture
-  pWide = false;  // the viewer's bar starts on the period alone; the page's gets its margin back
-  if (on) { $("zoom-top").append($("pbar")); $("p-pb").append($("tl-step"), $("hd-only")); }
-  else {
-    zAnchor.pbar.after($("pbar")); zAnchor["hd-only"].after($("hd-only"));
-    $("tl-step").hidden = false;
-    placePlayback();  // the arrows button, sync and speed back where the screen wants them
-  }
-  fitBar(false); drawBar();  // at once: the period alone in the viewer, with its margin on the page
+  pPad = 0;  // on the period alone, there and back on the page
+  if (on) $("zoom-top").append($("pbar"));
+  else pbarAnchor.after($("pbar"));
+  fitBar(false); drawBar();
 }
 const zoomMoment = () => Z.capt?.at || Z.foot || Z.evT;  // the moment the viewer shows (0: live)
 function zoomTransport() {  // the viewer on a camera's moment (not a clip): its controls play the camera (playback.js)
@@ -39,7 +35,7 @@ function zoomPlayPrep() {  // ▶ in the viewer: the camera's card on the viewer
   const room = Z.room, at = Z.evT ? clipStart(room, Z.evT) : zoomMoment();
   lastRoom = room;
   if (at) capShow(room, at); else toLive(room);  // live: from the period's start
-  if (Z.live) { Z.live = false; hdRoom = null; lvHost(null); }  // its HD frames or live video stop: the film's images now
+  if (Z.live) { Z.live = false; lvHost(null); }  // its live video stops: the film's images now
   Z.follow = true;
 }
 function openViewer(items, idx = 0, { room = null, live = false, cap = [], pills = "", tail = "", note = "", evT = 0, capt = null, foot = 0 } = {}) {
@@ -60,8 +56,8 @@ function openViewer(items, idx = 0, { room = null, live = false, cap = [], pills
   showZoom();
   if (!$("zoom").open) { $("zoom").showModal(); $("zoom").focus(); }  // the viewer itself, not its first link
   zoomTakeBar(!!room && !!cardOf(room));
+  lvEarCheck();  // a camera heard live, no longer the one watched
   thumbShow();
-  if (zoomBarRoom()) $("tl-step").hidden = !capRooms().includes(room);  // only a camera the capture takes has images between its events
 }
 async function openZoom(img) {  // a journal picture or an LLM call's image, with its neighbours
   const box = img.closest(".tl-imgs, .imgs");
@@ -102,13 +98,7 @@ async function openCapture(room, n) {  // the viewer on one capture image: n = {
   openViewer([{ src, kind: "img", cap: x.hd ? "HD" : "" }], 0,
     { room, cap: [roomName(room), when(x.t)], capt: { at: x.t, i: n.i } });
 }
-function adjEvent(room, t, d) {  // the nearest event with pictures, older (d < 0) or newer (d > 0) than t; live (t = 0) is the newest
-  const hist = camHist(room);
-  let i = t ? hist.findIndex((h) => h.t === t) : -1;
-  if (t && i < 0) return null;
-  for (i -= d; i >= 0 && i < hist.length; i -= d) if (hasMedia(hist[i])) return hist[i];
-  return null;
-}
+const zoomAdj = (d) => adjEventAt(Z.room, zoomMoment() || nowS() + 1, d);  // the event before / after the moment the viewer shows (live: now)
 const zoomTl = () => drawBar();  // the viewer's timeline is the period bar: its selected marker, its line at the image shown
 function zoomPickEvent(t) {  // a marker on the viewer's bar: that event, here (the card underneath keeps what it shows)
   if (Z.follow && PLAY.on) playStop();
@@ -191,13 +181,12 @@ function showZoom() {
   const pill = (t) => `<span class="zp">${esc(t)}</span>`;
   const pos = [it.cap, Z.items.length > 1 ? `${Z.idx + 1}/${Z.items.length}` : ""].filter(Boolean).join(" · ");
   $("zoom-cap").innerHTML = (Z.live ? [roomName(Z.room), tag] : Z.cap).filter(Boolean).map(pill).join("") + Z.pills + (pos ? pill(pos) : "") + Z.tail;
-  const ev = Z.room && !Z.live;  // a camera event: the arrows go on to the next events
+  const ev = Z.room && !Z.live;  // a camera's past moment
+  $("ev-prev").hidden = !Z.room || !zoomAdj(-1); $("ev-next").hidden = !ev || !zoomAdj(1);
   if (filmable()) { $("zoom-prev").hidden = $("zoom-next").hidden = true; return; }  // playing: ↺ ↻ instead (film_bar.js)
-  if (Z.foot) { $("zoom-prev").hidden = $("zoom-next").hidden = false; return; }  // a Frigate frame: FOOT_STEP s older / newer
-  if (Z.capt || (stepAll() && !Z.live)) { $("zoom-prev").hidden = $("zoom-next").hidden = false; return; }  // a capture image, or every image: older / newer ones
-  if (stepAll()) { $("zoom-prev").hidden = false; $("zoom-next").hidden = true; return; }  // live, every image: the capture's latest
-  $("zoom-prev").hidden = !(Z.items.length > 1 || (Z.room && (Z.idx > 0 || adjEvent(Z.room, Z.evT, -1))));
-  $("zoom-next").hidden = !(ev ? Z.idx < Z.items.length - 1 || adjEvent(Z.room, Z.evT, 1) : Z.items.length > 1);
+  if (Z.foot || zoomCaptured()) { $("zoom-prev").hidden = false; $("zoom-next").hidden = Z.live; return; }  // a Frigate frame: FOOT_STEP s older / newer; else the capture's images (live: its latest)
+  $("zoom-prev").hidden = !(Z.items.length > 1 || (Z.room && zoomAdj(-1)));
+  $("zoom-next").hidden = !(ev ? Z.idx < Z.items.length - 1 || zoomAdj(1) : Z.items.length > 1);
 }
 // The image or clip shown is missing (a 404: deleted, or never saved), or nothing recorded that moment: a grey block in
 // its place, as on the card (the controls playing the camera stay).
@@ -213,45 +202,42 @@ function zoomGone(on) {
 for (const el of [$("zoom-img"), $("zoom-vid")])  // only the item still shown (not one stepped away from, nor a cleared src)
   el.addEventListener("error", () => { const src = el.getAttribute("src"); if (src && src === Z.items[Z.idx]?.src) zoomGone(true); });
 const zoomShown = () => ($("zoom-pz").hidden ? Promise.resolve(true) : $("zoom-img").decode().catch(() => {}).then(() => true));
-async function stepZoom(d) {  // a promise, settled once the picture is shown; false: none further (hold.js)
+async function stepZoom(d) {  // the previous or next picture; a promise, settled once it is shown; false: none further (hold.js)
   if (Z.follow && PLAY.on) playStop();  // ← → during the film: it stops on the image shown, then steps
-  const all = stepAll();
   if (Z.room && Z.foot) {
     const at = Math.min(nowS() - 15, Z.foot + d * FOOT_STEP);
     if (d > 0 && at <= Z.foot) return false;
     await openFootage(Z.room, at);
     return zoomShown();
   }  // a Frigate frame
-  if (Z.room && Z.capt && !all) {  // a capture image, events only: the event before / after it
-    const room = Z.room, at = Z.capt.at, next = () => adjEventAt(room, at, d), nb = next();
-    if (!nb) return d < 0 && camHist(room).length <= 25 ? load().then(() => !!next()) : false;  // the oldest one loaded: fetch the older events
-    await openEvent(room, nb, d < 0 ? "last" : "first");
+  if (!Z.room) {  // the pictures next to it, round and round
+    if (Z.items.length < 2) return false;
+    Z.idx = (Z.idx + d + Z.items.length) % Z.items.length; showZoom();
     return zoomShown();
   }
-  if (all && !Z.capt) {  // an event or live, every image: the capture image just before / after that moment
-    if (Z.live && d > 0) return false;
-    const room = Z.room, at = Z.live ? nowS() : Z.evT, tok = Z.tok;
-    const W = await loadCapImages(room, at, "z:" + room), i = d < 0 ? W.L.findLastIndex((x) => x.t < at) : W.L.findIndex((x) => x.t > at);
-    if (tok !== Z.tok || i < 0) return false;
-    await openCapture(room, { at: W.L[i].t, i });
-    return zoomShown();
-  }
-  if (Z.room && Z.capt) {  // a capture image, every image: the older / newer one
-    const room = Z.room, tok = Z.tok, n = await capStep("z:" + room, room, Z.capt, d);
+  const room = Z.room, tok = Z.tok, j = Z.idx + d;
+  if (Z.capt) {  // a capture image: the older / newer one
+    const n = await capStep("z:" + room, room, Z.capt, d);
     if (!n || tok !== Z.tok) return false;
     await openCapture(room, n);
     return zoomShown();
   }
-  if (Z.room) {  // a camera: within the event, then on to the older / newer event; no wrapping
-    const j = Z.idx + d;
-    if (!Z.live && j >= 0 && j < Z.items.length) { Z.idx = j; showZoom(); return zoomShown(); }
-    const room = Z.room, t = Z.live ? 0 : Z.evT, next = () => adjEvent(room, t, d), nb = next();
-    if (!nb) return d < 0 && camHist(room).length <= 25 ? load().then(() => !!next()) : false;  // the oldest one loaded: fetch the older events (as the card's ◀)
-    await openEvent(room, nb, d < 0 ? "last" : "first");
-    return zoomShown();
-  }
-  if (Z.items.length < 2) return false;
-  Z.idx = (Z.idx + d + Z.items.length) % Z.items.length; showZoom();
+  if (!Z.live && j >= 0 && j < Z.items.length) { Z.idx = j; showZoom(); return zoomShown(); }  // an event's own pictures
+  if (!zoomCaptured()) return zoomEvent(d, d < 0 ? "last" : "first");  // only events have pictures
+  if (Z.live && d > 0) return false;
+  const at = Z.live ? nowS() : Z.evT;  // an event or live: the capture image just before / after that moment
+  const W = await loadCapImages(room, at, "z:" + room), i = d < 0 ? W.L.findLastIndex((x) => x.t < at) : W.L.findIndex((x) => x.t > at);
+  if (tok !== Z.tok || i < 0) return false;
+  await openCapture(room, { at: W.L[i].t, i });
+  return zoomShown();
+}
+async function zoomEvent(d, at = "def") {  // ⏮ ⏭ at the bar's ends, Shift + ← →: the event with pictures before / after the moment shown (at: openEvent's). As stepZoom
+  if (!Z.room) return false;
+  if (Z.follow && PLAY.on) playStop();
+  const room = Z.room, nb = zoomAdj(d);
+  if (!nb) return d < 0 && camHist(room).length <= 25 ? load().then(() => Z.room === room && !!zoomAdj(d)) : false;  // the oldest one loaded: fetch the older events
+  periodFollow(nb.t);
+  await openEvent(room, nb, at);
   return zoomShown();
 }
 function zoomFollow(room) {  // the viewer on a camera playing (a click on its card): it follows the playing
@@ -265,7 +251,7 @@ function zoomCtlPaint() {  // the viewer's controls playing its camera: ▶ / �
   $("zc-back").hidden = $("zc-fwd").hidden = tp && (!canSkip(Z.room) || filmable());  // beside the bar then (film_bar.js)
   $("zc-seek").hidden = tp; $("zc-speed").hidden = !tp; $("zc-full").hidden = tp || !$("zoom-vid").requestFullscreen && !$("zoom-vid").webkitEnterFullscreen;
   $("zc-mute").hidden = tp;  // a clip's; playing the camera: its own button, in the picture's bottom right corner (as the card's)
-  const snd = tp ? soundLook(Z.room) : null, sound = $("zc-sound"), key = snd ? snd.join("|") : "";
+  const snd = tp ? soundLook(Z.room) : Z.live ? lvSoundLook(Z.room) : null, sound = $("zc-sound"), key = snd ? snd.join("|") : "";
   sound.hidden = !snd;
   if (snd && sound.dataset.look !== key) {
     sound.dataset.look = key; sound.classList.toggle("none", snd[2] === "none");
@@ -370,7 +356,7 @@ $("zoom-note").onclick = (ev) => {
   seek.oninput = () => { if (vid.duration) vid.currentTime = seek.value / 1000 * vid.duration; };
   seek.onchange = () => seek.blur();
   $("zc-mute").onclick = () => { vid.muted = !vid.muted; };
-  $("zc-sound").onclick = () => soundToggle(Z.room);
+  $("zc-sound").onclick = () => (Z.live ? lvSoundToggle(Z.room) : soundToggle(Z.room));
   const fs = vid.requestFullscreen ? () => vid.requestFullscreen().catch(() => { fsOn = false; }) : vid.webkitEnterFullscreen ? () => vid.webkitEnterFullscreen() : null;
   $("zc-full").hidden = !fs;
   let fsOn = false, fsLeft = 0;  // ours: the Escape that leaves full screen may reach the viewer before the browser says it left
@@ -390,6 +376,8 @@ $("zoom-note").onclick = (ev) => {
 $("zoom-close").onclick = () => $("zoom").close();
 $("zoom-prev").onclick = () => stepZoom(-1);
 $("zoom-next").onclick = () => stepZoom(1);
+$("ev-prev").onclick = () => zoomEvent(-1);
+$("ev-next").onclick = () => zoomEvent(1);
 $("zoom-thumbs").addEventListener("click", (ev) => { const th = ev.target.closest(".zth"); if (th) { Z.idx = +th.dataset.zi; showZoom(); } });
 $("zoom").addEventListener("click", (ev) => { if (ev.target === $("zoom")) $("zoom").close(); });  // backdrop
 $("zoom").addEventListener("close", () => {
@@ -400,7 +388,6 @@ $("zoom").addEventListener("close", () => {
   $("zoom-img").removeAttribute("src"); $("zoom-thumbs").innerHTML = ""; thumbAt = "";
   pzReset(null);  // the next opening starts on the whole picture
   Z = { ...Z0(), tok: Z.tok + 1 };  // an event still being signed won't reopen the viewer
-  hdRoom = null;  // its HD frames stop; the card goes back to its own polling
   document.body.append(tip); tip.hidden = true; tipEl = null;
 });
 // Swipes (a phone): on a card's picture they step as its ◀ ▶ do; in the viewer they step like ← → (not while the picture
@@ -433,6 +420,7 @@ document.addEventListener("keydown", (ev) => {
   if (!$("zoom").open || ev.defaultPrevented || ev.target.tagName === "VIDEO" || ev.target.closest?.("select, input")) return;
   if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
   if (filmable() && playArrow(ev, Z.room)) return;  // the camera playing here: back / forward
-  if (ev.key === "ArrowLeft") stepZoom(-1); else stepZoom(1);
+  const d = ev.key === "ArrowLeft" ? -1 : 1;
+  if (ev.shiftKey && zoomBarRoom()) zoomEvent(d); else stepZoom(d);
 });
 

@@ -151,6 +151,8 @@ function loadHls() {
     document.head.append(el);
   }));
 }
+// hls.js's BUFFER_CODECS: no sound among the video's tracks (one with both: its codecs, "video,audio")
+const hlsSilent = (d) => !d.audio && !/mp4a|opus|ac-3|ec-3|flac/i.test(`${d.audiovideo?.codec || ""},${d.audiovideo?.levelCodec || ""}`);
 async function haAuth() {  // the frontend's auth of the connection the page borrows (none in the demo)
   try { const hc = await window.parent.hassConnection; return hc?.auth || null; } catch (_) { return null; }
 }
@@ -215,9 +217,7 @@ async function vidLoad(room, at, lead = 0) {  // its footage from `at` (a new pl
     F.hls = new Hls({ ...(lead ? { startPosition: vodTime(F, PLAY.at) } : {}), maxBufferLength: 30 * Math.max(1, PLAY.speed), backBufferLength: 30,
                       xhrSetup: (xhr) => { if (auth?.accessToken) xhr.setRequestHeader("Authorization", `Bearer ${auth.accessToken}`); } });
     F.hls.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal) fail(); });
-    F.hls.on(Hls.Events.BUFFER_CODECS, (_e, d) => {  // the recording's tracks (one with both: its codecs, "video,audio")
-      F.silent = !d.audio && !/mp4a|opus|ac-3|ec-3|flac/i.test(`${d.audiovideo?.codec || ""},${d.audiovideo?.levelCodec || ""}`);
-    });
+    F.hls.on(Hls.Events.BUFFER_CODECS, (_e, d) => { F.silent = hlsSilent(d); });
     F.hls.loadSource(r.url);
     F.hls.attachMedia(F.video);
   } catch (_) { fail(); }
@@ -251,45 +251,6 @@ function footAttach() {  // after the cards are drawn: each video back in its ca
   playPaint();
 }
 const FOOT_STEP = 10;  // the viewer's ← → on Frigate's frames (viewer.js)
-
-// ---- Dragging along a card's timeline (Frigate cameras and captured ones): the moment under the pointer, as a click
-// would show it, at most every DRAG_EVERY ms (a Frigate frame: one request in flight, the newest waiting), then where it
-// is released. It may start on a mark (a finger often lands on one); a tap there, without moving, opens the mark. The
-// card is redrawn meanwhile: the pointer is captured by the cards' box, which stays, or its release would be lost.
-const DRAG_EVERY = 120;
-let tlDrag = null, tlDragged = 0;  // tlDragged: when the last one ended
-const tlOf = (room) => document.querySelector(`.cam[data-room="${room}"] .tl[data-room]`);  // as drawn now
-document.addEventListener("pointerdown", (ev) => {
-  if (!ev.isPrimary) return;  // a second finger changes nothing
-  const tl = ev.target.closest?.(".cam .tl[data-room]");
-  tlDrag = tl && ev.button === 0 ? { room: tl.dataset.room, x: ev.clientX, at: 0, moved: false } : null;
-});
-document.addEventListener("pointermove", (ev) => {
-  if (!tlDrag || !ev.isPrimary || !(ev.buttons & 1) || Math.abs(ev.clientX - tlDrag.x) < 4 && !tlDrag.moved) return;
-  if (!tlDrag.moved) { tlDrag.moved = true; try { $("cams").setPointerCapture(ev.pointerId); } catch (_) {} }
-  if (!tlDrag.film && !tlDrag.at && filmRoom(tlDrag.room)) {  // playing: its strip slides (film_bar.js)
-    tlDrag.film = true;
-    filmDragStart(tlDrag.room, tlDrag.room, tlDrag.x, tlOf(tlDrag.room)?.clientWidth);
-  }
-  if (tlDrag.film) { filmDragMove(ev.clientX); return; }
-  if (Date.now() - tlDrag.at < DRAG_EVERY) return;
-  tlDrag.at = Date.now();
-  tlDragTo(ev.clientX);
-});
-function tlDragTo(x) {
-  const tl = tlOf(tlDrag.room);
-  if (tl) capGoto(tlDrag.room, Math.min(tlAt(tl, x), nowS()));
-}
-document.addEventListener("pointerup", (ev) => {
-  if (!tlDrag || !ev.isPrimary) return;
-  if (tlDrag.moved) { tlDragged = Date.now(); if (tlDrag.film) filmDragEnd(); else tlDragTo(ev.clientX); }
-  tlDrag = null;
-  if (ev.pointerType === "touch") tlHov.hidden = true;
-});
-document.addEventListener("pointercancel", (ev) => { if (ev.isPrimary) { if (tlDrag?.film) filmDragEnd(); tlDrag = null; tlHov.hidden = true; } });  // the browser scrolls the page instead
-document.addEventListener("click", (ev) => {  // a drag isn't a click: not on the mark it started on
-  if (Date.now() - tlDragged < 100 && ev.target.closest?.("#cams")) { ev.stopPropagation(); ev.preventDefault(); }
-}, true);
 
 // ---- An incident opened (journal.js openSpan): each camera with footage shows its start on its card (its
 // capture image or Frigate's frame), its ▶ playing the incident from there.

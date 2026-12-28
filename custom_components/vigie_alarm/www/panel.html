@@ -27,10 +27,6 @@
     <button id="tl-period" data-tipid="tl-period" data-tip="Pin timeline" aria-label="Pin timeline"><span data-ic="timeline-clock-outline"></span></button>
     <button id="tl-sync" data-tipid="tl-sync" data-tip="Keep cursors in sync" aria-label="Keep cursors in sync"><span data-ic="format-horizontal-align-center"></span></button>
   </span>
-  <span id="tl-img" class="rng main-only">  <!-- the images: what the arrows step through, HD -->
-    <button id="tl-step"></button>
-    <button id="hd-only" data-tipid="hd-only" data-tip="Only HD images" aria-label="Only HD images">HD</button>
-  </span>
   <a id="h-help" class="pill ico-only" href="https://www.thomas-robert.fr/ha/vigie/" target="_blank" rel="noopener" data-tip="Documentation" aria-label="Documentation"><span data-ic="help-circle-outline"></span></a>
   <div id="bands"></div>  <!-- what needs you now: a fire, a leak, a delay, the alarm (alarm.js) -->
 </header>
@@ -47,18 +43,13 @@
       <span id="p-match"></span>
       <span class="grow"></span>
       <button id="p-live" class="pbtn ico" data-tipid="p-live" aria-label="Live: the last 3 h" data-tip="Live: the last 3 h"><span data-ic="broadcast"></span></button>
-      <span id="p-pb" class="rng"></span>
-      <button class="pbtn ico p-wide d" data-tipid="p-wide-d" aria-label="Zoom out: 24 h around" data-tip="Zoom out: 24 h around"><span data-ic="magnify-minus-outline"></span></button>
+      <span class="p-zoom"><button class="pbtn ico" data-pzoom="1" data-tipid="pzoom-out" aria-label="Zoom out: more before and after the period" data-tip="Zoom out: more before and after the period"><span data-ic="magnify-minus-outline"></span></button><button class="pbtn ico" data-pzoom="-1" data-tipid="pzoom-in" aria-label="Zoom in: less before and after the period" data-tip="Zoom in: less before and after the period"><span data-ic="magnify-plus-outline"></span></button></span>
     </div>
-    <div class="prow">
-      <div class="nudge l"><button data-nudge="s" data-d="-1" data-tipid="nudge-s" data-tip="Start 1 h earlier" aria-label="Start 1 h earlier"><span data-ic="chevron-double-left"></span></button></div>
-      <div class="ptrack-wrap">
-        <div class="ptrack" id="ptrack"></div>
-        <button id="film-back" class="tlbtn l" aria-label="Back 5 s"></button><button id="film-fwd" class="tlbtn r" aria-label="Forward 5 s"></button>
-        <div class="tlaxis" id="paxis"></div>
-      </div>
-      <button class="pbtn ico p-wide m" data-tipid="p-wide-m" aria-label="Zoom out: 24 h around" data-tip="Zoom out: 24 h around"><span data-ic="magnify-minus-outline"></span></button>
-      <div class="nudge r"><button data-nudge="e" data-d="1" data-tipid="nudge-e" data-tip="End 1 h later" aria-label="End 1 h later"><span data-ic="chevron-double-right"></span></button></div>
+    <div class="ptrack-wrap">
+      <div class="tl ptrack" id="ptrack"></div>
+      <button id="ev-prev" class="tlbtn l ev" data-tipid="ev-prev" data-tip="Previous event" aria-label="Previous event"><span data-ic="skip-previous"></span></button><button id="ev-next" class="tlbtn r ev" data-tipid="ev-next" data-tip="Next event" aria-label="Next event"><span data-ic="skip-next"></span></button>
+      <button id="film-back" class="tlbtn l" aria-label="Back 5 s"></button><button id="film-fwd" class="tlbtn r" aria-label="Forward 5 s"></button>
+      <div class="tlaxis" id="paxis"></div>
     </div>
   </div>
   <div class="grid" id="cams"></div>
@@ -253,6 +244,7 @@
 <!-- include js/sure.js -->
 <!-- include js/film_bar.js -->
 <!-- include js/period_bar.js -->
+<!-- include js/tracks.js -->
 <!-- include js/journal.js -->
 <!-- include js/viewer.js -->
 <!-- include js/pinchzoom.js -->

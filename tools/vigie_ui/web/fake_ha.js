@@ -258,7 +258,7 @@
       if (D.pool[m.room]) for (let t = Math.ceil(lo / CAPTURE_EVERY) * CAPTURE_EVERY; t <= hi; t += CAPTURE_EVERY) if (!offline(m.room, t)) images.push(captureAt(m.room, t));
       return { images, since: m.at - CAPTURE_WINDOW, until: m.at + CAPTURE_WINDOW };
     },
-    "vigie_alarm/image": (m) => liveNow(m.room, m.want),
+    "vigie_alarm/image": (m) => liveNow(m.room),
     "vigie_alarm/camera_health": (m) => moreHealth(cameraHealth(m)),
     "vigie_alarm/set_test_mode": (m) => { settings.test_mode = { on: m.on, noise: m.noise || settings.test_mode.noise }; return settings; },
     "vigie_alarm/set_quiet": (m) => {
