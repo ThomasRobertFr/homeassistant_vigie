@@ -38,7 +38,7 @@ def zone(key, **z):
 
 # --------------------------------------------------------------------------- a whole configuration of each release
 
-SECRETS = {"google_alarm_pin": "5349", "unquoted_code": 5349, "alarm_code": "1234", "alarm_code_partner": "5678", "alarm_code_cleaner": "2468", "gemini_api_key": "k"}
+SECRETS = {"google_alarm_pin": "5349", "unquoted_code": 5349, "alarm_code": "1234", "alarm_code_partner": "5678", "alarm_code_cleaner": "2468", "gemini_api_key": "k", "frigate_password": "f"}
 EXPECTED = {  # the settings a start names, in order: the old forms, then what a save refuses
     "1.0.0": ["messages.last60", "messages.last30", "alarm.codes", "google_assistant", "sounds.alarm.speaker.loud", "person_check.stuck_reset_after",
               "zones.living_room.sensors[0].stuck_reload", "zones.living_room.camera.privacy.normal_when", "zones.hall_2.camera.privacy.drive",
@@ -167,6 +167,17 @@ def test_what_2_5_0_brought_is_accepted_as_it_is():
     assert (duress.to, duress.record_for, tuple(duress.again), duress.open_cameras) == (("residents", "notify.mobile_app_neighbour"), 1200, (120, 300), True)
     assert cfg.entry.zone == "living_room" and cfg.zones["living_room"].night == "silent" and cfg.check_mode("living_room") == "ai"
     assert "home_and_night" in cfg.privacy[0].watch_during and not cfg.cameras["street"].alarm and cfg.cameras["living_room"].alarm
+
+
+def test_what_2_6_0_brought_is_accepted_as_it_is():
+    doc, warnings, cfg = release("2.6.0")
+    assert warnings == [] and E.parse_config(D.resolve(doc, SECRETS.__getitem__)) == cfg
+    assert cfg.storage.root == "/media/alarm_pictures" and cfg.internet.status == "sensor.internet_details"
+    f = cfg.frigate
+    assert (f.url, f.username, f.password, f.verify_ssl, f.instance) == ("https://nvr.local:8971", "vigie", "f", False, "nvr")
+    street, yard, porch = (cfg.cameras[k] for k in ("street", "yard", "porch"))
+    assert (street.recordings, street.recordings_folders, street.recordings_time) == ("/media/uploads/street", "%Y-%m-%d", "%H%M%S")
+    assert [(c.recordings_move, c.recordings_chosen) for c in (street, yard, porch)] == [(True, True), (False, True), (False, False)]
 
 
 # --------------------------------------------------------------------------- checks stricter than 2.0.0's

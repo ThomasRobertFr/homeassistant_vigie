@@ -1,0 +1,20 @@
+# The settings 2.6.0 brought, each with a value of its own.
+access:
+  - {name: Me, type: resident, code: !secret alarm_code, notify: notify.mobile_app_me}
+language: en
+notify: {targets: [notify.mobile_app_phone]}
+tts: {entity: tts.test}
+storage: {root: /media/alarm_pictures}
+internet: {ping: 8.8.8.8, status: sensor.internet_details}
+frigate: {url: "https://nvr.local:8971", username: vigie, password: !secret frigate_password, verify_ssl: false, instance: nvr}
+zones:
+  living_room:
+    contacts: [{entity: binary_sensor.front_door, name: Front door, main: true}]
+    speakers: [{entity: media_player.living_room, volume: 0.5}]
+    camera: {image: camera.living_room, frigate: {camera: living}}
+  street:
+    camera: {image: camera.street, recordings: {path: /media/uploads/street, files: move, folders: "%Y-%m-%d", time: "%H%M%S"}}
+  yard:
+    camera: {image: camera.yard, recordings: {path: /media/uploads/yard, files: copy}}
+  porch:
+    camera: {image: camera.porch, recordings: /media/uploads/porch}
