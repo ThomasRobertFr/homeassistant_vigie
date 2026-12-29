@@ -61,7 +61,7 @@ async def _start(hass: HomeAssistant, hass_storage, text=VIGIE_YAML):
     """Start Vigie on a Store holding `text` (None: no Store, a first start)."""
     if text is not None:
         hass_storage["vigie_alarm.config"] = {"version": 1, "minor_version": 1, "key": "vigie_alarm.config", "data": {
-            "doc": document.load(text), "revision": 1, "saved_at": 1.0, "source": "panel", "history": []}}
+            "doc": document.load(text), "revision": 1, "saved_at": 1.0, "source": "panel", "history": [], "defaults": 2}}
     hass.services.async_register("logbook", "log", lambda call: None)  # the journal's entries
     entry = MockConfigEntry(domain="vigie_alarm", title="Vigie", data={})
     entry.add_to_hass(hass)
@@ -530,7 +530,7 @@ async def test_old_stores_taken_over_once(hass: HomeAssistant, hass_storage):
 
 
 async def test_vigie_pings_the_cameras_itself(hass: HomeAssistant, hass_storage, hass_ws_client, monkeypatch):
-    """ping.py: the address from the camera's integration, the signal, a camera lost, pings that can't be sent."""
+    """ping.py: only the configuration's addresses, the signal, a camera lost, pings that can't be sent."""
     from homeassistant.helpers import device_registry as dr, entity_registry as er
 
     from custom_components.vigie_alarm import ping as P
@@ -542,9 +542,7 @@ async def test_vigie_pings_the_cameras_itself(hass: HomeAssistant, hass_storage,
             "camera", domain, f"{domain}{i}", config_entry=conf, device_id=dr.async_get(hass).async_get_or_create(
                 config_entry_id=conf.entry_id, identifiers={(domain, str(i))}).id).entity_id for i in range(cams)]
 
-    [own] = camera("tapo", {"ip_address": "10.0.0.4"}, 1)
-    recorder = camera("nvr", {"host": "10.0.0.9"}, 2)
-    [asleep] = camera("battery", {"host": "10.0.0.7"}, 1)
+    [own, other, asleep] = [camera(f"tapo{i}", {"host": f"10.0.0.{i}", "ip_address": f"10.0.0.{i}"}, 1)[0] for i in (4, 9, 7)]
     answers: dict = {"10.0.0.4": 12.0}
     asked = []
 
@@ -556,21 +554,25 @@ async def test_vigie_pings_the_cameras_itself(hass: HomeAssistant, hass_storage,
 
     monkeypatch.setattr(P, "ping_all", ping_all)
     hass.states.async_set("sensor.rssi", "-61")
-    text = VIGIE_YAML.replace("    night: false\n", f"    night: false\n    camera: {{image: {recorder[0]}, hd: {own}, "
+    text = VIGIE_YAML.replace("    night: false\n", f"    night: false\n    camera: {{image: {own}, host: 10.0.0.4, "
                               "signal: sensor.rssi, capture: false}\n")
-    text = text.replace("summary:", f"  yard:\n    camera: {{image: {recorder[1]}, capture: false}}\n"
-                        f"  shed:\n    camera: {{image: {asleep}, capture: false, ping: false}}\nsummary:")
+    text = text.replace("summary:", f"  yard:\n    camera: {{image: {other}, capture: false}}\n"
+                        f"  shed:\n    camera: {{image: {asleep}, host: 10.0.0.7, capture: false, ping: false}}\nsummary:")
     entry = await _start(hass, hass_storage, text)
     await hass.async_block_till_done(wait_background_tasks=True)
     vigie = hass.data["vigie_alarm"]
-    assert vigie.ping_hosts == {"living": "10.0.0.4"} and asked[0] == ["10.0.0.4"]  # not the recorder's address
+    assert vigie.ping_hosts == {"living": "10.0.0.4"} and asked[0] == ["10.0.0.4"]  # `yard`: its integration's address isn't taken
     assert vigie.engine.watched == {"living"} and vigie.engine.cam_up == {"living": True}
     assert hass.states.get("binary_sensor.vigie_camera_living_unreachable").state == "off"
     assert hass.states.get("binary_sensor.vigie_camera_yard_unreachable") is None
     client = await hass_ws_client(hass)
     setup = (await _ws(client, type="vigie_alarm/setup"))["result"]
     notes = {(i["code"], i.get("zone")) for i in setup["issues"]}
+    assert next(i["level"] for i in setup["issues"] if i["code"] == "no_ping") == "warn"
     assert ("no_ping", "yard") in notes and not {("no_ping", "living"), ("no_ping", "shed")} & notes
+    from custom_components.vigie_alarm.diagnostics import async_get_config_entry_diagnostics
+    assert vigie.camera_pings()["living"]["host"] == "10.0.0.4"
+    assert "10.0.0." not in str(await async_get_config_entry_diagnostics(hass, entry))
 
     answers.clear()  # it stops answering
     for _ in range(3):
@@ -587,6 +589,21 @@ async def test_vigie_pings_the_cameras_itself(hass: HomeAssistant, hass_storage,
     answers.pop("error")
     await vigie._ping_round()
     assert vigie.engine.cam_up["living"] is True and vigie.ping_failing is None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_preset_move_reads_the_selects_options(hass: HomeAssistant, hass_storage):
+    """privacy.py: a camera's presets come from its select's state, also there while it reads unavailable (private)."""
+    from types import SimpleNamespace
+
+    sent = []
+    entry = await _start(hass, hass_storage)
+    hass.services.async_register("select", "select_option", lambda call: sent.append(call.data["option"]))
+    hass.services.async_register("homeassistant", "update_entity", lambda call: None)
+    hass.states.async_set("select.living_preset", "unavailable", {"options": ["Normal", "Wall"]})
+    vigie, cam = hass.data["vigie_alarm"], SimpleNamespace(key="living", preset_select="select.living_preset")
+    await vigie._move(cam, "Normal")
+    assert sent == ["Normal"]
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -677,7 +694,7 @@ async def test_a_failure_to_list_the_old_forms_never_stops_the_start(hass: HomeA
 async def test_going_back_to_a_version_in_an_older_shape(hass: HomeAssistant, hass_storage, hass_ws_client):
     bad = document.load(VIGIE_YAML.replace("entry: {zone: living}", "entry: {zone: living, warnings: 3}"))
     hass_storage["vigie_alarm.config"] = {"version": 1, "minor_version": 1, "key": "vigie_alarm.config", "data": {
-        "doc": document.load(VIGIE_YAML), "revision": 3, "saved_at": 3.0, "source": "panel", "history": [
+        "doc": document.load(VIGIE_YAML), "revision": 3, "saved_at": 3.0, "source": "panel", "defaults": 2, "history": [
             {"revision": 2, "saved_at": 2.0, "source": "panel", "doc": document.load(OLD_YAML)},
             {"revision": 1, "saved_at": 1.0, "source": "panel", "doc": bad}]}}
     await _start(hass, hass_storage, None)
@@ -707,7 +724,7 @@ async def test_an_older_shape_that_cant_be_converted_is_refused_and_editable(has
         client = await hass_ws_client(hass)
         r = await _ws(client, type="vigie_alarm/config")
         assert r["success"] and why in r["result"]["status"]["startup_error"]
-        assert document.load(r["result"]["yaml"]) == document.load(text)  # as saved, to fix
+        assert document.load(r["result"]["yaml"]) == {**document.load(text), "storage": {"root": "/media/cameras"}}  # as saved (2.5.0), to fix
         assert r["result"]["status"]["revision"] == 7 and len(r["result"]["status"]["history"]) == 1
         r = await _ws(client, type="vigie_alarm/config_save", revision=7, changes={"summary.every": 90})
         assert not r["success"] and why in r["error"]["message"]
@@ -932,3 +949,78 @@ async def test_the_store_of_each_release_starts_with_a_working_alarm(hass: HomeA
     assert not await _disarms_with(hass, "012345") and await _disarms_with(hass, "5349")  # the warning says so
     assert "access[0].code: the code is not in quotes" in _note(hass)
     assert "kept" in str(hass.data["vigie_alarm"].sessions.system_events)
+
+
+async def test_a_store_from_before_keeps_its_picture_folder(hass: HomeAssistant, hass_storage, hass_ws_client):
+    """Up to 2.5.0, the default folder was /media/cameras."""
+    hass_storage["vigie_alarm.config"] = {"version": 1, "minor_version": 1, "key": "vigie_alarm.config", "data": {
+        "doc": document.load(VIGIE_YAML), "revision": 2, "saved_at": 2.0, "source": "panel",
+        "history": [{"revision": 1, "saved_at": 1.0, "source": "panel", "doc": document.load(VIGIE_YAML)}]}}
+    await _start(hass, hass_storage, None)
+    vigie, store = hass.data["vigie_alarm"], hass.data["vigie_alarm_config"]
+    assert vigie.cfg.storage.root == "/media/cameras" == store.version(1)["storage"]["root"] and not store.warnings
+    r = await _ws(await hass_ws_client(hass), type="vigie_alarm/config_save", revision=2, changes={"summary.every": 90})
+    assert r["success"] and r["result"]["changed"] == ["summary.every"], r
+    saved = hass_storage["vigie_alarm.config"]["data"]
+    assert saved["defaults"] == 2 and saved["doc"]["storage"] == {"root": "/media/cameras"}
+    # taken out by hand later: the new default, for good
+    del saved["doc"]["storage"]
+    saved["history"][0]["doc"].pop("storage")
+    assert await store.async_load() and "storage" not in store.doc and "storage" not in store.version(2)
+
+
+async def test_a_picture_folder_that_holds_other_files_is_not_saved(hass: HomeAssistant, hass_storage, hass_ws_client, monkeypatch):
+    from custom_components.vigie_alarm import config_store
+
+    asked, found = [], ["/media/family/2019/a.jpg"]
+    monkeypatch.setattr(config_store, "foreign_file", lambda root, uploads: asked.append(root) or (found[0] if found else None))
+    await _start(hass, hass_storage)
+    client = await hass_ws_client(hass)
+    r = await _ws(client, type="vigie_alarm/config_save", revision=1, changes={"summary.every": 90})
+    assert r["success"] and not asked  # its folder isn't changed: not looked at
+    r = await _ws(client, type="vigie_alarm/config_save", revision=2, changes={"storage.root": "/media/family"})
+    assert not r["success"] and "storage.root: /media/family already holds files that aren't Vigie's (like 2019/a.jpg)" in r["error"]["message"]
+    found.clear()
+    r = await _ws(client, type="vigie_alarm/config_save", revision=2, changes={"storage.root": "/media/family"})
+    assert r["success"] and asked == ["/media/family"] * 2, r
+
+
+async def test_a_changed_picture_folder_takes_the_pictures_along(hass: HomeAssistant, hass_storage, hass_ws_client, monkeypatch, tmp_path):
+    """Applied: Vigie's files and its journal's paths are in the new folder; a failure never keeps the alarm from starting."""
+    from custom_components.vigie_alarm import config_store, journal
+
+    old, new = tmp_path / "old", tmp_path / "new"
+    monkeypatch.setattr(config_store, "foreign_file", lambda *_a: None)
+    pic, mine = old / "living_20261210_120000_door_1.jpg", old / "door" / "a.mp4"
+    for p in (pic, mine):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+    await _start(hass, hass_storage, VIGIE_YAML)
+    vigie = hass.data["vigie_alarm"]
+    vigie.sessions.system_events.append({"kind": "action", "msg": "x", "t": 1.0, "images": [str(pic), str(mine)]})
+    vigie._journal_root = str(old)  # /media can't be written here: as if it had been the folder
+
+    def follow(data, was, _now):
+        return follow_real(data, was, str(new))
+
+    follow_real = journal.follow_root
+    monkeypatch.setattr(journal, "follow_root", follow)
+    entry = hass.config_entries.async_entries("vigie_alarm")[0]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    vigie = hass.data["vigie_alarm"]
+    images = next(e["images"] for e in vigie.sessions.system_events if e.get("images"))
+    kept = new / "events" / "2026-12-10" / pic.name
+    assert images == [str(kept), str(mine)] and kept.exists() and mine.exists()
+    assert f"pictures moved from {old} to" in str(vigie.sessions.system_events)
+    await vigie.async_flush()
+    saved = hass_storage["vigie_alarm.journal"]["data"]
+    assert saved["root"] == vigie.cfg.storage.root and saved["layout"] == 2
+
+    vigie._journal_root = str(old)
+    monkeypatch.setattr(journal, "follow_root", lambda *_a: 1 / 0)
+    vigie._saves_stopped = False
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    vigie = hass.data["vigie_alarm"]
+    assert vigie._journal_root == str(old) and "tried again at the next start" in str(vigie.sessions.system_events)

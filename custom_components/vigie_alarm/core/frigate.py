@@ -1,11 +1,12 @@
 """Frigate's continuous footage: the rules, apart from Home Assistant (frigate.py runs them).
 
-A camera with `camera.frigate` is recorded all the time by a Frigate video recorder, read through Frigate's Home
-Assistant integration:
+A camera with `camera.frigate` is recorded all the time by a Frigate video recorder, which Vigie asks at the configuration's
+`frigate.url`; the panel's player goes through Frigate's Home Assistant integration:
 - **Which Frigate camera** (`resolve`): `frigate.camera` names it; empty, it is the Frigate camera of the zone's `image`
   entity, from that entity's `camera_name` and `client_id` attributes (Frigate's camera entities have them; while the
   camera is down the entity is unavailable, without attributes: then from its registry entry, `camera_of`). The
-  Frigate instance is that entity's, else the only one there is.
+  Frigate instance is that entity's, else the only one there is. `frigate.url` is that of the only one too, or of
+  `frigate.instance` (`asked_at`).
 - **Frigate's API** (`clip_path`, `still_path`): a clip of any past span, and a still frame of any past second.
   Frigate writes 10-s segments and serves only closed ones, so footage is complete only `SETTLE` s after the fact.
 - **An incident's files** (`take_segments`): Frigate deletes its footage after its own retention, often sooner than an
@@ -47,7 +48,7 @@ from .capstore import SEGMENT_SUFFIX
 
 __all__ = ["FOOTAGE_CATCH_UP", "SEGMENTS_BEFORE", "SEGMENTS_LOOK", "SEGMENTS_SETTLE", "take_segments", "FOOTAGE_MARGIN", "FOOTAGE_SETTLE", "PauseLog", "camera_of", "footage_minutes", "footage_window",
            "recordings_path", "segments", "FrigateRef", "REVIEW_BACKFILL", "SETTLE", "WINDOW", "new_reviews", "review_event", "sensor_event", "join_review", "thumb_file", "thumb_path", "clip_name", "clip_path", "copy_rooms", "copy_start", "copy_windows",
-           "file_time", "footage_dir", "recording_action", "recordings_suffix", "resolve", "still_path", "vod_path"]
+           "file_time", "footage_dir", "recording_action", "recordings_suffix", "asked_at", "resolve", "still_path", "vod_path"]
 
 SETTLE = 30  # s after the end of a span before Frigate serves all of its footage (10-s segments, closed ones only)
 WINDOW = 300  # s of footage per copied clip (~6.5 MB in SD): a failed one is fetched again alone
@@ -96,6 +97,12 @@ def resolve(configured: Optional[str], image_attrs: Optional[Mapping[str, Any]],
     if str(own_instance) not in instances:
         return None, "no_frigate"
     return FrigateRef(str(own_instance), str(own_name)), ""
+
+
+def asked_at(instance: Optional[str], ref: FrigateRef, instances: Iterable[str]) -> bool:
+    """Whether `frigate.url` is the address of this camera's Frigate: `instance` (`frigate.instance`) says which one it is; unset,
+    there must be only one in Home Assistant."""
+    return ref.instance == instance if instance else {ref.instance, *instances} == {ref.instance}
 
 
 def camera_of(unique_id: str) -> Optional[str]:

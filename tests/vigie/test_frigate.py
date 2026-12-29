@@ -66,6 +66,26 @@ def test_resolve_without_frigate():
     assert F.resolve("salon", {}, []) == (None, "no_frigate")
 
 
+@pytest.mark.parametrize("instance, ref, instances, asked", [
+    (None, "frigate", ["frigate"], True), (None, "frigate", [], True), (None, "frigate", ["frigate", "barn"], False),
+    ("barn", "barn", ["frigate", "barn"], True), ("barn", "frigate", ["frigate", "barn"], False)])
+def test_whose_address_frigate_url_is(instance, ref, instances, asked):
+    assert F.asked_at(instance, F.FrigateRef(ref, "salon"), instances) is asked
+
+
+def test_the_server():
+    assert E.parse_config(RAW).frigate.url == ""  # none: nothing is asked
+    f = E.parse_config({**RAW, "frigate": {"url": "http://nvr:5000/"}}).frigate
+    assert (f.url, f.username, f.password, f.verify_ssl, f.instance) == ("http://nvr:5000", None, None, True, None)
+    f = E.parse_config({**RAW, "frigate": {"url": "https://nvr:8971", "username": "vigie", "password": "pw", "verify_ssl": False}}).frigate
+    assert (f.username, f.password, f.verify_ssl) == ("vigie", "pw", False)
+    for bad, where in (({}, "url"), ({"url": "nvr:5000"}, "url"), ({"url": "http://me:pw@nvr:5000"}, "url"),
+                       ({"url": "http://nvr", "username": "vigie"}, "password"), ({"url": "http://nvr", "password": "pw"}, "username")):
+        with pytest.raises(ConfigError, match=f"frigate.{where}") as err:
+            E.parse_config({**RAW, "frigate": bad})
+        assert "pw" not in str(err.value)
+
+
 def test_paths():
     assert F.clip_path("salon", 100.4, 400.6) == "api/salon/start/100/end/401/clip.mp4"
     assert F.still_path("salon", 1234.2) == "api/salon/recordings/1234/snapshot.jpg"

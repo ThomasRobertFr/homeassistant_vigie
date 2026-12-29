@@ -75,7 +75,7 @@ At the right of a zone's name: its camera, its sirens and speakers, its contacts
 
 With more than 3 sensors in a group, those that look the same are drawn as a small stack of dots, followed by their number. The ones in trouble come first.
 
-**A click opens the zone's list:** each sensor by its name, its state and since when. From there, mark an open contact closed (for one whose "closed" message was lost; it asks first), or open any sensor in Home Assistant: its device's page, or its own window when it has no device. With a mouse, hovering a dot names its sensors.
+**A click opens the zone's list:** each sensor by its name, its state and since when. From there, open any sensor in Home Assistant: its device's page, or its own window when it has no device. With a mouse, hovering a dot names its sensors.
 
 #### Timelines
 
@@ -352,7 +352,7 @@ What to check before relying on the alarm, by question:
 
 ## Repairs and diagnostics
 
-**Repairs** (Home Assistant's **Settings › System › Repairs**) lists what stays wrong until someone acts: a configuration Vigie refuses (the alarm is off), an entity that doesn't exist or has been unavailable for more than a day, pings that can't be sent, a Frigate camera not found, a low battery, an open case, a sensor not heard from. Vigie looks every 10 minutes, for the first time 10 minutes after Home Assistant starts, and removes what is solved.
+**Repairs** (Home Assistant's **Settings › System › Repairs**) lists what stays wrong until someone acts: a configuration Vigie refuses (the alarm is off), an entity that doesn't exist or has been unavailable for more than a day, pings that can't be sent, a camera without an address to ping, a Frigate camera not found, a camera's clips that nobody deletes, a low battery, an open case, a sensor not heard from. Vigie looks every 10 minutes, for the first time 10 minutes after Home Assistant starts, and removes what is solved.
 
 **Diagnostics** (**Settings › Devices & services › Vigie › ⋮ › Download diagnostics**) is a file to attach to a bug report: the configuration, the Overview's problems, the engine's state, the entities' states, the last losses. Codes, keys, phones, chats, residents, addresses and what you wrote to the vision model are left out. Your entities' and zones' names stay: read it before you post it.
 
@@ -454,7 +454,6 @@ Entity ids are the same in every language. What automations can use, and Vigie's
 | `vigie_alarm.trigger` | Sets off a **real alarm**, in any state, disarmed included, for a `reason` shown in the notification, the journal and the alert groups' message ([what it does](how-it-works.md#set-off-by-an-automation)). Ends a visit first |
 | `vigie_alarm.duress` | A **silent call for help** ([what follows](how-it-works.md#a-silent-call-for-help)): those of `duress.to` are told, with the `reason`. `action`: `start` (the default), `stop`, or `test` (a message marked 🧪, nothing else) |
 | `vigie_alarm.privacy` | Camera privacy on or off by hand, until the situation next changes (`on`; `rooms`, `all`, or neither: every camera Vigie drives) |
-| `vigie_alarm.mark_closed` | Sets back to closed a contact whose "closed" message was lost (its next real opening still counts) |
 | `vigie_alarm.capture_test` | Sends some cameras' capture to Drive for `seconds`, as during an incident; `backfill` minutes adds the archives |
 | `vigie_alarm.incident_report` | Builds an incident's report (`incident.html`) in its Drive folder now, for a past one: `folder`, e.g. `incident_20261129_171237`. Vigie does it by itself every minute while an incident goes on |
 | `vigie_alarm.drive_test` | Uploads a tiny file to Drive and notifies the result |

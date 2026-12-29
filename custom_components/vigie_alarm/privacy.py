@@ -29,6 +29,7 @@ import logging
 from typing import Any, Optional
 
 from homeassistant.core import callback
+from homeassistant.helpers.entity import get_capability
 from homeassistant.helpers.event import async_call_later
 
 from .base import VigieBase
@@ -169,11 +170,7 @@ class PrivacyMixin(VigieBase):
         entity = c.preset_select
 
         def options() -> list[str]:
-            from homeassistant.components.select.const import DATA_COMPONENT
-
-            component = self.hass.data.get(DATA_COMPONENT)
-            ent = component.get_entity(entity) if component else None
-            return list(ent.options) if ent else []  # the entity's own list: also there while it reads unavailable
+            return list(get_capability(self.hass, entity, "options") or [])  # also there while it reads unavailable
 
         async def refresh() -> None:
             await self.hass.services.async_call("homeassistant", "update_entity", target={"entity_id": entity},

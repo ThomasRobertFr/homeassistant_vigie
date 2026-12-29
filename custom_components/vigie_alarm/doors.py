@@ -73,7 +73,8 @@ class DoorsMixin(VigieBase):
 
     async def _door_burst(self, room: str, entry: dict) -> None:
         start, frames = entry["t"], entry["frames"]
-        base = f"{self.cfg.storage.root}/{room}_{dt_util.now().strftime('%Y%m%d_%H%M%S')}_door"
+        opened = dt_util.now()
+        base = f"{self.cfg.storage.events}/{opened:%Y-%m-%d}/{room}_{opened:%Y%m%d_%H%M%S}_door"
         taken: list[str] = []  # by this burst (borrowed ones are already on Drive)
         try:
             for i, kind in enumerate(DOOR_SHOTS):

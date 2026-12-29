@@ -129,7 +129,8 @@ def test_repairs_keep_what_needs_someone():
     del states["light.floodlight"]
     v = E.setup_view(E.parse_config(RAW), states, {"now": NOW, "sensors": {DOOR: look(battery=5)}})
     found = repairs(v, states, NOW)
-    assert set(found) == {f"battery_low_{DOOR}", "entity_unavailable_camera.living", "entity_missing_light.floodlight"}
+    assert set(found) == {f"battery_low_{DOOR}", "entity_unavailable_camera.living", "entity_missing_light.floodlight",
+                          "no_ping_garden", "no_ping_bedroom"}  # cameras without an address
     assert found["entity_missing_light.floodlight"]["error"] and not found[f"battery_low_{DOOR}"]["error"]
     assert found[f"battery_low_{DOOR}"]["placeholders"]["name"] == "Front door"
 

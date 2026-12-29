@@ -40,7 +40,7 @@ SEED = 7  # the week's random choices: another seed, another week with the same 
 MOMENTS = {"": "Calm", "alarm": "Alarm"}  # the demo page's picker: the end of the week, the break-in's alarm (18:10)
 WA_CHATS = [{"kind": "alert", "id": "…0001@g.us", "name": "Neighbours", "members": 4},
             {"kind": "test", "id": "…0002@c.us", "name": "Thomas", "members": None}]
-MEDIA_RE = re.compile(r"^/media/cameras/(?:capture/[^/]+/([a-z_]+)/|([a-z_]+?)_\d{8}_)")  # its camera: a zone key
+MEDIA_RE = re.compile(r"^/media/vigie_alarm/(?:capture/[^/]+/([a-z_]+)/|(?:events/[^/]+/)?([a-z_]+?)_\d{8}_)")  # its camera: a zone key
 
 
 def fake_secret(key: str) -> Any:
@@ -73,7 +73,7 @@ GONE = object()  # a placeholder picture with no camera or time: dropped
 
 
 def assign_pictures(o: Any, pool: dict, room: str | None = None, t: float | None = None) -> Any:
-    """Every placeholder picture the week names (sim.py: /media/cameras/…) becomes one of its camera's pictures of
+    """Every placeholder picture the week names (sim.py: /media/vigie_alarm/…) becomes one of its camera's pictures of
     that hour (the enclosing object's `t`, else the path's time), the same placeholder always the same picture."""
     if isinstance(o, str):
         m = MEDIA_RE.match(o)
@@ -219,7 +219,7 @@ def add_clips(cfg: Any, week: sim.Week, timelines: dict) -> dict:
             last, at = t, round(t) - 5 + 0.25  # the camera keeps a few seconds before what it noticed
             shot = datetime.fromtimestamp(at + 5).strftime("%Y%m%d_%H%M%S")
             events.append({"t": at, "done": at + CLIP_LENGTH, "kind": "camera", "room": room, "mode": kind, "why": kind, **typed,
-                           "status": "trace", "frames": [f"/media/cameras/{room}_{shot}.jpg"],
+                           "status": "trace", "frames": [f"/media/vigie_alarm/{room}_{shot}.jpg"],
                            "video": f"/media/footage/{room}/clip.mp4", "clip": [at, at + CLIP_LENGTH]})
         events.sort(key=lambda e: e["t"])
     return timelines

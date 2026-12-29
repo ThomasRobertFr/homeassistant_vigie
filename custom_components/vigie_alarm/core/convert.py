@@ -43,6 +43,18 @@ def convert(doc: dict) -> list[str]:
     return said
 
 
+OLD_ROOT = "/media/cameras"  # storage.root's default up to 2.5.0
+
+
+def settle(doc: Any) -> None:
+    """In place, in the current shape: the picture folder of a document saved up to 2.5.0 that left it to the default of its time,
+    written out, so that Vigie goes on with it. Its Store says that it is one (config_store.py's DEFAULTS)."""
+    if isinstance(doc, dict):
+        storage = doc.setdefault("storage", {})
+        if isinstance(storage, dict) and not storage.get("root"):
+            storage["root"] = OLD_ROOT
+
+
 def _old(said: list[str], path: str, new: str) -> None:
     said.append(f"{path}: an old form, replaced by {new}. {_SAVE} writes the new one; a later major version of Vigie will refuse "
                 "the old one")

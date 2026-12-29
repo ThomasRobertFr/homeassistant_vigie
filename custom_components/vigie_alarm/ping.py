@@ -1,8 +1,7 @@
 """Vigie runtime: the pings of the cameras and of the internet, sent by Vigie itself (core/cam_ping.py has the rules).
 
-- A camera's address: `zones.<key>.camera.host`, else its integration's (the config entry of its `hd` entity, then of
-  its `image` entity). An integration serving several cameras (a video recorder) gives none: its address is the
-  recorder's.
+- A camera's address is `zones.<key>.camera.host`, and nothing else: another integration's settings are its own. Without
+  it, the camera isn't pinged; the Overview and Repairs say so, unless a `ping` entity watches it (`no_ping`).
 - Every PING_EVERY s, one ICMP echo to each camera, all from one executor job: its event loop is its own, so a busy
   Home Assistant doesn't lengthen the times measured. A round still running when the next is due: that one is skipped.
 - The times and the losses go to the cameras' health (`CamMetrics.ping_result`); up or down, to the engine
@@ -22,11 +21,10 @@ from datetime import timedelta
 from typing import Any, Optional
 
 from homeassistant.core import callback
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 
 from .base import VigieBase
-from .core.cam_ping import PING_EVERY, PING_TIMEOUT, PingWatch, entry_host
+from .core.cam_ping import PING_EVERY, PING_TIMEOUT, PingWatch
 
 _LOGGER = logging.getLogger(__package__)
 
@@ -89,28 +87,10 @@ def ping_links(hosts: list[str]) -> dict[str, bool]:
 class PingMixin(VigieBase):
     """The cameras' and the internet's pings. Mixed into Vigie (vigie.py)."""
 
-    def _camera_host(self, room: str) -> Optional[str]:
-        cam, reg = self.cfg.cameras[room], er.async_get(self.hass)
-        if cam.host:
-            return cam.host
-        for ent in (cam.hd, cam.image):
-            entry = reg.async_get(ent) if ent else None
-            if entry is None or entry.config_entry_id is None:
-                continue
-            conf = self.hass.config_entries.async_get_entry(entry.config_entry_id)
-            if conf is None:
-                continue
-            devices = {e.device_id for e in er.async_entries_for_config_entry(reg, conf.entry_id) if e.domain == "camera"}
-            if len(devices) == 1 and (host := entry_host(conf.data, conf.options)):
-                return host
-        return None
-
     def _find_hosts(self) -> None:
-        """At start, before the engine's state is restored: the cameras Vigie can ping are watched."""
-        hosts = {room: self._camera_host(room) for room, c in self.cfg.cameras.items() if c.ping is not False}
-        self.ping_hosts = {room: h for room, h in hosts.items() if h}
+        """At start, before the engine's state is restored: the cameras and the internet addresses to ping."""
+        self.ping_hosts = {room: c.host for room, c in self.cfg.cameras.items() if c.host and c.ping is not False}
         self.ping_watch = PingWatch(self.ping_hosts)
-        self.engine.watched |= set(self.ping_hosts)
         self.link_watch = PingWatch(p for p in self.cfg.internet.pings if not p.startswith("binary_sensor."))
 
     def _start_pings(self) -> None:

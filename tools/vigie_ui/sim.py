@@ -177,7 +177,7 @@ class Sim:
 
     # ------------------------------------------------------------------ pictures and model calls
     def cap(self, room: str, t: float, hd: bool = False) -> str:
-        return (f"/media/cameras/capture/{stamp(t, '%Y-%m-%d')}/{room}/{room}_{stamp(t)}_{int(t * 1000) % 1000:03d}"
+        return (f"/media/vigie_alarm/capture/{stamp(t, '%Y-%m-%d')}/{room}/{room}_{stamp(t)}_{int(t * 1000) % 1000:03d}"
                 + ("_hd" if hd else "") + ".jpg")
 
     def capturing(self) -> bool:
@@ -352,7 +352,7 @@ class Sim:
             frames = [self.cap(room, t0 + i * cfg.capture.every - 3, hd=(i % 3 == 0)) for i in range(n)]
             hd, borrowed = None, True
         else:
-            base = f"/media/cameras/{room}_{stamp(t0)}_{int(t0 * 1e6) % 1000000:06d}"
+            base = f"/media/vigie_alarm/events/{stamp(t0, '%Y-%m-%d')}/{room}_{stamp(t0)}_{int(t0 * 1e6) % 1000000:06d}"
             frames = [f"{base}_{i}.jpg" for i in range(1, n + 1)]
             hd, borrowed = f"{base}_hd.jpg", False
         entry: dict[str, Any] = {"t": t0, "frames": frames, "hd": hd, **trig}
@@ -607,7 +607,7 @@ class Sim:
         if door_joins(last["t"] if last else None, False, self.t):
             last["contacts"].append(item)
             return
-        base = f"/media/cameras/{room}_{stamp(self.t)}_door"
+        base = f"/media/vigie_alarm/events/{stamp(self.t, '%Y-%m-%d')}/{room}_{stamp(self.t)}_door"
         entry = {"t": self.t, "kind": "camera", "room": room, "mode": "contact", "why": "contact", "status": "trace",
                  "frames": [] if self.down(room) else [f"{base}_{i}{'_hd' if i % 2 == 0 else ''}.jpg" for i in range(1, 6)],
                  "hd": None,

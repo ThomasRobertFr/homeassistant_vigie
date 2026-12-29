@@ -32,6 +32,7 @@ from .const import (
     LLM_CALLS_SIZE,
     LOGBOOK_NAME,
 )
+from .core.moving import LAYOUT, follow_root
 from .core import (
     is_recording,
     QUIET_MODES,
@@ -84,8 +85,28 @@ class JournalMixin(VigieBase):
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("vigie_alarm: not in the logbook: %s", err)
 
+    async def _follow_root(self, data: dict) -> None:
+        """The picture folder, or its layout, changed since this journal was written: Vigie's files and its paths go to the new one
+        (core/moving.py). Never raises: the alarm starts whatever happens to its pictures."""
+        old, new = data.get("root"), self.cfg.storage.root
+        if not data or (old == new and data.get("layout") == LAYOUT):
+            return
+        old = old if isinstance(old, str) else new  # from before the Store said it
+        try:
+            n, left = await self.hass.async_add_executor_job(follow_root, data, old, new)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.exception("vigie_alarm: %s not moved to %s", old, new)
+            n, left = 0, f"{type(err).__name__} {err}"
+        if left and left != "disk":
+            self._journal_root, self._journal_layout = old, 0  # the next start goes on
+        self._moved_note = (f"📁 the pictures stay in {old}, on another disk than {new}: still shown, no longer deleted by Vigie" if left == "disk"
+                            else f"⚠️ some of the pictures not moved from {old} to {new} ({left}): tried again at the next start" if left
+                            else "" if not n else f"📁 pictures moved from {old} to {new}" if old != new
+                            else f"📁 {n} pictures put in {new}/events")
+
     async def load_journal(self) -> None:
         data = await self._store.async_load() or {}
+        await self._follow_root(data)
         saved_at = data.get("saved_at")
         self._last_alive = float(saved_at) if isinstance(saved_at, (int, float)) else None
         confirm = self.cfg.person_check.confirm
@@ -135,6 +156,8 @@ class JournalMixin(VigieBase):
             self._duress_opened = {str(r) for r in duress.get("opened") or () if r in self.cfg.cameras}
         self._load_outage(data.get("outage"))
         self.sensor_life.load(data.get("sensor_life"))
+        if isinstance(data.get("clips_known"), dict):
+            self.clips_known = {str(r): str(p) for r, p in data["clips_known"].items()}
         self.weak_told = data["weak_told"] if isinstance(data.get("weak_told"), dict) else None
         if isinstance(data.get("siren_tests"), dict):
             self.siren_tests = {e: r for e, r in data["siren_tests"].items() if isinstance(r, dict)}
@@ -270,9 +293,12 @@ class JournalMixin(VigieBase):
             "duress": {**self.duress.dump(), "opened": sorted(self._duress_opened)},
             "alarm": self._alarm_to_save(),
             "sensor_life": self.sensor_life.dump(),  # the sensors' last signs of life (sensor_health.py)
+            "clips_known": self.clips_known,  # the cameras' upload folders looked at whole once (recordings.py `_discover`)
             "weak_told": self.weak_told,
             "siren_tests": self.siren_tests,
             "outage": self._outage,  # the internet's, until it is told (outage.py)
+            "root": self._journal_root,  # the picture folder of its paths, and how it is laid out (_follow_root)
+            "layout": self._journal_layout,
             "saved_at": time.time(),  # a daily time passed since, while stopped, is caught up (core.missed)
         }
 

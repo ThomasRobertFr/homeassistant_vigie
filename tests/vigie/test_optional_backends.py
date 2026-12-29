@@ -13,7 +13,7 @@ def test_minimal_house_needs_no_cloud():
 def test_storage_root_and_cleanup_time():
     import pytest
     cfg = E.parse_config(RAW)
-    assert (cfg.storage.root, cfg.storage.capture, cfg.drive.cleanup_at) == ("/media/cameras", "/media/cameras/capture", "04:10")
+    assert (cfg.storage.root, cfg.storage.capture, cfg.drive.cleanup_at) == ("/media/vigie_alarm", "/media/vigie_alarm/capture", "04:10")
     cfg = E.parse_config({**RAW, "storage": {"root": "/media/vigie/"}, "drive": {"cleanup_at": "3:05"}})
     assert (cfg.storage.tmp, cfg.drive.cleanup_at) == ("/media/vigie/tmp", "03:05")
     for bad in ("/media", "/media/", "/config/x", "/media/../etc", "/media//x"):

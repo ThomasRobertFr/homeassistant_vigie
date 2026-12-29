@@ -1,11 +1,15 @@
 """A camera's own recordings -> events: file grouping, config, and the session cap."""
 
+import errno
+import os
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
 import vigie_core as E  # noqa: E402 - loaded by conftest.py
+from vigie_core import recordings as R
 
 NOW = 1_800_000_000.0
 
@@ -113,6 +117,9 @@ def test_config_recordings_layout():
     ({"path": "/media/x", "folders": "%Y/%H"}, "folders: %H is not supported"),
     ({"path": "/media/x", "folders": "../%Y"}, "folders: no '..'"),
     ({"path": "/media/x", "time": "%Y%m%d%H%M"}, "time: needs"),
+    ({"path": "/media/x", "folders": "", "time": "%H%M%S"}, "time: needs"),
+    ({"path": "/media/x", "folders": "%Y/%m", "time": "%H%M%S"}, "time: needs"),
+    ({"path": "/media/x", "files": "link"}, "recordings.files: copy .* or move"),
     ({"path": "/media/x", "time": "%s"}, "time: %s is not supported"),
     ({"path": "/media/x", "pattern": "x"}, "unknown key"),
     ({"path": "/config/x"}, "expected a folder under /media"),
@@ -125,6 +132,98 @@ def test_config_recordings_layout_errors(value, match):
     raw["zones"]["street"]["camera"]["recordings"] = value
     with pytest.raises(E.ConfigError, match=match):
         E.parse_config(raw)
+
+
+def test_the_camera_s_files_are_only_taken_away_when_asked():
+    raw = yaml.safe_load(yaml.safe_dump(RAW))
+    for value, move in (("/media/x", False), ({"path": "/media/x"}, False), ({"path": "/media/x", "files": "copy"}, False),
+                        ({"path": "/media/x", "files": "move"}, True)):
+        raw["zones"]["street"]["camera"]["recordings"] = value
+        cam = E.parse_config(raw).cameras["street"]
+        assert cam.recordings_move is move and cam.recordings_chosen is ("files" in value)
+
+
+def test_the_date_from_the_folder():
+    """A name with the time alone: its folder says the day."""
+    assert R.folder_day("2026-12-29", "%Y-%m-%d") == {"Y": 2026, "m": 12, "d": 29} and R.folder_day("", "") == {}
+    assert R.folder_day("26/02/29", "%y/%m/%d") == {"Y": 2026, "m": 2, "d": 29} and R.folder_day("other", "%Y") == {}
+    day = R.folder_day("2026-12-29", "%Y-%m-%d")
+    assert E.parse_recording_name("14-30-05.mp4", "%H-%M-%S", day) == (datetime(2026, 12, 29, 14, 30, 5), "mp4")
+    assert E.parse_recording_name("14-30-05.mp4", "%H-%M-%S") is None
+    assert E.parse_recording_name("14-30-05.mp4", "%H-%M-%S", R.folder_day("26/02/29", "%y/%m/%d")) is None  # no such day
+    assert E.parse_recording_name("cam_12-28_23-59-59.jpg", "%m-%d_%H-%M-%S", day) == (datetime(2026, 12, 28, 23, 59, 59), "jpg")  # the name wins
+    (rec,) = E.group_recordings([("14-30-05.mp4", NOW), ("14-30-09.jpg", NOW)], "%H-%M-%S", day)
+    assert rec.start == datetime(2026, 12, 29, 14, 30, 5) and rec.mp4 and rec.jpg
+    raw = yaml.safe_load(yaml.safe_dump(RAW))
+    raw["zones"]["street"]["camera"]["recordings"] = {"path": "/media/x", "folders": "%Y-%m-%d", "time": "%H-%M-%S"}
+    assert E.parse_config(raw).cameras["street"].recordings_time == "%H-%M-%S"
+
+
+AT = datetime(2026, 12, 29, 14, 30, 5)
+KEPT = "clips/street/2026-12-29/street_20261229_143005_clip"
+
+
+@pytest.fixture
+def upload(tmp_path):
+    src = tmp_path / "ftp" / "a.mp4"
+    src.parent.mkdir()
+    src.write_bytes(b"clip")
+    os.utime(src, (1000, 1000))
+    return src
+
+
+@pytest.mark.parametrize("other_disk", [False, True])
+@pytest.mark.parametrize("move", [False, True])
+def test_a_clip_is_taken(tmp_path, upload, monkeypatch, move, other_disk):
+    def refused(*_a):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    if other_disk:
+        monkeypatch.setattr(R.os, "link", refused)
+        monkeypatch.setattr(R.os, "rename", refused)
+    dst = R.take_clip(str(upload), str(tmp_path), "street", AT, "mp4", move)
+    assert dst == str(tmp_path / f"{KEPT}.mp4") and open(dst, "rb").read() == b"clip" and os.stat(dst).st_mtime == 1000
+    assert upload.exists() is not move and not list(tmp_path.rglob("*.part"))
+    if not move:
+        assert os.path.samefile(upload, dst) is not other_disk
+        assert R.take_clip(str(upload), str(tmp_path), "street", AT, "mp4", move) == dst  # known: not twice
+        upload.unlink()  # the camera's (or its owner's) to delete: Vigie's stays
+        assert open(dst, "rb").read() == b"clip"
+
+
+def test_two_clips_of_the_same_second(tmp_path, upload):
+    R.take_clip(str(upload), str(tmp_path), "street", AT, "mp4", False)
+    other = tmp_path / "ftp" / "b.mp4"
+    other.write_bytes(b"other")
+    assert R.take_clip(str(other), str(tmp_path), "street", AT, "mp4", True) == str(tmp_path / f"{KEPT}_2.mp4")
+
+
+@pytest.mark.parametrize("move", [False, True])
+def test_a_full_disk_leaves_the_camera_s_file(tmp_path, upload, monkeypatch, move):
+    def refused(*_a):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    def full(_src, dst):
+        open(dst, "wb").close()
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(R.os, "link", refused)
+    monkeypatch.setattr(R.os, "rename", refused)
+    monkeypatch.setattr(R.shutil, "copy2", full)
+    with pytest.raises(OSError):
+        R.take_clip(str(upload), str(tmp_path), "street", AT, "mp4", move)
+    assert upload.read_bytes() == b"clip" and not list(tmp_path.rglob("*.part"))
+
+
+def test_a_real_copy_leaves_room_on_the_disk(tmp_path, upload, monkeypatch):
+    def refused(*_a):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    monkeypatch.setattr(R.os, "link", refused)
+    monkeypatch.setattr(R.shutil, "disk_usage", lambda _p: SimpleNamespace(free=R.KEEP_FREE))
+    with pytest.raises(OSError, match="free space"):
+        R.take_clip(str(upload), str(tmp_path), "street", AT, "mp4", False)
+    assert upload.exists() and not list(tmp_path.rglob("*clip*.mp4*"))
 
 
 def test_other_name_layouts():

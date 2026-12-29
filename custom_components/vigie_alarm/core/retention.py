@@ -9,9 +9,11 @@ Capture images (core/capstore.py), by age:
   (from the backfill before it to its end) only up to `visit` (15 days);
 - after `keep`: none.
 
-Other files under /media/cameras (person checks, checks, door pictures): kept while `protected` or in
-a span, else up to `thin_until`; after `keep`, none. A camera's own recordings (`zones.<name>.camera.recordings`:
-its FTP pictures and clips, `recording`): up to `recordings` (7 days), longer only in a span.
+Vigie's other files (`own_files`: person checks, checks, door pictures): kept while `protected` or in
+a span, else up to `thin_until`; after `keep`, none. A camera's own recordings, as Vigie took them into its folder
+(`zones.<name>.camera.recordings`, core/recordings.py; `recording`): up to `recordings` (7 days), longer only in a span.
+Only files Vigie wrote are ever deleted or counted, known by their folder and their name: any other in `storage.root`, and a
+camera's upload folder, are left alone.
 An incident's copied Frigate footage (`footage/<incident>/`, core/frigate.py) is dated inside the incident, so it
 goes with the incident.
 
@@ -33,17 +35,18 @@ import os
 import re
 import shutil
 import time
-from datetime import datetime, tzinfo
-from typing import Any, Iterable, Optional, Sequence
+from datetime import datetime, timezone, tzinfo
+from typing import Any, Iterable, Iterator, Optional, Sequence
 
 from .cam_metrics import METRICS_RE
 from .capstore import _DAY_RE, parse_image_name
 from .config import Retention
+from .recordings import clip_time
 
 _LOGGER = logging.getLogger(__package__)
 
 __all__ = ["capture_deletions", "file_deletion", "in_spans", "media_paths", "drive_folder_expired",
-           "metrics_expired", "purge_files", "storage_usage", "STORAGE_CATEGORIES"]
+           "metrics_expired", "own_files", "foreign_file", "purge_files", "storage_usage", "STORAGE_CATEGORIES"]
 
 DAY = 86400
 
@@ -158,11 +161,76 @@ def _rmdir_if_empty(path: str) -> None:
         pass  # not empty (or gone)
 
 
-def _under(path: str, root: str) -> bool:
-    return path == root or path.startswith(root + "/")
+# Vigie's files under storage.root, but the capture's (core/capstore.py) and the health's (core/cam_metrics.py): each
+# sub-folder, and the names in it.
+_ROOM = r"[a-z0-9_]+"
+_PICTURE_RE = re.compile(rf"^{_ROOM}_(\d{{8}})_\d{{6}}(?:_\d{{6}})?_(?:hd|trace|door_\d|\d{{1,2}})(?:_hd)?\.jpg$")  # person checks, doors
+_FOOTAGE_RE = re.compile(rf"^{_ROOM}_\d{{8}}_\d{{6}}(?:_seg)?\.mp4(?:\.part)?$")  # core/frigate.py
+_THUMB_RE = re.compile(rf"^{_ROOM}_\d{{6}}_[A-Za-z0-9.-]+\.webp(?:\.part)?$")
+_ARCHIVE_RE = re.compile(r"^(?:incident|drill|hazard|visit|test)_\d{8}_\d{6}_[a-z_]+_\d{8}_\d{4,6}\.tar\.gz$")  # resend.py
+_TEST_RE = re.compile(r"^drive_test_\d{8}_\d{6}\.txt$")
+OWN_FOLDERS = ("capture", "clips", "events", "footage", "frigate", "metrics", "tests", "tmp")
 
 
-def purge_files(media: str, capture_root: str, recordings: Sequence[str], tz: tzinfo, now: float,
+def _own_kind(parts: Sequence[str]) -> Optional[str]:
+    """What a file of storage.root is ("clip", "temporary" or "other"), from its folders and name there; None: not Vigie's."""
+    name, first = parts[-1], parts[0]
+    if len(parts) == 1 or (len(parts) == 3 and first == "events" and _DAY_RE.match(parts[1])):  # loose: from before `events/`
+        return "other" if _PICTURE_RE.match(name) else None
+    if len(parts) == 2 and _DRIVE_RE.match(first):  # an incident's checks
+        return "other" if name.startswith(first + "_") and name.endswith(".jpg") else None
+    if len(parts) == 2:
+        known = {"tmp": _ARCHIVE_RE, "tests": _TEST_RE}.get(first)
+        return "temporary" if known and known.match(name) else None
+    if len(parts) == 3 and first == "footage":
+        return "other" if _DRIVE_RE.match(parts[1]) and _FOOTAGE_RE.match(name) else None
+    if len(parts) == 3 and first == "frigate":
+        return "other" if _DAY_RE.match(parts[1]) and _THUMB_RE.match(name) else None
+    if len(parts) == 4 and first == "clips":
+        return "clip" if _DAY_RE.match(parts[2]) and name.startswith(parts[1] + "_") and clip_time(name, timezone.utc) is not None else None
+    return None
+
+
+def _walk(root: str) -> Iterator[tuple[str, list[str], list[str]]]:
+    """storage.root's folders that can hold Vigie's files (the capture and the health apart): (path, its parts from the root, files)."""
+    root = root.rstrip("/")
+    for dirpath, dirnames, filenames in os.walk(root):
+        parts = dirpath[len(root):].strip("/").split("/") if dirpath != root else []
+        if not parts:
+            dirnames[:] = [d for d in dirnames if (d in OWN_FOLDERS and d not in ("capture", "metrics")) or _DRIVE_RE.match(d)]
+        yield dirpath, parts, filenames
+
+
+def own_files(root: str) -> Iterator[tuple[str, str]]:
+    """(path, "clip", "temporary" or "other") of each file Vigie wrote under storage.root, but the capture's and the health's."""
+    for dirpath, parts, filenames in _walk(root):
+        for name in filenames:
+            if (kind := _own_kind([*parts, name])) is not None:
+                yield os.path.join(dirpath, name), kind
+
+
+def foreign_file(root: str, uploads: Sequence[str] = ()) -> Optional[str]:
+    """Executor: a file under `root` that isn't Vigie's (hidden ones and the cameras' `uploads` folders aside), None: only
+    Vigie's, or nothing."""
+    root, ups = root.rstrip("/"), {u.rstrip("/") for u in uploads}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".") and os.path.join(dirpath, d) not in ups]
+        parts = dirpath[len(root):].strip("/").split("/") if dirpath != root else []
+        for name in filenames:
+            if name.startswith("."):
+                continue
+            if parts[:1] == ["capture"]:
+                own = len(parts) == 3 and parse_image_name(name, timezone.utc) is not None
+            elif parts == ["metrics"]:
+                own = METRICS_RE.match(name) is not None
+            else:
+                own = _own_kind([*parts, name]) is not None
+            if not own:
+                return os.path.join(dirpath, name)
+    return None
+
+
+def purge_files(media: str, capture_root: str, tz: tzinfo, now: float,
                 rules: Retention, protected: set[str], spans: Sequence[Span],
                 dry_run: bool = False, metrics_root: str = "") -> dict:
     """Executor: apply the rules under `media`; `metrics_root`, the health day files, by their own rule.
@@ -243,26 +311,19 @@ def purge_files(media: str, capture_root: str, recordings: Sequence[str], tz: tz
         for name in names:
             if metrics_expired(name, now, rules, tz):
                 remove(os.path.join(met, name), "camera health")
-    # 3. Everything else under /media/cameras, by its age.
-    recs = tuple(r.rstrip("/") for r in recordings)
-    keep_dirs = {media.rstrip("/"), capture_root.rstrip("/"), *recs}
-    skip = {capture_root.rstrip("/"), *([met] if met else [])}  # done above
-    visited = []
-    for dirpath, dirnames, filenames in os.walk(media):
-        dirnames[:] = [d for d in dirnames if os.path.join(dirpath, d) not in skip]
-        visited.append(dirpath)
-        recording = any(_under(dirpath, r) for r in recs)
-        for name in filenames:
-            path = os.path.join(dirpath, name)
-            try:
+    # 3. Vigie's other files, by their age.
+    for path, kind in own_files(media):
+        try:
+            t = clip_time(os.path.basename(path), tz) if kind == "clip" else None
+            if t is None:
                 t = os.stat(path).st_mtime
-            except OSError:
-                continue
-            if file_deletion(t, now, rules, path in protected, spans, recording):
-                remove(path, "camera recordings" if recording else "other pictures")
+        except OSError:
+            continue
+        if file_deletion(t, now, rules, path in protected, spans, kind == "clip"):
+            remove(path, "camera recordings" if kind == "clip" else "other pictures")
     if not dry_run:
-        for dirpath in reversed(visited):  # the deepest first
-            if dirpath.rstrip("/") not in keep_dirs:
+        for dirpath, parts, _files in reversed(list(_walk(media))):  # the deepest first
+            if parts:
                 _rmdir_if_empty(dirpath)
     return stats
 
@@ -271,38 +332,30 @@ def purge_files(media: str, capture_root: str, recordings: Sequence[str], tz: tz
 STORAGE_CATEGORIES = ("capture_full", "capture_thinned", "capture_old", "recordings", "metrics", "other", "temporary")
 
 
-def storage_usage(media: str, capture_root: str, recordings: Sequence[str], tmp: str, now: float,
-                  rules: Retention, metrics_root: str = "") -> dict:
-    """Executor: what each retention category takes on disk under `media`, by file age like purge_files:
+def storage_usage(media: str, capture_root: str, now: float, rules: Retention, metrics_root: str = "") -> dict:
+    """Executor: what each retention category of Vigie's files takes on disk under `media`, by file age like purge_files:
     {"by": {category: [files, bytes]}, "files", "bytes", "disk": [total, used, free] | None, "took": s}.
     Every key of STORAGE_CATEGORIES is there (0 when empty); nothing is deleted."""
     t0 = time.monotonic()
     by: dict[str, list[int]] = {k: [0, 0] for k in STORAGE_CATEGORIES}
-    recs = tuple(r.rstrip("/") for r in recordings)
-    cap, tmp, met = capture_root.rstrip("/"), tmp.rstrip("/"), metrics_root.rstrip("/")
 
-    for dirpath, _dirs, filenames in os.walk(media):
-        if _under(dirpath, cap):
-            cat = None  # by age, per file
-        elif tmp and _under(dirpath, tmp):
-            cat = "temporary"
-        elif met and _under(dirpath, met):
-            cat = "metrics"
-        elif any(_under(dirpath, r) for r in recs):
-            cat = "recordings"
-        else:
-            cat = "other"
-        for name in filenames:
-            try:
-                st = os.stat(os.path.join(dirpath, name))
-            except OSError:
-                continue
-            c = cat
-            if c is None:
-                age = now - st.st_mtime
-                c = "capture_full" if age <= rules.full else "capture_thinned" if age <= rules.thin_until else "capture_old"
-            by[c][0] += 1
-            by[c][1] += st.st_size
+    def count(path: str, category: Optional[str]) -> None:  # None: a capture image, by its age
+        try:
+            st = os.stat(path)
+        except OSError:
+            return
+        if category is None:
+            age = now - st.st_mtime
+            category = "capture_full" if age <= rules.full else "capture_thinned" if age <= rules.thin_until else "capture_old"
+        by[category][0] += 1
+        by[category][1] += st.st_size
+
+    for root, category in ((capture_root, None), (metrics_root, "metrics")):
+        for dirpath, _dirs, filenames in os.walk(root) if root else ():
+            for name in filenames:
+                count(os.path.join(dirpath, name), category)
+    for path, kind in own_files(media):
+        count(path, "recordings" if kind == "clip" else kind)
     try:
         du = shutil.disk_usage(media)
         disk: Optional[list[int]] = [du.total, du.used, du.free]

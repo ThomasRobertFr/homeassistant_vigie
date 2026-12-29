@@ -41,14 +41,6 @@ simulate:
       required: false
       selector:
         entity:
-mark_closed:
-  description: A door or window shown open whose "closed" Zigbee packet was lost. Sets its state to closed in Home Assistant only (the sensor isn't touched); its next packet (the real opening) sets it open again, and Vigie reacts to it as usual.
-  fields:
-    entity:
-      required: true
-      selector:
-        entity:
-          domain: binary_sensor
 garden_check:
   description: One real garden check, fed to the garden watch if it runs.
   fields: {}

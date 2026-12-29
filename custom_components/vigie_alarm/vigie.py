@@ -124,10 +124,11 @@ from .core import (
     split_muted,
 )
 from .core.cam_ping import PingWatch
-from .core.clients import Drive, VisionClient
+from .core.clients import Drive, Frigate, VisionClient
 from .core.duress import Duress
 from .core.hazards import Hazards
 from .core.live_image import SourceWatch
+from .core.moving import LAYOUT
 from .core.sensor_health import Companions, SensorLife
 from .core.messages import all_targets, apply_notify
 from .core.notify import incident_over, open_panel, panel_link, platform_data
@@ -248,6 +249,9 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self.siren_tests: dict[str, dict] = {}  # siren entity -> its full alarm's last test (testing.py); in the Store
         self._health_cache = HealthCache()  # finished days, by the hour
         self._health_failing = False  # the last write failed (logged once)
+        self.frigate_api: Optional[Frigate] = None  # the client of the configuration's `frigate` (None: no address)
+        self._frigate_known: dict[str, str] = {}  # Frigate's integration's entry -> its Frigate's client_id (frigate.py)
+        self._frigate_refusal = ""  # the last refused login, logged once
         self._footage_failing: dict[str, float] = {}  # room -> since when Frigate hasn't answered for it (frigate.py)
         self.health_late: list[dict] = []  # what was measured after the fact (Frigate's footage), for the next write
         self._incident_files: dict[str, set[str]] = {}  # incident folder -> the file names in its Drive folder
@@ -260,6 +264,9 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self._last_frame: dict[str, tuple[str, float]] = {}  # room -> (last check image, time)
         self._trusted_at: dict[str, float] = {}  # room -> last images of a trusted detection
         self._store = Store(hass, 1, STORAGE_KEY)
+        self._journal_root = cfg.storage.root  # the picture folder its paths are in; in the Store (journal.py)
+        self._journal_layout = LAYOUT
+        self._moved_note = ""  # what became of the pictures of the previous folder, for the journal once started
         self.vision: Optional[VisionClient] = None  # None: no vision model, nothing to check
         self.drive: Optional[Drive] = None
         self._upload_sem = asyncio.Semaphore(UPLOAD_PARALLEL)  # live uploads
@@ -293,6 +300,8 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         self._outage_resumed = False  # it comes from the Store: the ping hasn't spoken since the start
         self._person_busy: set[str] = set()  # cameras whose person check is taking its pictures
         self._rec_seen: dict[str, set[str]] = {}  # camera -> recording files already turned into events
+        self.clips_known: dict[str, str] = {}  # camera -> its upload folder, once looked at whole (recordings.py); in the Store
+        self._discovered: set[str] = set()  # those tried in this run
         self._scanning_recordings = False
         self._frame_tried: set[str] = set()  # clips a frame was already asked from (this run)
         self._span_tried: set[str] = set()  # clips whose length was already asked (this run)
@@ -360,6 +369,8 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         session = async_get_clientsession(self.hass)
         v = self.cfg.vision
         self.vision = VisionClient(session, v.provider, v.api_key, v.url) if v.provider else None
+        if (f := self.cfg.frigate).url:
+            self.frigate_api = Frigate(async_get_clientsession(self.hass, verify_ssl=f.verify_ssl), f.url, f.username or "", f.password or "")
         if self.cfg.drive.credentials:
             try:
                 creds = await self.hass.async_add_executor_job(_read_json, self.cfg.drive.credentials)
@@ -394,6 +405,8 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
                                bypass_labels=[self.cfg.label(e) for e in self.engine.bypassed])
         contacts = list(cfg.main_doors) + list(cfg.other_contacts)
         self._unsubs.append(async_track_state_change_event(hass, contacts, self._on_contact))
+        if self._moved_note:
+            self._spawn(self._log(self._moved_note, detail=False), "picture folder")
         self._start_hazards()
         self._start_recordings()
         self._start_frigate_events()
@@ -756,18 +769,6 @@ class Vigie(ListenersMixin, JournalMixin, LedsMixin, PurgeMixin, HealthMixin, Pi
         else:  # a command type the HA layer doesn't know: never dropped silently
             _LOGGER.error("vigie_alarm: no handler for %s", cmd)
             await self._log(f"⚠️ no handler for {type(cmd).__name__}", detail=False)
-
-    async def mark_closed(self, entity: str) -> None:
-        """A contact shown open whose "closed" Zigbee packet was lost: closed in HA's state only.
-
-        Nothing is sent to the sensor. Its next report (the real opening) sets it open again,
-        a normal off -> on that Vigie reacts to. on -> off itself triggers nothing."""
-        st = self.hass.states.get(entity)
-        if st is None or st.state != "on":
-            await self._log(f"🚪 {self.cfg.label(entity)}: not open, nothing to mark closed")
-            return
-        self.hass.states.async_set(entity, "off", dict(st.attributes))
-        await self._log(f"🚪 {self.cfg.label(entity)} marked closed by hand (its \"closed\" packet was lost)")
 
     async def _armed_away_notify(self, delay: Any) -> None:
         await self._notify(self.cfg.t("journal.armed_away_title"),

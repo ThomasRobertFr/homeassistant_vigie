@@ -289,3 +289,78 @@ def test_vision_client_http_error():
     assert e.value.kind == "quota"
     with pytest.raises(ValueError):
         clients.VisionClient(s, "claude", "k")
+
+
+class Headers(dict):
+    def getall(self, key, default=()):
+        return self.get(key, default)
+
+
+class FrigateSession:
+    """A Frigate: `users` {name: password} (none: without a login), the sessions it still knows."""
+
+    def __init__(self, users=None):
+        self.users, self.known, self.logins, self.asked = users or {}, set(), 0, []
+
+    def request(self, method, url, headers=None, json=None, **kw):
+        assert url.startswith("http://nvr:5000/") and kw == {"allow_redirects": False}
+        path = url.removeprefix("http://nvr:5000/")
+        if method == "POST" and path == "api/login":
+            self.logins += 1
+            if self.users.get(json["user"]) != json["password"]:
+                return FrigateResp(401, b"")
+            token = f"t{self.logins}"
+            self.known.add(token)
+            return FrigateResp(200, b"", Headers({"Set-Cookie": ["a=b; Path=/", f"frigate_token={token}; HttpOnly; Path=/"]}))
+        self.asked.append(path)
+        token = (headers or {}).get("Authorization", "").removeprefix("Bearer ")
+        if self.users and token not in self.known:
+            return FrigateResp(401, b"")
+        return FrigateResp(404 if path == "gone" else 200, path.encode())
+
+
+class FrigateResp(FakeResp):
+    def __init__(self, status, body, headers=None):
+        super().__init__(status, body)
+        self.headers = Headers() if headers is None else headers
+
+    async def read(self):
+        return self._body
+
+
+def test_frigate_without_a_login():
+    async def run():
+        s = FrigateSession()
+        f = clients.Frigate(s, "http://nvr:5000/")
+        assert await f.get("api/review") == b"api/review" and s.logins == 0
+        with pytest.raises(clients.ApiError) as err:
+            await f.get("gone")
+        assert err.value.status == 404
+    asyncio.run(run())
+
+
+def test_frigate_logs_in_once_and_again_when_its_session_is_over():
+    async def run():
+        s = FrigateSession({"vigie": "pw"})
+        f = clients.Frigate(s, "http://nvr:5000", "vigie", "pw")
+        assert await asyncio.gather(*(f.get(p) for p in "abc")) == [b"a", b"b", b"c"] and s.logins == 1
+        s.known.clear()  # Frigate restarted
+        assert await asyncio.gather(*(f.get(p) for p in "abc")) == [b"a", b"b", b"c"] and s.logins == 2
+        with pytest.raises(clients.ApiError, match="a username and a password"):
+            await clients.Frigate(s, "http://nvr:5000").get("a")
+    asyncio.run(run())
+
+
+def test_frigate_a_refused_login_waits(monkeypatch):
+    async def run():
+        s = FrigateSession({"vigie": "pw"})
+        f = clients.Frigate(s, "http://nvr:5000", "vigie", "wrong")
+        for _ in range(3):
+            with pytest.raises(clients.ApiError, match="refuses the username or the password") as err:
+                await f.get("a")
+            assert "wrong" not in str(err.value)
+        assert s.logins == 1 and not s.asked
+        s.users["vigie"] = "wrong"
+        monkeypatch.setattr(clients, "LOGIN_RETRY", 0)
+        assert await f.get("a") == b"a"
+    asyncio.run(run())

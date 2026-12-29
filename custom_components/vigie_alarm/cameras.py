@@ -324,7 +324,8 @@ class CamerasMixin(VigieBase):
                                          "frames": [img] if img else [], "done": now, **trig})
             await self.handle(self.engine.person_result(room, "trusted", None, 1 if img else 0, media_url(img)))
             return
-        base = f"{self.cfg.storage.root}/{room}_{dt_util.now().strftime('%Y%m%d_%H%M%S_%f')}"
+        taken = dt_util.now()
+        base = f"{self.cfg.storage.events}/{taken:%Y-%m-%d}/{room}_{taken:%Y%m%d_%H%M%S_%f}"
         hd_path = f"{base}_hd.jpg"
         frames: list[str] = []
         if mode == "evidence":

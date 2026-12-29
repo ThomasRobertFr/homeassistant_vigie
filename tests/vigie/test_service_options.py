@@ -68,7 +68,5 @@ def test_describe_fills_the_selectors():
     assert d["person_check"]["fields"]["room"]["example"] == "lounge"
     # every camera has privacy (no shutter: Vigie's own)
     assert d["privacy"]["fields"]["rooms"]["selector"] == {"select": {"options": ["lounge", "yard"], "multiple": True}}
-    assert d["mark_closed"]["fields"]["entity"]["selector"] == {
-        "entity": {"include_entities": ["binary_sensor.front", "binary_sensor.skylight"]}}
     assert d["test_sounds"]["description"] == SERVICES["test_sounds"]["description"]  # kept
     assert "select" not in SERVICES["test_sounds"]["fields"]["targets"]["selector"]  # the yaml itself is untouched

@@ -54,6 +54,18 @@
       "title": "{zone} : sa caméra Frigate est introuvable",
       "description": "La caméra de {zone} a `frigate`, mais Vigie ne la trouve pas dans Frigate : ses vidéos ne sont ni affichées, ni gardées avec un incident. Vigie tools › Aperçu dit pourquoi."
     },
+    "no_ping": {
+      "title": "{zone} : Vigie ne peut pas savoir quand sa caméra est perdue",
+      "description": "Vigie n'a pas d'adresse pour joindre la caméra de {zone} : une caméra débranchée ou sans réseau passe donc inaperçue quand l'alarme est armée.\n\nRéglez l'un des deux dans sa zone, dans Vigie tools › Réglages :\n\n- **Adresse** (`host`) : l'adresse IP de la caméra ou son nom. Réservez l'adresse IP dans votre box, pour qu'elle ne change pas.\n- **Capteur de connexion** (`ping`) : un `binary_sensor` allumé tant que la caméra répond, ou `false` pour une caméra qui se met en veille."
+    },
+    "frigate_no_url": {
+      "title": "{zone} : Vigie ne peut pas interroger son Frigate",
+      "description": "La caméra de {zone} a `frigate`, mais Vigie n'a pas l'adresse de son Frigate. La vidéo se lit toujours, et celle d'un incident est gardée quand les fichiers de Frigate sont sur cette machine. Il manque : les images fixes tirées de la vidéo, les détections de Frigate, la mesure de la vidéo manquante. Réglez l'adresse dans Vigie tools › Réglages › Images et stockage › Frigate (avec l'add-on : http://ccab4aaf-frigate:5000). Vigie tools › Aperçu en dit plus."
+    },
+    "clips_kept": {
+      "title": "{zone} : personne ne supprime les clips de sa caméra",
+      "description": "La caméra de {zone} dépose ses clips dans `{name}`. Vigie garde une copie de chacun pendant une semaine (`retention.recordings`) et ne touche pas aux fichiers de la caméra : ce dossier grossit tant que rien d'autre ne le nettoie.\n\nChoisissez dans les `recordings` de la caméra, dans Vigie tools › Réglages :\n\n- `files: move` : Vigie prend chaque nouveau clip et le supprime après ce délai. Ceux qui y sont déjà restent : Vigie en a ses copies, vous pouvez donc les supprimer.\n- `files: copy` : comme maintenant. Vous nettoyez le dossier, ou un autre outil le fait.\n\nL'un ou l'autre retire ce message."
+    },
     "battery_low": {
       "title": "{name} : pile faible",
       "description": "La pile de {name} (`{entity}`) est faible. Une fois vide, le capteur garde son dernier état, et Vigie ne peut pas le savoir."

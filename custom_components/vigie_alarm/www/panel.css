@@ -489,11 +489,6 @@
   #sensors-dlg li > .mdi { width: 18px; height: 18px; color: var(--muted); }
   #sensors-dlg li > .dot { width: 11px; height: 11px; flex: none; }
   #sensors-dlg li button { flex: none; }
-  @media (max-width: 460px) {  /* "Mark closed" under the name: beside it, the two buttons would squeeze it */
-    #sensors-dlg li:has([data-closed]) { flex-wrap: wrap; row-gap: 4px; padding-block: 8px; }
-    #sensors-dlg li:has([data-closed]) .sn-t { flex-basis: calc(100% - 120px); }
-    #sensors-dlg [data-closed] { order: 1; margin-left: 53px; }
-  }
   .sn-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; overflow-wrap: anywhere; } .sn-t b { font-weight: 500; }
   .dot.incident.lostnow { box-shadow: 0 0 0 2px var(--panel), 0 0 10px 4px var(--glow-lost); }
   .cam h3 .doors { display: inline-flex; gap: 10px; align-items: center; }

@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.loader import async_get_integration
 
 from .const import DATA_CONFIG, DOMAIN
-from .core.diagnostics import HIDDEN, Redactor
+from .core.diagnostics import Redactor
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
@@ -35,9 +35,6 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
     }
     if vigie is not None:
         view, states = overview(hass, vigie.cfg, vigie)
-        for z in view["zones"]:
-            if z["camera"] and z["camera"]["pinged"]:
-                z["camera"]["pinged"] = {**z["camera"]["pinged"], "host": HIDDEN}  # found by Vigie: not in the configuration
         out.update({
             "running_for": round(time.time() - vigie.loaded_at),
             "engine": vigie.engine.snapshot(),

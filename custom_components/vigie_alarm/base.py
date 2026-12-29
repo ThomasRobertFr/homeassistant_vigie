@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from .core import CamMetrics, HealthCache, CaptureIndex, CodeCheck, LiveHub, Command, GroupGate, Config, Engine, Quiet, RoomCheck, SessionManager, TestMode, Uplink, Verdict, VisitorWatch
     from .core.live_image import SourceWatch
     from .core.cam_ping import PingWatch
-    from .core.clients import ApiError, Drive, VisionClient
+    from .core.clients import ApiError, Drive, Frigate, VisionClient
     from .core.frigate import FrigateRef
     from .core.duress import Duress
     from .core.hazards import Hazards
@@ -78,6 +78,9 @@ class VigieBase:
     siren_tests: dict[str, dict]
     _health_failing: bool
     health_late: list[dict]
+    frigate_api: Optional[Frigate]
+    _frigate_known: dict[str, str]
+    _frigate_refusal: str
     _footage_failing: dict[str, float]
     _incident_files: dict[str, set[str]]
     _uplink: Uplink
@@ -89,6 +92,9 @@ class VigieBase:
     _last_frame: dict[str, tuple[str, float]]
     _trusted_at: dict[str, float]
     _store: Store
+    _journal_root: str
+    _journal_layout: int
+    _moved_note: str
     events_feed: Any  # bus.py's EventFeed: the public events, the last ones kept
     vision: Optional[VisionClient]  # the vision model (None: none configured)
     drive: Optional[Drive]
@@ -123,6 +129,8 @@ class VigieBase:
     _outage_ready: bool
     _outage_resumed: bool
     _rec_seen: dict[str, set[str]]
+    clips_known: dict[str, str]
+    _discovered: set[str]
     _scanning_recordings: bool
     _frame_tried: set[str]
     _span_tried: set[str]
@@ -443,6 +451,9 @@ class VigieBase:
             ...
 
         def frigate_ref(self, room: str) -> Optional[FrigateRef]:
+            ...
+
+        def frigate_asked(self, ref: FrigateRef) -> Optional[Frigate]:
             ...
 
         async def frigate_get(self, ref: FrigateRef, path: str, timeout: float=10) -> Optional[bytes]:

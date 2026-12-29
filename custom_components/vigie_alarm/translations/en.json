@@ -54,6 +54,18 @@
       "title": "{zone}: its Frigate camera isn't found",
       "description": "The camera of {zone} has `frigate` set, but Vigie doesn't find it in Frigate: its footage isn't shown, nor kept with an incident. Vigie tools › Overview says why."
     },
+    "no_ping": {
+      "title": "{zone}: Vigie can't tell when its camera is lost",
+      "description": "Vigie has no address to ping the camera of {zone}, so a camera that is unplugged or loses the network goes unnoticed while the alarm is armed.\n\nSet one of these in its zone, in Vigie tools › Settings:\n\n- **Address** (`host`): the camera's IP address or name. Reserve the IP address in your router, so that it doesn't change.\n- **Connection sensor** (`ping`): a `binary_sensor` that is on while the camera answers, or `false` for a camera that sleeps."
+    },
+    "frigate_no_url": {
+      "title": "{zone}: Vigie can't ask its Frigate",
+      "description": "The camera of {zone} has `frigate` set, but Vigie doesn't have the address of its Frigate. The video still plays, and an incident's is kept when Frigate's files are on this machine. Missing: still images from the footage, Frigate's detections, the measure of missing footage. Set the address in Vigie tools › Settings › Pictures and storage › Frigate (with the add-on: http://ccab4aaf-frigate:5000). Vigie tools › Overview says more."
+    },
+    "clips_kept": {
+      "title": "{zone}: nobody deletes its camera's clips",
+      "description": "The camera of {zone} puts its clips in `{name}`. Vigie keeps a copy of each for a week (`retention.recordings`), and doesn't touch the camera's files: that folder keeps growing unless something else cleans it up.\n\nChoose in the camera's `recordings`, in Vigie tools › Settings:\n\n- `files: move`: Vigie takes each new clip away, and deletes it after that time. Those already there stay: Vigie has its own copies, so you can delete them.\n- `files: copy`: as now. You clean the folder up, or have something do it.\n\nEither removes this notice."
+    },
     "battery_low": {
       "title": "{name}: low battery",
       "description": "The battery of {name} (`{entity}`) is low. Once flat, the sensor keeps its last state, and Vigie can't tell."

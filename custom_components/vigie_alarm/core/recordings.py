@@ -1,22 +1,34 @@
 """A camera's own recordings (its FTP uploads), grouped into events.
 
 A camera uploads clips (.mp4) and pictures (.jpg) into a folder, with its local time in each file name.
-The layout is configurable (`recordings: {path, folders, time}`); the defaults are a Reolink camera's:
+The layout is configurable (`recordings: {path, folders, time}`; what `time` lacks of the date comes from `folders`); the defaults are a Reolink camera's:
 `Front door_00_YYYYMMDDHHMMSS.mp4` (the clip, named after its start) and `Front door_00_YYYYMMDDHHMMSS.jpg`
 (a picture a few seconds later) in `<path>/YYYY/MM/DD/`. Vigie shows each clip + picture as one trace on the
 timeline. The pairing windows below were tuned on a Reolink camera.
 
 Such a camera isn't regular about it: a clip that follows another closely comes without a picture
 (the HA layer then takes a frame from the clip), and a second detection during a clip adds a picture
-of its own, a minute later. Such a lone picture joins the clip it belongs to (see `group_recordings`)."""
+of its own, a minute later. Such a lone picture joins the clip it belongs to (see `group_recordings`).
+
+The camera's folder isn't Vigie's: Vigie takes each file into its own (`clip_path`: `<storage.root>/clips/<zone>/<day>/`), where its
+retention applies. `recordings.files` says how (`take_clip`): `copy` (the default) never touches the camera's file, `move` takes it
+away. A copy is a hard link, a second name of the same data, which stays when the first is deleted and takes no room beside it; on
+another disk, a real copy."""
 
 from __future__ import annotations
 
+import errno
+import filecmp
 import functools
+import logging
+import os
 import re
+import shutil
 from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
-from typing import Optional
+from typing import Mapping, Optional
+
+_LOGGER = logging.getLogger(__package__)
 
 DEFAULT_FOLDERS = "%Y/%m/%d"  # the day sub-folder under `recordings.path` ("": the files are in `path` itself)
 DEFAULT_TIME = "%Y%m%d%H%M%S"  # the start time in a file name
@@ -28,6 +40,7 @@ EXTENSIONS = {"jpg": "jpg", "jpeg": "jpg", "mp4": "mp4"}
 PAIR_WITHIN = 30.0  # s: a picture and a clip this close are the same event
 DURING_WITHIN = 120.0  # s: a lone picture this soon after a clip's start was taken during it
 BEFORE_WITHIN = 60.0  # s: a lone picture this soon before a clip without its own picture is that clip's
+KEEP_FREE = 2 * 10**9  # bytes: a real copy never leaves less than this on Vigie's disk
 SETTLED_AFTER = 30.0  # s without any change to its files before an event is recorded (uploads finished)
 
 
@@ -61,19 +74,105 @@ def _time_re(fmt: str) -> re.Pattern:
     return re.compile(rf"(?<!\d)({body})")
 
 
-def parse_recording_name(name: str, time: str = DEFAULT_TIME) -> Optional[tuple[datetime, str]]:
+def _digits(fmt: str, text: str) -> dict[str, int]:
+    """What each directive of `fmt` reads in `text`, which it wrote: {"Y": 2026, "m": 12…}, the year always "Y"."""
+    names = re.findall(r"%(.)", fmt)
+    m = re.fullmatch("".join(f"({TIME_DIRECTIVES[p[1]]})" if p.startswith("%") else re.escape(p) for p in re.split(r"(%.)", fmt) if p), text)
+    out = {k: int(v) for k, v in zip(names, m.groups())} if m else {}
+    if "y" in out:
+        out.setdefault("Y", 2000 + out.pop("y"))
+    return out
+
+
+def folder_day(sub: str, folders: str = DEFAULT_FOLDERS) -> dict[str, int]:
+    """What a day sub-folder's name says of the date, for the file names that lack it."""
+    return _digits(folders.strip("/"), sub) if folders else {}
+
+
+def date_in(*formats: str) -> bool:
+    """Whether these formats, together, hold a whole date."""
+    said = {d for f in formats for d in re.findall(r"%(.)", f)}
+    return {"m", "d"} <= said and bool({"Y", "y"} & said)
+
+
+def parse_recording_name(name: str, time: str = DEFAULT_TIME, day: Optional[Mapping[str, int]] = None) -> Optional[tuple[datetime, str]]:
     """(local time, "jpg" | "mp4") of a recording's file name, None for any other file. The time is the
-    last match of the `time` format in the name (its extension removed)."""
+    last match of the `time` format in the name (its extension removed); `day` (folder_day): what completes it."""
     stem, dot, ext = name.rpartition(".")
     kind = EXTENSIONS.get(ext.lower()) if dot else None
     if kind is None:
         return None
     for m in reversed(list(_time_re(time).finditer(stem))):
+        got = {**(day or {}), **_digits(time, m.group(1))}
         try:
-            return datetime.strptime(m.group(1), time), kind
-        except ValueError:
+            return datetime(got["Y"], got["m"], got["d"], got["H"], got["M"], got["S"]), kind
+        except (KeyError, ValueError):
             continue
     return None
+
+
+# ---------------------------------------------------------------------------- Vigie's own copy
+
+_CLIP_RE = re.compile(r"^[a-z0-9_]+?_(\d{8}_\d{6})_clip(?:_\d+)?(?:_frame)?\.(?:mp4|jpg)(?:\.part)?$")
+
+
+def clip_path(root: str, room: str, at: datetime, kind: str, n: int = 1, frame: bool = False) -> str:
+    """Where Vigie keeps a recording's file of local time `at`: `<root>/clips/<zone>/<day>/<zone>_<date>_<time>_clip.<mp4|jpg>`. `n`:
+    the n-th one of that second. `frame`: the picture Vigie takes from a clip that came with none."""
+    return (f"{root.rstrip('/')}/clips/{room}/{at:%Y-%m-%d}/{room}_{at:%Y%m%d_%H%M%S}_clip{f'_{n}' if n > 1 else ''}"
+            f"{'_frame' if frame else ''}.{kind}")
+
+
+def clip_time(name: str, tz: tzinfo) -> Optional[float]:
+    """The time (epoch) in the name of one of Vigie's own clip files, None for any other file."""
+    m = _CLIP_RE.match(name)
+    try:
+        return datetime.strptime(m[1], "%Y%m%d_%H%M%S").replace(tzinfo=tz).timestamp() if m else None
+    except ValueError:
+        return None
+
+
+def take_clip(src: str, root: str, room: str, at: datetime, kind: str, move: bool) -> str:
+    """Executor: a camera's file taken into Vigie's folder: where it is now. One already there with the same content (a start
+    after a power cut) isn't taken twice. Raises OSError (a full disk…): the camera's file is then as it was."""
+    src, n = os.path.realpath(src), 1
+    dst = clip_path(root, room, at, kind, n)
+    while os.path.exists(dst):
+        if os.path.samefile(src, dst) or filecmp.cmp(src, dst, shallow=False):
+            if move:
+                _drop(src)
+            return dst
+        n += 1
+        dst = clip_path(root, room, at, kind, n)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    try:
+        (os.rename if move else os.link)(src, dst)
+    except FileNotFoundError:
+        raise
+    except OSError:  # another disk, or one without hard links
+        part = dst + ".part"
+        if shutil.disk_usage(os.path.dirname(dst)).free - os.path.getsize(src) < KEEP_FREE:
+            raise OSError(errno.ENOSPC, "not enough free space") from None
+        try:
+            shutil.copy2(src, part)
+            if os.path.getsize(part) != os.path.getsize(src):
+                raise OSError(f"{src}: not copied whole")
+            os.replace(part, dst)
+        except OSError:
+            if os.path.exists(part):
+                os.remove(part)
+            raise
+        if move:
+            _drop(src)
+    return dst
+
+
+def _drop(src: str) -> None:
+    """A camera's file whose copy is safe, deleted."""
+    try:
+        os.remove(src)
+    except OSError as err:
+        _LOGGER.warning("vigie_alarm: recording %s: copied, but not deleted: %s", src, err)
 
 
 def clip_span(name: str, time: str, tz: tzinfo, length: float) -> Optional[list[float]]:
@@ -109,12 +208,12 @@ def recording_path(base: str, sub: str, name: str) -> str:
     return f"{base}/{sub}/{name}" if sub else f"{base}/{name}"
 
 
-def group_recordings(files: list[tuple[str, float]], time: str = DEFAULT_TIME) -> list[Recording]:
-    """Events from (file name, mtime) pairs of one folder, oldest first.
+def group_recordings(files: list[tuple[str, float]], time: str = DEFAULT_TIME, day: Optional[Mapping[str, int]] = None) -> list[Recording]:
+    """Events from (file name, mtime) pairs of one folder (`day`: its folder_day), oldest first.
 
     A file joins the latest event when that one has no file of its kind yet and starts at most
     PAIR_WITHIN s earlier; else it starts a new one (two clips in a row are two events)."""
-    parsed = sorted(((p[0], p[1], name, mtime) for name, mtime in files if (p := parse_recording_name(name, time))),
+    parsed = sorted(((p[0], p[1], name, mtime) for name, mtime in files if (p := parse_recording_name(name, time, day))),
                     key=lambda x: (x[0], x[2]))
     out: list[Recording] = []
     for stamp, kind, name, mtime in parsed:

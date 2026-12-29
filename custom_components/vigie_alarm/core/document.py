@@ -29,6 +29,7 @@ import yaml
 
 from . import durations
 from .config import ConfigError
+from .convert import settle
 from .messages import MessageError, migrate
 from .schema import SCHEMA, Node, choices_text, entry_of, node_at, written
 
@@ -153,11 +154,15 @@ def resolve(doc: Any, lookup: Callable[[str], Any]) -> Any:
     return doc
 
 
-def current(doc: Any) -> Any:
+def current(doc: Any, older: bool = False) -> Any:
     """A copy of the document in the shape parse_config takes: an older one converted (core/messages.py's migrate), then
-    its short forms written out (expand). Raises ConfigError when an old key can't be converted."""
+    its short forms written out (expand). `older`: from a Store whose document counted on older defaults, written out too
+    (core/convert.py's settle). Raises ConfigError when an old key can't be converted."""
     try:
-        return expand(migrate(doc)[0])
+        out = expand(migrate(doc)[0])
+        if older:
+            settle(out)
+        return out
     except MessageError as err:
         raise ConfigError(str(err)) from None
     except (TypeError, ValueError, AttributeError, IndexError, KeyError) as err:  # as parse_config: still a clear refusal

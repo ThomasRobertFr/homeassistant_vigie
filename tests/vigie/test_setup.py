@@ -112,6 +112,18 @@ def test_a_frigate_camera_not_found_is_a_warning():
     assert {"level": "warn", "code": "frigate_not_frigate", "zone": "living"} in v["issues"]
 
 
+def test_clips_nobody_deletes():
+    """Said until `files` is written, whichever it is."""
+    raw = copy.deepcopy(RAW)
+    zone = next(z for z in raw["zones"].values() if z.get("camera"))
+    for rec, said in (("/media/x", True), ({"path": "/media/x", "events": False}, True), ({"path": "/media/x", "files": "copy"}, False),
+                      ({"path": "/media/x", "files": "move"}, False)):
+        zone["camera"]["recordings"] = rec
+        cfg = E.parse_config(raw)
+        issues = E.setup_view(cfg, _all_ok(cfg), {})["issues"]
+        assert [i["label"] for i in issues if i["code"] == "clips_kept"] == ["/media/x"] * said
+
+
 def test_house_keeps_no_secret():
     v = view()
     assert v["house"]["codes"] == [{"name": "Alex", "google": False, "visitor": False},

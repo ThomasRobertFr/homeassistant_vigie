@@ -99,7 +99,7 @@ class LiveImage(HomeAssistantView):
 class FrigateStill(HomeAssistantView):
     """The frame a camera's Frigate footage has at second `t`: `<t>.jpg`, or `<t>-<height>.jpg` scaled down by Frigate
     (`vigie_alarm/frigate_still` signs its URL; in the path, since a signed URL keeps no query). Frigate's integration
-    doesn't proxy this endpoint: Vigie fetches it (frigate.py). Admins only, as LiveImage."""
+    doesn't proxy this endpoint: Vigie asks Frigate itself (frigate.py, `frigate.url`). Admins only, as LiveImage."""
 
     url = r"/api/vigie_alarm/frigate/{room}/{t:\d+}-{h:\d+}.jpg"
     extra_urls = [r"/api/vigie_alarm/frigate/{room}/{t:\d+}.jpg"]
@@ -354,11 +354,11 @@ async def ws_image(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None
 @callback
 def ws_frigate_still(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     """The URL of a camera's Frigate frame at second `t` (`FrigateStill`, signed for 10 min), or None when the
-    camera has no Frigate footage."""
+    camera has no Frigate footage, or Vigie no address of its Frigate."""
     if (vigie := _running(hass, connection, msg)) is None:
         return
     room = msg["room"]
-    if vigie.frigate_ref(room) is None:
+    if (ref := vigie.frigate_ref(room)) is None or vigie.frigate_asked(ref) is None:
         connection.send_result(msg["id"], None)
         return
     path = f"/api/vigie_alarm/frigate/{room}/{int(msg['t'])}" + (f"-{msg['height']}" if msg.get("height") else "") + ".jpg"

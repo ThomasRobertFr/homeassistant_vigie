@@ -38,7 +38,7 @@ from .lang import DEFAULT_MESSAGES, tr
 from .messages import (SAMPLE, SPEAKER_GARDEN, SPOKEN, MessageError, NotifySetting, Spoken, Timing,
                        parse_messages, parse_notifications, timing_text)
 from .cam_ping import HOST_RE
-from .recordings import DEFAULT_FOLDERS, DEFAULT_TIME, FOLDER_DIRECTIVES, check_time_format
+from .recordings import DEFAULT_FOLDERS, DEFAULT_TIME, FOLDER_DIRECTIVES, check_time_format, date_in
 from .tolerance import stricter, tolerating
 from .vacation import Vacation, VacationError, parse_vacation
 
@@ -343,8 +343,8 @@ def logical_switch(key: str) -> str:
 
 @dataclass(frozen=True)
 class FrigateCam:
-    """A camera's continuous footage kept by a Frigate video recorder (`camera.frigate`), read through Frigate's
-    integration: the panel's footage line and player, and a copy of each incident's footage. `camera` None: the
+    """A camera's continuous footage kept by a Frigate video recorder (`camera.frigate`): the panel's footage line and
+    player, through Frigate's integration, and a copy of each incident's footage. `camera` None: the
     Frigate name of the zone's `image` entity, found at startup (frigate.py)."""
     key: str
     camera: Optional[str] = _opt(None, _text)
@@ -383,6 +383,8 @@ class Camera:
     recordings: Optional[str] = None  # folder of the camera's own uploads (`recordings.path`): shown as traces
     recordings_folders: str = DEFAULT_FOLDERS  # their day sub-folders (strftime; "": none)
     recordings_time: str = DEFAULT_TIME  # the start time in their file names (strftime)
+    recordings_move: bool = False  # Vigie takes them away and deletes them (`files: move`); else it keeps copies (core/recordings.py)
+    recordings_chosen: bool = True  # `files` is written: whoever wrote it knows who cleans the camera's folder up (else: Repairs)
     recordings_reindex: bool = False  # each new clip rewritten with its index first (recordings.py `_reindex`)
     recordings_events: str = "recording"  # what each becomes: "recording", "person" or "motion" events; "": footage only, no event
     frigate: Optional[FrigateCam] = None  # camera.frigate: its continuous footage in Frigate (None: none)
@@ -832,7 +834,7 @@ def _media_root(v: Any, where: str) -> Optional[str]:
         return None
     root = str(v).rstrip("/")
     parts = root.split("/")
-    # /media/<something>: never /media itself (the purge would reach every other media file)
+    # /media/<something>: never /media itself
     if not root.startswith("/media/") or len(parts) < 3 or not all(parts[1:]) or ".." in parts:
         raise ConfigError(f"{where}: a folder of Vigie's own under /media (/media/<folder>), got {root!r}")
     return root
@@ -840,13 +842,18 @@ def _media_root(v: Any, where: str) -> Optional[str]:
 
 @dataclass(frozen=True)
 class Storage:
-    """storage: where Vigie keeps its pictures. `root` is Vigie's alone: everything under it is purged
-    (retention). Under HA's /media, so the companion app shows the pictures (media-source URLs)."""
-    root: str = _opt("/media/cameras", _media_root, kind="text")
+    """storage: where Vigie keeps its pictures. `root` is for Vigie alone: a save refuses one that holds other files
+    (config_store.py), and the purge deletes only Vigie's own (core/retention.py's `own_files`). Under HA's /media, so the
+    companion app shows the pictures (media-source URLs)."""
+    root: str = _opt("/media/vigie_alarm", _media_root, kind="text")
 
     @property
     def capture(self) -> str:
         return f"{self.root}/capture"  # the capture's images (core/capstore.py)
+
+    @property
+    def events(self) -> str:
+        return f"{self.root}/events"  # a folder per day: the pictures of person checks and door openings
 
     @property
     def tmp(self) -> str:
@@ -859,6 +866,32 @@ class Storage:
     @property
     def metrics(self) -> str:
         return f"{self.root}/metrics"  # the cameras' health, a file per day (core/cam_metrics.py)
+
+
+def _server_url(v: Any, where: str) -> str:
+    url = str(v).strip().rstrip("/")
+    if not re.fullmatch(r"https?://[^\s/@?#]+(/[^\s@?#]*)?", url):
+        raise ConfigError(f"{where}: http(s)://host:port, without a user or a password in it")
+    return url
+
+
+@dataclass(frozen=True)
+class FrigateServer:
+    """frigate: the Frigate video recorder Vigie asks itself (frigate.py). Absent (no url): what needs an answer from Frigate is off."""
+    url: str = _opt("", _server_url, required=True, kind="text")
+    username: Optional[str] = _opt(None, _text)
+    password: Optional[str] = _opt(None, _secret_text)
+    verify_ssl: bool = _opt(True, _flag)
+    instance: Optional[str] = _opt(None, _text)
+
+
+def _frigate_server(raw: Any) -> FrigateServer:
+    if raw is None or raw is False:
+        return FrigateServer()
+    out = _section(FrigateServer, raw, "frigate")
+    if bool(out.username) != bool(out.password):
+        raise ConfigError(f"frigate.{'password' if out.username else 'username'}: missing (a username and its password, or neither)")
+    return out
 
 
 @dataclass(frozen=True)
@@ -1284,6 +1317,7 @@ class Config:
     internet: Internet = field(default_factory=Internet)
     vision: Vision = field(default_factory=Vision)
     drive: Drive = field(default_factory=Drive)
+    frigate: FrigateServer = field(default_factory=FrigateServer)
     garden: Garden = field(default_factory=Garden)
     tamper: Tamper = field(default_factory=Tamper)
     sensor_health: SensorHealth = field(default_factory=SensorHealth)
@@ -1513,7 +1547,7 @@ class Config:
 # The configuration's sections (the parsers read each; any other key is a typo, an error)
 _TOP_KEYS = ("alarm", "zones", "sounds", "entry", "night", "tts", "notify", "blinds", "triggered", "garden", "tamper",
              "lights", "person_check", "capture", "arming", "gemini", "openai", "drive", "messages", "notifications", "panel",
-             "retention", "summary", "whatsapp", "visits", "prompts", "language", "storage",
+             "retention", "summary", "whatsapp", "visits", "prompts", "language", "storage", "frigate",
              "vacation", "hazards", "offline", "sensor_health", "duress", "access", "internet", "home_and_night")
 
 
@@ -1569,11 +1603,14 @@ def _recording_events(value: Any, where: str) -> str:
     return value
 
 
-def _recordings(value: Any, where: str) -> tuple[Optional[str], str, str, bool, str]:
-    """A camera's `recordings`: a folder, or {path, folders, time, reindex, events} -> (folder, folders, time, reindex, events)."""
+RECORDING_FILES = ("copy", "move")  # `recordings.files`
+
+
+def _recordings(value: Any, where: str) -> dict[str, Any]:
+    """A camera's `recordings`: a folder, or {path, files, folders, time, reindex, events} -> its Camera fields."""
     if not isinstance(value, dict):
-        return _folder(value, where), DEFAULT_FOLDERS, DEFAULT_TIME, False, "recording"
-    _mapping(value, where, ("path", "folders", "time", "reindex", "events"))
+        return {"recordings": _folder(value, where), "recordings_chosen": False}
+    _mapping(value, where, ("path", "files", "folders", "time", "reindex", "events"))
     folders = str(value.get("folders", DEFAULT_FOLDERS) or "").strip("/")
     time = str(value.get("time") or DEFAULT_TIME)
     if err := check_time_format(folders, FOLDER_DIRECTIVES):
@@ -1582,12 +1619,16 @@ def _recordings(value: Any, where: str) -> tuple[Optional[str], str, str, bool, 
         raise ConfigError(f"{where}.folders: no '..'")
     if err := check_time_format(time):
         raise ConfigError(f"{where}.time: {err}")
-    if not all(f"%{d}" in time for d in ("m", "d", "H", "M", "S")) or not ("%Y" in time or "%y" in time):
-        raise ConfigError(f"{where}.time: needs the year, month, day, hour, minute and second")
+    if not all(f"%{d}" in time for d in ("H", "M", "S")) or not date_in(time, folders):
+        raise ConfigError(f"{where}.time: needs the hour, minute and second, and the year, month and day unless folders has them")
     if value.get("path") in (None, ""):
         raise ConfigError(f"{where}.path: missing")
-    return (_folder(value["path"], f"{where}.path"), folders, time, _flag(value.get("reindex", False), f"{where}.reindex"),
-            _recording_events(value.get("events", True), f"{where}.events"))
+    files = value.get("files") or "copy"
+    if files not in RECORDING_FILES:
+        raise ConfigError(f"{where}.files: copy (the camera's files are never touched) or move (Vigie takes them, and deletes them), got {files!r}")
+    return {"recordings": _folder(value["path"], f"{where}.path"), "recordings_folders": folders, "recordings_time": time,
+            "recordings_move": files == "move", "recordings_chosen": bool(value.get("files")), "recordings_reindex": bool(_flag(value.get("reindex", False), f"{where}.reindex")),
+            "recordings_events": _recording_events(value.get("events", True), f"{where}.events")}
 
 
 def _frigate(value: Any, where: str, key: str) -> Optional[FrigateCam]:
@@ -1730,11 +1771,10 @@ def _camera(zone: Zone, c: Any, where: str) -> tuple[Camera, Optional[PrivacyCam
         priv = replace(priv, switch=logical_switch(zone.key), logical=True)
     else:
         vals["privacy_switch"] = priv.switch
-    rec_path, rec_folders, rec_time, rec_reindex, rec_events = _recordings(c.get("recordings"), f"{where}.recordings")
+    vals.update(_recordings(c.get("recordings"), f"{where}.recordings"))
     vals.update(_read(Camera, c.get("timeouts"), f"{where}.timeouts", part="timeouts"))
     vals["frigate"] = _frigate(c.get("frigate"), f"{where}.frigate", zone.key)
-    return Camera(key=zone.key, **vals, recordings=rec_path, recordings_folders=rec_folders,
-                  recordings_time=rec_time, recordings_reindex=rec_reindex, recordings_events=rec_events, night=zone.night, note=zone.note), priv
+    return Camera(key=zone.key, **vals, night=zone.night, note=zone.note), priv
 
 
 _ZONE_KEY = re.compile(r"(?=.*[a-z_])[a-z0-9_]+")  # the panel's CFG_KEY (www/js/config.js)
@@ -1974,6 +2014,7 @@ def _parse(raw: Any) -> Config:
         entry=entry, tts=tts, triggered=triggered, night=night,
         vision=_vision(raw),
         drive=_section(Drive, raw.get("drive"), "drive"),
+        frigate=_frigate_server(raw.get("frigate")),
         storage=_section(Storage, raw.get("storage"), "storage"),
         garden=garden,
         tamper=_section(Tamper, raw.get("tamper"), "tamper"),

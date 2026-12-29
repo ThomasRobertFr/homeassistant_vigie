@@ -1,4 +1,4 @@
-"""The vision model's (Gemini or OpenAI-compatible) and Google Drive's HTTP clients.
+"""The vision model's (Gemini or OpenAI-compatible), Google Drive's and Frigate's HTTP clients.
 
 No Home Assistant imports: an aiohttp session is passed in. The payload builders and
 response parsers are plain functions, unit-tested in tests/vigie/test_clients.py.
@@ -21,6 +21,10 @@ Google Drive (only during an incident; scope `drive.file`, the token refreshed f
   streamed from disk. Every file takes the same path.
 - 4 tries each, 3 s, 10 s and 30 s apart; after Google's rate limit (429, or 403 "rate limit") each pause
   is up to twice as long, at random.
+
+Frigate (`Frigate.get`), at the configuration's `frigate.url`: as it is without a username (its port 5000, for a local
+network only), else logged in with it (port 8971): its session is kept, and asked again once refused. After a refused login, none for
+LOGIN_RETRY s, since Frigate limits them.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import time
 import uuid
 from typing import Any, Optional
@@ -418,3 +423,60 @@ class Drive:
         if status not in (200, 201):
             raise ApiError(status, "upload: " + _error_message(status, text))
         return _json_field(text, "id", "upload")["id"]
+
+
+# --------------------------------------------------------------------------- Frigate
+
+LOGIN_RETRY = 60  # s after a refused login before another
+_FRIGATE_TOKEN = re.compile(r"(?:^|[;,]\s*)frigate_token=([^;,\s]+)")
+
+
+class Frigate:
+    """GET on a Frigate server, with Vigie's own username (none: Frigate's port without a login)."""
+
+    def __init__(self, session: Any, url: str, username: str = "", password: str = "") -> None:
+        self.session, self.url = session, url.rstrip("/")
+        self._user, self._password = username, password
+        self._token = ""
+        self._refused: Optional[tuple[float, ApiError]] = None  # the last login refused: when (monotonic), why
+        self._lock = asyncio.Lock()  # one login at a time
+
+    async def get(self, path: str, timeout: float = 10) -> bytes:
+        """The body of `path`'s answer. Raises ApiError."""
+        for again in (False, True):
+            token = await self._login(timeout) if self._user else ""
+            status, body, _ = await self._request("GET", path, timeout, headers={"Authorization": f"Bearer {token}"} if token else {})
+            if status == 401 and token and not again:  # its session is over
+                if self._token == token:
+                    self._token = ""
+                continue
+            if status != 200:
+                raise ApiError(status, "Frigate wants a username and a password" if status == 401 and not token else f"Frigate: HTTP {status}")
+            return body
+        raise AssertionError("unreachable")
+
+    async def _login(self, timeout: float) -> str:
+        async with self._lock:
+            if self._token:
+                return self._token
+            if self._refused is not None and time.monotonic() - self._refused[0] < LOGIN_RETRY:
+                raise self._refused[1]
+            status, _, headers = await self._request("POST", "api/login", timeout, json={"user": self._user, "password": self._password})
+            found = _FRIGATE_TOKEN.search(", ".join(headers.getall("Set-Cookie", ())))
+            if status != 200 or found is None:
+                err = ApiError(status if status != 200 else 0, "Frigate refuses the username or the password" if status in (400, 401, 403)
+                               else f"Frigate's login: HTTP {status}" + ("" if found else ", without a session"))
+                self._refused = (time.monotonic(), err)
+                raise err
+            self._token, self._refused = found[1], None
+            return self._token
+
+    async def _request(self, method: str, path: str, timeout: float, **kw: Any) -> tuple[int, bytes, Any]:
+        try:
+            async with asyncio.timeout(timeout):
+                async with self.session.request(method, f"{self.url}/{path}", allow_redirects=False, **kw) as resp:
+                    return resp.status, await resp.read(), resp.headers
+        except TimeoutError:
+            raise ApiError(0, f"Frigate: no answer after {timeout:.0f} s", "timeout") from None
+        except Exception as err:  # noqa: BLE001 - aiohttp's errors, without importing it here
+            raise ApiError(0, f"Frigate: {type(err).__name__} {err}"[:300], "network") from None

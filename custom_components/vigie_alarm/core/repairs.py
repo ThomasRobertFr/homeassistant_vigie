@@ -13,9 +13,11 @@ UNAVAILABLE_FOR = 86400  # s: an entity unavailable this long needs someone
 # the Overview's code -> (the Repairs text, is it an error: else a warning)
 REPAIRS: dict[str, tuple[str, bool]] = {
     "missing": ("entity_missing", True), "unavailable": ("entity_unavailable", False),
-    "ping_failing": ("ping_failing", False),
+    "ping_failing": ("ping_failing", False), "no_ping": ("no_ping", False),
     "frigate_no_frigate": ("frigate_not_found", False), "frigate_not_frigate": ("frigate_not_found", False),
     "frigate_which_frigate": ("frigate_not_found", False),
+    "frigate_no_url": ("frigate_no_url", False), "frigate_other_url": ("frigate_no_url", False),
+    "clips_kept": ("clips_kept", False),
     "battery": ("battery_low", False), "battery_low": ("battery_low", False),
     "case_open": ("case_open", False), "unheard": ("unheard", False),
 }

@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import json
 import os
 import shutil
 import subprocess
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -429,24 +431,26 @@ async def test_an_uploaded_clip_gets_its_span(hass, house, monkeypatch, tmp_path
 
     async def ffmpeg(*args):
         asked.append(args)
-        return 1, "" if "broken" in args[-1] else "  Duration: 00:00:42.50, start: 0.000000"
+        return 1, "" if Path(args[-1]).read_bytes() == b"broken" else "  Duration: 00:00:42.50, start: 0.000000"
 
     async def no_frame(*_a):
         return False
 
     monkeypatch.setattr(v, "_ffmpeg", ffmpeg)
     monkeypatch.setattr(v, "_grab_frame", no_frame)
+    object.__setattr__(v.cfg.storage, "root", str(tmp_path / "vigie"))
     start = int(time.time()) - 300
     stamp = lambda t: dt_util.as_local(dt_util.utc_from_timestamp(t)).strftime("%Y%m%d%H%M%S")  # noqa: E731
     for f in (f"door_{stamp(start)}.mp4", f"door_{stamp(start - 4)}.jpg", f"broken_{stamp(start - 200)}.mp4", f"old_{stamp(start - 9000)}.mp4"):
-        (tmp_path / f).write_bytes(b"x")
+        (tmp_path / f).write_bytes(f.split("_")[0].encode())
         os.utime(tmp_path / f, (start + 50,) * 2)
     old = str(tmp_path / f"old_{stamp(start - 9000)}.mp4")
     v._rec_seen["yard"] = {old}
     v._history_add("yard", {"t": start - 9000, "why": "recording", "mode": "recording", "status": "trace", "video": old, "files": [old]})
     for _ in range(2):
         await v._scan_room("yard", str(tmp_path), [""], "%Y%m%d%H%M%S")
-    clips = {os.path.basename(e["video"]).split("_")[0]: (e["t"], e.get("clip")) for e in v.history["yard"] if e.get("video")}
+    clips = {os.path.basename(next(p for p in e.get("sources") or [e["video"]] if p.endswith(".mp4"))).split("_")[0]: (e["t"], e.get("clip"))
+             for e in v.history["yard"] if e.get("video")}
     assert clips["door"] == (start - 4, [start, start + 42.5])  # its picture came first: the event's time isn't the clip's
     assert clips["old"][1] == [start - 9000, start - 9000 + 42.5]
     assert clips["broken"][1] is None and len(asked) == 3
@@ -455,6 +459,7 @@ async def test_an_uploaded_clip_gets_its_span(hass, house, monkeypatch, tmp_path
 async def test_clips_without_home_assistants_ffmpeg(hass, house, tmp_path, caplog):
     """Its integration not loaded: the clips are events all the same, the look ends, and it is said once."""
     v, *_ = house
+    object.__setattr__(v.cfg.storage, "root", str(tmp_path / "vigie"))
     hass.data.pop("ffmpeg", None)
     start = int(time.time()) - 900
     for i in range(3):
@@ -470,8 +475,9 @@ async def test_clips_without_home_assistants_ffmpeg(hass, house, tmp_path, caplo
 
 
 @pytest.fixture
-def clip(hass, monkeypatch, tmp_path):
+def clip(hass, house, monkeypatch, tmp_path):
     """A real clip as a Reolink writes them (fragmented, no index), 300 s ago, and HA's ffmpeg."""
+    object.__setattr__(house[0].cfg.storage, "root", str(tmp_path / "vigie"))
     if not shutil.which("ffmpeg"):
         pytest.skip("ffmpeg not installed")
     start = int(time.time()) - 300
@@ -501,7 +507,7 @@ async def test_what_a_clip_becomes(hass, house, clip, monkeypatch, events, mode,
     await hass.async_block_till_done()
     (ev,) = [e for e in v.history["yard"] if e.get("video")]
     assert (ev["mode"], ev.get("detected"), ev["status"]) == (mode, detected, "trace") and ev["clip"]
-    assert bool(session) is bool(events) and sent == [str(clip)]
+    assert bool(session) is bool(events) and sent == [ev["video"]] == ev["files"] and ev["sources"] == {str(clip): ev["video"]}
 
 
 @pytest.mark.parametrize("on", [True, False])
@@ -509,12 +515,15 @@ async def test_a_new_clip_is_reindexed(hass, house, clip, on):
     v, *_ = house
     before, dated = clip.read_bytes(), clip.stat().st_mtime
     await v._scan_room("yard", str(clip.parent), [""], "%Y%m%d%H%M%S", on)
-    (ev,), after = [e for e in v.history["yard"] if e.get("video")], clip.read_bytes()
+    (ev,) = [e for e in v.history["yard"] if e.get("video")]
+    kept = Path(ev["video"])
+    after = kept.read_bytes()
+    assert clip.read_bytes() == before and kept.samefile(clip) is not on  # the camera's own is never rewritten
     assert round(ev["clip"][1] - ev["clip"][0]) == 3 and ("reindexed" in ev) is on
     assert b"moof" in before and (b"moof" in after) is not on and (after == before) is not on
     if on:
         assert after.index(b"moov") < after.index(b"mdat")
-    assert clip.stat().st_mtime == dated and not list(clip.parent.glob("*.part"))
+    assert kept.stat().st_mtime == clip.stat().st_mtime == dated and not list(clip.parent.rglob("*.part"))
 
 
 @pytest.mark.parametrize("why", ["differs", "fails", "full"])
@@ -536,5 +545,141 @@ async def test_a_clip_not_proven_the_same_stays(hass, house, clip, monkeypatch, 
         monkeypatch.setattr(recordings, "_replace", full)
     await v._scan_room("yard", str(clip.parent), [""], "%Y%m%d%H%M%S", True)
     (ev,) = [e for e in v.history["yard"] if e.get("video")]
-    assert clip.read_bytes() == before and ev["clip"] and "reindexed" not in ev  # still played
-    assert "left as it is" in caplog.text and not list(clip.parent.glob("*.part"))
+    assert Path(ev["video"]).read_bytes() == clip.read_bytes() == before and ev["clip"] and "reindexed" not in ev  # still played
+    assert "left as it is" in caplog.text and not list(clip.parent.rglob("*.part"))
+
+
+@pytest.fixture
+def uploads(hass, house, monkeypatch, tmp_path):
+    """The yard's camera uploading into <tmp>/ftp/<day>/: (Vigie, upload(name, s ago), look(move))."""
+    v, *_ = house
+    object.__setattr__(v.cfg.storage, "root", str(tmp_path / "vigie"))
+    ftp = tmp_path / "ftp"
+
+    async def nothing(*_a):
+        return 1, ""
+
+    monkeypatch.setattr(v, "_ffmpeg", nothing)
+    day = lambda t: dt_util.as_local(dt_util.utc_from_timestamp(t))  # noqa: E731
+
+    def upload(kind, ago, content=b"x"):
+        t = time.time() - ago
+        f = ftp / f"{day(t):%Y/%m/%d}" / f"door_{day(t):%Y%m%d%H%M%S}.{kind}"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(content)
+        os.utime(f, (t + 5,) * 2)
+        return f
+
+    async def look(move):
+        subs = sorted({f"{day(time.time() - a):%Y/%m/%d}" for a in (86400, 0)})
+        await v._scan_room("yard", str(ftp), subs, "%Y%m%d%H%M%S", move=move)
+        return [e for e in v.history["yard"] if e.get("why") == "recording"]
+
+    return v, upload, look
+
+
+@pytest.mark.parametrize("move", [False, True])
+async def test_the_camera_s_files_stay_or_are_taken_away(uploads, tmp_path, move):
+    v, upload, look = uploads
+    clip, other = upload("mp4", 300, b"clip"), upload("txt", 300)
+    old = upload("mp4", 90000)  # from before: yesterday's folder, more than a day ago
+    for _ in range(3):
+        (ev,) = await look(move)
+    assert clip.exists() is not move and other.exists() and old.exists()
+    assert ev["video"].startswith(str(tmp_path / "vigie" / "clips" / "yard")) and Path(ev["video"]).read_bytes() == b"clip"
+    # its picture comes after the clip was taken: the same event
+    late = upload("jpg", 295, b"picture")
+    for _ in range(2):
+        (ev,) = await look(move)
+    assert late.exists() is not move and [Path(p).read_bytes() for p in (*ev["frames"], ev["video"])] == [b"picture", b"clip"]
+    assert set(ev["sources"]) == {str(clip), str(late)} and sorted(ev["sources"].values()) == sorted(ev["files"])
+    # after a restart, nothing is taken twice
+    v.history["yard"] = type(v.history["yard"])(json.loads(json.dumps(list(v.history["yard"]))), v.history["yard"].maxlen)
+    v._rec_seen = {"yard": set(ev["sources"])}
+    assert len(await look(move)) == 1 and len(list((tmp_path / "vigie").rglob("*.*"))) == 2
+
+
+async def test_a_clip_that_cannot_be_taken_is_still_an_event(uploads, monkeypatch, caplog):
+    def full(*_a):
+        raise OSError("No space left on device")
+
+    v, upload, look = uploads
+    monkeypatch.setattr(recordings, "take_clip", full)
+    clip = upload("mp4", 300)
+    for _ in range(2):
+        (ev,) = await look(True)
+    assert ev["video"] == str(clip) and clip.exists() and caplog.text.count("left where it is") == 1
+
+
+async def test_move_chosen_later_leaves_what_was_there(uploads):
+    """The camera's files that Vigie already has a copy of, or knew before it made copies, are their owner's to clean up."""
+    v, upload, look = uploads
+    before, copied = upload("mp4", 900, b"before"), upload("mp4", 600, b"copied")
+    v._history_add("yard", {"t": time.time() - 900, "why": "recording", "mode": "recording", "status": "trace", "video": str(before), "files": [str(before)]})
+    v._rec_seen["yard"] = {str(before)}
+    assert len(await look(False)) == 2
+    new = upload("mp4", 300, b"new")
+    evs = await look(True)
+    assert before.exists() and copied.exists() and not new.exists()
+    assert [Path(e["video"]).read_bytes() for e in evs] == [b"before", b"copied", b"new"] and evs[0]["video"] == str(before)
+
+
+async def test_the_first_look_copies_what_is_there(uploads, tmp_path, monkeypatch):
+    """An update, or a camera's folder just set: every clip of retention.recordings, and an older one that an incident points to."""
+    day = 86400
+    v, upload, look = uploads
+    ftp = tmp_path / "ftp"
+    cam = SimpleNamespace(recordings=str(ftp), recordings_folders="%Y/%m/%d", recordings_time="%Y%m%d%H%M%S", recordings_reindex=False,
+                          recordings_events="recording", recordings_move=True)
+    clip, pic = upload("mp4", 3 * day, b"clip"), upload("jpg", 3 * day - 5, b"picture")
+    lone = upload("mp4", 2 * day, b"lone")
+    frame = lone.parent / "frames" / f"{lone.stem}.jpg"  # an older Vigie took it from the clip
+    frame.parent.mkdir()
+    frame.write_bytes(b"frame")
+    incident, unknown, old = upload("mp4", 20 * day, b"incident"), upload("mp4", 5 * day, b"unknown"), upload("mp4", 9 * day, b"old")
+    gone = str(ftp / "2026" / "01" / "01" / "door_20260101000000.mp4")
+    for ago, files, frames in ((3, [pic, clip], [pic]), (2, [lone], [frame]), (1, [gone], [])):
+        v._history_add("yard", {"t": time.time() - ago * day, "why": "recording", "mode": "recording", "status": "trace",
+                                "frames": [str(p) for p in frames], "video": str(files[-1]), "files": [str(p) for p in files]})
+    v._rec_seen["yard"] = {str(clip), str(pic), str(lone), gone}  # _start_recordings
+    told = {"kind": "camera", "t": time.time() - 20 * day, "video": str(incident)}
+    v.sessions.system_events.append(told)
+    originals = sorted(p for p in ftp.rglob("*") if p.is_file())
+    await v._discover("yard", cam)
+
+    def read(ev):
+        return [Path(p).read_bytes() for p in (*ev["files"], *ev["frames"])]
+
+    evs = [e for e in v.history["yard"] if e.get("why") == "recording"]
+    assert [read(e) for e in evs[:-1]] == [[b"unknown"], [b"picture", b"clip", b"picture"], [b"lone", b"frame"]] and evs[-1]["video"] == gone
+    vigie = str(tmp_path / "vigie" / "clips")
+    kept = [e["video"] for e in evs[:-1]] + [told["video"]]
+    assert all(p.startswith(vigie) for p in kept) and Path(kept[-1]).read_bytes() == b"incident"
+    assert sorted(p for p in ftp.rglob("*") if p.is_file()) == originals and old in originals  # with `move` too: never taken away
+    assert not any(b"old" == p.read_bytes() for p in Path(vigie).rglob("*.mp4"))
+    # every original can go, and nothing is taken twice
+    count = len(list(Path(vigie).rglob("*.*")))
+    await v._discover("yard", cam)
+    assert len(await look(True)) == len(evs) and len(list(Path(vigie).rglob("*.*"))) == count and clip.exists()
+    shutil.rmtree(ftp)
+    assert [read(e) for e in evs[:-1]][0] == [b"unknown"] and Path(kept[-1]).exists()
+
+
+async def test_the_first_look_is_once_per_folder(hass, uploads, monkeypatch, tmp_path):
+    v, *_ = uploads
+    cam, asked = v.cfg.cameras["yard"], []
+    object.__setattr__(cam, "recordings", str(tmp_path / "ftp"))
+
+    async def discover(room, _cam):
+        asked.append(room)
+        v.clips_known[room] = _cam.recordings
+
+    monkeypatch.setattr(v, "_discover", discover)
+    for _ in range(2):
+        await v._scan_recordings()
+    assert asked == ["yard"] and v._data_to_save()["clips_known"] == {"yard": str(tmp_path / "ftp")}
+    v._discovered.clear()  # after a restart: known
+    await v._scan_recordings()
+    object.__setattr__(cam, "recordings", str(tmp_path / "other"))  # another folder
+    await v._scan_recordings()
+    assert asked == ["yard", "yard"]

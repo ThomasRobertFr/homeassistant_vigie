@@ -135,12 +135,13 @@ zones:
     camera:
       image: camera.living_room_snapshot        # a fast still image: any camera.* entity
       hd: camera.living_room_hd                 # optional: one HD frame from the stream
+      host: 192.168.1.40                        # its address, to notice when it goes offline
       signal: sensor.living_room_cam_rssi       # optional: its Wi-Fi signal (dBm), shown in its health
 ```
 
-- Only `image` is required. Without `hd`, the checks and the evidence use the still images.
-- **Its address:** Vigie pings each camera every 5 s, to notice it going offline ([Tampering](how-it-works.md#tampering)) and to measure its network. It takes the address from the camera's own integration. Set `host: 192.168.1.40` when there is none to take: a camera behind a video recorder, or an integration without an address. Vigie's settings page notes the cameras it can't ping.
-- **Another liveness sensor:** `ping: binary_sensor.…` decides whether the camera is reachable, instead of Vigie's ping (which still measures the times).
+- Only `image` is required, and `host` is advised. Without `hd`, the checks and the evidence use the still images.
+- **Its address:** Vigie pings each camera every 5 s, to notice it going offline ([Tampering](how-it-works.md#tampering)) and to measure its network. Give its IP address or its name in `host`: the camera's own, not a video recorder's. Reserve the IP address in your router (DHCP), so that it doesn't change; if it does, change `host` too. Without `host`, Vigie doesn't ping the camera; the Overview and Repairs say so, unless `ping` (below) is set.
+- **Another liveness sensor:** `ping: binary_sensor.…` decides whether the camera is reachable, instead of Vigie's ping (which still measures the times, if `host` is set).
 - **A camera that sleeps** (on battery) or never answers pings: `ping: false`. Vigie doesn't ping it, and doesn't tell when it stops answering.
 - **Slow or fast camera:** the timeouts suit Tapo cameras (a still image in about 0.2 s, an HD frame in about 2.5 s). Change them with `timeouts: {direct, hd, hd_hold}`.
 - **A camera captured more or less often than the others:** `every` and `hd_every` replace the global `capture.every` and `capture.hd_every` for that camera. `every` is at most 30 s, and `hd_every` at least `every`: when you raise `every` above the global `capture.hd_every`, set `hd_every` too.
@@ -150,13 +151,19 @@ zones:
 - **Frozen images:** a video recorder that lost a camera keeps serving its last image. When `image` is Frigate's, Vigie refuses a still image that stays the same for 5 s. `frozen: true` does it for another recorder, `frozen: false` never.
 - **A live video in the panel** instead of Vigie's images: `live: image` plays the video of the `image` entity (e.g. a video recorder's restream), `live: hd` that of the `hd` entity. The panel opens it through Home Assistant's camera API (WebRTC, else HLS), only while the camera is on screen or heard (its sound button); Vigie's images go on underneath and show whenever the video is down. `hd` opens one more stream on the camera for as long as it is watched, which may slow its HD frames. `image` is the default when `image` is Frigate's, `captures` for the others. With `captures`, or a `live` naming an entity the camera doesn't have, Vigie's images only. Details: [the panel](panel.md#vigie-watching-the-house).
 - **A camera that uploads its own clips by FTP** (a doorbell): `recordings: /media/doorbell` reads a Reolink layout; `recordings: {path, folders, time}` describes another one. Each clip is an event by default (`events` below). The panel plays them ([how](panel.md#cameras-that-upload-their-own-clips)). The time in a clip's name must be that of its first second.
+  - `files`, beside `path`: what Vigie does with the camera's files.
+    - `copy` (the default): it never changes, moves or deletes them, and keeps its own copy for `retention.recordings` (7 days). On the same disk, the copy takes no room while the original exists: both are the same data (a hard link), and each can be deleted without the other. So deleting yours doesn't delete Vigie's, nor free the room before its time. On another disk, it is a real copy. The camera's folder keeps growing unless you, or another tool, clean it up.
+    - `move`: Vigie takes them away once uploaded, and deletes them after `retention.recordings`. Choose it if nothing else needs them. It only takes away the clips that come from then on: those already there are yours to clean up.
+    - Either way, the first time Vigie looks at the folder, it copies the clips of the last `retention.recordings` that are already there: they are on the timeline at once, and you can delete the originals.
+    - Left out, it is `copy`, and [Repairs](panel.md#repairs-and-diagnostics) asks you to choose: write either, the notice goes.
+  - `folders` and `time` say where the date is, with `%Y` (or `%y`), `%m`, `%d`, `%H`, `%M`, `%S`: `folders` for the day's sub-folder (`"%Y/%m/%d"` by default, `""` for none), `time` for the file's name (`"%Y%m%d%H%M%S"` by default), wherever it is in it. The name needs the hour, minute and second; the date can be in either. For `2026-12-29/14-30-05.mp4`: `folders: "%Y-%m-%d"`, `time: "%H-%M-%S"`. Only `.mp4`, `.jpg` and `.jpeg` files are read.
   - `events`, beside `path`: what each upload becomes.
     - `true` (the default): an event of the camera, "Recording".
     - `person` or `motion`: the same event, labelled with that type. It is only a label: clips come about a minute after they end, too late for an alarm. To check a detection or set off the alarm, use the zone's [sensors](#presence-sensors).
     - `false`: footage only. The clip plays on the camera's timeline (a thin line shows where), with no event: nothing for ⏮ ⏭, the arm session or the incident report. It still goes to the incident's Drive folder, its picture can still be used by an incident's summaries, and it is deleted after `retention.recordings`. A picture sent without a clip isn't shown. Without Home Assistant's `ffmpeg`, or when Frigate records the camera too, these clips aren't shown either.
     - A change applies to new uploads; those already there keep their type.
   - `reindex: true`, beside `path` (off by default): Vigie rewrites each new clip with its index first, so it opens faster in the panel, mostly from outside. Nothing is re-encoded, and the camera's file is replaced only once the copy is proven to hold the same video and sound. It takes no more room, but writes each clip to the disk again. Useful for a camera whose clips have no index (a Reolink); `ffmpeg` does it.
-- **A camera recorded all the time by [Frigate](https://frigate.video)** (through Frigate's Home Assistant integration): `frigate: true`, or `frigate: {camera: living_room}` to name its Frigate camera. The whole setup, step by step: [Vigie with Frigate](frigate.md). With `true` (or `{}`), the name is that of the `image` entity when that entity is Frigate's; otherwise the Overview tab says what is missing. Absent, empty or `false`: off.
+- **A camera recorded all the time by [Frigate](https://frigate.video)** (its Home Assistant integration is needed, and its address in the section `frigate`): `frigate: true`, or `frigate: {camera: living_room}` to name its Frigate camera. The whole setup, step by step: [Vigie with Frigate](frigate.md). With `true` (or `{}`), the name is that of the `image` entity when that entity is Frigate's; otherwise the Overview tab says what is missing. Absent, empty or `false`: off.
   - During an incident, Vigie keeps Frigate's own files (about 10 s each, `<zone>_<date>_<time>_seg.mp4`) in `<storage.root>/footage/<incident>/` as Frigate writes them, 15 to 45 s after the fact: from `before` (1 min) before its start to its end, at most `max` (30 min). They are kept and deleted with the incident (`retention.keep`), whatever Frigate's own retention. They are hard links: no extra room until Frigate deletes its own, then about 1.3 MB a minute for a sub-stream. `copy: false`: none are kept.
   - With Drive, each one also goes to the incident's Drive folder at once, and those of the last `drive.backfill` before it as archives.
   - Vigie reads them from `files` (`/media/frigate/recordings`, the Frigate add-on's folder) and asks Frigate nothing. For a camera whose files it can't read there (Frigate on another machine), it asks Frigate for the same footage once the incident is over, in clips of 5 min.
@@ -675,8 +682,23 @@ The cameras are captured all the time, so an incident has the pictures from befo
 | Events and incidents | their pictures, 45 days (`retention.keep`) | depends on how many |
 | Visits | their capture, 15 days | |
 | Camera health | a file per day, 30 days (`retention.metrics`) | about 1 MB a day, 0.3 MB more with Frigate cameras |
+| The cameras' own clips (`camera.recordings`) | 7 days (`retention.recordings`) | their size; with `files: copy`, none more while the original is there, on the same disk |
 | Frigate footage (`camera.frigate`) | each incident's and of the 30 min before it, with the incident (45 days) | about 1.3 MB a minute per camera |
 
+- **Where:** in `storage.root`, `/media/vigie_alarm` by default. Give Vigie a folder of its own: a save refuses a new one that already holds other files. When you change it, Vigie moves its files there as the change is applied, and leaves the others where they are. It only does so on the same disk: from or to a network drive, its files stay in the old folder, still shown in the panel but no longer deleted by Vigie. The journal says which.
+- **What is in it:**
+
+  | Folder | What |
+  |---|---|
+  | `capture/<day>/<zone>/` | The images captured all the time |
+  | `events/<day>/` | The pictures of person checks and door openings |
+  | `clips/<zone>/<day>/` | The clips a camera uploads itself (`camera.recordings`) |
+  | `footage/<incident>/` | Frigate's video of an incident |
+  | `frigate/<day>/` | The thumbnails of Frigate's detections |
+  | `incident_…`, `drill_…`, `test_…`, `garden_…` | The pictures of the checks made during an alarm, a test or a garden watch |
+  | `metrics/` | The cameras' health |
+  | `tmp/`, `tests/` | What is being sent to Drive, for a moment |
+- **Vigie only deletes the files it wrote,** which it knows by their folder and their name. Any other file in `storage.root` is left alone.
 - **More costs disk fast:** a day of every image (`retention.full: 1 d`) is about 1.2 GB per camera.
 - **To use less:** shorten `retention`, or capture less often (`capture`).
 - **To stop capturing a camera at some moments,** use its privacy ([Camera privacy](#camera-privacy)): a private camera isn't captured.
@@ -716,4 +738,5 @@ Each one has its default in the editor. Unknown keys are refused, and so is a ke
 | `tamper` | When a lost camera or siren counts as tampering | [Tampering](how-it-works.md#tampering) |
 | `sensor_health` | When a sensor's battery is low, and after how long without a sign of it Vigie says so | [Sensor health](#sensor-health) |
 | `capture`, `retention`, `storage` | How often cameras are captured, how long pictures are kept, where | [Disk use](#disk-use) |
+| `frigate` | The Frigate video recorder's address, and its login if it has one | [Vigie with Frigate](frigate.md#3-configure-vigie) |
 | `panel` | The timelines' default length (`timeline_hours`); `on_save`, an action called with `{message}` after each save, e.g. a git commit | |

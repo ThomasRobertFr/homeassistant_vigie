@@ -519,6 +519,45 @@ async def test_frigate_follows_the_privacy_of_the_moment(hass, house, monkeypatc
     assert acts == ["turn_off", "turn_off"] and hass.states.get("switch.yard_recordings").state == "off"
 
 
+async def test_frigate_is_found_from_its_entities_and_asked_by_vigie_itself(hass, house, monkeypatch):
+    """Nothing is read from Frigate's integration but its entities; Frigate is asked at the configuration's address."""
+    from homeassistant.config_entries import ConfigEntryState
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.vigie_alarm.core.config import FrigateCam, FrigateServer
+
+    v, *_ = house
+    entry = MockConfigEntry(domain="frigate", state=ConfigEntryState.LOADED)
+    entry.add_to_hass(hass)
+    er.async_get(hass).async_get_or_create("camera", "frigate", f"{entry.entry_id}:camera:yard_cam", suggested_object_id="yard",
+                                           config_entry=entry)
+    object.__setattr__(v.cfg.cameras["yard"], "frigate", FrigateCam("yard"))
+    assert v.frigate_ref("yard") is None and v.frigate_issues() == {"yard": "no_frigate"}  # its camera says nothing yet
+    hass.states.async_set("camera.yard", "recording", {"client_id": "nvr", "camera_name": "yard_cam"})
+    ref = v.frigate_ref("yard")
+    assert ref is not None and ref.as_dict() == {"instance": "nvr", "camera": "yard_cam"}
+    hass.states.async_set("camera.yard", "unavailable")  # down, without attributes: still known
+    assert v.frigate_ref("yard") == ref
+
+    asked = []
+
+    class Api:
+        async def get(self, path, timeout):
+            asked.append(path)
+            if len(asked) > 1:
+                raise ApiError(0, "Frigate: no answer")
+            return b"frame"
+
+    assert v.frigate_issues() == {"yard": "no_url"} and await v.frigate_get(ref, "a") is None
+    assert await v._footage_read("yard") == {} and not v.footage_failing()  # nobody to ask: no failure
+    monkeypatch.setattr(v, "frigate_api", Api())
+    object.__setattr__(v.cfg, "frigate", FrigateServer("http://nvr:5000"))
+    assert v.frigate_issues() == {} and await v.frigate_get(ref, "b") == b"frame" and await v.frigate_get(ref, "c") is None
+    object.__setattr__(v.cfg, "frigate", FrigateServer("http://nvr:5000", instance="barn"))
+    assert v.frigate_issues() == {"yard": "other_url"} and await v.frigate_get(ref, "d") is None and asked == ["b", "c"]
+
+
 async def test_footage_that_cannot_be_written_does_not_lose_the_rest(hass, house, monkeypatch):
     from custom_components.vigie_alarm import frigate
 
@@ -541,6 +580,7 @@ async def test_footage_that_cannot_be_written_does_not_lose_the_rest(hass, house
     monkeypatch.setattr(frigate, "SETTLE", 0)
     monkeypatch.setattr(frigate, "_write", write)
     monkeypatch.setattr(v, "frigate_ref", lambda room: SimpleNamespace(camera=room))
+    monkeypatch.setattr(v, "frigate_asked", lambda _ref: object())
     monkeypatch.setattr(v, "frigate_get", clip)
     monkeypatch.setattr(v, "_ensure_in_folder", ensure)
     monkeypatch.setattr(v, "drive", object())
@@ -663,6 +703,7 @@ async def test_the_cameras_images_are_for_admins_only(hass, house, monkeypatch, 
     monkeypatch.setattr(v, "panel_image", image)
     monkeypatch.setattr(v, "panel_image_bytes", lambda room, kind: b"live")
     monkeypatch.setattr(v, "frigate_ref", lambda room: SimpleNamespace(camera="yard", instance="frigate"))
+    monkeypatch.setattr(v, "frigate_api", object())
     monkeypatch.setattr(v, "frigate_get", frame)
     admin, ws = await hass_client(), await hass_ws_client(hass)
     guest, page = await hass_client(hass_read_only_access_token), await hass_client_no_auth()  # an <img>: no token
@@ -1213,6 +1254,7 @@ async def seen(hass, house, monkeypatch, tmp_path):
     monkeypatch.setattr(v, "_snap", snap)
     monkeypatch.setattr(v, "_llm_verdict", verdict)
     monkeypatch.setattr(v, "frigate_ref", lambda _room: SimpleNamespace(camera="yard", instance="frigate"))
+    monkeypatch.setattr(v, "frigate_api", object())
     monkeypatch.setattr(v, "frigate_get", get)
     v._frigate_polled = {}
     await v.alarm_request("arm", "armed_away", by="Alice")

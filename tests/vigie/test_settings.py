@@ -244,7 +244,7 @@ def test_the_secret_settings():
     secret = {n.path for n in every if n.info.get("secret")}
     assert secret == {"access[].code", "access[].duress_code", "gemini.api_key",
                       "openai.api_key", "whatsapp.api_key", "whatsapp.webhook_id",
-                      "whatsapp.hmac_key"}
+                      "whatsapp.hmac_key", "frigate.password"}
     # a new setting that looks like one: secret=True on its reader
     like = re.compile(r"(^|_)(code|key|password|token|webhook|hmac)(_|$)")
     assert {n.path for n in every if like.search(n.key)} == secret

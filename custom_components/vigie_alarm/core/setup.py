@@ -40,7 +40,7 @@ EFFECTS = ("countdown", "alarm", "none", "check", "check_garden", "believed", "r
 ISSUES = ("missing", "unavailable", "unavailable_private", "unavailable_since_start", "open", "no_ping", "no_check",
           "zone_silent", "no_main_door", "no_sirens", "night_silent", "no_residents", "duress_residents_only", "no_internet_ping",
           "quiet_visit", "frigate_no_frigate", "frigate_not_frigate",
-          "frigate_which_frigate", "hazard_untold", "hazard_unused", "ping_failing", "siren_untested", *CODES)
+          "frigate_which_frigate", "frigate_no_url", "frigate_other_url", "clips_kept", "hazard_untold", "hazard_unused", "ping_failing", "siren_untested", *CODES)
 
 ISSUE_LEVELS = ("error", "warn", "info")
 _BAD = ("unavailable",)  # "unknown" is normal for some (a TTS entity, an event sensor after a restart)
@@ -211,11 +211,14 @@ def _issues(cfg: Any, zones: list[dict], house: dict, states: Mapping[str, Mappi
                 add("warn", "open", entity=c["entity"], zone=z["key"], label=c["label"])
         cam = z["camera"]
         if cam is not None and cam["ping"] is None and cam["pinged"] is None and not cam["ping_off"]:
-            add("info", "no_ping", zone=z["key"])
+            add("warn", "no_ping", zone=z["key"])
         if cam is not None and not any(s["check"] for s in z["sensors"]):
             add("info", "no_check", zone=z["key"])
         if not z["sirens"] and (z["contacts"] or any(s["check"] for s in z["sensors"])):
             add("info", "zone_silent", zone=z["key"])
+    for room, c in cfg.cameras.items():
+        if c.recordings and not c.recordings_chosen:  # copied, but nobody said who cleans the camera's folder up
+            add("info", "clips_kept", zone=room, label=c.recordings)
     if runtime.get("ping_failing"):
         add("warn", "ping_failing")
     for room, why in (runtime.get("frigate") or {}).items():  # camera.frigate set, its Frigate camera not found
@@ -256,7 +259,7 @@ def _issues(cfg: Any, zones: list[dict], house: dict, states: Mapping[str, Mappi
 def setup_view(cfg: Any, states: Mapping[str, Mapping[str, Any]], runtime: Optional[Mapping[str, Any]] = None) -> dict:
     """The Setup view. `states`: entity -> {state, name, since} for every entity of `entities(cfg)` that
     exists (absent: missing); `runtime`: {quiet (off, visit), loaded_at (Vigie's start, a
-    timestamp), now, frigate ({zone: why} of the zones whose Frigate camera isn't found, core/frigate.py), sensors
+    timestamp), now, frigate ({zone: why} of the zones whose Frigate camera isn't found, or can't be asked, core/frigate.py), sensors
     ({entity: its health}, core/sensor_health.py), siren_tests ({entity: {t, result, ok}}, sirens.py)}."""
     runtime = runtime or {}
     looks = runtime.get("sensors") or {}

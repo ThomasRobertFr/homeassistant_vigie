@@ -548,7 +548,7 @@ const CFG_GROUPS = [
     notifications: "bell-ring-outline", notify: "cellphone-message", whatsapp: "whatsapp" } },
   { title: () => $t("Vision model"), icons: { person_check: "account-search-outline", offline: "web-off", gemini: "creation",
     openai: "brain", prompts: "text-box-edit-outline", summary: "clipboard-text-outline" } },
-  { title: () => $t("Pictures and storage"), icons: { capture: "camera-outline", storage: "harddisk", retention: "calendar-clock", drive: "google-drive" } },
+  { title: () => $t("Pictures and storage"), icons: { capture: "camera-outline", storage: "harddisk", retention: "calendar-clock", drive: "google-drive", frigate: "video-outline" } },
   { title: () => $t("General"), icons: { language: "translate", panel: "monitor-dashboard" } },
 ];
 // Each section's part of the documentation: a page of the site and its heading, where it says what the section does (and links
@@ -567,6 +567,7 @@ const CFG_DOCS = {
   person_check: "how-it-works/#the-person-check", offline: "how-it-works/#without-internet", gemini: "setup/#what-it-changes",
   openai: "setup/#an-openai-compatible-or-local-model", prompts: "how-it-works/#the-person-check", summary: "how-it-works/#sirens-and-signs",
   capture: "configuration/#disk-use", storage: "configuration/#disk-use", retention: "configuration/#disk-use", drive: "setup/#google-drive-off-site-copies",
+  frigate: "frigate/#3-configure-vigie",
   language: "configuration/#other-settings", panel: "configuration/#other-settings",
 };
 const cfgDocBtn = (n) => {

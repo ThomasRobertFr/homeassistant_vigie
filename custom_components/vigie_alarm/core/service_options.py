@@ -72,9 +72,8 @@ MULTIPLE = {("test_sounds", "targets"), ("check_cameras", "rooms"), ("privacy", 
 
 def describe(yaml_services: dict[str, Any], cfg: Config) -> dict[str, dict[str, Any]]:
     """services.yaml's descriptions with this house's choices: each listed field becomes a dropdown of its
-    values (a text field when there are none), with the first one as its example; `mark_closed` offers only
-    the configuration's contacts; a service without a name gets its key's ("Test sounds"). Fields not listed are left
-    as written."""
+    values (a text field when there are none), with the first one as its example; a service
+    without a name gets its key's ("Test sounds"). Fields not listed are left as written."""
     out = copy.deepcopy(yaml_services)
     for service, desc in out.items():  # HA writes an empty name when a description is set without one
         if isinstance(desc, dict):
@@ -92,8 +91,4 @@ def describe(yaml_services: dict[str, Any], cfg: Config) -> dict[str, dict[str, 
             else:
                 f["selector"] = {"text": {}}
                 f.pop("example", None)
-    if desc := out.get("mark_closed"):
-        contacts = [*cfg.main_doors, *cfg.other_contacts]
-        desc.setdefault("fields", {}).setdefault("entity", {})["selector"] = {
-            "entity": {"include_entities": contacts} if contacts else {"domain": "binary_sensor"}}
     return out

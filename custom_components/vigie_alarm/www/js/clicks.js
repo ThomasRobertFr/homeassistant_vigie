@@ -71,11 +71,6 @@ document.addEventListener("click", async (ev) => {
   } else if (b.dataset.svc) {
     if (b.dataset.confirm && !await sure(b.dataset.confirm, b.dataset.yes)) return;
     runSvc(b);
-  } else if (b.dataset.closed) {
-    const name = label(b.dataset.closed);
-    if (!await sure($t`Mark ${name} closed? Only if it really is: its "closed" message was lost. Vigie takes it as closed until it next opens.`, $t("Mark closed"))) return;
-    sheetClose("sensors-dlg");  // what comes of it is said on the page
-    run($t`${name} marked closed`, () => svc("mark_closed", { entity: b.dataset.closed }));
   }
 });
 

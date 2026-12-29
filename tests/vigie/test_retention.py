@@ -157,7 +157,7 @@ def test_drive_folder_expired():
 
 def test_purge_files(tmp_path):
     media, cap = tmp_path / "cameras", tmp_path / "cameras" / "capture"
-    rec = media / "frontdoor"
+    rec = media / "frontdoor"  # the camera's own upload folder: never Vigie's to delete
     now = ms(2026, 12, 20, 12) / 1000
 
     def put(path, age_days):
@@ -176,19 +176,59 @@ def test_purge_files(tmp_path):
     fresh, _ = cap_img("living", 1, False)
     old_hd, t_old = cap_img("living", 10, True)
     kept_old, _ = cap_img("living", 11, False)
-    person = put(media / "living_20261210_120000_1.jpg", 10)  # a person check's picture, in the journal
+    person = put(media / "living_20261210_120000_000001_1.jpg", 10)  # a person check's picture, in the journal
     trace = put(media / "living_20261210_120000_door_1.jpg", 10)  # a door picture no event points to
-    clip = put(rec / "2026" / "12" / "10" / "a.mp4", 10)
-    recent_clip = put(rec / "2026" / "12" / "18" / "b.mp4", 2)
-    dry = E.purge_files(str(media), str(cap), [str(rec)], TZ, now, R, {person, kept_old}, [], dry_run=True)
+    clip = put(media / "clips" / "door" / "2026-12-10" / "door_20261210_101010_clip.mp4", 0)  # by the time in its name
+    recent_clip = put(media / "clips" / "door" / "2026-12-18" / "door_20261218_101010_clip.jpg", 90)
+    others = [put(media / p, 90) for p in (
+        "holiday.jpg", "living_20261210_120000.jpg", "IMG_20261210_120000_1.jpg", "frontdoor/2026/12/10/a.mp4", "clips/door/a.mp4",
+        "clips/door/2026-12-10/yard_20261210_101010_clip.mp4", "tests/notes.txt", "tmp/a.tar.gz", "frigate/a.webp", "footage/mine/a.mp4",
+        "incident_20261201_101010/notes.jpg", "capture/2026-12-01/living/mine.jpg", "photos/living_20261210_120000_1.jpg",
+        "events/party.jpg", "events/2026-12-10/party.jpg")]
+    dry = E.purge_files(str(media), str(cap), TZ, now, R, {person, kept_old}, [], dry_run=True)
     assert dry["files"] == 3 and os.path.exists(old_hd) and os.path.exists(trace)  # counted, not deleted
     assert dry["by"] == {"capture, events only": [1, 4], "other pictures": [1, 4], "camera recordings": [1, 4]}
-    res = E.purge_files(str(media), str(cap), [str(rec)], TZ, now, R, {person, kept_old}, [])
+    res = E.purge_files(str(media), str(cap), TZ, now, R, {person, kept_old}, [])
     assert res["capture"] == {"living": {t_old}} and res["files"] == 3 and res["errors"] == 0
     assert os.path.exists(fresh) and os.path.exists(kept_old) and not os.path.exists(old_hd)
     assert os.path.exists(person) and not os.path.exists(trace)
     assert not os.path.exists(clip) and os.path.exists(recent_clip)
-    assert not (rec / "2026" / "12" / "10").exists() and rec.exists()  # empty folders go, the roots stay
+    assert not [p for p in others if not os.path.exists(p)] and rec.exists()  # whatever their age
+    assert E.foreign_file(str(media), [str(rec)]) in others
+
+
+OWN = ["living_20261210_120000_000001_1.jpg", "back_door_20261210_120000_door_2_hd.jpg",  # loose: from before events/
+       "events/2026-12-10/living_20261210_120000_000001_hd.jpg", "events/2026-12-10/back_door_20261210_120000_door_1.jpg",
+       "incident_20261201_101010/incident_20261201_101010_check_101112_living_strip.jpg", "garden_20261201/garden_20261201_check_101112_yard_hd.jpg",
+       "footage/incident_20261201_101010/living_20261201_101010_seg.mp4", "footage/drill_20261201_101010/living_20261201_101010.mp4",
+       "frigate/2026-12-01/living_101010_1797845413.0-abc.webp", "clips/door/2026-12-01/door_20261201_101010_clip_2.mp4",
+       "clips/door/2026-12-01/door_20261201_101010_clip_frame.jpg", "clips/door/2026-12-01/door_20261201_101010_clip.mp4.part",
+       "tmp/incident_20261201_101010_backfill_20261201_1010.tar.gz", "tmp/incident_20261201_101010_backfill_footage_20261201_1010.tar.gz",
+       "tmp/incident_20261201_101010_late_20261201_101010.tar.gz", "tests/drive_test_20261201_120000.txt"]
+
+
+def test_every_file_vigie_writes_is_known(tmp_path):
+    now = ms(2026, 12, 20, 12) / 1000
+    for f in [*OWN, "capture/2026-12-01/living/living_20261201_101010_000.jpg", "metrics/2026-12-01.jsonl", ".DS_Store"]:
+        p = tmp_path / f
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+        os.utime(p, (now - 50 * DAY,) * 2)
+    assert E.foreign_file(str(tmp_path)) is None and E.foreign_file(str(tmp_path / "nowhere")) is None
+    assert {os.path.relpath(p, tmp_path) for p, _ in E.own_files(str(tmp_path))} == set(OWN)
+    E.purge_files(str(tmp_path), str(tmp_path / "capture"), TZ, now, E.Retention(recordings=DAY), set(), [], metrics_root=str(tmp_path / "metrics"))
+    left = {str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*") if p.is_file()}
+    assert left == {".DS_Store", "metrics/2026-12-01.jsonl"} and not (tmp_path / "footage").exists()
+
+
+def test_the_names_the_code_gives_are_the_ones_the_purge_knows():
+    from vigie_core import frigate, recordings, retention
+    t = 1_797_845_413.0
+    names = [frigate.footage_dir("/r", "incident_20261201_101010") + "/" + frigate.clip_name("back_door", t, TZ),
+             frigate.thumb_file("/r", "back_door", {"id": "1797845413.0-a b/c", "start_time": t}, TZ),
+             *(recordings.clip_path("/r", "back_door", datetime(2026, 12, 1, 10, 10, 10), k, n, f) for k in ("mp4", "jpg") for n in (1, 3) for f in (False, True)),
+             *("/r/tmp/incident_20261201_101010_" + n for n, _ in E.backfill_chunks([(t, "a.jpg")], TZ) + E.late_chunks([(t, "a.jpg")], TZ))]
+    assert all(retention._own_kind(n.removeprefix("/r/").split("/")) for n in names), names
 
 
 def test_purge_metrics(tmp_path):
@@ -199,7 +239,7 @@ def test_purge_metrics(tmp_path):
     for name in ("2026-11-19.jsonl", "2026-11-20.jsonl", "2026-12-20.jsonl", "notes.txt"):
         (met / name).write_text("{}\n")
         os.utime(met / name, (now - 40 * DAY,) * 2)  # their age on disk doesn't matter, only their day
-    res = E.purge_files(str(media), str(media / "capture"), [], TZ, now, R, set(), [], metrics_root=str(met))
+    res = E.purge_files(str(media), str(media / "capture"), TZ, now, R, set(), [], metrics_root=str(met))
     assert sorted(os.listdir(met)) == ["2026-11-20.jsonl", "2026-12-20.jsonl", "notes.txt"]
     assert res["by"] == {"camera health": [1, 3]}
     assert E.metrics_expired("2026-11-20.jsonl", now, R, TZ) is False  # ended 29.5 days ago
@@ -209,7 +249,7 @@ def test_purge_metrics(tmp_path):
 
 def test_storage_usage(tmp_path):
     media, cap = tmp_path / "cameras", tmp_path / "cameras" / "capture"
-    rec, tmp = media / "frontdoor", media / "tmp"
+    tmp = media / "tmp"
     now = ms(2026, 12, 20, 12) / 1000
 
     def put(path, age_days, size=10):
@@ -221,16 +261,17 @@ def test_storage_usage(tmp_path):
     put(cap / "2026-12-20" / "living" / "b.jpg", 1, 5)
     put(cap / "2026-12-12" / "living" / "c.jpg", 8, 7)  # between thin_until (7 d) and keep: events and incidents
     put(cap / "2026-12-15" / "living" / "d.jpg", 5)  # thinned zone
-    put(rec / "2026" / "12" / "10" / "e.mp4", 10, 100)
+    put(media / "clips" / "door" / "2026-12-10" / "door_20261210_101010_clip.mp4", 10, 100)
+    put(media / "frontdoor" / "2026" / "12" / "10" / "e.mp4", 10, 1000)  # not Vigie's: not counted
     put(media / "living_20261210_120000_1.jpg", 10, 20)
-    put(tmp / "chunk.tar.gz", 0, 40)
+    put(tmp / "incident_20261220_101010_backfill_20261220_1010.tar.gz", 0, 40)
     put(media / "metrics" / "2026-12-19.jsonl", 1, 30)
-    res = E.storage_usage(str(media), str(cap), [str(rec)], str(tmp), now, R, str(media / "metrics"))
+    res = E.storage_usage(str(media), str(cap), now, R, str(media / "metrics"))
     assert res["by"] == {"capture_full": [2, 15], "capture_thinned": [1, 10], "capture_old": [1, 7],
                          "recordings": [1, 100], "metrics": [1, 30], "other": [1, 20], "temporary": [1, 40]}
     assert list(res["by"]) == list(E.STORAGE_CATEGORIES)
     assert res["files"] == 8 and res["bytes"] == 222 and res["disk"][0] > 0
-    empty = E.storage_usage(str(tmp_path / "nowhere"), str(cap), [], str(tmp), now, R)  # no media folder: all zero
+    empty = E.storage_usage(str(tmp_path / "nowhere"), str(tmp_path / "nowhere" / "capture"), now, R)  # no media folder: all zero
     assert empty["files"] == 0 and set(empty["by"]) == set(E.STORAGE_CATEGORIES)
 
 

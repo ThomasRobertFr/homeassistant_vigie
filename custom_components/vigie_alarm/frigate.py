@@ -1,13 +1,14 @@
-"""Vigie runtime: Frigate's continuous footage (`zones.<key>.camera.frigate`), read through Frigate's integration.
+"""Vigie runtime: Frigate's continuous footage (`zones.<key>.camera.frigate`).
 
 The rules are core/frigate.py's. Here:
 - `frigate_ref(room)`: the zone's Frigate camera (instance and name), from its configuration and its `image`
   entity's attributes, found again at each call (Frigate's integration may load after Vigie, or reload).
   `frigate_issues()` says why a zone has none, for the Overview tab.
-- `frigate_get(ref, path)`: a GET on Frigate itself, at its config entry's URL with its client's auth headers, as the
-  integration's own proxy does. Frigate's integration is a HACS one that Vigie doesn't import: its config entries
-  and `hass.data["frigate"]` are read as plain data, and any surprise gives None. Nothing here runs at setup, and
-  nothing can stop the alarm.
+- `frigate_get(ref, path)`: a GET on Frigate itself, at the configuration's `frigate.url` with Vigie's own username
+  (core/clients.py's Frigate), any failure giving None. `frigate_asked(ref)`: whether that is this camera's Frigate;
+  without it, there is no still image, detection, missing footage nor clip, and the rest goes on.
+- From Frigate's integration, only what it offers to all: its entities (their attributes, their registry entries) and, for
+  the panel's player, its proxy. Nothing here runs at setup, and nothing can stop the alarm.
 - `_footage_live(inc)`: while an incident runs, each such camera's new files on Frigate's disk (core.take_segments), looked
   for every SEGMENTS_LOOK s, are kept in `<storage.root>/footage/<incident>/` and, with Drive, go to the incident's folder
   one by one, in the backfill's slots; `recent_segments`: those of the backfill before it (incident.py). Frigate itself is
@@ -40,8 +41,7 @@ import time
 from datetime import timedelta
 from typing import Any, Optional
 
-import aiohttp
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
@@ -51,6 +51,7 @@ from .base import VigieBase
 from .const import RECORDINGS_LIVE
 from .core import STATUS_TRACE
 from .core.cam_metrics import late_lines
+from .core.clients import ApiError, Frigate
 from .core.report import folder_start
 from .core.frigate import (
     FOOTAGE_CATCH_UP,
@@ -63,6 +64,7 @@ from .core.frigate import (
     SETTLE,
     FrigateRef,
     PauseLog,
+    asked_at,
     camera_of,
     footage_minutes,
     footage_window,
@@ -99,29 +101,6 @@ PRIVACY_RETRY = 5
 REVIEW_OVERLAP = 1800  # s looked back at each poll after the first: a review item ends at most this long after it starts
 
 
-def _instances(hass: Any) -> dict[str, tuple[str, Any, bool]]:
-    """Frigate's instances in Home Assistant: {client_id: (url, client, verify_ssl)}. Empty when Frigate's
-    integration isn't there or loaded."""
-    out: dict[str, tuple[str, Any, bool]] = {}
-    data = hass.data.get(FRIGATE)
-    if not isinstance(data, dict):
-        return out
-    for entry in hass.config_entries.async_entries(FRIGATE):
-        try:
-            loaded = data.get(entry.entry_id)
-            if not isinstance(loaded, dict):
-                continue
-            client, config = loaded.get("client"), loaded.get("config") or {}
-            instance = (config.get("mqtt") or {}).get("client_id")
-            url = entry.data.get("url")
-            if client is None or not instance or not url or not hasattr(client, "get_auth_headers"):
-                continue
-            out[str(instance)] = (str(url), client, bool(entry.data.get("validate_ssl", True)))
-        except (AttributeError, TypeError):
-            continue
-    return out
-
-
 class FrigateMixin(VigieBase):
     def frigate_ref(self, room: str) -> Optional[FrigateRef]:
         return self._frigate_resolve(room)[0]
@@ -134,19 +113,29 @@ class FrigateMixin(VigieBase):
         attrs = dict(st.attributes) if st is not None else {}
         if not attrs.get("camera_name"):  # the camera is down: its entity is unavailable, without attributes
             attrs.update(self._frigate_registered(cam.image))
-        return resolve(cam.frigate.camera, attrs, list(_instances(self.hass)))
+        return resolve(cam.frigate.camera, attrs, sorted(self._frigate_instances().values()))
+
+    def _frigate_instances(self) -> dict[str, str]:
+        """The Frigates Home Assistant has: {its integration's entry: its `client_id`}, from their camera entities'
+        attributes; kept while its cameras are down."""
+        reg, out = er.async_get(self.hass), {}
+        for entry in self.hass.config_entries.async_entries(FRIGATE):
+            if entry.state is not ConfigEntryState.LOADED:
+                continue
+            for ent in er.async_entries_for_config_entry(reg, entry.entry_id):
+                if ent.domain == "camera" and (st := self.hass.states.get(ent.entity_id)) and (found := st.attributes.get("client_id")):
+                    self._frigate_known[entry.entry_id] = str(found)
+                    break
+            if entry.entry_id in self._frigate_known:
+                out[entry.entry_id] = self._frigate_known[entry.entry_id]
+        return out
 
     def _frigate_registered(self, entity: str) -> dict[str, str]:
         """The `camera_name` and `client_id` of a Frigate camera entity, from its registry entry ({}: not Frigate's)."""
         ent = er.async_get(self.hass).async_get(entity)
         name = camera_of(ent.unique_id) if ent is not None and ent.platform == FRIGATE else None
-        if ent is None or name is None:
-            return {}
-        try:
-            return {"camera_name": name,
-                    "client_id": str(self.hass.data[FRIGATE][ent.config_entry_id]["config"]["mqtt"]["client_id"])}
-        except (KeyError, TypeError):  # its integration isn't loaded
-            return {}
+        instance = self._frigate_instances().get(ent.config_entry_id or "") if ent is not None else None
+        return {"camera_name": name, "client_id": instance} if name and instance else {}
 
     def frigate_refs(self) -> dict[str, dict]:
         """{room: {instance, camera}} of the zones whose Frigate camera is found (the panel's footage)."""
@@ -158,37 +147,36 @@ class FrigateMixin(VigieBase):
         return out
 
     def frigate_issues(self, cfg: Any = None) -> dict[str, str]:
-        """{room: why} of the zones with `frigate` whose Frigate camera isn't found (core/frigate.py's reasons).
-        `cfg`: another configuration than the running one (the saved one, waiting for a restart)."""
+        """{room: why} of the zones with `frigate` whose Frigate camera isn't found (core/frigate.py's reasons), or whose
+        Frigate Vigie has no address of. `cfg`: another configuration than the running one (the saved one, waiting for a restart)."""
         out = {}
         for room, cam in (cfg or self.cfg).cameras.items():
             if cam.frigate is not None:
                 ref, why = self._frigate_resolve(room, cfg)
                 if ref is None:
                     out[room] = why
+                elif not (server := (cfg or self.cfg).frigate).url:
+                    out[room] = "no_url"
+                elif not asked_at(server.instance, ref, self._frigate_instances().values()):
+                    out[room] = "other_url"
         return out
 
+    def frigate_asked(self, ref: FrigateRef) -> Optional[Frigate]:
+        """The client of this camera's Frigate; None: Vigie has no address of it (`frigate.url`)."""
+        return self.frigate_api if asked_at(self.cfg.frigate.instance, ref, self._frigate_instances().values()) else None
+
     async def frigate_get(self, ref: FrigateRef, path: str, timeout: float = 10) -> Optional[bytes]:
-        """GET `path` on Frigate itself (core/frigate.py's paths): its body, or None (no such instance, an error,
-        not a 200)."""
-        found = _instances(self.hass).get(ref.instance)
-        if found is None:
+        """GET `path` on Frigate itself (core/frigate.py's paths): its body, or None (no address of it, an error)."""
+        api = self.frigate_asked(ref)
+        if api is None:
             return None
-        url, client, verify = found
         try:
-            headers = await client.get_auth_headers()
-            session = async_get_clientsession(self.hass, verify_ssl=verify)
-            async with session.get(f"{url.rstrip('/')}/{path}", headers=dict(headers or {}),
-                                   timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
-                if resp.status != 200:
-                    _LOGGER.debug("vigie_alarm: Frigate %s: HTTP %s", path, resp.status)
-                    return None
-                return await resp.read()
-        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as err:
+            return await api.get(path, timeout)
+        except ApiError as err:
             _LOGGER.debug("vigie_alarm: Frigate %s: %s", path, err)
-            return None
-        except Exception as err:  # noqa: BLE001 - another integration's internals: never let it reach the alarm
-            _LOGGER.warning("vigie_alarm: Frigate %s: %s %s", path, type(err).__name__, err)
+            if err.status in (400, 401, 403) and err.message != self._frigate_refusal:  # its login: said once
+                _LOGGER.warning("vigie_alarm: %s (frigate.username, frigate.password)", err.message)
+                self._frigate_refusal = err.message
             return None
 
     async def _segments(self, folder: str, rooms: list[str], since: float, until: float,
@@ -259,8 +247,8 @@ class FrigateMixin(VigieBase):
             cam = self.cfg.cameras[room]
             assert cam.frigate is not None
             ref = self.frigate_ref(room)
-            if ref is None:
-                parts.append(f"{room}: no Frigate camera")
+            if ref is None or self.frigate_asked(ref) is None:
+                parts.append(f"{room}: no Frigate camera" if ref is None else f"{room}: Vigie has no address of its Frigate (frigate.url)")
                 continue
             n = size = 0
             for s, e in copy_windows(start, end, cam.frigate.before, cam.frigate.max):
@@ -322,7 +310,7 @@ class FrigateEventsMixin(VigieBase):
         now = time.time()
         for room in rooms:
             ref = self.frigate_ref(room)
-            if ref is None:
+            if ref is None or self.frigate_asked(ref) is None:
                 continue
             since = now - (REVIEW_OVERLAP if room in self._frigate_polled else REVIEW_BACKFILL)
             body = await self.frigate_get(ref, f"api/review?cameras={ref.camera}&after={since:.0f}&limit=200")
@@ -514,11 +502,13 @@ class FrigateHealthMixin(FrigateEventsMixin):
 
     async def _footage_read(self, room: str) -> dict[int, list[int]]:
         """What isn't measured yet of the camera's minutes: {minute: [s recorded, s missing]}, or nothing (no answer)."""
+        ref, segs = self.frigate_ref(room), None
+        if self.frigate_api is None or (ref is not None and self.frigate_asked(ref) is None):  # nobody to ask: no failure
+            return {}
         now = time.time()
         since = max(self._footage_from[room], now - FOOTAGE_CATCH_UP)
         if since >= now:
             return {}
-        ref, segs = self.frigate_ref(room), None
         if ref is not None:
             body = await self.frigate_get(ref, recordings_path(ref.camera, since - FOOTAGE_MARGIN, now))
             try:

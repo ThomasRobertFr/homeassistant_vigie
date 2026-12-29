@@ -110,7 +110,7 @@ const ISSUE = {  // core/setup.py's issue codes -> words; {e}: the entity, {z}: 
   unavailable_private: $t("{e} is unavailable (its camera is in privacy mode)"),
   unavailable_since_start: $t("{e} is unavailable since Home Assistant started: if it only reports detections (some cameras do), it comes back at the first one (set event_only on the sensor to stop the warnings); otherwise check its integration"),
   open: $t("{l} is open: it will be bypassed if you arm now"),
-  no_ping: $t("{z}: Vigie doesn't know the camera's address, so its loss can't be noticed (tampering): set its host"),
+  no_ping: $t("{z}: Vigie has no address to ping this camera, so its loss can't be noticed (tampering): set its host (or ping: false for a camera that sleeps)"),
   ping_failing: $t("Vigie can't send pings: a camera's loss can't be noticed (see Home Assistant's log)"),
   no_check: $t("{z}: no sensor starts the camera's person check: the camera only records"),
   zone_silent: $t("{z}: no siren here (the others still ring)"),
@@ -131,11 +131,14 @@ const ISSUE = {  // core/setup.py's issue codes -> words; {e}: the entity, {z}: 
   unheard: $t("{e}: no sign of it for {v} days (its battery, its network?)"),
   still: $t("{e}: nothing it reports has changed for {v} days. Try it: it may be dead"),
   siren_untested: $t("{e}: its full alarm was never tested (Tests › Can I hear it?)"),
+  frigate_no_url: $t("{z}: Vigie doesn't know Frigate's address (frigate.url): no still images from its footage, no detections, no missing footage"),
+  frigate_other_url: $t("{z}: there are several Frigates, and frigate.url isn't this camera's (frigate.instance says whose it is)"),
+  clips_kept: $t("{z}: nobody deletes the clips the camera puts in {l}. Choose in its recordings: files: move (Vigie takes the new ones, and deletes them) or files: copy (you clean them up)"),
   frigate_which_frigate: $t("{z}: camera.frigate names a camera, but there are several Frigates and the image entity isn't one of theirs"),
 };
 // What the configuration lacks: in the Overview only. The others are wrong now, in both tabs (monitor.js nowHtml).
 const LACKS = new Set(["no_ping", "no_check", "zone_silent", "no_main_door", "no_sirens", "night_silent", "no_residents", "duress_residents_only",
-  "no_internet_ping", "frigate_not_frigate", "frigate_which_frigate", "hazard_untold", "hazard_unused", "siren_untested"]);
+  "no_internet_ping", "frigate_not_frigate", "frigate_which_frigate", "frigate_no_url", "frigate_other_url", "clips_kept", "hazard_untold", "hazard_unused", "siren_untested"]);
 function issueText(i) {
   const zoneName = (k) => SETUP.zones.find((z) => z.key === k)?.name || k;
   return (i.entity && i.zone ? `<a class="zlink" data-zone="${esc(i.zone)}">${esc(zoneName(i.zone))}</a> · ` : "") + esc(ISSUE[i.code] || i.code)
