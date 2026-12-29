@@ -87,36 +87,38 @@ function cardEvent(room, t) {  // an event picked on a timeline, shown on its ca
 }
 
 // A card's ◀ (dir 1: older) or ▶ (-1): the previous or next picture, by a click, ← →, a swipe, and again and again while held
-// (hold.js): the capture's images, from an event or live the one just before or after that moment. A camera the capture doesn't
-// take has only its events' pictures. A promise, settled once the picture is shown; false: none further.
+// (hold.js): the capture's images and the events, in the order of time. A camera the capture doesn't take has only its events'
+// pictures. A promise, settled once the picture is shown; false: none further.
+const eventsOf = (room) => [...(cardOf(room)?.history || [])].reverse();  // newest first
 async function stepCard(room, dir) {
-  const v = viewOf(room), older = dir > 0;
+  const v = viewOf(room), { t, cap } = v;
   if (!capRooms().includes(room)) return stepEvent(room, dir);
   lastRoom = room;
-  if (!v.cap) {
-    const t0 = v.t, at = t0 || lastPictureAt(room) || nowS();
-    if (!t0 && !older) return false;
-    const W = await loadCapImages(room, at), i = older ? W.L.findLastIndex((x) => x.t < at) : W.L.findIndex((x) => x.t > at);
-    if (i < 0 || v.t !== t0 || v.cap) return false;  // none, or the card moved meanwhile
-    v.t = 0; v.img = 0; v.imgSet = false; v.cap = { at: W.L[i].t, i };
-  } else {
-    const cap = v.cap, n = await capStep(room, room, { at: cap.at, i: cap.i ?? 0 }, -dir);
-    if (!n || v.cap !== cap) return false;
-    cap.at = n.at; cap.i = n.i;
-    if (PLAY.on && PLAY.rooms.includes(room)) PLAY.at = n.at;
-  }
+  if (!t && !cap && dir < 0) return false;
+  const frame = cap && showsStill(cardOf(room), capWin(room, cap.at)?.L, cap.at);
+  const on = t ? "event" : !cap ? "live" : frame ? "frame" : "image";
+  const at = t || (!cap ? lastPictureAt(room) || nowS() : frame ? cap.at : capShownAt(room, cap));
+  const n = await stepBeside(room, room, at, -dir, () => eventsOf(room), on);
+  if (!n || v.t !== t || v.cap !== cap) return false;  // none, or the card moved meanwhile
+  if (n.ev) return cardToEvent(room, n.ev);
+  v.t = 0; v.img = 0; v.imgSet = false; v.cap = n.cap;
+  if (PLAY.on) { if (PLAY.rooms.includes(room)) PLAY.at = n.cap.at; } else periodHold(n.cap.at);  // out of the period: it moves there, with its events
   renderCams(); syncOthers(room);
   return cardShown(room);
 }
 // ⏮ (dir 1) or ⏭ (-1), Shift + ← →: the event before or after the moment the card shows; past the newest one, live. As stepCard.
 async function stepEvent(room, dir) {
-  const v = viewOf(room), at = v.t || v.cap?.at || 0, events = () => [...(cardOf(room)?.history || [])].reverse(), hist = events();  // newest first
+  const v = viewOf(room), at = v.t || v.cap?.at || 0, hist = eventsOf(room);
   const older = (list) => list.find((e) => !at || e.t < at), nb = dir > 0 ? older(hist) : at ? hist.findLast((e) => e.t > at) : null;
-  if (!nb && dir > 0) return hist.length <= 25 ? load().then(() => !!older(events())) : false;  // the oldest one loaded: fetch the older events
+  if (!nb && dir > 0) return hist.length <= 25 ? load().then(() => !!older(eventsOf(room))) : false;  // the oldest one loaded: fetch the older events
   if (!nb && !at) return false;
-  if (nb) { v.t = nb.t; v.cap = null; v.img = 0; v.imgSet = false; } else toLive(room);
-  if (nb && hist.length <= 25) load();
-  periodFollow(nb ? nb.t : nowS());
+  return cardToEvent(room, nb);
+}
+function cardToEvent(room, e) {  // the card on an event (none: live), the timelines along; settled once its picture is shown
+  const v = viewOf(room);
+  if (e) { v.t = e.t; v.cap = null; v.img = 0; v.imgSet = false; } else toLive(room);
+  if (e && eventsOf(room).length <= 25) load();
+  periodFollow(e ? e.t : nowS());
   renderCams(); syncOthers(room);
   return cardShown(room);
 }

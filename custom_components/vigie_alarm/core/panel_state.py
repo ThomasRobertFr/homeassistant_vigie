@@ -172,6 +172,7 @@ def panel_state(cfg: Any, state_of: StateOf, area_of: Callable[[str], Any], sess
         "person": run["person"],  # header
         "internet": link(cfg.internet.main),
         "online": link(cfg.internet.other),  # by any link, with a second one
+        "internet_status": state_of(cfg.internet.status) if cfg.internet.status else None,  # its text, shown as it is
         "cameras": cameras,
         "zones": zones,
         # every zone, in the configuration's order (the cards'): its heading, and its sounds for the Tests tab

@@ -111,7 +111,7 @@ A fuller example: [`vigie.example.yaml`](../../../vigie.example.yaml).
 
 ## Zones
 
-A zone is a place in the house, usually a room. Everything Vigie watches or controls belongs to a zone:
+A zone is a place in the house, usually a room. Everything Vigie watches or controls belongs to a zone. What then happens there, in each alarm state: [What each event does](how-it-works.md#what-each-event-does).
 
 | In a zone | What for |
 |---|---|
@@ -265,11 +265,15 @@ zones:
 
 ## Sirens
 
+The sirens sound when the alarm goes off ([when they start and stop](how-it-works.md#sirens-and-signs)), and for [a fire or a leak](#fire-and-leaks). Those of the entry zone also chime during a countdown while away.
+
 A zone's `sirens` can be:
 
 - **`siren.*` entities** (the simplest): any Home Assistant siren. Their tone, volume and duration are in `sounds.alarm.siren`.
 - **Zigbee2MQTT sirens** exposed as separate entities: the NEO NAS-AB02B2 is found from `switch.<id>_alarm`. For another model, name its entities: `{entity: switch.…, duration: number.…, melody: select.…, volume: select.…}`.
 - **A speaker playing an alarm sound** (`media_player.*`), with the sound files that ship with Vigie. Useful for a camera with a speaker, whose own siren often can't be held on.
+
+**How each kind sounds** is in `sounds`: `sounds.alarm` for the alarm, `sounds.chime` for the entry chime. Each has the Zigbee sirens' melody and volume, the speakers' sound files and the other sirens' own data. By default, only the Zigbee sirens chime.
 
 ## Fire and leaks
 
@@ -449,6 +453,17 @@ template:
 - **`ping` unknown** (a sensor that is unavailable): `main_link` decides alone. Vigie refuses the same address or sensor in both.
 - **To try Vigie's side:** in [test mode](modes.md#test-mode), `vigie_alarm.simulate` with `main_link_lost` cuts the main link only, `internet_lost` both. `internet_back` ends either one: don't forget it, the pings say nothing until then.
 
+### Showing the connection's details
+
+If your router, or a script, says more than up or down (the link in use, a signal), give Vigie a sensor with that text. The panel shows it as it is, under the internet's icon and in Monitoring. **It decides nothing:** the alert and the detections go by `ping` and `main_link` only.
+
+```yaml
+internet:
+  status: sensor.internet_status      # e.g. "Fibre OK, 4G ready (-73 dBm)"
+```
+
+To write that text from several entities, make [a template sensor](https://www.home-assistant.io/integrations/template/).
+
 ## Sensor health
 
 A contact with a flat battery stays "closed" for ever, and a window it watches no longer sets anything off. Vigie looks at what your contacts, detectors, presence sensors and sirens say of themselves. There is nothing to configure: it finds their battery, their tamper switch and their `last_seen` on their device in Home Assistant, as long as those entities are enabled.
@@ -546,6 +561,7 @@ notifications:
 - **Placeholders:** each kind lists its own; any other is refused. A literal brace is doubled: `{{`. A spoken message takes the name alone (`{seconds_left}`); a notification's `title` or `message` may format it (`{likelihood:.0%}`).
 - **Timed kinds** (`entry_warning`, `arming`, `visit_ending`) take `before`: a list of durations, or of `{before, text}` for a text of its own. A time that doesn't fit (a 1 min warning in a 45 s countdown) is skipped. For none at all, turn the kind off (`enabled: false`).
 - **Without internet:** the messages whose words are known in advance are generated when Vigie starts or applies its settings, so a cloud voice still says them.
+- **The voice** (`tts`) is one of Home Assistant's text-to-speech engines, `tts.entity`; its `options` choose the voice, for an engine that has several. A message not said within `tts.timeout` (10 s) is given up.
 - **A spoken message turned off** is a mute of its own. The filters apply in this order: the [test alarm](modes.md#test-alarm), [visits](modes.md#visits), the message's own `enabled`, [test mode](modes.md#test-mode)'s noise. The visit's own messages (`visit_start`, `visit_ending`, `visit_over`) are said during the visit.
 - **A return follows its loss:** `camera_lost`, `camera_blind`, `siren_lost`, `contacts_lost`, `frigate_down`, `drive_failed` and `whatsapp_down` each decide for the notification that says it is over too: the same phones, and none when the loss is off. Its level is `info`, its words are Vigie's.
 
@@ -579,6 +595,8 @@ notifications:
 | `test` | The Tests tab's test message. | the speaker picked | – | on |
 
 ### Notifications
+
+Those that repeat, replace one another or carry buttons: [how they behave](how-it-works.md#notifications).
 
 The level shown is the one Vigie gives. Seven kinds vary, their highest is shown: `hazard` and `hazard_unseen` (set, with who gets them, in [`hazards`](#fire-and-leaks) only), `summary` (`alarm` from a 40 % likelihood, else `important`), `person_detected` (`info` from a sensor with `check: record`), `disarmed` (`important` after a countdown or an alarm, else `info`), `armed_problems` (`important` when a contact is open or doesn't answer, else `info`) and `whatsapp_visit` (`important` when the end is postponed, else `info`).
 
@@ -640,7 +658,7 @@ night:
   zone: bedroom      # optional: where someone sleeps
 ```
 
-At night every contact starts the countdown, since you may be the one opening a window.
+At night every contact starts the countdown, since you may be the one opening a window, and nobody moving indoors sets anything off ([what each event does](how-it-works.md#what-each-event-does)).
 
 - **`night.zone`** is where the night messages are said ("Kitchen window open, night alarm"), on its speakers. Without one, nobody hears a warning at night: the phones still get the countdown notification.
 - **A zone's `night`** decides whether its sirens ring at night: `"off"` where someone sleeps.
@@ -671,25 +689,25 @@ Each one has its default in the editor. Unknown keys are refused, and so is a ke
 
 | Section | What it sets | More |
 |---|---|---|
-| `alarm` | Exit and entry delays, how long the alarm rings | [Arming](how-it-works.md#arming-and-disarming) |
+| `alarm` | Exit and entry delays, how long the alarm rings | [Alarm states](how-it-works.md#alarm-states) |
 | `language` | `en` or `fr`: notifications, WhatsApp, entity names, the journal, the spoken messages' defaults | |
 | `messages`, `notifications` | Each spoken message and notification: on or off, its words, where it goes | [Spoken messages and notifications](#spoken-messages-and-notifications) |
-| `entry` | The entry zone: its speakers say the countdown's messages, its sirens chime. Left out: the zone of the main doors | |
+| `entry` | The entry zone: its speakers say the countdown's messages, its sirens chime. Left out: the zone of the main doors | [Doors and windows](how-it-works.md#doors-and-windows) |
 | `home_and_night` | How long the sirens sound with people home | [Night mode](#night-mode) |
 | `sounds` | How each kind of siren sounds for the alarm (`alarm`), and the entry chime (`chime`: the entry zone's sirens; `chime.zigbee: null`: the Zigbee ones don't chime). A `siren.*` takes `siren.turn_on`'s own data | [Sirens](#sirens) |
-| `tts` | The voice: the `tts.*` entity, the `options` passed to `tts.speak`. A message not said within `timeout` (10 s) is given up | |
+| `tts` | The voice: the `tts.*` entity, the `options` passed to `tts.speak`. A message not said within `timeout` (10 s) is given up | [Spoken messages and notifications](#spoken-messages-and-notifications) |
 | `triggered` | The alarm going off: how long the sirens last after the last sign, the voice message's rhythm | [The alarm going off](how-it-works.md#the-alarm-going-off) |
 | `hazards` | Smoke, leaks and dangers of your own: how people are warned, who is told, what is shut off | [Fire and leaks](#fire-and-leaks) |
 | `duress` | A silent call for help: who is told, how often, how long the cameras are recorded | [A silent call for help](#a-silent-call-for-help) |
-| `blinds` | A cover closed when the alarm goes off while away | |
+| `blinds` | A cover closed when the alarm goes off while away | [The alarm going off](how-it-works.md#the-alarm-going-off) |
 | `access` | Who can come in: residents, visitors and Google, their codes, what says they are here | [Who can come in](#who-can-come-in) |
 | `arming` | How long after the last resident left the house is armed | [Arming](how-it-works.md#arming-and-disarming) |
 | `visits` | How long a visit lasts (`idle`, `max`), the visitor card | [Visits](modes.md#visits) |
 | `garden` | The garden watch: its zone, floodlight and delays. No section, no garden watch | [The garden](how-it-works.md#the-garden) |
-| `lights` | `exclude`: lights never turned off during an alarm (floodlights, decorations), as entities or `"*<suffix>"`. `ignore_automations`: automations that may switch lights | |
-| `prompts` | What the vision model is told: `household` (who may come in, pets), and Vigie's own instructions if you want to rewrite them (`person`, `camera_check`, `summary`, `garden_note`), with `{household}`, `{language}` and `{garden_note}` filled in; `person` must keep `{frames}` | |
+| `lights` | `exclude`: lights never turned off during an alarm (floodlights, decorations), as entities or `"*<suffix>"`. `ignore_automations`: automations that may switch lights | [The alarm going off](how-it-works.md#the-alarm-going-off) |
+| `prompts` | What the vision model is told: `household` (who may come in, pets), and Vigie's own instructions if you want to rewrite them (`person`, `camera_check`, `summary`, `garden_note`), with `{household}`, `{language}` and `{garden_note}` filled in; `person` must keep `{frames}` | [The person check](how-it-works.md#the-person-check) |
 | `gemini` or `openai` | The vision model | [Setup](setup.md#gemini-vision-model) |
-| `person_check`, `summary` | How sure the vision model must be, and how often the incident summaries come | [The person check](how-it-works.md#the-person-check) |
+| `person_check`, `summary` | How sure the vision model must be, and how often the incident summaries come | [The person check](how-it-works.md#the-person-check), [the summaries](how-it-works.md#sirens-and-signs) |
 | `drive` | Off-site copies on Google Drive | [Setup](setup.md#google-drive-off-site-copies) |
 | `whatsapp` | Alert groups and visitor chats | [WhatsApp](whatsapp.md) |
 | `vacation` | The presence simulation | [Presence simulation](modes.md#presence-simulation) |

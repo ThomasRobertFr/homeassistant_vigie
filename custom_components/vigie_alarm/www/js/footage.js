@@ -250,7 +250,7 @@ function footAttach() {  // after the cards are drawn: each video back in its ca
   }
   playPaint();
 }
-const FOOT_STEP = 10;  // the viewer's ← → on Frigate's frames (viewer.js)
+const FOOT_STEP = 10;  // s: the viewer's ← → on Frigate's frames (viewer.js)
 
 // ---- An incident opened (journal.js openSpan): each camera with footage shows its start on its card (its
 // capture image or Frigate's frame), its ▶ playing the incident from there.

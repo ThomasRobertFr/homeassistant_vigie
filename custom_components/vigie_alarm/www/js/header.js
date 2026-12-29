@@ -36,7 +36,7 @@ function render() {
     + ((S.person?.visitors || []).length ? `\n${$t`Visitors on the Wi-Fi: ${vis.join(", ") || $t("none")}`}${S.person?.visitor_wifi ? $t(" (visitor mode from the Wi-Fi)") : ""}` : "");
   const link = S.internet || S.online, inet = link?.state;
   $("h-internet").hidden = !link;  // no internet ping configured: nothing to say
-  $("h-internet").dataset.tip = `${{ on: $t("Internet up"), off: onOtherLink() ? $t("Main internet link down, the other one works") : $t("Internet down") }[inet] || $t`Internet unknown (its ping is ${inet})`}${link?.since ? $t` since ${when(link.since)}` : ""}`;
+  $("h-internet").dataset.tip = `${{ on: $t("Internet up"), off: onOtherLink() ? $t("Main internet link down, the other one works") : $t("Internet down") }[inet] || $t`Internet unknown (its ping is ${inet})`}${link?.since ? $t` since ${when(link.since)}` : ""}${internetText() ? `\n${internetText()}` : ""}`;
   $("h-internet").className = "pill ico-only " + (inet === "on" ? "ok" : "bad");
   $("h-internet").innerHTML = ic(inet === "on" ? "web" : "web-off");
   renderFlags();

@@ -171,7 +171,7 @@ def test_the_words_are_chosen_by_language_and_number(fr):
 const vm = require("vm"), fs = require("fs");
 const src = ["fr", "core"].map((f) => fs.readFileSync({json.dumps(str(JS))} + "/" + f + ".js", "utf8"));
 const out = ["fr", "en-US"].map((language) => {{
-  const ctx = {{ console, URLSearchParams, document: {{ getElementById: () => null, querySelectorAll: () => [], documentElement: {{}} }} }};
+  const ctx = {{ console, URLSearchParams, document: {{ getElementById: () => null, addEventListener() {{}}, querySelectorAll: () => [], documentElement: {{}} }} }};
   ctx.window = ctx; ctx.parent = {{ document: {{ querySelector: () => ({{ hass: {{ language, locale: {{ language }} }} }}) }} }};
   vm.createContext(ctx); vm.runInContext(src.join("\\n").replace(/translatePage\\(\\);/, ""), ctx);
   return vm.runInContext('[$t("Save"), $t`Changed (${{3}})`, $t("not in the list {{0}}"), $n(0, "# image", "# images"), $n(1, "# image", "# images"), $n(2, "# image", "# images"), ago(Date.now() / 1000 - 5)]', ctx);

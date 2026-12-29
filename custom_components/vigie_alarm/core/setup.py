@@ -59,7 +59,7 @@ def entities(cfg: Any) -> list[str]:
         out += list(z.contacts) + [s.entity for s in z.sensors] + [d.entity for d in z.detectors] + [cfg.sirens[k].entity for k in z.sirens]
         out += list(z.sound_speakers) + [s.entity for s in z.speakers]
     out += list(cfg.resident_entities) + list(cfg.visitor_devices)
-    out += [e for e in (cfg.tts.entity, cfg.blinds, *(p for p in cfg.internet.pings if p.startswith("binary_sensor.")),
+    out += [e for e in (cfg.tts.entity, cfg.blinds, *(p for p in cfg.internet.pings if p.startswith("binary_sensor.")), cfg.internet.status,
                         cfg.garden.light, cfg.garden.spots) if e]
     out += [x.entity for h in cfg.hazards.values() for x in h.shut_off]
     return list(dict.fromkeys(out))

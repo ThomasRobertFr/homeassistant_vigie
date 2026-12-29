@@ -168,6 +168,19 @@ function haNavigate(path) {
   w.history.pushState(null, "", path);
   w.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
 }
+// Home Assistant's Android app has no new tabs: a link asking for one goes to the whole page instead, which this iframe's
+// sandbox forbids, so nothing happens. There, HA's own page follows the link: the app opens it outside, in the browser.
+document.addEventListener("click", (ev) => {
+  const a = ev.target.closest?.('a[target="_blank"][href]');
+  if (!a) return;
+  try {
+    const w = window.parent;
+    if (w === window || !(w.externalApp || w.externalAppV2)) return;
+    const link = Object.assign(w.document.createElement("a"), { href: a.href, target: "_top", rel: "noopener" });  // a target: not for HA's router
+    w.document.body.append(link); link.click(); link.remove();
+  } catch (_) { return; }
+  ev.preventDefault();
+}, true);
 // An entity's place in HA: its device's page; without a device (or not in the registry), its own window, over this page.
 async function openEntity(entity) {
   let device = null;

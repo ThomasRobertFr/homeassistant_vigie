@@ -119,7 +119,7 @@ const ISSUE = {  // core/setup.py's issue codes -> words; {e}: the entity, {z}: 
   night_silent: $t("No zone rings at night (every zone has night: silent or off)"),
   no_residents: $t("No residents: Vigie never arms or disarms by itself"),
   duress_residents_only: $t("A silent call for help only tells the residents who are out: with everyone home, nobody"),
-  no_internet_ping: $t("No internet address to ping (internet): a cut line can't be noticed"),
+  no_internet_ping: $t("Nothing says whether the internet works (internet): a cut line can't be noticed"),
   quiet_visit: $t("A visit is going on: nothing sets the alarm off"),
   frigate_no_frigate: $t("{z}: camera.frigate is set, but Frigate's integration isn't loaded (or doesn't have this camera's Frigate): no footage"),
   frigate_not_frigate: $t("{z}: camera.frigate is set without a camera name, and the image entity isn't Frigate's: set frigate.camera"),

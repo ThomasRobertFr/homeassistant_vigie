@@ -177,6 +177,28 @@ def page(script):
     return node(f"const JS = {json.dumps(str(ROOT / 'www' / 'js'))};" + DOM + script)
 
 
+def test_the_android_app_opens_links_from_home_assistants_page():
+    """The app has no new tabs, and the iframe's sandbox may not leave HA's page: HA's page follows the link. Elsewhere, the
+    browser does, as for any link."""
+    out = page("""
+const on = [], log = [];
+ctx.document.addEventListener = (k, f) => { if (k === "click") on.push(f); };
+const parent = { document: { querySelector: () => null, body: { append: () => log.push("added") },
+  createElement: () => ({ click() { log.push([this.href, this.target]); }, remove() { log.push("removed"); } }) } };
+js("core");
+const press = (link, more, alone) => {
+  log.length = 0; ctx.parent = alone ? ctx : { ...parent, ...more };
+  let kept = true;
+  on.forEach((f) => f({ target: { closest: () => link }, preventDefault() { kept = false; } }));
+  return [kept, [...log]];
+};
+const a = { href: "https://ha.example/media/x.jpg?authSig=1" };
+console.log(JSON.stringify([press(a, { externalApp: {} }), press(a, { externalAppV2: {} }), press(a, {}), press(null, { externalApp: {} }), press(a, {}, true)]));
+""")
+    followed = [False, ["added", ["https://ha.example/media/x.jpg?authSig=1", "_top"], "removed"]]
+    assert out == [followed, followed, [True, []], [True, []], [True, []]]
+
+
 def test_every_settings_section_has_a_group_and_an_icon():
     from vigie_core.schema import SCHEMA
 
@@ -188,6 +210,27 @@ console.log(JSON.stringify([V("CFG_GROUPS").flatMap((g) => Object.entries(g.icon
     icons, known = out
     assert sorted(k for k, _ in icons) == sorted(n.key for n in SCHEMA)  # each once, none unknown
     assert {i for _, i in icons} <= set(known)
+
+
+def test_every_settings_section_opens_its_part_of_the_documentation():
+    """The site's pages are docs/*.md, its anchors their headings' (a repeated one: -1, -2…). panel.html's own links too."""
+    from vigie_core.schema import SCHEMA
+
+    site, links = page("""
+ctx.VIEW = "live";
+js("core", "config");
+console.log(JSON.stringify([V("DOCS_SITE"), V("CFG_DOCS")]));
+""")
+    assert sorted(links) == sorted(n.key for n in SCHEMA)
+    for link in [*links.values(), *re.findall(re.escape(site) + r'([^"]+)"', (ROOT / "www" / "panel.html").read_text())]:
+        name, _, anchor = link.partition("/")
+        text = re.sub(r"^```.*?^```", "", (ROOT / "docs" / f"{name}.md").read_text(), flags=re.M | re.S)
+        seen, anchors = {}, {""}
+        for title in re.findall(r"^#+ (.+)$", text, flags=re.M):
+            slug = re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
+            anchors.add(f"{slug}-{seen[slug]}" if slug in seen else slug)
+            seen[slug] = seen.get(slug, 0) + 1
+        assert anchor.removeprefix("#") in anchors, link
 
 
 def test_someone_s_type_decides_which_fields_show():
@@ -1487,7 +1530,7 @@ const evs = [{ t: 1004, frames: ["a", "b"] }, { t: 1050, mode: "area" }, { t: 10
 for (const c of cams) c.history = [...more, ...evs];
 Object.assign(ctx, { CAMS: cams, ZONES: [{ room: "attic", history: [...more, ...evs] }] });
 V("(x) => { S = x; }")({ cameras: ctx.CAMS, zones: ctx.ZONES, sessions: [], contacts: [], engine: { lost: [] } });
-Object.assign(ctx, { cardOf: (r) => [...ctx.CAMS, ...ctx.ZONES].find((c) => c.room === r), renderCams() {}, syncOthers() {}, cardShown: async () => true, FOLLOWED: [], periodFollow: (t) => ctx.FOLLOWED.push(t), nowS: () => 1100, lastPictureAt: () => 0,
+Object.assign(ctx, { cardOf: (r) => [...ctx.CAMS, ...ctx.ZONES].find((c) => c.room === r), renderCams() {}, syncOthers() {}, cardShown: async () => true, FOLLOWED: [], periodFollow: (t) => ctx.FOLLOWED.push(t), periodHold() {}, showsStill: () => false, FOOT_STEP: 10, nowS: () => 1100, lastPictureAt: () => 0,
   ws: async (m) => ({ images: Array.from({ length: 11 }, (_, i) => ({ t: 1000 + i * 10, path: `p${i}`, hd: i % 3 === 0 })), since: 900, until: 1200 }) });
 const at = (r) => { const v = V("viewOf")(r); return v.cap ? `image ${v.cap.at}` : v.t ? `event ${v.t}` : "live"; };
 """
@@ -1499,20 +1542,42 @@ def test_a_cards_arrows_go_from_picture_to_picture_and_its_timelines_from_event_
   const go = async (room, ...steps) => { const seen = []; for (const [f, d] of steps) seen.push([await ctx[f](room, d), at(room)]); return seen; };
   const P = "stepCard", E = "stepEvent";
   console.log(JSON.stringify({
-    pictures: await go("hall", [P, -1], [P, 1], [P, 1], [P, -1]),  // live: the latest image; SD and HD alike
+    pictures: await go("hall", [P, -1], [P, 1], [P, 1], [P, 1], [P, 1], [P, 1], [P, 1], [P, 1], [P, -1], [P, -1], [P, -1], [P, -1]),  // live: the latest image; SD and HD alike
     events: await go("hall", [E, 1], [E, 1], [E, -1], [P, 1], [E, -1], [E, -1], [E, -1]),
     from_event: await go("hall", [E, 1], [P, -1]),
     not_captured: await go("door", [P, 1], [P, 1], [P, -1], [P, -1], [P, -1]),
     zone: await go("attic", [E, 1], [E, -1]) }));
 })();
 """)
-    assert out["pictures"] == [[False, "live"], [True, "image 1090"], [True, "image 1080"], [True, "image 1090"]]
-    # from 1090: the events before; from an event, ◀ is the image just before it; past the newest event: live
+    # the events on the way are steps too; one at the very moment of an image (1050) comes after it
+    assert out["pictures"] == [[False, "live"]] + [[True, x] for x in (
+        "image 1090", "image 1080", "image 1070", "event 1062", "image 1060", "event 1050", "image 1050",
+        "event 1050", "image 1060", "event 1062", "image 1070")]
+    # from 1070: the events before; from an event, ◀ is what comes just before it; past the newest event: live
     assert out["events"] == [[True, "event 1062"], [True, "event 1050"], [True, "event 1062"], [True, "image 1060"],
                              [True, "event 1062"], [True, "live"], [False, "live"]]
     assert out["from_event"] == [[True, "event 1062"], [True, "image 1070"]]
     assert out["not_captured"] == [[True, "event 1062"], [True, "event 1050"], [True, "event 1062"], [True, "live"], [False, "live"]]
     assert out["zone"] == [[True, "event 1062"], [True, "live"]]
+
+
+def test_the_arrows_cross_a_stretch_without_images():
+    """To its events, then to the next stretch of images, not over it; from a moment picked, from the image shown there."""
+    out = page(STEPS + """
+const T = [...Array(3)].map((_, i) => 1000 + i * 10).concat([...Array(3)].map((_, i) => 9000 + i * 10));
+ctx.ws = async ({ at }) => ({ images: T.filter((t) => Math.abs(t - at) <= 900).map((t) => ({ t, path: `p${t}` })), since: at - 900, until: at + 900 });
+Object.assign(ctx, { nowS: () => 9500, load: async () => {} });
+Object.assign(ctx.CAMS[0], { captures: [{ t0: 1000, t1: 1020 }, { t0: 9000, t1: 9020 }], history: [{ t: 1016 }, { t: 5000 }, { t: 9200 }] });
+(async () => {
+  const seen = [], go = async (d) => { await ctx.stepCard("hall", d); seen.push(at("hall")); };
+  for (let i = 0; i < 7; i++) await go(1);
+  for (let i = 0; i < 3; i++) await go(-1);
+  await ctx.capShow("hall", 1014); V("viewOf")("hall").cap.i = 1; await go(-1);  // the image of 1010 is shown: the event after it
+  console.log(JSON.stringify(seen));
+})();
+""")
+    assert out == ["event 9200", "image 9020", "image 9010", "image 9000", "event 5000", "image 1020", "event 1016",
+                   "image 1020", "event 5000", "image 9000", "event 1016"]
 
 
 def test_a_timeline_has_a_button_only_where_there_is_an_event_to_go_to():
@@ -1524,7 +1589,7 @@ console.log(JSON.stringify([dirs([], 0), dirs(evs, 0), dirs(evs, 1050), dirs(evs
 
 
 def test_the_viewers_arrows_and_the_bars_events():
-    """← → : an event's own pictures, then the capture's; ⏮ ⏭: the events with pictures."""
+    """← →: the capture's images and the events with pictures, each event's own one by one; ⏮ ⏭: the events with pictures."""
     out = page(STEPS + """
 Object.assign(ctx, { zoomBarRoom: () => "hall", showZoom() {}, zoomShown: async () => true, load: async () => {},
   openCapture: async (room, n) => { Object.assign(V("Z"), { room, live: false, capt: { at: n.at, i: n.i }, evT: 0, items: [{}], idx: 0, tok: V("Z").tok + 1 }); },
@@ -1533,12 +1598,25 @@ const Z = () => V("Z"), shown = () => Z().live ? "live" : Z().capt ? `image ${Z(
 const go = async (room, ...steps) => { Object.assign(Z(), { room, live: true, capt: null, foot: 0, evT: 0, items: [{}], idx: 0 }); const seen = [];
   for (const [f, d] of steps) seen.push([await ctx[f](d), shown()]); return seen; };
 (async () => { const P = "stepZoom", E = "zoomEvent"; console.log(JSON.stringify([
-  await go("hall", [P, 1], [E, -1], [E, 1], [E, -1], [P, 1], [P, 1], [E, 1], [P, -1]), await go("hall", [P, -1], [P, -1]), await go("door", [P, -1], [P, -1], [P, -1], [P, 1])])); })();
+  await go("hall", [P, 1], [E, -1], [E, 1], [E, -1], [P, 1], [P, 1], [E, 1], [P, -1]), await go("hall", ...Array(12).fill([P, -1]), ...Array(3).fill([P, 1])), await go("door", [P, -1], [P, -1], [P, -1], [P, 1])])); })();
 """)
     assert out[0] == [[False, "live"], [True, "event 1062 1/1"], [False, "event 1062 1/1"], [True, "event 1004 1/2"], [True, "event 1004 2/2"],
                       [True, "image 1010"], [True, "event 1062 1/1"], [True, "image 1060"]]
-    assert out[1] == [[True, "image 1090"], [True, "image 1080"]]
+    assert [x for _, x in out[1]] == ["image 1090", "image 1080", "image 1070", "event 1062 1/1", "image 1060", "image 1050", "image 1040", "image 1030",
+                                      "image 1020", "image 1010", "event 1004 2/2", "event 1004 1/2", "event 1004 2/2", "image 1010", "image 1020"]
     assert out[2] == [[True, "event 1062 1/1"], [True, "event 1004 2/2"], [True, "event 1004 1/2"], [True, "event 1004 2/2"]]
+
+
+def test_the_viewers_arrows_stop_at_an_event_between_two_frigate_frames():
+    """Every 10 s, the event met on the way, then on from it by 10 s, not by the capture's images (none near)."""
+    out = page(STEPS + """
+const Z = () => V("Z"), set = (o) => Object.assign(Z(), { room: "hall", live: false, capt: null, foot: 0, frames: false, evT: 0, items: [{}], idx: 0, tok: Z().tok + 1 }, o);
+Object.assign(ctx, { nowS: () => 2000, zoomBarRoom: () => "hall", showZoom() {}, zoomShown: async () => true, load: async () => {},
+  openFootage: async (room, t) => set({ foot: Math.round(t) }), openEvent: async (room, ev, first) => set({ evT: ev.t, items: ev.frames.map(() => ({})), idx: first === "last" ? ev.frames.length - 1 : 0 }) });
+const shown = () => Z().foot ? `frame ${Z().foot}` : `event ${Z().evT} ${Z().idx + 1}/${Z().items.length}`;
+(async () => { set({ foot: 1020 }); const seen = []; for (const d of [-1, -1, -1, -1, 1, 1, 1]) { await ctx.stepZoom(d); seen.push(shown()); } console.log(JSON.stringify(seen)); })();
+""")
+    assert out == ["frame 1010", "event 1004 2/2", "event 1004 1/2", "frame 994", "event 1004 1/2", "event 1004 2/2", "frame 1014"]
 
 
 # The timelines' gestures (tracks.js), on a page of one camera and one zone without, 3 h live until 100020 (nowS).
@@ -1665,8 +1743,8 @@ const bars = (h) => [...h.matchAll(/<i style="left:([\\d.]+)%;width:([\\d.]+)%"(
 
 
 def test_the_activity_curve_goes_through_each_bars_count():
-    """Its height is a bar's own count, its opacity that of the minutes around it too; one pulse in a quiet zone stays low and faint on
-    the scale the zones share."""
+    """Its height is a bar's own count, its opacity that of the minutes around it too; one pulse in a quiet zone stays low and light on
+    the scale the zones share, and never lighter than 10 %."""
     out = page(ACTIVITY + """
 const points = (c) => ctx.actPoints(ctx.activityBins([c], 89200, 100000, 1000), ctx.zonesMax(89200, 100000, 1000)).map((p) => [p.t, Math.round(p.h), Math.round(p.o * 10) / 10]);
 console.log(JSON.stringify([points(hall), points(attic)]));
@@ -1674,8 +1752,8 @@ console.log(JSON.stringify([points(hall), points(attic)]));
     hall, attic = out
     assert [p[:2] for p in hall] == [[89970, 0], [90030, 65], [90090, 100], [90150, 60], [90210, 0], [94950, 0], [95010, 40], [95070, 0]]  # 5, 16, 4 and 1 pulses, of 16
     shade = [p[2] for p in hall]
-    assert shade[2] > shade[1] > shade[3] > shade[4] > shade[6] == 2.7 and max(shade) <= 85
-    assert attic == [[89970, 0, 1.8], [90030, 40, 2.7], [90090, 0, 1.8]]
+    assert shade[2] > shade[1] > shade[3] > shade[4] > shade[6] == 12.3 and min(shade) >= 10 and max(shade) <= 85
+    assert attic == [[89970, 0, 11.6], [90030, 40, 12.3], [90090, 0, 11.6]]
 
 
 def test_a_lone_pulse_stays_low_when_nothing_else_moved():
@@ -1687,7 +1765,7 @@ Object.assign(V("MOTION"), { at: 1, by: { "b.attic": [90010] } });
 const alone = ctx.actPoints(ctx.activityBins([attic], ...range), max()[0])[1];
 console.log(JSON.stringify([busy, max(), alone.h, Math.round(alone.o * 10) / 10]));
 """)
-    assert out == [[16, 16], [4, 4], 60, 10.6]
+    assert out == [[16, 16], [4, 4], 60, 19.4]
 
 
 def test_a_zones_activity_is_one_shape_with_its_own_gradient():

@@ -13,17 +13,26 @@ function capWin(key, at) {  // the window if it holds `at`
   const W = capImgs[key];
   return W && at >= W.since && at <= W.until ? W : null;
 }
-async function capStep(key, room, cur, d) {
-  // The capture image d steps (+1 newer, -1 older) from cur ({at, i}) in window `key`, fetching the next window past
-  // an end: {at, i} of the image, or null (none further).
-  const W = capWin(key, cur.at);
-  if (!W || !W.L.length) return null;
-  const i = cur.i + d;
-  if (i >= 0 && i < W.L.length) return { at: W.L[i].t, i };
-  const edge = d < 0 ? W.L[0].t : W.L[W.L.length - 1].t;
-  const W2 = await loadCapImages(room, d < 0 ? edge - 0.001 : edge + 0.001, key);
-  const j = d < 0 ? W2.L.findLastIndex((x) => x.t < edge) : W2.L.findIndex((x) => x.t > edge);
-  return j >= 0 ? { at: W2.L[j].t, i: j } : null;
+async function capBeside(key, room, at, d, fresh) {
+  // The capture image just after (d: +1) or before (-1) the moment `at`, in window `key`: {at, i}, or null (none further). The next
+  // window is fetched past an end (fresh: at once, the window may be older than `at`), or the next stretch of images' (its card's captures).
+  const find = (W) => { const i = !W ? -1 : d < 0 ? W.L.findLastIndex((x) => x.t < at) : W.L.findIndex((x) => x.t > at); return i < 0 ? null : { at: W.L[i].t, i }; };
+  const near = (fresh ? null : find(capWin(key, at))) || find(await loadCapImages(room, at, key));
+  if (near) return near;
+  const ends = (cardOf(room)?.captures || []).map((k) => (d < 0 ? k.t1 ?? nowS() : k.t0)).filter((t) => (d < 0 ? t < at : t > at));
+  return ends.length ? find(await loadCapImages(room, d < 0 ? Math.max(...ends) : Math.min(...ends), key)) : null;
+}
+const capShownAt = (key, cap) => capWin(key, cap.at)?.L[cap.i]?.t ?? cap.at;  // the time of the capture image shown for a moment picked ({at, i})
+// What ◀ ▶ and ← → go to from the moment `at`: the nearest of the capture's images and of the events (hist(): newest first), as
+// {cap: {at, i}} or {ev}, or null. on: what is shown there, an "image", an "event", a "frame" of Frigate's, or "live" (every event is
+// before it). An image and an event of the same moment: the image, then the event.
+const SAME = 0.0005;  // s
+async function stepBeside(key, room, at, d, hist, on) {
+  const cap = await capBeside(key, room, on === "event" && d < 0 ? at + SAME : at, d, on !== "image");
+  const from = on === "live" ? Infinity : on === "image" && d > 0 ? at - SAME : at;
+  const ev = d < 0 ? hist().find((e) => e.t < from) : hist().findLast((e) => e.t > from);
+  if (ev && !(cap && (d < 0 ? cap.at > ev.t : cap.at <= ev.t))) return { ev };
+  return cap && { cap };
 }
 function capNearest(L, at) {
   let best = 0;

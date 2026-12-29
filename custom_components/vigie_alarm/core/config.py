@@ -527,6 +527,7 @@ class Internet:
     """internet: how Vigie knows that the internet works. An address is pinged by Vigie (ping.py); a binary_sensor is read."""
     ping: Optional[str] = _opt(None, _ping, kind="text")
     main_link: Optional[str] = _opt(None, _ping, kind="text")
+    status: Optional[str] = _opt(None, _ent("sensor"))  # shown by the panel as it is; decides nothing
     lost_after: int = _opt(60, _n(lo=1), unit="s")
 
     @property

@@ -34,11 +34,12 @@ function hearRows() {
   const OUT = ` ${$t("It is heard OUTDOORS (neighbours, street).")}`, zs = S.zone_info || [];
   const gardenSpk = (S.tests?.speakers || []).includes("garden"), gz = zs.find((z) => z.outdoors);
   const snd = (target, icon, text, label, ask) => svcBtn("test_sounds", { targets: [target] }, icon, text, { ask, label });
+  const voice = $t("voice").replace(/^./, (x) => x.toUpperCase());
   const rows = zs.map((z) => {
     const out = z.outdoors ? OUT : "", acts = [], last = [];
     z.chimes.forEach((k, i) => { const n = $t`Chime${z.chimes.length > 1 ? ` ${i + 1}` : ""}`;
       acts.push(snd(`chime_${k}`, "bell-ring", n, `${z.name} · ${n}`, $t`Play the chime (1 s, low) in ${z.name}?` + out)); });
-    if (z.say) acts.push(snd(`say_${z.key}`, "account-voice", $t("Voice"), `${z.name} · ${$t("Voice")}`, $t`Play a test message on the ${z.name} speaker?` + out));
+    if (z.say) acts.push(snd(`say_${z.key}`, "account-voice", voice, `${z.name} · ${voice}`, $t`Play a test message on the ${z.name} speaker?` + out));
     if (z.outdoors && gardenSpk) acts.push(snd("say_garden", "tree", $t("Garden warning"), $t("Garden warning"), $t`Play the garden warning on the ${z.name} camera?` + OUT));
     z.chimes.forEach((k, i) => { const n = $t`Full alarm${z.chimes.length > 1 ? ` ${i + 1}` : ""}`;
       last.push(` <span class="tres" id="tsir-${k}"></span>`); acts.push(snd(`siren_${k}`, "alarm-light", n, `${z.name} · ${n}`,

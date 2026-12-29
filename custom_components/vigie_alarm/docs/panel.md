@@ -31,7 +31,7 @@ The live images and Frigate's frames they show are refused to other users too.
 
 | Part | Shows |
 |---|---|
-| **Top bar** | The alarm state (a click opens [the keypad](#the-alarm-at-hand)), who is home, the internet (with [`internet.ping`](configuration.md#internet); with a second link, whether it works by the other one). While they apply: test mode, a visit, house privacy off, bypassed contacts, lost cameras, sirens not answering. What is going on now is in [a band below](#the-alarm-at-hand), which takes the place of the alarm state while it says it. **?** opens this documentation |
+| **Top bar** | The alarm state (a click opens [the keypad](#the-alarm-at-hand)), who is home, the internet (with [`internet.ping`](configuration.md#internet); with a second link, whether it works by the other one; with [`internet.status`](configuration.md#showing-the-connections-details), its details). While they apply: test mode, a visit, house privacy off, bypassed contacts, lost cameras, sirens not answering. What is going on now is in [a band below](#the-alarm-at-hand), which takes the place of the alarm state while it says it. **?** opens this documentation |
 | **Period bar** | The time shown, live by default (the last `panel.timeline_hours`), as [a timeline](#timelines) of every zone together. Its calendar button [goes to a date and a time](#going-to-a-date-and-a-time). The **Pin timeline** button of the top bar keeps it in sight while you scroll (not on a phone held sideways, too low for it) |
 | **Cameras** | One card per zone: its picture, [its sensors](#a-zones-sensors), and a timeline of its events. A zone without a camera has a barred camera in place of the picture; an event picked on its timeline is described there. A zone with [`hide_empty`](configuration.md#zones) shows only while it has something to show |
 | **Journal** | One entry per arm session (its mode, times and counts), each followed by its parts: a countdown, the alarm, the garden watch, a visit. A fire or a leak has an entry of its own: the detectors, whether someone has seen it, what didn't shut off |
@@ -47,12 +47,12 @@ The live images and Frigate's frames they show are refused to other users too.
 
 | | Where | Goes to |
 |---|---|---|
-| ◀ ▶ | On the picture | The previous or next picture: the capture's, SD and HD. For a camera that isn't captured, its events' |
+| ◀ ▶ | On the picture | What comes just before or after: a picture of the capture, SD or HD, or an event. For a camera that isn't captured, its events only |
 | ⏮ ⏭ | On the two ends of the timeline, when there is such an event | The previous or next event of that timeline |
-| ← → | Keyboard | The picture; with **Shift**, the event |
-| Swipe | On the picture | The picture, as ◀ ▶ |
+| ← → | Keyboard | As ◀ ▶; with **Shift**, as ⏮ ⏭ |
+| Swipe | On the picture | As ◀ ▶ |
 
-Hold a button to step again and again. With ⏮ ⏭, the timelines slide to keep the event in sight. In the viewer, an event's own pictures come first, and ⏮ ⏭ skip the events that have none.
+Hold a button to step again and again. With ⏮ ⏭, the timelines slide to keep the event in sight. In the viewer, ◀ ▶ go through each of an event's own pictures, and the events that have none are skipped.
 
 **A camera that stopped answering** shows the last picture it took, dimmed, with its time and when it was lost. A click opens it in the viewer, where ← goes back through the ones before. If it was lost while armed, that picture stays on its "Camera unreachable" event in the journal, as long as the journal is kept (`retention.keep`). A private camera shows nothing.
 
@@ -81,7 +81,7 @@ With more than 3 sensors in a group, those that look the same are drawn as a sma
 
 A timeline shows the zone's events: person checks coloured by verdict, doors, tampering, Vigie's actions. Hover it for the time.
 
-The grey curve along the bottom is the activity of its presence sensors: the higher, the more detections; the darker, the busier the moments around. Every zone has the same scale, up to the busiest moment shown (at least 4 detections), so a quiet zone, or a quiet night, looks quiet. Hover it for the sensors and their detections at that time, click it for the first of them.
+The grey curve along the bottom is the activity of its presence sensors: the higher, the more detections; the darker, the busier the moments around (a lone detection is faint, but never invisible). Every zone has the same scale, up to the busiest moment shown (at least 4 detections), so a quiet zone, or a quiet night, looks quiet. Hover it for the sensors and their detections at that time, click it for the first of them.
 
 The period bar shows every zone's events together, and the activity of all their presence sensors, on its own scale: hover it for the zones that moved. Where events are too close to tell apart, the most serious is on top, and its tooltip names the others. In a camera's viewer, the bar becomes that zone's timeline.
 
@@ -145,7 +145,7 @@ With `camera.frigate` set ([Vigie with Frigate](frigate.md)), Frigate's footage 
 - **Opening an alarm** in the journal puts these cameras on its start.
 - **Frigate's detections** are on the timeline too with `frigate.events` ("Frigate · person"). One that Vigie checked is a single event with its verdict ([how](frigate.md#on-the-timeline-to-look-back)).
 
-In the viewer, ← → move by 10 s through Frigate's frames.
+In the viewer, ← → move by 10 s through Frigate's frames, and stop at the events on the way.
 
 #### Cameras that upload their own clips
 
@@ -257,6 +257,7 @@ Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name o
 - **At the top, the switches:** [test mode](modes.md#test-mode) and its noise, house privacy (on by default; while it is off, an open-eye pill in the header says the cameras keep capturing). Hover a title for what it does. [Modes](modes.md)
 - **Below, the configuration editor**, as a form or as YAML. [Editing the configuration](configuration.md#editing-the-configuration)
   - **The form's sections** are grouped by subject: the house, people and access, arming and modes, the alarm going off, messages, the vision model, pictures and storage, general.
+  - **?**, on each section, opens the part of this documentation that says what it does, in a new tab (in the browser, from Home Assistant's Android app).
   - **YAML**, on an open section, zone or hazard, edits that part alone as YAML. [Editing the configuration](configuration.md#editing-the-configuration)
   - **Save,** or **Save and apply:** Vigie starts again on what is saved, without a restart of Home Assistant, while armed too ([when it can't](configuration.md#editing-the-configuration)).
   - **Names:** hover a setting's name (tap it on a phone) for its code name, the one of the YAML and of this documentation, and its limits. In a zone or a list, an underlined name has a few words of help there too.
@@ -274,7 +275,7 @@ Each card's ⚙ opens its settings; **Add a zone** adds one. A click on a name o
 
 From the answer to the details:
 
-- **Is everything working?** The Overview's list of what is wrong now, armed or not, and the cameras to watch over the period shown. Under it, the key facts: cameras online, the alarm engine, the vision model's checks, Drive, WhatsApp, the disk (used and free). Click one for its details: the engine's stages, the models' calls and tokens, WhatsApp's chats, what Vigie keeps on the disk, by category, and for how long.
+- **Is everything working?** The Overview's list of what is wrong now, armed or not, and the cameras to watch over the period shown. Under it, the key facts: cameras online, [the connection's details](configuration.md#showing-the-connections-details), the alarm engine, the vision model's checks, Drive, WhatsApp, the disk (used and free). Click one for its details: the engine's stages, the models' calls and tokens, WhatsApp's chats, what Vigie keeps on the disk, by category, and for how long.
 - **Camera health:** [below](#camera-health).
 - **Activity:** what happened, in plain words, newest first, each row with the type of its [events](automations.md#events) (on a narrow screen, once the row is open). Open a row for its picture, what the vision model saw, and each event as automations get it: its fields, the context, and a trigger to copy.
   - **AI requests:** the last 60 calls to the vision model. Open one for its pictures, prompt and answer.

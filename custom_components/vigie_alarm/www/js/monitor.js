@@ -73,6 +73,7 @@ function renderFacts(e) {
   const [level] = LEVEL[e.level] || ["?"];
   const html = [
     cams.length ? tile("", "cctv", $t("Cameras"), $t`${up} of ${cams.length} online`, up < cams.length ? "bad" : "") : "",
+    S.internet_status ? tile("", "web", "Internet", internetText() ? esc(internetText()) : $t("No details"), !internetText() || onOtherLink() ? "warn" : (S.internet || S.online || { state: "on" }).state === "on" ? "" : "bad") : "",
     tile("engine", "shield-check-outline", $t("Alarm engine"), level[0].toUpperCase() + level.slice(1), e.level === 3 ? "bad" : e.level ? "warn" : ""),
     S.config?.llm === false ? "" : tile("cloud", "robot-outline", $t("AI checks today"), sum("calls") ? `${sum("calls")}, ${sum("errors") ? $n(sum("errors"), "# failed", "# failed ones") : $t("none failed")}` : $t("None"), sum("errors") ? "warn" : ""),
     S.drive ? tile("cloud", "cloud-upload-outline", "Drive", U.last_ok ? $t`Sent ${ago(U.last_ok)}` : $t("Nothing sent yet")) : "",

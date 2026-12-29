@@ -7,6 +7,8 @@ document.body.classList.add("view-" + VIEW);
 const view = {};  // room -> {t: event time or 0 for live}
 const viewOf = (room) => view[room] || (view[room] = { t: 0, img: 0 });
 
+// internet.status: the text of the owner's sensor, null when it says nothing
+const internetText = () => { const t = S.internet_status?.state; return !t || ["unavailable", "unknown", "missing"].includes(t) ? null : t; };
 // The main internet link is down, a second one works (internet.main_link, internet.ping)
 const onOtherLink = () => S.internet?.state === "off" && S.online?.state === "on";
 

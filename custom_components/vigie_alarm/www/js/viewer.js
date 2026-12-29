@@ -2,17 +2,17 @@
 // keeps refreshing), a journal picture or an LLM call's image (the pictures next to it). ← → or the thumbnails browse.
 // From a camera (an event or live), the period bar (#pbar) comes along, in its own box above the picture, the header's
 // play and speed in its title; it is the zone's timeline there, with the gestures of the others (tracks.js): an event opens
-// here, a click or a drag elsewhere shows the capture's image at that moment. ← → past an event's first or last picture go on to the
-// capture's images before or after it (swipes too, on a phone), ⏮ ⏭ at the bar's ends (Shift + ← →) to the older or newer event. An event or a capture image outside the period moves the period to
+// here, a click or a drag elsewhere shows the capture's image at that moment. ← → go through the capture's images and the events with
+// pictures, in the order of time, an event's own pictures one by one (swipes too, on a phone), ⏮ ⏭ at the bar's ends (Shift + ← →) to the older or newer event. An event or a capture image outside the period moves the period to
 // it (same length). Its controls play this camera here (playback.js: the period bar is where playing moves), as the
 // card's do: a camera's own clip is played so too, from its event, whose title then links to the file. A clip ▶ can't play
 // (its span not known yet, no picture beside it) stays an item with its own controls (play, time, seek, sound, full screen).
-const Z0 = () => ({ items: [], idx: 0, room: null, live: false, cap: [], pills: "", tail: "", evT: 0, capt: null, foot: 0, follow: false, tok: 0 });
+const Z0 = () => ({ items: [], idx: 0, room: null, live: false, cap: [], pills: "", tail: "", evT: 0, capt: null, foot: 0, frames: false, follow: false, tok: 0 });  // frames: an event ← → met between two Frigate frames
 let Z = Z0();
 const pbarAnchor = document.createComment("pbar");
 $("pbar").before(pbarAnchor);
 function zoomBarRoom() { return $("zoom").open && $("pbar").closest("#zoom") ? Z.room : null; }  // the camera whose viewer holds the period bar (hoisted: playback.js asks at load)
-const zoomCaptured = () => !!Z.room && capRooms().includes(Z.room);  // ← → through the capture's images
+const zoomCaptured = () => !!Z.room && capRooms().includes(Z.room);  // ← → through the capture's images and the events
 function adjEventAt(room, t, d) {  // the nearest event with pictures before (d < 0) or after (d > 0) the moment t
   const hist = camHist(room).filter(hasMedia);  // newest first
   return d < 0 ? hist.find((h) => h.t < t) : hist.findLast((h) => h.t > t);
@@ -43,7 +43,7 @@ function openViewer(items, idx = 0, { room = null, live = false, cap = [], pills
   // foot: the second of a Frigate frame shown (footage.js)
   if (Z.follow && PLAY.on) playStop();  // another picture asked for: playing stops
   zoomHost(null);
-  Z = { ...Z, items, idx: Math.max(0, Math.min(idx, items.length - 1)), room, live, cap, pills, tail, evT, capt, foot, follow: false };
+  Z = { ...Z, items, idx: Math.max(0, Math.min(idx, items.length - 1)), room, live, cap, pills, tail, evT, capt, foot, frames: false, follow: false };
   if (!live) lvHost(null);  // a live video shown there goes back to its card
   $("zoom-note").innerHTML = note; $("zoom-note").classList.remove("open");
   if (room && recRooms().includes(room)) lastRoom = room;  // ▶ and Space play this camera
@@ -148,7 +148,7 @@ function zoomScrub(t) {
   }, DRAG_EVERY));
 }
 async function openFootage(room, at, orElse = null) {  // the viewer on Frigate's frame of second `at` (full size, loaded before
-  // it replaces the picture shown); ← → step FOOT_STEP s. No frame: orElse() (the nearest capture image), or "nothing here"
+  // it replaces the picture shown); ← → step FOOT_STEP s, and stop at the events between. No frame: orElse() (the nearest capture image), or "nothing here"
   const tok = ++Z.tok, t = Math.round(at);
   const r = await ws({ type: "vigie_alarm/frigate_still", room, t }).catch(() => null);
   const url = r?.url ? await new Promise((ok) => { const im = new Image(); im.onload = () => ok(r.url); im.onerror = () => ok(null); im.src = r.url; }) : null;
@@ -184,7 +184,7 @@ function showZoom() {
   const ev = Z.room && !Z.live;  // a camera's past moment
   $("ev-prev").hidden = !Z.room || !zoomAdj(-1); $("ev-next").hidden = !ev || !zoomAdj(1);
   if (filmable()) { $("zoom-prev").hidden = $("zoom-next").hidden = true; return; }  // playing: ↺ ↻ instead (film_bar.js)
-  if (Z.foot || zoomCaptured()) { $("zoom-prev").hidden = false; $("zoom-next").hidden = Z.live; return; }  // a Frigate frame: FOOT_STEP s older / newer; else the capture's images (live: its latest)
+  if (Z.foot || Z.frames || zoomCaptured()) { $("zoom-prev").hidden = false; $("zoom-next").hidden = Z.live; return; }  // a Frigate frame: FOOT_STEP s older / newer; else the capture's images and the events (live: the latest)
   $("zoom-prev").hidden = !(Z.items.length > 1 || (Z.room && zoomAdj(-1)));
   $("zoom-next").hidden = !(ev ? Z.idx < Z.items.length - 1 || zoomAdj(1) : Z.items.length > 1);
 }
@@ -204,31 +204,33 @@ for (const el of [$("zoom-img"), $("zoom-vid")])  // only the item still shown (
 const zoomShown = () => ($("zoom-pz").hidden ? Promise.resolve(true) : $("zoom-img").decode().catch(() => {}).then(() => true));
 async function stepZoom(d) {  // the previous or next picture; a promise, settled once it is shown; false: none further (hold.js)
   if (Z.follow && PLAY.on) playStop();  // ← → during the film: it stops on the image shown, then steps
-  if (Z.room && Z.foot) {
-    const at = Math.min(nowS() - 15, Z.foot + d * FOOT_STEP);
-    if (d > 0 && at <= Z.foot) return false;
-    await openFootage(Z.room, at);
-    return zoomShown();
-  }  // a Frigate frame
   if (!Z.room) {  // the pictures next to it, round and round
     if (Z.items.length < 2) return false;
     Z.idx = (Z.idx + d + Z.items.length) % Z.items.length; showZoom();
     return zoomShown();
   }
-  const room = Z.room, tok = Z.tok, j = Z.idx + d;
-  if (Z.capt) {  // a capture image: the older / newer one
-    const n = await capStep("z:" + room, room, Z.capt, d);
-    if (!n || tok !== Z.tok) return false;
-    await openCapture(room, n);
+  const room = Z.room, tok = Z.tok, j = Z.idx + d, side = d < 0 ? "last" : "first";
+  if (!Z.live && j >= 0 && j < Z.items.length) { Z.idx = j; showZoom(); return zoomShown(); }  // an event's own pictures
+  const foot = Z.foot || (Z.frames ? Z.evT : 0);
+  if (foot) {  // a Frigate frame, or an event met between two of them: FOOT_STEP s further, or the event before that
+    const to = foot + d * FOOT_STEP, ev = adjEventAt(room, foot, d), at = Math.min(nowS() - 15, to);
+    if (ev && (d < 0 ? ev.t >= to : ev.t <= to)) {
+      const shown = await zoomToEvent(room, ev, side);
+      if (Z.evT === ev.t) { Z.frames = true; showZoom(); }
+      return shown;
+    }
+    if (d > 0 && at <= foot) return false;
+    await openFootage(room, at);
     return zoomShown();
   }
-  if (!Z.live && j >= 0 && j < Z.items.length) { Z.idx = j; showZoom(); return zoomShown(); }  // an event's own pictures
-  if (!zoomCaptured()) return zoomEvent(d, d < 0 ? "last" : "first");  // only events have pictures
+  if (!zoomCaptured()) return zoomEvent(d, side);  // only events have pictures
   if (Z.live && d > 0) return false;
-  const at = Z.live ? nowS() : Z.evT;  // an event or live: the capture image just before / after that moment
-  const W = await loadCapImages(room, at, "z:" + room), i = d < 0 ? W.L.findLastIndex((x) => x.t < at) : W.L.findIndex((x) => x.t > at);
-  if (tok !== Z.tok || i < 0) return false;
-  await openCapture(room, { at: W.L[i].t, i });
+  // the capture's images and the events with pictures, in the order of time
+  const at = Z.live ? nowS() : Z.capt ? capShownAt("z:" + room, Z.capt) : Z.evT, on = Z.live ? "live" : Z.capt ? "image" : "event";
+  const n = await stepBeside("z:" + room, room, at, d, () => camHist(room).filter(hasMedia), on);
+  if (!n || tok !== Z.tok) return false;
+  if (n.ev) return zoomToEvent(room, n.ev, side);
+  await openCapture(room, n.cap);
   return zoomShown();
 }
 async function zoomEvent(d, at = "def") {  // ⏮ ⏭ at the bar's ends, Shift + ← →: the event with pictures before / after the moment shown (at: openEvent's). As stepZoom
@@ -236,8 +238,11 @@ async function zoomEvent(d, at = "def") {  // ⏮ ⏭ at the bar's ends, Shift +
   if (Z.follow && PLAY.on) playStop();
   const room = Z.room, nb = zoomAdj(d);
   if (!nb) return d < 0 && camHist(room).length <= 25 ? load().then(() => Z.room === room && !!zoomAdj(d)) : false;  // the oldest one loaded: fetch the older events
-  periodFollow(nb.t);
-  await openEvent(room, nb, at);
+  return zoomToEvent(room, nb, at);
+}
+async function zoomToEvent(room, ev, at) {  // the viewer on an event, the timelines along
+  periodFollow(ev.t);
+  await openEvent(room, ev, at);
   return zoomShown();
 }
 function zoomFollow(room) {  // the viewer on a camera playing (a click on its card): it follows the playing

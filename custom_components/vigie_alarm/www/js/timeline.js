@@ -151,7 +151,7 @@ function houseTrack(t0, t1, width, { cursor = null, over = "", bands = {}, out }
 // smoothed over the bar's neighbours (a busy stretch darkens as a whole). The zones share one scale: the same height means as much on each.
 const ACT_STEPS = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600], ACT_PX = 4;  // s a bar covers; its least width
 const ACT_FULL = 4;  // the full height is the busiest bar shown, and never fewer pulses than this: a lone one stays low when nothing else moved
-const ACT_DARK = 85, ACT_NEAR = [3, 2, 1];  // the opacity (%) of the darkest; how much a bar, the next ones and the ones after count in its opacity
+const ACT_LIGHT = 10, ACT_DARK = 85, ACT_NEAR = [3, 2, 1];  // the opacity (%) of the lightest (a lone pulse stays visible) and of the darkest; how much a bar, the next ones and the ones after count in its opacity
 const allZones = () => [...S.cameras, ...(S.zones || [])];
 function activityBins(zones, t0, t1, width) {  // [{t, n, by: {room: {person, motion}}, pts: [{t, s: the sensor}]}], in time order, the seconds each covers, and the range
   const step = ACT_STEPS.find((x) => x / (t1 - t0) * width >= ACT_PX) || ACT_STEPS.at(-1), bins = new Map();  // at round times: they stay the same while the period slides
@@ -167,7 +167,7 @@ function actPoints({ step, bins }, max) {  // the curve's points, at the middle 
   return [...new Set(bins.flatMap((b) => [b.t - step, b.t, b.t + step]))].sort((p, q) => p - q).map((t) => {
     const near = ACT_NEAR.reduce((sum, w, i) => sum + w * (i ? at(t - i * step) + at(t + i * step) : at(t)), 0);
     return { t: t + step / 2, h: at(t) ? 20 + 80 * Math.sqrt(at(t) / max) : 0,
-      o: ACT_DARK * Math.min(1, near / (2 * ACT_NEAR[0] * max)) };  // the darkest: a peak whose neighbours are half as busy
+      o: ACT_LIGHT + (ACT_DARK - ACT_LIGHT) * Math.min(1, near / (2 * ACT_NEAR[0] * max)) };  // the darkest: a peak whose neighbours are half as busy
   });
 }
 function activityHtml(A, max, id, tip, pick = () => "") {  // id: its gradient's; tip(b): a bar's tooltip, after its hours; pick(b): what a click on it opens

@@ -551,6 +551,28 @@ const CFG_GROUPS = [
   { title: () => $t("Pictures and storage"), icons: { capture: "camera-outline", storage: "harddisk", retention: "calendar-clock", drive: "google-drive" } },
   { title: () => $t("General"), icons: { language: "translate", panel: "monitor-dashboard" } },
 ];
+// Each section's part of the documentation: a page of the site and its heading, where it says what the section does (and links
+// to how to set it, when that is elsewhere). test_panel_js.py checks them against docs/.
+const DOCS_SITE = "https://www.thomas-robert.fr/ha/vigie/";
+const CFG_DOCS = {
+  zones: "configuration/#zones", garden: "how-it-works/#the-garden", hazards: "how-it-works/#fire-and-leaks", tamper: "how-it-works/#tampering",
+  internet: "configuration/#internet", sensor_health: "configuration/#sensor-health",
+  access: "configuration/#who-can-come-in", visits: "modes/#visits", duress: "how-it-works/#a-silent-call-for-help",
+  alarm: "how-it-works/#alarm-states", arming: "how-it-works/#arming-and-disarming", entry: "how-it-works/#doors-and-windows",
+  night: "configuration/#night-mode", vacation: "modes/#presence-simulation",
+  triggered: "how-it-works/#the-alarm-going-off", home_and_night: "how-it-works/#the-alarm-going-off", sounds: "configuration/#sirens",
+  lights: "how-it-works/#the-alarm-going-off", blinds: "how-it-works/#the-alarm-going-off",
+  messages: "configuration/#spoken-messages", tts: "configuration/#spoken-messages-and-notifications", notifications: "configuration/#notifications-1",
+  notify: "configuration/#notifications", whatsapp: "whatsapp/",
+  person_check: "how-it-works/#the-person-check", offline: "how-it-works/#without-internet", gemini: "setup/#what-it-changes",
+  openai: "setup/#an-openai-compatible-or-local-model", prompts: "how-it-works/#the-person-check", summary: "how-it-works/#sirens-and-signs",
+  capture: "configuration/#disk-use", storage: "configuration/#disk-use", retention: "configuration/#disk-use", drive: "setup/#google-drive-off-site-copies",
+  language: "configuration/#other-settings", panel: "configuration/#other-settings",
+};
+const cfgDocBtn = (n) => {
+  const what = $t`Documentation: ${n.name ? $t(n.name) : n.key}`;
+  return `<a class="cf-doc" href="${DOCS_SITE}${CFG_DOCS[n.key] || "configuration/#other-settings"}" target="_blank" rel="noopener" aria-label="${esc(what)}">${ic("help-circle-outline")}</a>`;
+};
 const cfgSecIcon = (key) => `<span class="cf-ic">${ic(CFG_GROUPS.find((g) => g.icons[key])?.icons[key] || "cog")}</span>`;
 function cfgForm() {
   const left = new Map(CFG.schema.map((n) => [n.key, n]));
@@ -564,7 +586,7 @@ function cfgForm() {
 function cfgSection(n, top) {
   if (n.kind !== "section") {  // a top-level value (language, zones…): a card of its own
     return top ? `<details class="cfg-sec card" data-sec="${esc(n.path)}"><summary>${ic("chevron-right")}${cfgSecIcon(n.key)}${cfgLabel(n, "b")}`
-      + `<span class="muted small cf-sum">${esc(cfgHint(n))}</span>${n.kind === "yaml" ? cfgYamlBtn() : ""}</summary>${cfgHintBox(n)}${cfgField(n, true)}</details>`
+      + `<span class="muted small cf-sum">${esc(cfgHint(n))}</span>${n.kind === "yaml" ? cfgYamlBtn() : ""}${cfgDocBtn(n)}</summary>${cfgHintBox(n)}${cfgField(n, true)}</details>`
       : cfgField(n);
   }
   // An optional section is on while present; a nullable one is off while null (absent: its defaults).
@@ -578,7 +600,7 @@ function cfgSection(n, top) {
       + `${on ? "" : ` <span class="pill">${$t("off")}</span>`} ${toggle}</legend>${cfgHintBox(n)}${on ? body : ""}</fieldset>`;
   }
   return `<details class="cfg-sec card${on ? "" : " off"}" data-sec="${esc(n.path)}"><summary>${ic("chevron-right")}${cfgSecIcon(n.key)}${cfgLabel(n, "b")}`
-    + `<span class="muted small cf-sum">${esc(cfgHint(n))}</span>${n.optional && !on ? `<span class="pill">${$t("off")}</span>` : ""}${on ? cfgYamlBtn() : ""}${toggle}</summary>`
+    + `<span class="muted small cf-sum">${esc(cfgHint(n))}</span>${n.optional && !on ? `<span class="pill">${$t("off")}</span>` : ""}${on ? cfgYamlBtn() : ""}${toggle}${cfgDocBtn(n)}</summary>`
     + cfgHintBox(n)
     + (on ? body : `<p class="muted small">${$t("Turn it on to fill its settings.")}</p>`) + `</details>`;
 }

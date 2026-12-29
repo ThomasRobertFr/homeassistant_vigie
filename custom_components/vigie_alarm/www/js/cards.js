@@ -203,8 +203,8 @@ ${sensorLine(c)}</h3>
         <span class="ttop">${ev || v.cap ? `<span class="tag">${tag}${gap ? ` · <span class="nofoot-t">${ic("alert-outline")} ${$t("no footage")}</span>` : ""}</span>` : livePill(c, priv, stale, tag)}${v.cap ? "" : ev ? evStatusPill(ev) : livePills(det)}</span>
         ${(() => { const b = v.cap ? "" : ev ? evMediaPill(ev) : (stale ? `<span class="evpill warn">${lastPic && c.ping?.state === "off" ? $t`lost at ${esc(when(c.ping.since))}` : $t("not answering")}</span>` : "") + backupPill(c) + lvPill(c.room); return b ? `<span class="evpills">${b}</span>` : ""; })()}
         ${playControls(c, v, ev)}
-        ${canSkip(c.room) ? "" /* playing: ↺ ↻ instead */ : v.cap ? `<button class="step prev" data-nav="${c.room}" data-dir="1" ${capL?.length ? "" : "disabled"}>${ic("chevron-left")}</button>
-        <button class="step next" data-nav="${c.room}" data-dir="-1" ${capL?.length ? "" : "disabled"}>${ic("chevron-right")}</button>`
+        ${canSkip(c.room) ? "" /* playing: ↺ ↻ instead */ : v.cap ? `<button class="step prev" data-nav="${c.room}" data-dir="1" ${capL?.length || hist.length ? "" : "disabled"}>${ic("chevron-left")}</button>
+        <button class="step next" data-nav="${c.room}" data-dir="-1" ${capL?.length || hist.length ? "" : "disabled"}>${ic("chevron-right")}</button>`
         : `<button class="step prev" data-nav="${c.room}" data-dir="1" ${idx >= hist.length && !c.capture ? "disabled" : ""}>${ic("chevron-left")}</button>
         <button class="step next" data-nav="${c.room}" data-dir="-1" ${idx === 0 ? "disabled" : ""}>${ic("chevron-right")}</button>`}
         ${idx || v.cap ? `<button class="tolive" data-nav="${c.room}" data-dir="live" aria-label="${$t("back to live")}">${ic("broadcast")}</button>` : ""}</div>

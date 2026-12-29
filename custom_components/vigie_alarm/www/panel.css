@@ -111,7 +111,7 @@
   .cf-line > .cf-row { display: inline-flex; flex-direction: column; align-items: stretch; gap: 3px; margin: 0 14px 0 0; border: 0; padding: 6px 4px; }
   .cf-line > .cf-row.beside > :is(.cf-about, .cf-input) { flex: none; margin: 0; }
   @media (max-width: 760px) {  /* a phone: a card's name alone while closed, a short control still beside its name, the bar on fewer lines */
-    .cfg-sec > summary .cf-sum { visibility: hidden; }
+    .cfg-sec > summary { gap: 8px; } .cfg-sec > summary .cf-sum { display: none; }
     .cf-row.beside:not(:has(> .cf-input:is([data-kind=text], [data-kind=entity]))) { flex-wrap: nowrap; } .cf-row.beside > .cf-about { flex-basis: 0; }
     .cf-row.beside:has(> .cf-input:is([data-kind=text], [data-kind=entity])) > .cf-about { flex-basis: 100%; }
     .cf-row.beside > .cf-input:is([data-kind=duration], [data-kind=time], [data-kind=int], [data-kind=float], [data-kind=decimal]) { width: 96px; flex: none; }
@@ -242,8 +242,12 @@
   .cf-yaml { margin: 8px 0; } .cf-yaml.changed > .ye { border-color: var(--accent); } .cf-yaml.bad > .ye { border-color: var(--bad); }
   .as-yaml > :not(summary, .cf-yaml) { display: none !important; }
   .cf-yamlbtn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; font-size: 12px; margin-left: auto; align-self: center; }
-  .cf-yamlbtn + .cf-toggle, .cf-yamlbtn + .cf-unset { margin-left: 0 !important; }
+  [open] > summary > .cf-yamlbtn + .cf-toggle, .cf-yamlbtn + .cf-unset { margin-left: 0 !important; }
   details:not([open]) > summary > .cf-yamlbtn { display: none; }
+  .cf-doc { display: inline-flex; padding: 7px 8px; font-size: 12px; color: inherit; background: var(--soft); border-radius: var(--r-chip); } .cf-doc:hover { background: var(--soft2); }
+  .cfg-sec > summary { position: relative; padding-right: 42px; }  /* the ? at its end, in line with the others' whatever comes before it */
+  .cfg-sec > summary > .cf-doc { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+  h2 > .cf-doc { margin: -4px 12px -4px auto; }  /* over the cards' */
   textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
   .sess.more .ico { background: none; }
   header h1 { font-size: 18px; font-weight: 600; margin: 0 8px 0 2px; display: flex; align-items: center; gap: 8px; }

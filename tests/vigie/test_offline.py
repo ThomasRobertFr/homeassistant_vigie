@@ -8,6 +8,8 @@ import yaml
 
 import vigie_core as E  # noqa: E402 - loaded by conftest.py
 from vigie_core import document as D
+from vigie_core.panel_state import panel_state
+from vigie_core.sessions import SessionManager
 
 RAW = yaml.safe_load("""
 access: [{name: Alex, type: resident, code: "1234"}]
@@ -588,3 +590,23 @@ def test_the_settings_form_saves_a_sensor_s_offline(shown, saved):
     assert sensor.get("offline") == saved and ("offline" in sensor) is (saved is not None)
     assert E.parse_config(new).offline == E.parse_config(RAW).offline
     assert new["zones"]["bowls"]["sensors"][0]["offline"] == {"mode": "record"}  # untouched
+
+
+# ----------------------------------------------------------------------- the connection's details (internet.status)
+
+def test_the_connections_details_reach_the_panel_and_decide_nothing():
+    raw = copy.deepcopy(RAW)
+    raw["internet"]["status"] = "sensor.internet_status"
+    cfg = E.parse_config(raw)
+    assert cfg.internet.pings == E.parse_config(RAW).internet.pings == ("binary_sensor.internet",)
+    keys = ("engine", "test_mode", "house_privacy", "quiet", "drill", "hazards", "summary", "alarm", "person", "last_check", "capture",
+            "llm_stats", "uploads", "storage", "drive")
+    run = dict.fromkeys(keys) | {"images": {}, "presence": (), "captures": {}, "timelines": {}, "private_rooms": ()}
+
+    def shown(c):
+        return panel_state(c, lambda e: {"entity": e, "state": "Fibre OK"}, lambda e: None, SessionManager(), run, {}, 1000.0)["internet_status"]
+    assert shown(cfg) == {"entity": "sensor.internet_status", "state": "Fibre OK"}
+    assert shown(E.parse_config(RAW)) is None
+    raw["internet"]["status"] = "binary_sensor.internet"
+    with pytest.raises(E.ConfigError, match="internet.status"):
+        E.parse_config(raw)
